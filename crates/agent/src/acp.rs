@@ -977,9 +977,11 @@ impl Connection {
         // acting.
         if let Some(mode) = spec.provider.mode_after_open {
             let request = SetSessionModeRequest::new(session_id.clone(), mode);
-            if let Err(error) = connection.send_request(request).block_task().await {
-                tracing::debug!("the agent has no {mode} mode: {error}");
-            }
+            connection
+                .send_request(request)
+                .block_task()
+                .await
+                .context(RequiredMode(mode))?;
         }
 
         permissions.state().session = Some(session_id.clone());
@@ -992,6 +994,15 @@ impl Connection {
             _stop: stop,
             _scope: None,
         })
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct RequiredMode(&'static str);
+
+impl fmt::Display for RequiredMode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "cannot set required session mode {}", self.0)
     }
 }
 

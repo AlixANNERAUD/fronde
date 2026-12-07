@@ -457,6 +457,46 @@ async fn connect_error_becomes_error_event() {
 }
 
 #[tokio::test]
+async fn required_mode_refusal_prevents_prompts() {
+    let refused = notice(
+        "Impossible de démarrer l'agent : le mode d'autorisation requis n'a pas pu être activé.",
+    );
+    let script = FakeScript {
+        resume: true,
+        refuse_mode: true,
+        ..FakeScript::default()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let (assistant, fakes) = open(dir.path(), script.clone()).await;
+    assistant.send("Salut".into()).await;
+    assert_eq!(
+        wait_for_turns(&assistant, 1).await,
+        vec![user("Salut"), refused.clone(), ended(TurnOutcome::Error)]
+    );
+    let record = fakes.handles()[0].record();
+    assert_eq!(record.new_sessions.len(), 1);
+    assert_eq!(record.modes, ["default"]);
+    assert!(record.prompts.is_empty());
+
+    let dir = tempfile::tempdir().unwrap();
+    let (assistant, _) = open(dir.path(), FakeScript::default()).await;
+    assistant.send("Salut".into()).await;
+    wait_for_turns(&assistant, 1).await;
+    drop(assistant);
+
+    let (assistant, fakes) = open(dir.path(), script).await;
+    assistant.send("Re".into()).await;
+    let events = wait_for_turns(&assistant, 2).await;
+    assert!(events.ends_with(&[user("Re"), refused, ended(TurnOutcome::Error)]));
+    let record = fakes.handles()[0].record();
+    assert_eq!(record.resumes.len(), 1);
+    assert!(record.new_sessions.is_empty());
+    assert_eq!(record.modes, ["default"]);
+    assert!(record.prompts.is_empty());
+}
+
+#[tokio::test]
 async fn missing_agent_says_how_to_install_it() {
     let dir = tempfile::tempdir().unwrap();
     let spec = AgentSpec {

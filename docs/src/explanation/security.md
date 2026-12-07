@@ -369,7 +369,9 @@ Fronde's agent has no shell and no files. Its session turns off Claude Code's bu
 except `WebSearch` and `WebFetch`, which only read the web, and `AskUserQuestion`, which only asks
 you, and allows up front only the two web tools and the hub's (`AskUserQuestion` asks through the
 adapter's permission check, which shows it as a form card). It loads none of Claude Code's settings, so your plugins, MCP servers, hooks and permission
-rules on the same machine do not reach it. Its permission mode asks before acting, and any request
+rules on the same machine do not reach it. Fronde sets the required permission mode when it opens
+or resumes a session. If the adapter cannot set the mode, Fronde reports the failure in the
+conversation and sends no prompt. In this mode, the agent asks before acting, and any request
 it makes is a permission card in the chat (see
 [Requests and cards](requests.md#permission-cards)): only the user it is for answers it, and only
 an admin is offered an option that lasts, and only one whose effect Fronde knows (an allow rule

@@ -39,6 +39,8 @@ pub struct FakeScript {
     pub resume: bool,
     /// Answer `session/resume` with an error.
     pub refuse_resume: bool,
+    /// Answer `session/set_mode` with an error.
+    pub refuse_mode: bool,
     /// Wait for the client's cancel notification before asking the permission.
     pub wait_for_cancel: bool,
     /// End the turn without waiting for the permission answer.
@@ -82,6 +84,7 @@ impl Default for FakeScript {
             stop: StopReason::EndTurn,
             resume: false,
             refuse_resume: false,
+            refuse_mode: false,
             wait_for_cancel: false,
             leave_permission_pending: false,
             fail_prompt: false,
@@ -296,9 +299,14 @@ fn scripted(script: FakeScript, record: Arc<Mutex<FakeRecord>>) -> impl ConnectT
         .on_receive_request(
             {
                 let record = record.clone();
+                let refuse_mode = script.refuse_mode;
                 async move |request: SetSessionModeRequest, responder, _cx| {
                     lock(&record).modes.push(request.mode_id.0.to_string());
-                    responder.respond(SetSessionModeResponse::new())
+                    if refuse_mode {
+                        responder.respond_with_error(Error::invalid_params())
+                    } else {
+                        responder.respond(SetSessionModeResponse::new())
+                    }
                 }
             },
             agent_client_protocol::on_receive_request!(),

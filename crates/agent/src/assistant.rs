@@ -2024,6 +2024,9 @@ fn duration_text(duration: Duration) -> String {
 }
 
 fn notice_for(error: &anyhow::Error) -> String {
+    if error.is::<crate::acp::RequiredMode>() {
+        return "Impossible de démarrer l'agent : le mode d'autorisation requis n'a pas pu être activé.".into();
+    }
     if error.is::<StartTimeout>() {
         return NO_START.into();
     }
