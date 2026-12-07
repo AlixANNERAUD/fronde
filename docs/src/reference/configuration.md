@@ -149,19 +149,20 @@ An upstream MCP server. See [Add upstream MCP servers](../how-to/add-upstream-mc
 | `name` | string | Required. Prefixes the server's tools, so it cannot overlap the hub's reserved prefixes (`code_`, `hub_`, `integrations_`, `memory_`, `search_`, `threads_`, `use_`, `user_`). |
 | `url` | URL | Streamable HTTP address of the server. |
 | `local` | boolean | With `url` only. Set to `true` to allow addresses on this machine or its local networks. The default is `false`. Fronde always refuses link-local and cloud metadata addresses from its own lookup. |
-| `command` | array of strings | Installed program and arguments. Fronde talks MCP over standard input and output. Arguments that set an agent's sign-in variables are refused. |
+| `command` | array of strings | Installed program and arguments. Fronde talks MCP over standard input and output. The command runs in its private home, `<data>/sources/<name>/home`: give paths in arguments as absolute paths. Arguments that set an agent's sign-in variables are refused. |
 | `env` | table of secrets | With `command` only. Sets variables each time the command starts, including an optional override for `HOME`. `PATH`, `TMPDIR` and agent sign-in variables are reserved. Store a secret for `stdio:<name>` to use `{ stored = "…" }`. |
 | `sandbox` | boolean | With `command` only. Set to `true` to opt in to Landlock and seccomp on Linux. Defaults to `false`. Fronde warns and starts the command if confinement is unavailable. |
-| `connect_ports` | array of port numbers | Applies with `sandbox = true` on Linux with Landlock TCP rules. Sets the allowed TCP destination ports. The default is `[443]`. An empty list denies all TCP connections. |
+| `connect_ports` | array of port numbers | Requires `sandbox = true`, and applies on Linux with Landlock TCP rules. Sets the allowed TCP destination ports. The default is `[443]`. An empty list denies all TCP connections. |
 | `token` | secret | Optional, with `url` only: sent as `Authorization: Bearer <token>`. Never `{ env = "…" }` naming an agent's sign-in variable. `{ stored = "name" }` is opened for the URL's origin each time Fronde connects: a name not stored yet, or stored for another origin, is waited for and tried again with backoff. |
 
 Each server sets exactly one of `url` or `command`.
 
 Fronde resolves the URL's host once per session and checks the addresses. Direct connections
-use those addresses. If the system proxy handles the request, the proxy can resolve the host
-itself. Fronde follows only HTTP 307 and 308 redirects within the same origin. Use HTTPS for a
-token unless you set `local = true`. `fronde check` warns when a URL names a local host without
-that setting.
+use those addresses. If the system proxy handles the request, the proxy may also resolve the
+host. Fronde still resolves it first: on a network where only the proxy resolves names, the
+source fails to start with `cannot resolve`. Fronde follows only HTTP 307 and 308 redirects
+within the same origin. Use HTTPS for a token unless you set `local = true`. `fronde check`
+warns when a URL names a local host without that setting.
 
 ```toml
 [[sources]]

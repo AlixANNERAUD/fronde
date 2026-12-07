@@ -1238,6 +1238,17 @@ fn stored_upstream_token_is_for_url_servers_only() {
     );
 }
 
+/// `connect_ports` restricts only the sandbox, so it is refused where it would do nothing.
+#[test]
+fn connect_ports_needs_the_sandbox() {
+    let base = format!(
+        "{MIN}\n[[sources]]\nkind = \"mcp\"\nname = \"up\"\ncommand = [\"x\"]\nconnect_ports = [443]\n"
+    );
+    let e = refused(&base);
+    assert!(e.contains("only with sandbox = true"), "{e}");
+    load_str(&format!("{base}sandbox = true\n")).unwrap();
+}
+
 /// `[accounts.<name>]`: a provider, an owner and a token, each token anchored and listed with
 /// the other secrets, so that its file is checked private and its variable kept from the agent.
 #[test]

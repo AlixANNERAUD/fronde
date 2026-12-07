@@ -28,7 +28,12 @@ else:
     environment.pop('LC_CTYPE', None)  # Python can set it during startup.
 expected = {'PATH', 'HOME', 'TMPDIR', 'FROM_FILE', 'FROM_ENV', 'FROM_STORE'}
 expected.update(sys.argv[5].split())
-assert set(environment) == expected, (set(environment), expected)
+if sys.platform == 'linux':
+    assert set(environment) == expected, (set(environment), expected)
+else:
+    # A launcher such as the macOS python3 shim may add variables of its own.
+    assert expected <= set(environment), (set(environment), expected)
+    assert 'FRONDE_KEYCHAIN' not in environment, set(environment)
 assert environment['FROM_FILE'] == 'file-value'
 assert environment['FROM_ENV'] == 'off'
 assert environment['FROM_STORE'] == 'stored-value'
@@ -111,7 +116,6 @@ backend = "file"
 [[sources]]
 kind = "mcp"
 name = "sandbox_check"
-connect_ports = []
 env = {{ FROM_FILE = {{ file = "credential" }}, FROM_ENV = {{ env = "FRONDE_KEYCHAIN" }}, FROM_STORE = {{ stored = "test" }} }}
 "#,
         data.display()
@@ -120,6 +124,7 @@ env = {{ FROM_FILE = {{ file = "credential" }}, FROM_ENV = {{ env = "FRONDE_KEYC
     .unwrap();
     if sandbox {
         document["sources"][0]["sandbox"] = toml_edit::value(true);
+        document["sources"][0]["connect_ports"] = toml_edit::value(toml_edit::Array::new());
     } else {
         fronde_fs::write(configuration.join("home-value"), home_override).unwrap();
         let value: toml_edit::Value = "{ file = 'home-value' }".parse().unwrap();

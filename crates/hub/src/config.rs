@@ -2034,6 +2034,9 @@ fn check_sources(sources: &[SourceConfig]) -> anyhow::Result<()> {
                 if m.command.is_some() && m.token.is_some() {
                     bail!("source {name:?}: token needs a url; use env to give a command a secret");
                 }
+                if m.command.is_some() && m.connect_ports.is_some() && !m.sandbox {
+                    bail!("source {name:?}: connect_ports applies only with sandbox = true");
+                }
                 if m.connect_ports
                     .as_ref()
                     .is_some_and(|ports| ports.contains(&0))
