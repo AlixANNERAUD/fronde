@@ -61,7 +61,13 @@ pub async fn set(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     secrets::check_name(name)?;
-    let origin = Origin::parse(origin)?.to_string();
+    let origin = match origin.strip_prefix("stdio:") {
+        Some(source) if fronde_hub::config::is_valid_name(source) => {
+            fronde_hub::stored::stdio_binding(source)
+        }
+        Some(_) => anyhow::bail!("stdio: must be followed by a valid source name"),
+        None => Origin::parse(origin)?.to_string(),
+    };
     let db = open(config).await?;
     crate::warn_if_keychain_off();
     let backends = config.master_key_backends()?;

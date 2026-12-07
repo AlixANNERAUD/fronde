@@ -72,6 +72,14 @@ url = "https://mcphub.example/mcp"
 # Set local = true for a URL on this machine or the local network.
 token = { env = "MCPHUB_TOKEN" }
 
+# An installed MCP server that communicates over standard input and output.
+# [[sources]]
+# kind = "mcp"
+# name = "catalog"
+# command = ["/opt/catalog/bin/catalog-mcp"]
+# connect_ports = [443]
+# env = { CATALOG_TOKEN = { file = "catalog-token" } }
+
 # Optional: the chat with Fronde at /, behind a password. Without it the server is only the hub.
 # Behind a reverse proxy, forward the Host header: the chat's WebSocket checks Origin against it.
 [web]

@@ -385,6 +385,7 @@ pub fn tool_name(server: &str, tool: &str) -> String {
 struct Link {
     name: String,
     client: Client,
+    _scope: Option<Box<dyn Send + Sync>>,
     broken: Notify,
     calls: Arc<Calls>,
 }
@@ -462,87 +463,36 @@ impl Forward {
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Connect and list tools, giving up after `CONNECT_TIMEOUT` (a silent server must not block retries).
-async fn connect(
-    cfg: &UpstreamConfig,
-    token: Option<SecretString>,
-    handler: UpstreamClient,
-) -> anyhow::Result<(Client, Vec<rmcp::model::Tool>)> {
-    let attempt = async {
-        let client = open(cfg, token, handler).await?;
-        let tools = client.list_all_tools().await?;
-        anyhow::Ok((client, tools))
-    };
-    tokio::time::timeout(CONNECT_TIMEOUT, attempt)
-        .await
-        .map_err(|_| anyhow::anyhow!("timed out after {}s", CONNECT_TIMEOUT.as_secs()))?
+/// Starts a command using the server binary's confinement helper.
+#[async_trait]
+pub trait StdioLauncher: Send + Sync {
+    async fn launch(
+        &self,
+        cfg: &UpstreamConfig,
+        environment: Vec<(String, SecretString)>,
+    ) -> anyhow::Result<StdioProcess>;
 }
 
-/// The variables a server run as a command keeps from Fronde's environment: what finds programs,
-/// the home, the language, the temporary directory, and how this machine reaches the network
-/// (its proxy, and the certificate authorities it trusts besides the system's). Nothing else,
-/// so that no secret's variable, sign-in variable or session's bus reaches it.
-const STDIO_KEEP_ENV: [&str; 16] = [
-    "PATH",
-    "HOME",
-    "LANG",
-    "TMPDIR",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "ALL_PROXY",
-    "all_proxy",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "REQUESTS_CA_BUNDLE",
-    "NODE_EXTRA_CA_CERTS",
-];
-
-/// An upstream server's command, with a cleared environment but [`STDIO_KEEP_ENV`].
-fn stdio_command(program: &str, args: &[String]) -> tokio::process::Command {
-    stdio_command_from(program, args, |name| std::env::var_os(name))
+pub struct StdioProcess {
+    pub transport: TokioChildProcess,
+    /// Dropping this guard stops the process's scope, if it has one.
+    pub scope: Option<Box<dyn Send + Sync>>,
 }
 
-/// [`stdio_command`], Fronde's environment read through `var`.
-fn stdio_command_from(
-    program: &str,
-    args: &[String],
-    var: impl Fn(&str) -> Option<std::ffi::OsString>,
-) -> tokio::process::Command {
-    let mut cmd = tokio::process::Command::new(program);
-    cmd.args(args).env_clear();
-    for name in STDIO_KEEP_ENV {
-        if let Some(value) = var(name) {
-            cmd.env(name, value);
-        }
-    }
-    cmd
-}
-
-async fn open(
-    cfg: &UpstreamConfig,
+async fn open_http(
+    url: &url::Url,
+    local: bool,
     token: Option<SecretString>,
     handler: UpstreamClient,
 ) -> anyhow::Result<Client> {
-    if let Some(url) = &cfg.url {
-        let client = http_client(url, cfg.local, token.is_some()).await?;
-        let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str());
-        if let Some(t) = &token {
-            config = config.auth_header(t.expose_secret());
-        }
-        Ok(handler
-            .serve(StreamableHttpClientTransport::with_client(client, config))
-            .await?)
-    } else if let Some([program, args @ ..]) = cfg.command.as_deref() {
-        Ok(handler
-            .serve(TokioChildProcess::new(stdio_command(program, args))?)
-            .await?)
-    } else {
-        anyhow::bail!("mcp {:?}: set exactly one of url or command", cfg.name)
+    let client = http_client(url, local, token.is_some()).await?;
+    let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str());
+    if let Some(t) = &token {
+        config = config.auth_header(t.expose_secret());
     }
+    Ok(handler
+        .serve(StreamableHttpClientTransport::with_client(client, config))
+        .await?)
 }
 
 /// Resolve the configured origin once per session and give the HTTP client those same
@@ -608,7 +558,8 @@ async fn http_client(
 pub struct Upstream {
     cfg: UpstreamConfig,
     asking: Option<Asking>,
-    /// The database and the master key's backends, where a `{ stored }` token and the key are
+    launcher: Option<Arc<dyn StdioLauncher>>,
+    /// The database and the master key's backends, where stored secrets and the key are
     /// read each time the server starts, so that a secret stored since applies.
     store: Option<(fronde_db::DatabaseConnection, Backends)>,
 }
@@ -616,11 +567,7 @@ pub struct Upstream {
 impl Upstream {
     /// A server whose forms are cancelled: Fronde shows them nowhere.
     pub fn new(cfg: UpstreamConfig) -> Self {
-        Self {
-            cfg,
-            asking: None,
-            store: None,
-        }
+        Self::asking(cfg, None)
     }
 
     /// A server whose forms are shown as cards, as `asking` says.
@@ -628,11 +575,17 @@ impl Upstream {
         Self {
             cfg,
             asking,
+            launcher: None,
             store: None,
         }
     }
 
-    /// Read a `{ stored }` token from `db`, and the master key from `backends`, each time the
+    pub fn with_launcher(mut self, launcher: Arc<dyn StdioLauncher>) -> Self {
+        self.launcher = Some(launcher);
+        self
+    }
+
+    /// Read stored secrets from `db`, and the master key from `backends`, each time the
     /// server starts.
     pub fn reading_secrets_from(
         mut self,
@@ -646,17 +599,11 @@ impl Upstream {
     /// The token to send: a file or environment secret read now, a stored one opened for the
     /// origin of the URL. A stored token that is not set yet, or is stored for another origin,
     /// is [`Waiting`](crate::source::Waiting): `fronde secret set` fixes it while Fronde runs.
-    async fn token(&self) -> anyhow::Result<Option<SecretString>> {
+    async fn token(&self, url: &url::Url) -> anyhow::Result<Option<SecretString>> {
         let name = &self.cfg.name;
         match &self.cfg.token {
             None => Ok(None),
             Some(Secret::Stored { stored }) => {
-                let Some(url) = &self.cfg.url else {
-                    anyhow::bail!(
-                        "mcp {name:?}: token = {{ stored = {stored:?} }}: a command has no \
-                         origin to bind a stored secret to; use {{ file = \"…\" }}"
-                    );
-                };
                 let Some((db, backends)) = &self.store else {
                     anyhow::bail!(
                         "mcp {name:?}: the stored secret {stored} cannot be opened: this server \
@@ -677,6 +624,69 @@ impl Upstream {
             )),
         }
     }
+
+    async fn environment(&self) -> anyhow::Result<Vec<(String, SecretString)>> {
+        let store = if self.cfg.uses_stored_secrets() {
+            let (db, backends) = self
+                .store
+                .as_ref()
+                .context("the command has no secret store")?;
+            StoredSecrets::load(db, backends).await?
+        } else {
+            StoredSecrets::default()
+        };
+        self.cfg
+            .env
+            .iter()
+            .map(|(variable, secret)| {
+                let value = match secret {
+                    Secret::Stored { stored } => store.open_for_stdio(stored, &self.cfg.name),
+                    _ => secret.resolve(),
+                }
+                .with_context(|| format!("source {:?}: env.{variable}", self.cfg.name))?;
+                Ok((variable.clone(), value))
+            })
+            .collect()
+    }
+
+    async fn connect(
+        &self,
+        handler: UpstreamClient,
+    ) -> anyhow::Result<(Link, Vec<rmcp::model::Tool>)> {
+        let attempt = async {
+            let calls = handler.calls.clone();
+            let (client, scope) = if let Some(url) = &self.cfg.url {
+                let token = self.token(url).await?;
+                (open_http(url, self.cfg.local, token, handler).await?, None)
+            } else {
+                if self.cfg.token.is_some() {
+                    bail!("token needs a url; use env to give a command a secret");
+                }
+                let launcher = self
+                    .launcher
+                    .as_ref()
+                    .context("no confinement launcher for this command")?;
+                let StdioProcess { transport, scope } = launcher
+                    .launch(&self.cfg, self.environment().await?)
+                    .await?;
+                (handler.serve(transport).await?, scope)
+            };
+            let tools = client.list_all_tools().await?;
+            anyhow::Ok((
+                Link {
+                    name: self.cfg.name.clone(),
+                    client,
+                    _scope: scope,
+                    broken: Notify::new(),
+                    calls,
+                },
+                tools,
+            ))
+        };
+        tokio::time::timeout(CONNECT_TIMEOUT, attempt)
+            .await
+            .map_err(|_| anyhow::anyhow!("timed out after {}s", CONNECT_TIMEOUT.as_secs()))?
+    }
 }
 
 #[async_trait]
@@ -693,15 +703,9 @@ impl ToolSource for Upstream {
             asking: self.asking.clone(),
             calls: calls.clone(),
         };
-        let token = self.token().await?;
-        let (client, tools) = connect(&self.cfg, token, handler).await?;
+        let (link, tools) = self.connect(handler).await?;
         let name = self.cfg.name.clone();
-        let link = Arc::new(Link {
-            name: name.clone(),
-            client,
-            broken: Notify::new(),
-            calls,
-        });
+        let link = Arc::new(link);
         let tools = tools
             .into_iter()
             .map(|t| {
@@ -842,79 +846,6 @@ pub(crate) mod test_server {
 
 #[cfg(test)]
 mod tests {
-    /// A server run as a command gets a cleared environment: only `PATH`, `HOME`, `LANG`,
-    /// `TMPDIR` and the proxy and certificate variables from Fronde's, whatever else Fronde
-    /// holds.
-    #[tokio::test]
-    async fn a_command_gets_a_cleared_environment() {
-        let dir = tempfile::tempdir().unwrap();
-        let out = dir.path().join("env.txt");
-        let mut cmd = super::stdio_command(
-            "/bin/sh",
-            &[
-                "-c".to_owned(),
-                format!("env > {:?}", out.display().to_string()),
-            ],
-        );
-        let status = cmd.status().await.unwrap();
-        assert!(status.success());
-        let text = std::fs::read_to_string(&out).unwrap();
-        for line in text.lines() {
-            let name = line.split('=').next().unwrap();
-            assert!(
-                super::STDIO_KEEP_ENV.contains(&name)
-                    || ["PWD", "SHLVL", "_", "OLDPWD"].contains(&name),
-                "{name} reached the server:\n{text}"
-            );
-        }
-    }
-
-    /// The proxy, certificate and temporary directory variables a server needs to reach the
-    /// network as this machine does reach it; no sign-in variable or secret does.
-    #[tokio::test]
-    async fn a_command_keeps_the_proxy_and_certificates() {
-        let dir = tempfile::tempdir().unwrap();
-        let out = dir.path().join("env.txt");
-        let fronde: std::collections::HashMap<&str, &str> = [
-            ("HTTPS_PROXY", "http://proxy.lan:3128"),
-            ("no_proxy", "localhost,.lan"),
-            ("ALL_PROXY", "socks5://proxy.lan:1080"),
-            ("SSL_CERT_FILE", "/etc/ssl/ours.pem"),
-            ("NODE_EXTRA_CA_CERTS", "/etc/ssl/extra.pem"),
-            ("REQUESTS_CA_BUNDLE", "/etc/ssl/bundle.pem"),
-            ("TMPDIR", "/var/tmp/fronde"),
-            ("CLAUDE_CODE_OAUTH_TOKEN", "token-of-alix"),
-            ("ANTHROPIC_API_KEY", "key-of-alix"),
-            ("FRONDE_TEST_SECRET", "secret-value"),
-        ]
-        .into_iter()
-        .collect();
-        let mut cmd = super::stdio_command_from(
-            "/bin/sh",
-            &[
-                "-c".to_owned(),
-                format!("env > {:?}", out.display().to_string()),
-            ],
-            |name| fronde.get(name).map(std::ffi::OsString::from),
-        );
-        assert!(cmd.status().await.unwrap().success());
-        let text = std::fs::read_to_string(&out).unwrap();
-        for kept in [
-            "HTTPS_PROXY=http://proxy.lan:3128",
-            "no_proxy=localhost,.lan",
-            "ALL_PROXY=socks5://proxy.lan:1080",
-            "SSL_CERT_FILE=/etc/ssl/ours.pem",
-            "NODE_EXTRA_CA_CERTS=/etc/ssl/extra.pem",
-            "REQUESTS_CA_BUNDLE=/etc/ssl/bundle.pem",
-            "TMPDIR=/var/tmp/fronde",
-        ] {
-            assert!(text.lines().any(|line| line == kept), "{kept}:\n{text}");
-        }
-        for value in ["token-of-alix", "key-of-alix", "secret-value"] {
-            assert!(!text.contains(value), "{value} reached the server:\n{text}");
-        }
-    }
-
     use super::*;
     use crate::source::Supervisor;
     use crate::tools::Registry;
@@ -928,6 +859,8 @@ mod tests {
             name: "mcphub".into(),
             url: Some(format!("http://{addr}/mcp").parse().unwrap()),
             local: true,
+            env: Default::default(),
+            connect_ports: None,
             command: None,
             token: None,
         }
@@ -1023,6 +956,8 @@ mod tests {
             name: "mcphub".into(),
             url: Some(url.parse().unwrap()),
             local: true,
+            env: Default::default(),
+            connect_ports: None,
             command: None,
             token: Some(Secret::Stored {
                 stored: name.into(),
@@ -1059,6 +994,8 @@ mod tests {
             name: "mcphub".into(),
             url: None,
             local: false,
+            env: Default::default(),
+            connect_ports: None,
             command: Some(vec!["true".into()]),
             token: Some(Secret::Stored {
                 stored: "up".into(),
@@ -1070,7 +1007,7 @@ mod tests {
             .await
             .err()
             .expect("refused");
-        assert!(format!("{e:#}").contains("use { file = \"…\" }"), "{e:#}");
+        assert!(format!("{e:#}").contains("token needs a url"), "{e:#}");
     }
 
     #[tokio::test]
@@ -1174,7 +1111,7 @@ mod tests {
             asking: None,
             calls: Arc::default(),
         };
-        let Err(e) = connect(&cfg(addr), None, handler).await else {
+        let Err(e) = Upstream::new(cfg(addr)).connect(handler).await else {
             panic!("connected to a silent server");
         };
         assert!(format!("{e:#}").contains("timed out"), "{e:#}");
@@ -1784,6 +1721,7 @@ mod tests {
                     client,
                     Some(info.into()),
                 ),
+                _scope: None,
                 broken: Notify::new(),
                 calls,
             })

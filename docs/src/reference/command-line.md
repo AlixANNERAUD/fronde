@@ -150,6 +150,8 @@ fronde secret move-key --to <file|keychain|systemd> --config <file>
   that is not UTF-8 or one over 64 KiB is refused. The name is 1 to 64 letters, digits, `-`, `_`
   or `.`. The origin is `scheme://host[:port]` over http or https, stored as Fronde normalises it
   (`HTTPS://Cloud.Example:443` becomes `https://cloud.example`); the secret is bound to it.
+  For a command source, use `--origin stdio:<source-name>`. Only that command source can
+  open the secret through its `env` table.
   Setting a name again replaces its value and origin. The first secret creates the master key in
   the backend `[secrets] backend` picks (see
   [Configuration](configuration.md#secrets-1)): with `auto`, a systemd credential when the

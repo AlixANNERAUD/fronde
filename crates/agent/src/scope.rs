@@ -125,20 +125,38 @@ impl Scope {
         self.run.with_file_name("systemctl")
     }
 
+    /// Stop this scope when its owner drops the guard.
+    pub fn stop_on_drop(&self, unit: String) -> impl Send + Sync + 'static {
+        ScopeStop {
+            ctl: self.ctl(),
+            unit,
+        }
+    }
+
     /// A new unit name for one start of the agent of thread `thread`:
     /// `<prefix>-t<thread>-<8 hex>`.
     pub fn new_unit(&self, thread: i64) -> String {
+        self.new_unit_named(&format!("t{thread}"))
+    }
+
+    /// A unique scope for a named command or thread.
+    pub fn new_unit_named(&self, name: &str) -> String {
         let random = uuid::Uuid::new_v4().simple().to_string();
-        format!("{}-t{thread}-{}", self.prefix, &random[..8])
+        format!("{}-{name}-{}", self.prefix, &random[..8])
     }
 
     /// `systemd-run`'s arguments up to `--`: the command follows. `unit` names the scope;
     /// without it, systemd picks a name.
     pub fn args(&self, unit: Option<&str>) -> Vec<String> {
+        self.args_in_slice(unit, SLICE)
+    }
+
+    /// The scope arguments for a specific slice.
+    pub fn args_in_slice(&self, unit: Option<&str>, slice: &str) -> Vec<String> {
         let mut args: Vec<String> = ["--user", "--scope", "--quiet", "--collect"]
             .map(str::to_owned)
             .to_vec();
-        args.push(format!("--slice={SLICE}"));
+        args.push(format!("--slice={slice}"));
         if let Some(unit) = unit {
             args.push(format!("--unit={unit}"));
         }
@@ -154,7 +172,12 @@ impl Scope {
     /// Whether the user manager makes a scope with these limits: one that runs `true` and goes.
     /// This is the agent's own path, so it fails where starting the agent in a scope would.
     pub async fn probe(&self) -> Result<(), Unavailable> {
-        let mut args = self.args(None);
+        self.probe_in_slice(SLICE).await
+    }
+
+    /// Test whether the user manager can make a scope in `slice`.
+    pub async fn probe_in_slice(&self, slice: &str) -> Result<(), Unavailable> {
+        let mut args = self.args_in_slice(None, slice);
         args.push("true".to_owned());
         match manager_command(&self.run, &args).await {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Unavailable::Missing),

@@ -83,7 +83,7 @@ impl Config {
     fn secrets(&self) -> impl Iterator<Item = &Secret> {
         let sources = self.sources.iter().flat_map(|source| -> Vec<&Secret> {
             match source {
-                SourceConfig::Mcp(m) => m.token.iter().collect(),
+                SourceConfig::Mcp(m) => m.token.iter().chain(m.env.values()).collect(),
                 SourceConfig::Component(c) => c
                     .credentials
                     .iter()
@@ -467,6 +467,8 @@ pub fn sign_in_prefixes(provider: &str) -> &'static [&'static str] {
 /// The provider whose agent's sign-in the variable `name` is, or decides: see
 /// [`sign_in_vars`] and [`sign_in_prefixes`].
 pub fn signs_in(name: &str) -> Option<&'static str> {
+    #[cfg(windows)]
+    let name = &*name.to_ascii_uppercase();
     PROVIDERS.into_iter().find(|provider| {
         sign_in_vars(provider).contains(&name)
             || sign_in_prefixes(provider)
@@ -1023,6 +1025,21 @@ pub struct UpstreamConfig {
     pub local: bool,
     pub command: Option<Vec<String>>,
     pub token: Option<Secret>,
+    /// Variables given to a command, resolved for each start.
+    #[serde(default)]
+    pub env: BTreeMap<String, Secret>,
+    /// TCP destination ports for a command. An empty list denies all TCP connections.
+    pub connect_ports: Option<Vec<u16>>,
+}
+
+impl UpstreamConfig {
+    /// Whether this source needs the store when it starts.
+    pub fn uses_stored_secrets(&self) -> bool {
+        self.token
+            .iter()
+            .chain(self.env.values())
+            .any(|secret| matches!(secret, Secret::Stored { .. }))
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1326,17 +1343,17 @@ fn parse(text: &str, base: &Path, name: &str) -> anyhow::Result<Config> {
     for source in &mut config.sources {
         match source {
             SourceConfig::Mcp(m) => {
+                for (variable, secret) in &mut m.env {
+                    secret.anchor(base);
+                    if let Secret::Stored { stored } = secret {
+                        fronde_db::secrets::check_name(stored)
+                            .with_context(|| format!("source {:?}: env.{variable}", m.name))?;
+                    }
+                }
                 if let Some(t) = &mut m.token {
                     t.anchor(base);
                     if let Secret::Stored { stored } = t {
                         let name = &m.name;
-                        if m.url.is_none() {
-                            bail!(
-                                "source {name:?}: token = {{ stored = {stored:?} }}: a stored \
-                                 secret is bound to the origin of a URL, and a command has none; \
-                                 use {{ file = \"…\" }}"
-                            );
-                        }
                         fronde_db::secrets::check_name(stored)
                             .with_context(|| format!("source {name:?}: token"))?;
                     }
@@ -1550,9 +1567,16 @@ impl SecretPlace {
     fn of(secret: &Secret) -> Self {
         match secret {
             Secret::Stored { stored } => Self::Stored(stored.clone()),
-            Secret::Env { env } => Self::Env(env.clone()),
+            Secret::Env { env } => Self::of_env(env),
             Secret::File { file } => Self::of_file(file),
         }
+    }
+
+    fn of_env(name: &str) -> Self {
+        #[cfg(windows)]
+        return Self::Env(name.to_uppercase());
+        #[cfg(not(windows))]
+        Self::Env(name.to_owned())
     }
 
     fn of_file(file: &Path) -> Self {
@@ -1639,6 +1663,13 @@ fn check_shared_secrets(config: &Config) -> anyhow::Result<()> {
                 if let Some(token) = &m.token {
                     named.push((format!("source {name:?}: token"), token.clone(), false));
                 }
+                for (variable, secret) in &m.env {
+                    named.push((
+                        format!("source {name:?}: env.{variable}"),
+                        secret.clone(),
+                        false,
+                    ));
+                }
             }
             SourceConfig::Component(c) => {
                 for credential in &c.credentials {
@@ -1670,7 +1701,7 @@ fn check_shared_secrets(config: &Config) -> anyhow::Result<()> {
         }
     }
     for name in config.agent.env.keys() {
-        let place = SecretPlace::Env(name.clone());
+        let place = SecretPlace::of_env(name);
         if let Some((key, _, true)) = seen.get(&place) {
             bail!(
                 "[agent] env sets {name}, the variable {key} is read from: the agent would get a \
@@ -1986,6 +2017,46 @@ fn check_sources(sources: &[SourceConfig]) -> anyhow::Result<()> {
                 }
                 if m.local && m.url.is_none() {
                     bail!("source {name:?}: local = true needs a url");
+                }
+                if m.url.is_some() && (!m.env.is_empty() || m.connect_ports.is_some()) {
+                    bail!("source {name:?}: env and connect_ports need a command");
+                }
+                if m.command
+                    .as_ref()
+                    .is_some_and(|command| command.first().is_none_or(String::is_empty))
+                {
+                    bail!("source {name:?}: command must start with a program");
+                }
+                if m.command.is_some() && m.token.is_some() {
+                    bail!("source {name:?}: token needs a url; use env to give a command a secret");
+                }
+                if m.connect_ports
+                    .as_ref()
+                    .is_some_and(|ports| ports.contains(&0))
+                {
+                    bail!("source {name:?}: connect_ports cannot include port 0");
+                }
+                for (variable, secret) in &m.env {
+                    if variable.is_empty()
+                        || variable.as_bytes()[0].is_ascii_digit()
+                        || !variable
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                        || ["PATH", "HOME", "TMPDIR"]
+                            .iter()
+                            .any(|reserved| variable.eq_ignore_ascii_case(reserved))
+                    {
+                        bail!(
+                            "source {name:?}: env has an invalid or reserved variable name {variable:?}"
+                        );
+                    }
+                    if signs_in(variable).is_some()
+                        || matches!(secret, Secret::Env { env } if signs_in(env).is_some())
+                    {
+                        bail!(
+                            "source {name:?}: env.{variable} names an agent's sign-in variable; give the server a secret of its own"
+                        );
+                    }
                 }
                 // An account's token goes to its agents only: never to a server, as its token
                 // or in its command's environment.

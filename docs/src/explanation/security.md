@@ -161,10 +161,9 @@ Some plain copies remain:
   request, and the agent process holds the token. That token is the agent process's own, not
   `server.token`: it is made when the process starts, never written anywhere, and dies with the
   process (see [Threads](#threads)).
-- A `{ env = "…" }` value stays in Fronde's environment. The agent never gets it (see
-  [The agent's environment](#the-agents-environment)), nor does an upstream MCP server started
-  from a `command`, whose environment is cleared but for what finds programs, the locale, the
-  temporary directory, the proxy and the certificate authorities.
+- A `{ env = "…" }` value stays in Fronde's environment. The agent never inherits it (see
+  [The agent's environment](#the-agents-environment)). An upstream command receives a secret
+  only if its `env` table refers to it.
 - A sign-in form's body, and each `/mcp` request's `Authorization` header, are read into buffers
   that are freed but not zeroed. The parsed password is zeroed after the compare.
 - A master key read from the keychain passes through libraries Fronde does not control, which
@@ -704,6 +703,25 @@ What the sandbox does not cover:
   user manager makes no scope, the agent starts without one and Fronde logs a warning: a missing
   cap costs the machine some memory, never the agent's confinement. Whatever the case, the
   agent writes no core dump (`RLIMIT_CORE` 0), which would hold its tokens.
+
+## Command source confinement
+
+Fronde clears the command's environment on every platform. It passes the absolute entries
+from `PATH`, `HOME` and `TMPDIR` set to the source's home, and the secret variables in its
+`env` table. The home is also the command's working directory. On Unix, Fronde creates it
+with mode 0700. A secret stored for `stdio:<name>` can only be opened by that command source.
+
+On Linux with `[agent] sandbox = true`, Landlock grants read access to system and installation
+paths. It grants write access to the source's own home and the standard sandbox devices.
+Landlock ABI 4 or later restricts TCP connections to `connect_ports`. The seccomp filter is
+the same one used for agents. The Linux helper sets declared variables at the final process
+launch so those names cannot affect the helper.
+
+If the sandbox is disabled or the kernel cannot provide Landlock and seccomp, Fronde logs a
+warning and starts the command with the user's filesystem and network access. The same
+fallback applies on macOS and Windows. On Linux when the systemd user manager is available,
+Fronde uses the per-process limits from `[agent.limits]` in a scope under
+`fronde-sources.slice`.
 
 ## Requests
 

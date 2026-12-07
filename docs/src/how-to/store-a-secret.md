@@ -124,8 +124,9 @@ another origin, and a master key that does not open the stored secrets, each wit
 A component's credential, the `token` of an upstream MCP server reached by `url` (see
 [Add upstream MCP servers](add-upstream-mcp-servers.md#keep-the-token-in-the-encrypted-store);
 `fronde check` prints `source up: token: stored secret … opens, stored for this origin`) and
-`[agent] oauth_token` take `{ stored = "…" }`. The `/mcp` token, the chat password and the token
-of a server run as a command still name a file or an environment variable.
+`[agent] oauth_token` take `{ stored = "…" }`. A command source can use a stored secret in
+its `env` table when you bind it with `--origin stdio:<source-name>`. The `/mcp` token and
+the chat password still name a file or an environment variable.
 
 To move a password from a file into the store, store it from the file, replace
 `{ file = "…" }` by `{ stored = "caldav" }`, run `fronde check`, then delete the file:

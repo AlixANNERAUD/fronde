@@ -116,7 +116,7 @@ Pinned in `Cargo.toml`; `crates/web` is the app, `crates/client` its framework-f
   it yet. Revisit by 2027-03.
 - Secrets never appear in the configuration file, logs or tool output: `{ file = "…" }` or
   `{ env = "…" }` only, or `{ stored = "…" }` (sealed in `fronde.db`) for a component's
-  credential or a URL upstream server's token.
+  credential, a URL upstream server's token or a command source's environment variable.
 - Resolved secrets are `secrecy` types. `expose_secret` is called only at the sites listed, with
   their count per file, in `crates/server/tests/secrets.rs` (`expose_secret_call_sites`); a new use
   is added to that list on purpose, and reviewed.

@@ -38,7 +38,7 @@ Fronde opens it each time it connects, and only for that origin: a secret stored
 origin is refused, and the message gives the `fronde secret set` command to run. If the secret is
 not stored yet, the server waits, with the same backoff as a server that is down, and connects
 within a minute of `fronde secret set`, with no restart. `fronde check` says whether it opens,
-never showing it. A server run as a `command` has no origin: use `{ file = "…" }` there. See
+never showing it. See
 [Store a secret](store-a-secret.md).
 
 ## A server run as a command
@@ -46,20 +46,28 @@ never showing it. A server run as a `command` has no origin: use `{ file = "…"
 ```toml
 [[sources]]
 kind = "mcp"
-name = "files"
-command = ["npx", "-y", "@modelcontextprotocol/server-filesystem", "/srv/shared"]
+name = "catalog"
+command = ["/opt/catalog/bin/catalog-mcp"]
+connect_ports = [443]
+env = { CATALOG_TOKEN = { file = "catalog-token" } }
 ```
 
-Fronde starts the command and talks MCP over its standard input and output. The command runs with
-Fronde's rights, so only run programs you trust. Its environment is cleared: it gets only `PATH`,
-`HOME`, `LANG`, `TMPDIR`, the proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`,
-`ALL_PROXY`, in either case) and the certificate variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`,
-`REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`) from Fronde's, when set, never a secret's or a
-sign-in variable. A command with an argument that sets an agent's sign-in variable, wherever it
-sits (`env CLAUDE_CODE_OAUTH_TOKEN=… server`, `--env=ANTHROPIC_API_KEY=…`, `sh -c 'export …=…'`),
-or a `token` read from one (`{ env = "ANTHROPIC_API_KEY" }`), is refused: an account's token
-goes to its agents only. This guards against a mistake in the configuration; it is not a
-boundary, since a command can always build a variable's name Fronde does not see.
+Install the program before you start Fronde. Fronde talks MCP over the command's standard input
+and output. The command gets `PATH` from Fronde and uses `<data>/sources/catalog/home` for
+`HOME`, `TMPDIR` and its working directory. When Linux can restrict TCP ports, the default
+destination port is 443. Set `connect_ports = []` to deny all outgoing TCP connections.
+
+Declare each secret in `env` with `{ file = "…" }`, `{ env = "…" }` or `{ stored = "…" }`.
+Fronde resolves these values each time the command starts. Use the command below to bind a
+stored secret to the source name.
+
+```sh
+fronde secret set catalog-token --origin stdio:catalog --config fronde.toml < catalog-token
+```
+
+Then set `env = { CATALOG_TOKEN = { stored = "catalog-token" } }`.
+See [Command source confinement](../explanation/security.md#command-source-confinement) for the
+platforms that can restrict the command's access.
 
 ## Names
 

@@ -1233,7 +1233,7 @@ fn stored_upstream_token_is_for_url_servers_only() {
     );
     let e = refused(&stdio);
     assert!(
-        e.contains("a command has none") && e.contains("use { file = \"…\" }"),
+        e.contains("token needs a url") && e.contains("use env"),
         "{e}"
     );
 }

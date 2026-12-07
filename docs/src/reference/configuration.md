@@ -21,13 +21,12 @@ A secret is never written in the file. It is one of:
 | --- | --- |
 | `{ file = "/run/secrets/name" }` | The file's content, without its trailing line breaks. A relative path is read from the directory of the configuration file, not from Fronde's working directory. |
 | `{ env = "NAME" }` | The value of the environment variable `NAME`. |
-| `{ stored = "name" }` | The secret stored under `name` by `fronde secret set`, encrypted in `fronde.db` (see [Store a secret](../how-to/store-a-secret.md)). Only in a component's `[[sources.credentials]]`, the `token` of a `kind = "mcp"` entry with a `url`, an account's `oauth_token` (and the legacy `[agent] oauth_token`), and only for the origin it was stored for. |
+| `{ stored = "name" }` | The secret stored under `name` by `fronde secret set`, encrypted in `fronde.db`. It is bound to the origin or command source named when it was stored. See [Store a secret](../how-to/store-a-secret.md). |
 
 The settings below marked *secret* take one of these forms, except `{ stored = "…" }`, which only
-a component's credential, the `token` of an upstream server reached by `url` and an account's
-`oauth_token` take: `server.token`, `web.password` and the users' `password` refuse it, saying to use `{ file = "…" }` or
-`{ env = "…" }`, and so does the `token` of a server run as a `command`, which has no origin to
-bind it to.
+a component's credential, an upstream server's `token` or `env` values, and an account's
+`oauth_token` accept. Use `{ file = "…" }` or `{ env = "…" }` for `server.token`, `web.password`
+and the users' `password`.
 
 When secrets are stored, Fronde checks the master key as it starts: a key that is not the one
 that sealed them, no key at all, or a keychain that is locked or out of reach, stops it with an
@@ -150,7 +149,9 @@ An upstream MCP server. See [Add upstream MCP servers](../how-to/add-upstream-mc
 | `name` | string | Required. Prefixes the server's tools, so it cannot overlap the hub's reserved prefixes (`code_`, `hub_`, `integrations_`, `memory_`, `search_`, `threads_`, `use_`, `user_`). |
 | `url` | URL | Streamable HTTP address of the server. |
 | `local` | boolean | With `url` only. Set to `true` to allow addresses on this machine or its local networks. The default is `false`. Link-local and cloud metadata addresses are always refused. |
-| `command` | array of strings | Program and arguments to run, talking MCP over standard input and output. It runs with a cleared environment (see [Add upstream MCP servers](../how-to/add-upstream-mcp-servers.md)); an argument that sets an agent's sign-in variable (`CLAUDE_CODE_OAUTH_TOKEN=…`, any `ANTHROPIC_*=…`, the names `[agent] env` refuses) is refused. |
+| `command` | array of strings | Installed program and arguments. Fronde talks MCP over standard input and output. Arguments that set an agent's sign-in variables are refused. |
+| `env` | table of secrets | With `command` only. Sets variables each time the command starts. `PATH`, `HOME`, `TMPDIR` and agent sign-in variables are reserved. Store a secret for `stdio:<name>` to use `{ stored = "…" }`. |
+| `connect_ports` | array of port numbers | With `command` only. On Linux with Landlock TCP rules, sets the allowed TCP destination ports. The default is `[443]`. An empty list denies all TCP connections. |
 | `token` | secret | Optional, with `url` only: sent as `Authorization: Bearer <token>`. Never `{ env = "…" }` naming an agent's sign-in variable. `{ stored = "name" }` is opened for the URL's origin each time Fronde connects: a name not stored yet, or stored for another origin, is waited for and tried again with backoff. |
 
 Each server sets exactly one of `url` or `command`.
@@ -478,6 +479,8 @@ with these limits (see [Run as a service](../how-to/run-as-a-service.md#the-agen
 Without one, as in a container, they do not apply: give the container its own limits (see
 [Run in Docker](../how-to/run-in-docker.md#limits)). Either way, the kernel kills the agent
 before Fronde when memory runs out (`oom_score_adj` 1000), and the agent writes no core dump.
+On Linux, `memory`, `cpus` and `tasks` also apply to each MCP command source when systemd
+can create its scope. Command sources use their own slice.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

@@ -9,6 +9,11 @@ use fronde_db::secrets::Sealed;
 use secrecy::SecretString;
 use std::sync::Arc;
 
+/// Store binding for the environment of one command source. This value is never a URL.
+pub fn stdio_binding(source: &str) -> String {
+    format!("stdio:{source}")
+}
+
 /// The secrets stored for components' credentials and upstream servers' tokens, still sealed, and the master key that opens
 /// them. Nothing is opened until [`prepare`] needs one: the fields are private, so that only
 /// [`StoredSecrets::load`] fills them and only `prepare` opens a secret from them.
@@ -57,8 +62,17 @@ impl StoredSecrets {
     /// stored yet, or stored for another origin, is [`Waiting`]: `fronde secret set` fixes it
     /// while Fronde runs.
     pub fn open(&self, name: &str, origin: &Origin) -> anyhow::Result<SecretString> {
+        self.open_bound(name, &origin.to_string())
+    }
+
+    /// A command has no network origin. It can only open secrets stored for its source name.
+    pub fn open_for_stdio(&self, name: &str, source: &str) -> anyhow::Result<SecretString> {
+        self.open_bound(name, &stdio_binding(source))
+    }
+
+    fn open_bound(&self, name: &str, binding: &str) -> anyhow::Result<SecretString> {
         let set = format!(
-            "`fronde secret set {name} --origin {origin} --config <your fronde.toml>`, the value \
+            "`fronde secret set {name} --origin {binding} --config <your fronde.toml>`, the value \
              on standard input"
         );
         let Some(sealed) = self.sealed.iter().find(|s| s.name == name) else {
@@ -67,14 +81,18 @@ impl StoredSecrets {
             ))
             .into());
         };
-        let stored = Origin::parse(&sealed.origin).with_context(|| {
-            format!("the stored secret {name} has an unreadable origin; store it again with {set}")
-        })?;
-        if stored != *origin {
+        let stored = if sealed.origin.starts_with("stdio:") {
+            sealed.origin.clone()
+        } else {
+            Origin::parse(&sealed.origin).with_context(|| {
+                format!("the stored secret {name} has an unreadable origin; store it again with {set}")
+            })?.to_string()
+        };
+        if stored != binding {
             return Err(Waiting(format!(
-                "the stored secret {name} is for {stored}, not {origin}, and a stored secret goes \
-                 only to its own origin; store it again for {origin} with {set}, or name the \
-                 secret stored for {origin}"
+                "the stored secret {name} is for {stored}, not {binding}, and a stored secret goes \
+                 only to its own origin; store it again for {binding} with {set}, or name the \
+                 secret stored for {binding}"
             ))
             .into());
         }
@@ -94,6 +112,31 @@ impl StoredSecrets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_command_secret_opens_only_for_its_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = fronde_db::open(directory.path()).await.unwrap();
+        let backends = Backends::file(directory.path().join("master.key"));
+        fronde_db::secrets::store(
+            &db,
+            &backends,
+            fronde_db::secrets::SOURCES,
+            "token",
+            &stdio_binding("first"),
+            &"value".into(),
+        )
+        .await
+        .unwrap();
+        let store = StoredSecrets::load(&db, &backends).await.unwrap();
+        assert!(store.open_for_stdio("token", "first").is_ok());
+        assert!(store.open_for_stdio("token", "second").is_err());
+        assert!(
+            store
+                .open("token", &Origin::parse("https://first.example").unwrap())
+                .is_err()
+        );
+    }
 
     /// A row read without its key, as when a first secret is stored between the read of the key
     /// and the read of the rows, is waited for: the next try reads both.

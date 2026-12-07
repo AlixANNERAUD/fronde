@@ -17,6 +17,9 @@ use std::path::{Path, PathBuf};
 /// The subcommand of the `fronde` binary that runs [`run_helper`].
 pub const SUBCOMMAND: &str = "__confine";
 
+/// Prefix for values that the helper passes only to the confined command.
+pub const CHILD_ENV_PREFIX: &str = "FRONDE_CHILD_ENV_";
+
 /// The variables the agent keeps from Fronde's environment, by name or by prefix (ending in `*`):
 /// the `PATH`, the locale and time zone, Claude's own settings and token, proxies and CA
 /// certificates. Fronde sets `HOME` and `TMPDIR`; `[agent] env` adds its own names.
@@ -74,6 +77,10 @@ pub struct Policy {
     /// Names dropped even when `keep_env` matches them, exact or a prefix ending in `*`:
     /// Fronde's `{ env }` secrets and the providers' sign-in variables.
     pub drop_env: Vec<String>,
+    /// Variables whose values arrive under `CHILD_ENV_PREFIX`, so that their names have
+    /// no effect on the helper or on systemd-run before confinement.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub child_env: Vec<String>,
     /// The Landlock sandbox; `None` (`[agent] sandbox = false`) runs the agent unconfined.
     pub sandbox: Option<Sandbox>,
 }
@@ -681,7 +688,6 @@ fn run_helper_with(
     program: &OsStr,
     args: &[OsString],
 ) -> anyhow::Result<Infallible> {
-    use std::os::unix::process::CommandExt;
     // First, while `/proc/self` is still the user's to write.
     yield_to_fronde();
     // Then other processes of the user cannot read the helper's environment or memory; `exec`
@@ -692,17 +698,31 @@ fn run_helper_with(
     {
         eprintln!("fronde __confine: cannot make the helper non-dumpable: {error}");
     }
-    let mut command = command_for(policy, support, program, args)?;
+    let command = command_for(policy, support, program, args)?;
     if let Some(sandbox) = &policy.sandbox {
         // From here on, this process and every one it starts are confined.
         landlock_rules::apply(sandbox)?;
         seccomp_rules::apply()?;
     }
-    let error = command.exec();
+    let error = run_command(command);
     Err(anyhow::Error::new(error).context(format!(
         "cannot start the agent {}",
         Path::new(program).display()
     )))
+}
+
+#[cfg(unix)]
+fn run_command(mut command: std::process::Command) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    command.exec()
+}
+
+#[cfg(not(unix))]
+fn run_command(mut command: std::process::Command) -> std::io::Error {
+    match command.status() {
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+        Err(error) => error,
+    }
 }
 
 /// The agent's command, with only the variables the policy keeps; an error first when the policy
@@ -720,6 +740,11 @@ fn command_for(
     command.args(args).env_clear().current_dir(&policy.cwd);
     for (name, value) in std::env::vars_os() {
         if name.to_str().is_some_and(|name| policy.keeps(name)) {
+            command.env(name, value);
+        }
+    }
+    for name in &policy.child_env {
+        if let Some(value) = std::env::var_os(format!("{CHILD_ENV_PREFIX}{name}")) {
             command.env(name, value);
         }
     }
@@ -1016,6 +1041,7 @@ mod tests {
                 cwd: PathBuf::new(),
                 keep_env: KEEP_ENV.map(str::to_owned).to_vec(),
                 drop_env: vec!["SERVER_TOKEN".into(), "SHARED".into()],
+                child_env: Vec::new(),
                 sandbox: sandbox.then(|| Sandbox {
                     read: vec!["/usr".into()],
                     write: vec!["/dev/null".into()],

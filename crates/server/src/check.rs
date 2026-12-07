@@ -44,6 +44,13 @@ pub async fn check(config: &Config, out: &mut impl Write) -> anyhow::Result<()> 
         let name = source.name();
         match source {
             SourceConfig::Mcp(m) => {
+                for (variable, secret) in &m.env {
+                    match secret {
+                        Secret::Stored { stored } => checks.secrets.open_for_stdio(stored, name),
+                        _ => secret.resolve(),
+                    }
+                    .with_context(|| format!("source {name}: env.{variable}"))?;
+                }
                 match (&m.token, &m.url) {
                     // A stored token is opened for the origin of the URL, as starting the server
                     // opens it; the value is dropped, never shown.

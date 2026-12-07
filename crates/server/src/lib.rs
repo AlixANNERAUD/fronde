@@ -8,6 +8,7 @@ pub mod integrations;
 pub mod secret;
 pub mod service;
 pub mod sessions;
+mod stdio;
 pub mod thread_control;
 pub mod threads_cmd;
 mod web;
@@ -480,7 +481,16 @@ pub async fn start_with_helper(
             refused
         }),
     };
-    start_with(config, connector, &site_root()).await
+    let launcher =
+        if config.sources.iter().any(
+            |source| matches!(source, SourceConfig::Mcp(upstream) if upstream.command.is_some()),
+        ) {
+            Some(Arc::new(stdio::Launcher::new(&config, helper).await?)
+                as Arc<dyn fronde_hub::upstream::StdioLauncher>)
+        } else {
+            None
+        };
+    start_with_stdio(config, connector, &site_root(), launcher).await
 }
 
 /// How agents are started through `helper`, the `fronde` binary: each in its thread's
@@ -532,6 +542,7 @@ pub fn agent_confine(config: &Config, helper: &Path) -> anyhow::Result<Confine> 
             cwd: main.work,
             keep_env: KEEP_ENV.map(str::to_owned).to_vec(),
             drop_env: drop_env(config),
+            child_env: Vec::new(),
             sandbox,
         },
         protected,
@@ -1093,6 +1104,15 @@ pub async fn start_with(
     connector: Connector,
     site_root: &Path,
 ) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
+    start_with_stdio(config, connector, site_root, None).await
+}
+
+async fn start_with_stdio(
+    config: Config,
+    connector: Connector,
+    site_root: &Path,
+    launcher: Option<Arc<dyn fronde_hub::upstream::StdioLauncher>>,
+) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
     let token = config.server.token.resolve().context("server.token")?;
     check_token(&token)?;
     // Each person signs in with their own password, read once here.
@@ -1321,13 +1341,14 @@ pub async fn start_with(
         None => None,
     };
     let hub = Arc::new(
-        Hub::start(
+        Hub::start_with_stdio(
             config,
             db.clone(),
             components,
             requests,
             control,
             integrations,
+            launcher,
         )
         .await?,
     );

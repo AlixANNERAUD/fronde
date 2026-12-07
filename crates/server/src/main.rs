@@ -74,7 +74,7 @@ enum SecretCommand {
     Set {
         /// The secret's name: letters, digits, '-', '_' or '.'.
         name: String,
-        /// The only origin the secret is for, such as https://cloud.example.
+        /// The origin or command source the secret is for, such as https://cloud.example or stdio:example.
         #[arg(long, required_unless_present = "unexpected")]
         origin: Option<String>,
         #[arg(long, required_unless_present = "unexpected")]

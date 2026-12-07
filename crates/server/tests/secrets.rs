@@ -157,6 +157,8 @@ const ALLOWED: &[(&str, usize)] = &[
     // compares the `/mcp` token in constant time, and `refuse_equal`'s digests, which tell two
     // people's credentials holding one value apart, never shown.
     ("crates/server/src/lib.rs", 5),
+    // A command source's declared variables, passed to the confinement helper.
+    ("crates/server/src/stdio.rs", 1),
     // The web sign-in: each password's digest and session binding, made once at start (the
     // password is then dropped), and the binding key derived from `server.token`.
     ("crates/server/src/web.rs", 2),

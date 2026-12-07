@@ -59,6 +59,28 @@ impl Hub {
         threads: Option<Arc<dyn ThreadControl>>,
         integrations: Option<Arc<dyn Integrations>>,
     ) -> anyhow::Result<Self> {
+        Self::start_with_stdio(
+            config,
+            db,
+            components,
+            requests,
+            threads,
+            integrations,
+            None,
+        )
+        .await
+    }
+
+    /// Start the hub with the server's confined launcher for command sources.
+    pub async fn start_with_stdio(
+        config: Config,
+        db: DatabaseConnection,
+        components: Vec<Arc<dyn ToolSource>>,
+        requests: Option<Arc<Requests>>,
+        threads: Option<Arc<dyn ThreadControl>>,
+        integrations: Option<Arc<dyn Integrations>>,
+        launcher: Option<Arc<dyn upstream::StdioLauncher>>,
+    ) -> anyhow::Result<Self> {
         let dir = &config.data.dir;
         private::prepare_data_dir(dir)?;
         let memory = Arc::new(MemoryStore::open(
@@ -114,14 +136,12 @@ impl Hub {
                 Ok(()) => {}
             }
         }
-        // The master key's place is needed only by a server whose token is stored (a
+        // The master key's place is needed only by a server with stored secrets (a
         // configuration not read by `config::load` has none).
-        let stored_token =
-            |m: &config::UpstreamConfig| matches!(m.token, Some(config::Secret::Stored { .. }));
         let backends = if config
             .sources
             .iter()
-            .any(|s| matches!(s, SourceConfig::Mcp(m) if stored_token(m)))
+            .any(|s| matches!(s, SourceConfig::Mcp(m) if m.uses_stored_secrets()))
         {
             Some(config.master_key_backends()?)
         } else {
@@ -130,6 +150,9 @@ impl Hub {
         for source in &config.sources {
             if let SourceConfig::Mcp(m) = source {
                 let mut upstream = Upstream::asking(m.clone(), asking.clone());
+                if let Some(launcher) = &launcher {
+                    upstream = upstream.with_launcher(launcher.clone());
+                }
                 if let Some(backends) = &backends {
                     upstream = upstream.reading_secrets_from(db.clone(), backends.clone());
                 }
