@@ -48,14 +48,17 @@ never showing it. See
 kind = "mcp"
 name = "catalog"
 command = ["/opt/catalog/bin/catalog-mcp"]
-connect_ports = [443]
 env = { CATALOG_TOKEN = { file = "catalog-token" } }
 ```
 
 Install the program before you start Fronde. Fronde talks MCP over the command's standard input
-and output. The command gets `PATH` from Fronde and uses `<data>/sources/catalog/home` for
-`HOME`, `TMPDIR` and its working directory. When Linux can restrict TCP ports, the default
-destination port is 443. Set `connect_ports = []` to deny all outgoing TCP connections.
+and output. The command uses `<data>/sources/catalog/home` for its working directory and
+`TMPDIR`. This is also the default for `HOME`. Set `env.HOME` to override it.
+
+The command runs without a sandbox by default. To opt in on Linux, set `sandbox = true` in
+the source entry. This limits access to files and sockets. When Landlock can restrict TCP
+ports, the default destination port is 443. Use `connect_ports` to select the ports or set
+it to `[]` to deny all outgoing TCP connections.
 
 Declare each secret in `env` with `{ file = "…" }`, `{ env = "…" }` or `{ stored = "…" }`.
 Fronde resolves these values each time the command starts. Use the command below to bind a

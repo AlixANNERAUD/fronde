@@ -77,6 +77,9 @@ token = { env = "MCPHUB_TOKEN" }
 # kind = "mcp"
 # name = "catalog"
 # command = ["/opt/catalog/bin/catalog-mcp"]
+# Sandbox off by default. Set sandbox = true here to opt in on Linux.
+# sandbox = true
+# TCP ports to allow when the sandbox is active.
 # connect_ports = [443]
 # env = { CATALOG_TOKEN = { file = "catalog-token" } }
 

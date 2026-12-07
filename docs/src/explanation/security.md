@@ -707,21 +707,26 @@ What the sandbox does not cover:
 ## Command source confinement
 
 Fronde clears the command's environment on every platform. It passes the absolute entries
-from `PATH`, `HOME` and `TMPDIR` set to the source's home, and the secret variables in its
-`env` table. The home is also the command's working directory. On Unix, Fronde creates it
-with mode 0700. A secret stored for `stdio:<name>` can only be opened by that command source.
+from `PATH`, `LANG`, and the secret variables in the source's `env` table. It also passes
+`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and `ALL_PROXY` in either case, and `SSL_CERT_FILE`,
+`SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS` when set. On Windows, it passes
+`SystemRoot`, `TEMP`, `TMP`, `USERPROFILE`,
+`APPDATA`, `LOCALAPPDATA` and `PATHEXT`. Fronde sets `HOME` and `TMPDIR` to the source's
+home. The `env` table can override `HOME`. The source's home remains the command's working
+directory. On Unix, Fronde creates it with mode 0700. A secret stored for `stdio:<name>` can
+only be opened by that command source.
 
-On Linux with `[agent] sandbox = true`, Landlock grants read access to system and installation
+Command sources run without a sandbox by default. On Linux, set `sandbox = true` in the
+source entry to enable it. Landlock grants read access to system and installation
 paths. It grants write access to the source's own home and the standard sandbox devices.
 Landlock ABI 4 or later restricts TCP connections to `connect_ports`. The seccomp filter is
 the same one used for agents. The Linux helper sets declared variables at the final process
 launch so those names cannot affect the helper.
 
-If the sandbox is disabled or the kernel cannot provide Landlock and seccomp, Fronde logs a
-warning and starts the command with the user's filesystem and network access. The same
-fallback applies on macOS and Windows. On Linux when the systemd user manager is available,
-Fronde uses the per-process limits from `[agent.limits]` in a scope under
-`fronde-sources.slice`.
+If you opt in on a platform or kernel without Landlock and seccomp, Fronde logs a warning
+and starts the command with the user's filesystem and network access. On Linux when the
+systemd user manager is available, Fronde uses the per-process limits from `[agent.limits]`
+in a scope under `fronde-sources.slice` for every command source.
 
 ## Requests
 

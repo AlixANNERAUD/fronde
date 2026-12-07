@@ -2,7 +2,6 @@
 
 use anyhow::{Context, bail};
 use async_trait::async_trait;
-use fronde_agent::confine::CHILD_ENV_PREFIX;
 use fronde_hub::config::{Config, UpstreamConfig, is_valid_name};
 use fronde_hub::upstream::{StdioLauncher, StdioProcess};
 use rmcp::transport::TokioChildProcess;
@@ -11,11 +10,43 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
 
+#[cfg(target_os = "linux")]
 type ScopedCommand = (Command, Option<Box<dyn Send + Sync>>);
+
+const INHERITED_ENVIRONMENT: &[&str] = &[
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "all_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "LANG",
+    #[cfg(windows)]
+    "SystemRoot",
+    #[cfg(windows)]
+    "TEMP",
+    #[cfg(windows)]
+    "TMP",
+    #[cfg(windows)]
+    "USERPROFILE",
+    #[cfg(windows)]
+    "APPDATA",
+    #[cfg(windows)]
+    "LOCALAPPDATA",
+    #[cfg(windows)]
+    "PATHEXT",
+];
 
 pub(super) struct Launcher {
     data: PathBuf,
     path: Option<OsString>,
+    inherited_environment: Vec<(&'static str, OsString)>,
     #[cfg(target_os = "linux")]
     linux: linux::Launcher,
 }
@@ -42,17 +73,27 @@ impl Launcher {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = helper;
-            tracing::warn!(
-                "command sources run without Landlock, seccomp or systemd scopes on this platform"
-            );
+            if uses_sandbox(config) {
+                tracing::warn!("the command source sandbox is unavailable on this platform");
+            }
         }
         Ok(Self {
             data: config.data.dir.clone(),
             #[cfg(target_os = "linux")]
             linux: linux::Launcher::new(config, helper, path.as_deref(), inherited).await?,
             path,
+            inherited_environment: INHERITED_ENVIRONMENT
+                .iter()
+                .filter_map(|&name| inherited(name).map(|value| (name, value)))
+                .collect(),
         })
     }
+}
+
+fn uses_sandbox(config: &Config) -> bool {
+    config.sources.iter().any(|source| {
+        matches!(source, fronde_hub::config::SourceConfig::Mcp(source) if source.command.is_some() && source.sandbox)
+    })
 }
 
 #[async_trait]
@@ -79,26 +120,26 @@ impl StdioLauncher for Launcher {
         let directory = private_child(&sources, &cfg.name)?;
         let home = private_child(&directory, "home")?;
 
+        let mut command = Command::new(&program);
+        command.env_clear();
         #[cfg(target_os = "linux")]
-        let prepared = self.linux.command(
+        let (mut command, scope, uses_helper) = match self.linux.command(
             cfg,
             &program,
             &home,
             self.path.as_deref(),
             environment.iter().map(|(name, _)| name.clone()).collect(),
-        )?;
+        )? {
+            Some((command, scope)) => (command, scope, true),
+            None => (command, None, false),
+        };
         #[cfg(not(target_os = "linux"))]
-        let prepared: Option<ScopedCommand> = None;
-        let uses_helper = prepared.is_some();
-        let (mut command, scope) = prepared.unwrap_or_else(|| {
-            let mut command = Command::new(&program);
-            command.env_clear();
-            (command, None)
-        });
+        let scope = None;
 
         command
             .args(arguments)
             .current_dir(&home)
+            .envs(self.inherited_environment.iter().cloned())
             .env("HOME", &home)
             .env("TMPDIR", &home)
             .kill_on_drop(true);
@@ -106,8 +147,9 @@ impl StdioLauncher for Launcher {
             command.env("PATH", path);
         }
         for (name, value) in environment {
+            #[cfg(target_os = "linux")]
             let name = if uses_helper {
-                format!("{CHILD_ENV_PREFIX}{name}")
+                format!("{}{name}", fronde_agent::confine::CHILD_ENV_PREFIX)
             } else {
                 name
             };
@@ -168,18 +210,16 @@ mod linux {
             inherited: impl Fn(&str) -> Option<OsString>,
         ) -> anyhow::Result<Self> {
             let support = Support::probe();
-            let sandbox = config.agent.sandbox && support.ready();
-            if !sandbox {
-                let reason = if config.agent.sandbox {
-                    "Landlock or seccomp is unavailable"
-                } else {
-                    "[agent] sandbox = false"
-                };
-                tracing::warn!("command sources run unconfined: {reason}");
-            } else if !support.tcp_ports() {
-                tracing::warn!(
-                    "Landlock cannot restrict command sources' TCP ports on this kernel"
-                );
+            if uses_sandbox(config) {
+                if !support.ready() {
+                    tracing::warn!(
+                        "the command source sandbox needs Landlock and seccomp; command sources run unconfined"
+                    );
+                } else if !support.tcp_ports() {
+                    tracing::warn!(
+                        "Landlock cannot restrict command sources' TCP ports on this kernel"
+                    );
+                }
             }
             let digest = Sha256::digest(config.data.dir.as_os_str().as_encoded_bytes());
             let hex: String = digest[..4]
@@ -199,7 +239,7 @@ mod linux {
             }
             Ok(Self {
                 helper: std::path::absolute(helper)?,
-                sandbox,
+                sandbox: support.ready(),
                 protected: crate::protected_paths(config),
                 manager_env: MANAGER_ENV
                     .into_iter()
@@ -217,16 +257,20 @@ mod linux {
             path: Option<&OsStr>,
             child_env: Vec<String>,
         ) -> anyhow::Result<Option<ScopedCommand>> {
-            if !self.sandbox && self.scope.is_none() {
+            let confine = cfg.sandbox && self.sandbox;
+            if !confine && self.scope.is_none() {
                 return Ok(None);
             }
-            let sandbox = self
-                .sandbox
+            let sandbox = confine
                 .then(|| Self::sandbox(cfg, program, home, path, &self.protected))
                 .transpose()?;
             let policy = Policy {
                 cwd: home.to_path_buf(),
-                keep_env: ["PATH", "HOME", "TMPDIR"].map(str::to_owned).to_vec(),
+                keep_env: ["PATH", "HOME", "TMPDIR"]
+                    .into_iter()
+                    .chain(INHERITED_ENVIRONMENT.iter().copied())
+                    .map(str::to_owned)
+                    .collect(),
                 drop_env: Vec::new(),
                 child_env,
                 sandbox,

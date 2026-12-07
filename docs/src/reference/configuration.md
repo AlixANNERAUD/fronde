@@ -150,8 +150,9 @@ An upstream MCP server. See [Add upstream MCP servers](../how-to/add-upstream-mc
 | `url` | URL | Streamable HTTP address of the server. |
 | `local` | boolean | With `url` only. Set to `true` to allow addresses on this machine or its local networks. The default is `false`. Fronde always refuses link-local and cloud metadata addresses from its own lookup. |
 | `command` | array of strings | Installed program and arguments. Fronde talks MCP over standard input and output. Arguments that set an agent's sign-in variables are refused. |
-| `env` | table of secrets | With `command` only. Sets variables each time the command starts. `PATH`, `HOME`, `TMPDIR` and agent sign-in variables are reserved. Store a secret for `stdio:<name>` to use `{ stored = "…" }`. |
-| `connect_ports` | array of port numbers | With `command` only. On Linux with Landlock TCP rules, sets the allowed TCP destination ports. The default is `[443]`. An empty list denies all TCP connections. |
+| `env` | table of secrets | With `command` only. Sets variables each time the command starts, including an optional override for `HOME`. `PATH`, `TMPDIR` and agent sign-in variables are reserved. Store a secret for `stdio:<name>` to use `{ stored = "…" }`. |
+| `sandbox` | boolean | With `command` only. Set to `true` to opt in to Landlock and seccomp on Linux. Defaults to `false`. Fronde warns and starts the command if confinement is unavailable. |
+| `connect_ports` | array of port numbers | Applies with `sandbox = true` on Linux with Landlock TCP rules. Sets the allowed TCP destination ports. The default is `[443]`. An empty list denies all TCP connections. |
 | `token` | secret | Optional, with `url` only: sent as `Authorization: Bearer <token>`. Never `{ env = "…" }` naming an agent's sign-in variable. `{ stored = "name" }` is opened for the URL's origin each time Fronde connects: a name not stored yet, or stored for another origin, is waited for and tried again with backoff. |
 
 Each server sets exactly one of `url` or `command`.

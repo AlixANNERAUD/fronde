@@ -1024,6 +1024,9 @@ pub struct UpstreamConfig {
     #[serde(default)]
     pub local: bool,
     pub command: Option<Vec<String>>,
+    /// Opt in to Linux confinement for this command.
+    #[serde(default)]
+    pub sandbox: bool,
     pub token: Option<Secret>,
     /// Variables given to a command, resolved for each start.
     #[serde(default)]
@@ -2018,8 +2021,9 @@ fn check_sources(sources: &[SourceConfig]) -> anyhow::Result<()> {
                 if m.local && m.url.is_none() {
                     bail!("source {name:?}: local = true needs a url");
                 }
-                if m.url.is_some() && (!m.env.is_empty() || m.connect_ports.is_some()) {
-                    bail!("source {name:?}: env and connect_ports need a command");
+                if m.url.is_some() && (!m.env.is_empty() || m.connect_ports.is_some() || m.sandbox)
+                {
+                    bail!("source {name:?}: env, connect_ports and sandbox need a command");
                 }
                 if m.command
                     .as_ref()
@@ -2042,7 +2046,7 @@ fn check_sources(sources: &[SourceConfig]) -> anyhow::Result<()> {
                         || !variable
                             .bytes()
                             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-                        || ["PATH", "HOME", "TMPDIR"]
+                        || ["PATH", "TMPDIR"]
                             .iter()
                             .any(|reserved| variable.eq_ignore_ascii_case(reserved))
                     {

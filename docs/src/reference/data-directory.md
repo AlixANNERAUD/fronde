@@ -18,7 +18,7 @@ and, separately, a key file.
 | `master-key.lock` | An empty file that two `fronde secret set` commands storing a first secret at once lock in turn, so that they make one master key. It holds nothing; deleting it while no command runs is harmless. |
 | `*.imported` | Files an earlier version kept the conversation in, once imported into the database (see below). Fronde no longer reads them: keep them as a backup or delete them. |
 | `agent/` | The main thread's agent's working directory. It starts empty. |
-| `sources/<name>/home/` | The named MCP command source's working directory, `HOME` and `TMPDIR`. Created when the source starts. |
+| `sources/<name>/home/` | The named MCP command source's working directory, default `HOME` and `TMPDIR`. Created when the source starts. |
 | `home/` | The main thread's agent's home (`HOME`): Claude's sign-in and settings (`.claude.json`, `.claude/`), its sessions' transcripts, and `tmp/`, its `TMPDIR`. Your own `~/.claude` is never used. See [Sign Fronde in to Claude](../how-to/sign-in-to-claude.md). |
 | `threads/<id>/work/` | Thread `<id>`'s agent's working directory, for every thread but the main one. Created private (0700) when that thread's agent first starts. |
 | `threads/<id>/home/` | Thread `<id>`'s agent's home, with its `tmp/`: its own Claude settings and transcripts, never another thread's. It starts empty, so the agent signs in with `[agent] oauth_token` only. |

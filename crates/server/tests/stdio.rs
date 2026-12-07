@@ -1,7 +1,8 @@
 //! A fake MCP server using the real command source and confinement helper.
 
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 
+#[cfg(target_os = "linux")]
 use fronde_agent::confine::Support;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ContentBlock};
@@ -16,16 +17,23 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 const SERVER: &str = r#"
 import errno, json, os, pathlib, socket, sys
 
-environment = dict(
-    field.split(b'=', 1)
-    for field in pathlib.Path('/proc/self/environ').read_bytes().split(b'\0')
-    if field
-)
-assert set(environment) == {b'PATH', b'HOME', b'TMPDIR', b'FROM_FILE', b'FROM_ENV', b'FROM_STORE'}
-assert environment[b'FROM_FILE'] == b'file-value'
-assert environment[b'FROM_ENV'] == b'off'
-assert environment[b'FROM_STORE'] == b'stored-value'
-assert environment[b'HOME'] == environment[b'TMPDIR'] == os.fsencode(os.getcwd())
+if sys.platform == 'linux':
+    environment = dict(
+        os.fsdecode(field).split('=', 1)
+        for field in pathlib.Path('/proc/self/environ').read_bytes().split(b'\0')
+        if field
+    )
+else:
+    environment = dict(os.environ)
+    environment.pop('LC_CTYPE', None)  # Python can set it during startup.
+expected = {'PATH', 'HOME', 'TMPDIR', 'FROM_FILE', 'FROM_ENV', 'FROM_STORE'}
+expected.update(sys.argv[5].split())
+assert set(environment) == expected, (set(environment), expected)
+assert environment['FROM_FILE'] == 'file-value'
+assert environment['FROM_ENV'] == 'off'
+assert environment['FROM_STORE'] == 'stored-value'
+assert environment['HOME'] == (sys.argv[4] or os.getcwd())
+assert environment['TMPDIR'] == os.getcwd()
 pathlib.Path('marker').write_text('inside')
 if sys.argv[3] == 'confined':
     try:
@@ -36,6 +44,8 @@ if sys.argv[3] == 'confined':
         raise AssertionError('outside write was allowed')
     with socket.socket() as connection:
         assert connection.connect_ex(('127.0.0.1', int(sys.argv[2]))) == errno.EACCES
+else:
+    pathlib.Path(sys.argv[1]).write_text('outside')
 
 for line in sys.stdin:
     request = json.loads(line)
@@ -54,6 +64,7 @@ for line in sys.stdin:
 "#;
 
 #[tokio::test]
+#[cfg(target_os = "linux")]
 async fn stdio_upstream_runs_with_its_own_home_ports_and_secrets() {
     let support = Support::probe();
     if !support.tcp_ports() || !support.seccomp {
@@ -65,7 +76,7 @@ async fn stdio_upstream_runs_with_its_own_home_ports_and_secrets() {
 }
 
 #[tokio::test]
-async fn stdio_upstream_clears_the_environment_when_the_sandbox_is_off() {
+async fn stdio_upstream_clears_the_environment_and_accepts_a_home_override_by_default() {
     check_upstream(false).await;
 }
 
@@ -79,6 +90,12 @@ async fn check_upstream(sandbox: bool) {
     std::fs::create_dir(&configuration).unwrap();
     fronde_fs::write(configuration.join("credential"), b"file-value").unwrap();
     fronde_fs::write(configuration.join("token"), TOKEN.as_bytes()).unwrap();
+    let override_home = root.path().join("custom-home");
+    let home_override = if sandbox {
+        ""
+    } else {
+        override_home.to_str().unwrap()
+    };
 
     let file = configuration.join("fronde.toml");
     let mut document = format!(
@@ -91,8 +108,6 @@ dir = "{}"
 timezone = "UTC"
 [secrets]
 backend = "file"
-[agent]
-sandbox = {sandbox}
 [[sources]]
 kind = "mcp"
 name = "sandbox_check"
@@ -103,14 +118,55 @@ env = {{ FROM_FILE = {{ file = "credential" }}, FROM_ENV = {{ env = "FRONDE_KEYC
     )
     .parse::<toml_edit::DocumentMut>()
     .unwrap();
+    if sandbox {
+        document["sources"][0]["sandbox"] = toml_edit::value(true);
+    } else {
+        fronde_fs::write(configuration.join("home-value"), home_override).unwrap();
+        let value: toml_edit::Value = "{ file = 'home-value' }".parse().unwrap();
+        document["sources"][0]["env"]
+            .as_inline_table_mut()
+            .unwrap()
+            .insert("HOME", value);
+    }
+    let inherited = [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "all_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+        "LANG",
+    ]
+    .into_iter()
+    .filter(|name| std::env::var_os(name).is_some())
+    .collect::<Vec<_>>()
+    .join(" ");
     let mut command = toml_edit::Array::new();
+    command.push(if cfg!(target_os = "linux") {
+        "/usr/bin/python3"
+    } else {
+        "python3"
+    });
+    if sandbox {
+        command.push("-c");
+        command.push(SERVER);
+    } else {
+        let script = configuration.join("server.py");
+        std::fs::write(&script, SERVER).unwrap();
+        command.push(script.to_str().unwrap());
+    }
     for argument in [
-        "/usr/bin/python3",
-        "-c",
-        SERVER,
         outside.to_str().unwrap(),
         &port.to_string(),
         if sandbox { "confined" } else { "unconfined" },
+        home_override,
+        &inherited,
     ] {
         command.push(argument);
     }
@@ -159,7 +215,7 @@ env = {{ FROM_FILE = {{ file = "credential" }}, FROM_ENV = {{ env = "FRONDE_KEYC
         }
     })
     .await
-    .expect("the confined source did not register its tool");
+    .expect("the command source did not register its tool");
 
     let home = data.join("sources/sandbox_check/home");
     assert_eq!(
@@ -167,6 +223,6 @@ env = {{ FROM_FILE = {{ file = "credential" }}, FROM_ENV = {{ env = "FRONDE_KEYC
         "inside"
     );
     assert_eq!(home.metadata().unwrap().permissions().mode() & 0o777, 0o700);
-    assert!(!outside.exists());
+    assert_eq!(outside.exists(), !sandbox);
     server.abort();
 }
