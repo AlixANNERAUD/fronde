@@ -69,6 +69,7 @@ basic = { username = "alix", password = { env = "FRONDE_CALDAV_PASSWORD" } }
 kind = "mcp"
 name = "mcphub"
 url = "https://mcphub.example/mcp"
+# Set local = true for a URL on this machine or the local network.
 token = { env = "MCPHUB_TOKEN" }
 
 # Optional: the chat with Fronde at /, behind a password. Without it the server is only the hub.

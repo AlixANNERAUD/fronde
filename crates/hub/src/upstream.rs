@@ -13,11 +13,11 @@
 //! calling. Anything else is cancelled unseen, so that a server cannot fill the chat with cards.
 
 use crate::config::{Secret, UpstreamConfig};
-use crate::origin::Origin;
+use crate::origin::{Origin, is_local, is_loopback, is_never_allowed};
 use crate::source::{Session, ToolSource, unreachable};
 use crate::stored::StoredSecrets;
 use crate::tools::{CallContext, ToolDef, ToolHandler, ToolOutput};
-use anyhow::Context;
+use anyhow::{Context, bail};
 use async_trait::async_trait;
 use fronde_db::master_key::Backends;
 use fronde_protocol::text::{Notes, line};
@@ -34,6 +34,7 @@ use rmcp::transport::{StreamableHttpClientTransport, TokioChildProcess};
 use rmcp::{ClientHandler, ErrorData, RoleClient, ServiceExt};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
@@ -527,12 +528,13 @@ async fn open(
     handler: UpstreamClient,
 ) -> anyhow::Result<Client> {
     if let Some(url) = &cfg.url {
+        let client = http_client(url, cfg.local, token.is_some()).await?;
         let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str());
         if let Some(t) = &token {
             config = config.auth_header(t.expose_secret());
         }
         Ok(handler
-            .serve(StreamableHttpClientTransport::from_config(config))
+            .serve(StreamableHttpClientTransport::with_client(client, config))
             .await?)
     } else if let Some([program, args @ ..]) = cfg.command.as_deref() {
         Ok(handler
@@ -541,6 +543,65 @@ async fn open(
     } else {
         anyhow::bail!("mcp {:?}: set exactly one of url or command", cfg.name)
     }
+}
+
+/// Resolve the configured origin once per session and give the HTTP client those same
+/// addresses. An IP literal can bypass DNS, so it goes through the same address checks here.
+async fn http_client(
+    url: &url::Url,
+    local: bool,
+    credential: bool,
+) -> anyhow::Result<reqwest::Client> {
+    let origin = Origin::of_url(url)?;
+    let addresses: Vec<_> = match origin.ip() {
+        Some(ip) => vec![SocketAddr::new(ip, origin.port())],
+        None => tokio::net::lookup_host((origin.bare_host().as_str(), origin.port()))
+            .await
+            .with_context(|| format!("cannot resolve {origin}"))?
+            .collect(),
+    };
+    if addresses.is_empty() {
+        bail!("{origin} has no addresses");
+    }
+    if addresses
+        .iter()
+        .any(|address| is_never_allowed(address.ip()))
+    {
+        bail!("{origin} resolves to a link-local or metadata address, which is refused");
+    }
+    if !local && addresses.iter().any(|address| is_local(address.ip())) {
+        bail!("{origin} resolves to a local address; set local = true to allow it");
+    }
+    if credential
+        && !origin.is_https()
+        && (!origin.carries_credentials()
+            || addresses.iter().any(|address| !is_loopback(address.ip())))
+    {
+        bail!("{origin} needs https to send a token off this machine");
+    }
+    let mut client = reqwest::Client::builder()
+        .no_proxy()
+        .pool_max_idle_per_host(0);
+    if let Some(domain) = origin.domain() {
+        client = client.resolve_to_addrs(domain, &addresses);
+    }
+    // Keep method-preserving redirects on the checked origin and its pinned addresses.
+    let redirect = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() <= 10
+            && matches!(attempt.status().as_u16(), 307 | 308)
+            && Origin::of_url(attempt.url()).is_ok_and(|target| target == origin)
+            && attempt.url().username().is_empty()
+            && attempt.url().password().is_none()
+        {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    });
+    client
+        .redirect(redirect)
+        .build()
+        .context("cannot build the upstream HTTP client")
 }
 
 /// An upstream MCP server: its tools become deferred hub tools named `{name}_{tool}`.
@@ -866,8 +927,47 @@ mod tests {
         UpstreamConfig {
             name: "mcphub".into(),
             url: Some(format!("http://{addr}/mcp").parse().unwrap()),
+            local: true,
             command: None,
             token: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn local_upstream_needs_an_explicit_grant() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        test_server::serve(listener);
+        let mut cfg: UpstreamConfig = toml::from_str(&format!(
+            "name = 'echo'\nurl = 'http://localhost:{port}/mcp'"
+        ))
+        .unwrap();
+        let error = Upstream::new(cfg.clone()).start().await.err().unwrap();
+        assert!(format!("{error:#}").contains("set local = true"));
+
+        cfg.local = true;
+        assert!(Upstream::new(cfg).start().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn upstream_redirect_cannot_leave_its_origin() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+        let server = MockServer::start().await;
+        let other = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(307).insert_header("location", other.uri()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert!(Upstream::new(cfg(*server.address())).start().await.is_err());
+        assert!(other.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn literal_addresses_are_checked_without_dns() {
+        for (host, local) in [("127.0.0.1", false), ("169.254.169.254", true)] {
+            let url = format!("http://{host}/mcp").parse().unwrap();
+            assert!(http_client(&url, local, false).await.is_err());
         }
     }
 
@@ -922,6 +1022,7 @@ mod tests {
         UpstreamConfig {
             name: "mcphub".into(),
             url: Some(url.parse().unwrap()),
+            local: true,
             command: None,
             token: Some(Secret::Stored {
                 stored: name.into(),
@@ -957,6 +1058,7 @@ mod tests {
         let cfg = UpstreamConfig {
             name: "mcphub".into(),
             url: None,
+            local: false,
             command: Some(vec!["true".into()]),
             token: Some(Secret::Stored {
                 stored: "up".into(),

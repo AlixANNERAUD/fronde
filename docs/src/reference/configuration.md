@@ -149,10 +149,15 @@ An upstream MCP server. See [Add upstream MCP servers](../how-to/add-upstream-mc
 | --- | --- | --- |
 | `name` | string | Required. Prefixes the server's tools, so it cannot overlap the hub's reserved prefixes (`code_`, `hub_`, `integrations_`, `memory_`, `search_`, `threads_`, `use_`, `user_`). |
 | `url` | URL | Streamable HTTP address of the server. |
+| `local` | boolean | With `url` only. Set to `true` to allow addresses on this machine or its local networks. The default is `false`. Link-local and cloud metadata addresses are always refused. |
 | `command` | array of strings | Program and arguments to run, talking MCP over standard input and output. It runs with a cleared environment (see [Add upstream MCP servers](../how-to/add-upstream-mcp-servers.md)); an argument that sets an agent's sign-in variable (`CLAUDE_CODE_OAUTH_TOKEN=…`, any `ANTHROPIC_*=…`, the names `[agent] env` refuses) is refused. |
 | `token` | secret | Optional, with `url` only: sent as `Authorization: Bearer <token>`. Never `{ env = "…" }` naming an agent's sign-in variable. `{ stored = "name" }` is opened for the URL's origin each time Fronde connects: a name not stored yet, or stored for another origin, is waited for and tried again with backoff. |
 
 Each server sets exactly one of `url` or `command`.
+
+Fronde resolves the URL's host once per connection and uses the checked addresses for the
+session. It connects directly and follows only HTTP 307 and 308 redirects within the same
+origin. A token requires HTTPS unless the URL and all resolved addresses are loopback.
 
 ```toml
 [[sources]]

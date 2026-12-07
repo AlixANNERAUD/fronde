@@ -1018,6 +1018,9 @@ impl SourceConfig {
 pub struct UpstreamConfig {
     pub name: String,
     pub url: Option<Url>,
+    /// Allow the URL's origin to resolve to addresses on the host or its local networks.
+    #[serde(default)]
+    pub local: bool,
     pub command: Option<Vec<String>>,
     pub token: Option<Secret>,
 }
@@ -1980,6 +1983,9 @@ fn check_sources(sources: &[SourceConfig]) -> anyhow::Result<()> {
                 }
                 if m.url.is_some() == m.command.is_some() {
                     bail!("source {name:?}: set exactly one of url or command");
+                }
+                if m.local && m.url.is_none() {
+                    bail!("source {name:?}: local = true needs a url");
                 }
                 // An account's token goes to its agents only: never to a server, as its token
                 // or in its command's environment.

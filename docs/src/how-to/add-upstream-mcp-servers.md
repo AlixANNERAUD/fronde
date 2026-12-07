@@ -16,6 +16,11 @@ token = { env = "MCPHUB_TOKEN" }
 
 `token` is optional. Fronde sends it as `Authorization: Bearer <token>`. Like every secret, it
 comes from a file, an environment variable or the encrypted store.
+Use HTTPS when the token travels off this machine.
+
+For a server on this machine or the local network, add `local = true` to its entry.
+Fronde checks the resolved addresses before it connects. Link-local and cloud metadata
+addresses are always refused. Use the final URL if the server redirects to a different origin.
 
 ### Keep the token in the encrypted store
 

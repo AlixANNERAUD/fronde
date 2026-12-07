@@ -2584,6 +2584,7 @@ dependencies = [
  "fronde-requests",
  "http",
  "jiff",
+ "reqwest 0.13.5",
  "rmcp",
  "rustix",
  "schemars 1.2.3",
