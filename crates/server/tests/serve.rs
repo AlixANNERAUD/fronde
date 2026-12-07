@@ -998,6 +998,22 @@ fn check_reports_the_python_approval() {
 }
 
 #[tokio::test]
+async fn check_warns_about_a_local_upstream_without_opt_in() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = config(directory.path(), TOKEN);
+    config.sources.push(
+        toml::from_str("kind = 'mcp'\nname = 'up'\nurl = 'http://127.0.0.1:8080/mcp'").unwrap(),
+    );
+    let mut output = Vec::new();
+    fronde::check::check(&config, &mut output).await.unwrap();
+    assert!(
+        String::from_utf8(output)
+            .unwrap()
+            .contains("source up: http://127.0.0.1:8080 is local. Set local = true")
+    );
+}
+
+#[tokio::test]
 async fn check_reports_stored_upstream_tokens() {
     const VALUE: &str = "canary-stored-upstream-7a8b9c0d";
     let dir = tempfile::tempdir().unwrap();

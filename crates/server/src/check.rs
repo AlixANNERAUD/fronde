@@ -2,6 +2,7 @@
 
 use anyhow::Context;
 use fronde_hub::config::{Config, Secret, SourceConfig};
+use fronde_hub::origin::{Locality, Origin};
 use std::io::Write;
 
 /// Check the secrets and sources of a loaded configuration. For each component, write the hashes
@@ -44,6 +45,16 @@ pub async fn check(config: &Config, out: &mut impl Write) -> anyhow::Result<()> 
         let name = source.name();
         match source {
             SourceConfig::Mcp(m) => {
+                if !m.local
+                    && let Some(url) = &m.url
+                    && let Ok(origin) = Origin::of_url(url)
+                    && origin.locality() != Locality::Public
+                {
+                    writeln!(
+                        out,
+                        "warning: source {name}: {origin} is local. Set local = true to allow local addresses."
+                    )?;
+                }
                 for (variable, secret) in &m.env {
                     match secret {
                         Secret::Stored { stored } => checks.secrets.open_for_stdio(stored, name),
@@ -55,8 +66,8 @@ pub async fn check(config: &Config, out: &mut impl Write) -> anyhow::Result<()> 
                     // A stored token is opened for the origin of the URL, as starting the server
                     // opens it; the value is dropped, never shown.
                     (Some(Secret::Stored { stored }), Some(url)) => {
-                        let origin = fronde_hub::origin::Origin::of_url(url)
-                            .with_context(|| format!("source {name}"))?;
+                        let origin =
+                            Origin::of_url(url).with_context(|| format!("source {name}"))?;
                         checks
                             .secrets
                             .open(stored, &origin)

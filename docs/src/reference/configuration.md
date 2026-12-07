@@ -148,7 +148,7 @@ An upstream MCP server. See [Add upstream MCP servers](../how-to/add-upstream-mc
 | --- | --- | --- |
 | `name` | string | Required. Prefixes the server's tools, so it cannot overlap the hub's reserved prefixes (`code_`, `hub_`, `integrations_`, `memory_`, `search_`, `threads_`, `use_`, `user_`). |
 | `url` | URL | Streamable HTTP address of the server. |
-| `local` | boolean | With `url` only. Set to `true` to allow addresses on this machine or its local networks. The default is `false`. Link-local and cloud metadata addresses are always refused. |
+| `local` | boolean | With `url` only. Set to `true` to allow addresses on this machine or its local networks. The default is `false`. Fronde always refuses link-local and cloud metadata addresses from its own lookup. |
 | `command` | array of strings | Installed program and arguments. Fronde talks MCP over standard input and output. Arguments that set an agent's sign-in variables are refused. |
 | `env` | table of secrets | With `command` only. Sets variables each time the command starts. `PATH`, `HOME`, `TMPDIR` and agent sign-in variables are reserved. Store a secret for `stdio:<name>` to use `{ stored = "…" }`. |
 | `connect_ports` | array of port numbers | With `command` only. On Linux with Landlock TCP rules, sets the allowed TCP destination ports. The default is `[443]`. An empty list denies all TCP connections. |
@@ -156,9 +156,11 @@ An upstream MCP server. See [Add upstream MCP servers](../how-to/add-upstream-mc
 
 Each server sets exactly one of `url` or `command`.
 
-Fronde resolves the URL's host once per connection and uses the checked addresses for the
-session. It connects directly and follows only HTTP 307 and 308 redirects within the same
-origin. A token requires HTTPS unless the URL and all resolved addresses are loopback.
+Fronde resolves the URL's host once per session and checks the addresses. Direct connections
+use those addresses. If the system proxy handles the request, the proxy can resolve the host
+itself. Fronde follows only HTTP 307 and 308 redirects within the same origin. Use HTTPS for a
+token unless you set `local = true`. `fronde check` warns when a URL names a local host without
+that setting.
 
 ```toml
 [[sources]]

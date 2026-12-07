@@ -13,7 +13,7 @@
 //! calling. Anything else is cancelled unseen, so that a server cannot fill the chat with cards.
 
 use crate::config::{Secret, UpstreamConfig};
-use crate::origin::{Origin, is_local, is_loopback, is_never_allowed};
+use crate::origin::{Origin, is_local, is_never_allowed};
 use crate::source::{Session, ToolSource, unreachable};
 use crate::stored::StoredSecrets;
 use crate::tools::{CallContext, ToolDef, ToolHandler, ToolOutput};
@@ -495,8 +495,8 @@ async fn open_http(
         .await?)
 }
 
-/// Resolve the configured origin once per session and give the HTTP client those same
-/// addresses. An IP literal can bypass DNS, so it goes through the same address checks here.
+/// Check the configured origin once per session. Give the HTTP client the checked addresses
+/// for direct connections. A proxy can resolve the upstream itself.
 async fn http_client(
     url: &url::Url,
     local: bool,
@@ -522,16 +522,10 @@ async fn http_client(
     if !local && addresses.iter().any(|address| is_local(address.ip())) {
         bail!("{origin} resolves to a local address; set local = true to allow it");
     }
-    if credential
-        && !origin.is_https()
-        && (!origin.carries_credentials()
-            || addresses.iter().any(|address| !is_loopback(address.ip())))
-    {
-        bail!("{origin} needs https to send a token off this machine");
+    if credential && !local && !origin.is_https() {
+        bail!("{origin} needs https to send a token without local = true");
     }
-    let mut client = reqwest::Client::builder()
-        .no_proxy()
-        .pool_max_idle_per_host(0);
+    let mut client = reqwest::Client::builder().pool_max_idle_per_host(0);
     if let Some(domain) = origin.domain() {
         client = client.resolve_to_addrs(domain, &addresses);
     }
@@ -902,6 +896,23 @@ mod tests {
             let url = format!("http://{host}/mcp").parse().unwrap();
             assert!(http_client(&url, local, false).await.is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn http_upstream_with_token_can_use_local_opt_in() {
+        // Check the policy with a non-loopback address and no network request.
+        let url = "http://192.0.2.1/mcp".parse().unwrap();
+        assert!(http_client(&url, false, true).await.is_err());
+        assert!(http_client(&url, true, true).await.is_ok());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut cfg = cfg(listener.local_addr().unwrap());
+        let directory = tempfile::tempdir().unwrap();
+        let token = directory.path().join("token");
+        fronde_fs::write(&token, b"local-token").unwrap();
+        cfg.token = Some(Secret::File { file: token });
+        test_server::serve_requiring(listener, "Bearer local-token");
+        assert!(Upstream::new(cfg).start().await.is_ok());
     }
 
     /// Through the supervisor, as the hub connects them.
