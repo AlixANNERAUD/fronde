@@ -9,7 +9,7 @@
 use anyhow::{Context, ensure};
 use fronde_agent::confine::KEEP_ENV;
 use fronde_agent::provider::{CODEX_MODE, Provider};
-use fronde_agent::sign_in::{DeviceLogin, LoginBusy, SignIn};
+use fronde_agent::sign_in::{DeviceLogin, Login, LoginBusy, SignIn};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -318,13 +318,13 @@ impl SignIn for Logins {
         Ok(provider.id == Provider::CODEX.id && (again || !signed_in(&home(&self.data, account))))
     }
 
-    fn login(&self, provider: &'static Provider, account: &str) -> anyhow::Result<DeviceLogin> {
+    fn login(&self, provider: &'static Provider, account: &str) -> anyhow::Result<Login> {
         ensure!(
             provider.id == Provider::CODEX.id,
             "{} accounts do not sign in by device code",
             provider.name
         );
-        device_login(&self.data, account, self.path.as_deref(), &self.env)
+        device_login(&self.data, account, self.path.as_deref(), &self.env).map(Login::Device)
     }
 
     fn keep(&self, _provider: &'static Provider, account: &str) -> anyhow::Result<()> {

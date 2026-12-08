@@ -146,6 +146,8 @@ const ALLOWED: &[(&str, usize)] = &[
     // variable), in the header itself for an agent in this process; and the agent's Claude
     // token, in its environment.
     ("crates/agent/src/acp.rs", 3),
+    // Send the authorization code from the secret card to the login program's input.
+    ("crates/agent/src/sign_in.rs", 1),
     // The master key: its bytes given to the cipher, and its one line written to the new key
     // file.
     ("crates/db/src/master_key.rs", 2),

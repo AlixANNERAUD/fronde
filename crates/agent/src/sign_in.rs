@@ -1,17 +1,14 @@
-//! Signing an account in by device code: Fronde runs the provider's own login program, which
-//! prints a page and a one-time code, shows them to the person, and waits for the program to
-//! end. Codex's `codex login --device-auth` is the only such program so far. Fronde never reads
-//! what the program stores, and never logs its output: the code is short-lived, but it signs in
-//! whoever types it first.
+//! Run the provider's sign-in program without logging its output.
 
 use crate::provider::Provider;
-use anyhow::{Context, anyhow};
+use anyhow::{Context, anyhow, ensure};
+use secrecy::{ExposeSecret, SecretString};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 /// How long a device code lives: Codex's expire after 15 minutes. The card expires with it.
 pub const CODE_LIFETIME: Duration = Duration::from_secs(15 * 60);
@@ -69,13 +66,66 @@ impl std::fmt::Debug for DeviceCode {
     }
 }
 
-/// Which accounts sign in by device code, and how: the server's, which knows where each
-/// account keeps its sign-in.
+/// A provider's sign-in program and the way it exchanges a code.
+pub enum Login {
+    Device(DeviceLogin),
+    Paste(PasteLogin),
+}
+
+/// A program that reads an authorization code and saves a credential in staging.
+pub struct PasteLogin {
+    pub command: DeviceLogin,
+    /// Move the credential from staging only after a successful exit.
+    pub install: Box<dyn FnOnce() -> anyhow::Result<()> + Send + Sync>,
+}
+
+pub enum Challenge {
+    Device(DeviceCode),
+    Paste(String),
+}
+
+impl Login {
+    pub async fn run(
+        &self,
+        code: oneshot::Receiver<SecretString>,
+        mut show: impl FnMut(Challenge),
+    ) -> anyhow::Result<()> {
+        match self {
+            Self::Device(login) => run(login, |code| show(Challenge::Device(code))).await,
+            Self::Paste(login) => {
+                run_paste(&login.command, code, |url| show(Challenge::Paste(url))).await
+            }
+        }
+    }
+}
+
+impl PasteLogin {
+    /// Let the provider prompt for the code on the owner's terminal.
+    pub async fn run_in_terminal(self) -> anyhow::Result<()> {
+        let mut child = self.command.command().kill_on_drop(true).spawn()?;
+        let status = tokio::time::timeout(CODE_LIFETIME, child.wait())
+            .await
+            .context("the sign-in expired; start it again")??;
+        check_status(status)?;
+        (self.install)()
+    }
+}
+
+impl DeviceLogin {
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command
+            .args(&self.args)
+            .env_clear()
+            .envs(self.env.iter().cloned())
+            .current_dir(&self.cwd);
+        command
+    }
+}
+
+/// Find the account's sign-in program when it needs to sign in.
 pub trait SignIn: Send + Sync {
-    /// Whether an agent of `provider` on `account` needs a login before it starts: false when
-    /// the account is signed in, or does not sign in by device code. With `again`, the agent
-    /// said it is signed out: an account that signs in by device code needs a login even if it
-    /// looks signed in.
+    /// Whether the account needs to sign in. With `again`, its agent said it was signed out.
     fn needs_login(
         &self,
         provider: &'static Provider,
@@ -85,9 +135,9 @@ pub trait SignIn: Send + Sync {
 
     /// The login of `account` to run now. The caller holds the account's login lock: no other
     /// login of the account runs.
-    fn login(&self, provider: &'static Provider, account: &str) -> anyhow::Result<DeviceLogin>;
+    fn login(&self, provider: &'static Provider, account: &str) -> anyhow::Result<Login>;
 
-    /// Keeps the sign-in that a completed [`SignIn::login`] of `account` made.
+    /// Keeps the sign-in from a completed device login.
     fn keep(&self, provider: &'static Provider, account: &str) -> anyhow::Result<()>;
 }
 
@@ -129,11 +179,8 @@ async fn run_within(
     limit: Duration,
     mut on_code: impl FnMut(DeviceCode),
 ) -> anyhow::Result<()> {
-    let mut child = Command::new(&login.program)
-        .args(&login.args)
-        .env_clear()
-        .envs(login.env.iter().map(|(name, value)| (name, value)))
-        .current_dir(&login.cwd)
+    let mut child = login
+        .command()
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -141,12 +188,7 @@ async fn run_within(
         .spawn()
         .with_context(|| format!("cannot start {}", login.program.display()))
         .context(LoginFailure::NotStarted)?;
-    let (sender, mut lines) = mpsc::unbounded_channel();
-    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        return Err(anyhow!("the login program has no output").context(LoginFailure::NotStarted));
-    };
-    forward(stdout, sender.clone());
-    forward(stderr, sender);
+    let mut lines = output(&mut child).context(LoginFailure::NotStarted)?;
     let mut parser = Parser::default();
     let mut shown = false;
     let ended = tokio::time::timeout(limit, async {
@@ -185,9 +227,86 @@ async fn run_within(
         )
         .context(failure));
     }
-    if !status.success() {
-        return Err(anyhow!("the login program ended with {status}").context(failure));
-    }
+    check_status(status).context(failure)
+}
+
+async fn run_paste(
+    login: &DeviceLogin,
+    code: oneshot::Receiver<SecretString>,
+    show: impl FnOnce(String),
+) -> anyhow::Result<()> {
+    let mut child = login
+        .command()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .with_context(|| format!("cannot start {}", login.program.display()))
+        .context(LoginFailure::NotStarted)?;
+    let mut lines = output(&mut child).context(LoginFailure::NotStarted)?;
+    let mut failure = LoginFailure::NotStarted;
+    let ended = tokio::time::timeout(LOGIN_LIMIT, async {
+        let url = loop {
+            let line = lines
+                .recv()
+                .await
+                .context("the login program printed no Google sign-in page")?;
+            if let Some(url) = page(&strip_escapes(&line), "https://accounts.google.com/") {
+                break url;
+            }
+        };
+        failure = LoginFailure::NotCompleted;
+        show(url);
+        // Waiting on the child closes any input pipe the child handle still owns.
+        let mut input = child
+            .stdin
+            .take()
+            .context("the login program has no input")?;
+        let code = tokio::select! {
+            status = child.wait() => {
+                check_status(status?)?;
+                return Err(anyhow!("the login program ended before the code was sent"));
+            }
+            code = code => code.context("the sign-in card did not give a code")?,
+        };
+        let code = code.expose_secret().trim();
+        ensure!(
+            !code.is_empty() && !code.chars().any(char::is_control),
+            "paste one authorization code or one callback address"
+        );
+        input.write_all(code.as_bytes()).await?;
+        input.write_all(b"\n").await?;
+        drop(input);
+        check_status(child.wait().await?)
+    })
+    .await;
+    ended
+        .context("the sign-in expired; start it again")
+        .context(failure)?
+        .context(failure)
+}
+
+fn output(child: &mut tokio::process::Child) -> anyhow::Result<mpsc::UnboundedReceiver<String>> {
+    let (sender, lines) = mpsc::unbounded_channel();
+    let stdout = child
+        .stdout
+        .take()
+        .context("the login program has no output")?;
+    let stderr = child
+        .stderr
+        .take()
+        .context("the login program has no error output")?;
+    forward(stdout, sender.clone());
+    forward(stderr, sender);
+    Ok(lines)
+}
+
+fn check_status(status: std::process::ExitStatus) -> anyhow::Result<()> {
+    ensure!(
+        status.success(),
+        "the sign-in did not complete ({status}): the code expired or was refused; start it again"
+    );
     Ok(())
 }
 
@@ -214,11 +333,7 @@ impl Parser {
     fn line(&mut self, line: &str) -> Option<DeviceCode> {
         let line = strip_escapes(line);
         let Some(url) = &self.url else {
-            self.url = line
-                .split_whitespace()
-                .find(|word| word.starts_with("https://"))
-                .map(|word| word.trim_end_matches(['.', ',', ')', '>']).to_owned())
-                .filter(|url| url.len() <= MAX_URL && url.len() > "https://".len());
+            self.url = page(&line, "https://");
             return None;
         };
         let code = line.trim();
@@ -227,6 +342,13 @@ impl Parser {
             code: code.to_owned(),
         })
     }
+}
+
+fn page(line: &str, prefix: &str) -> Option<String> {
+    line.split_whitespace()
+        .find(|word| word.starts_with(prefix))
+        .map(|word| word.trim_end_matches(['.', ',', ')', '>']).to_owned())
+        .filter(|url| url.len() <= MAX_URL && url.len() > "https://".len())
 }
 
 /// Groups of capital letters and digits joined by hyphens, such as `ABCD-EFGH`.

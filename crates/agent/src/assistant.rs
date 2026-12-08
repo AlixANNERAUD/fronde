@@ -9,7 +9,7 @@ use crate::elicitation;
 use crate::log::{ConversationLog, Event, ToolState, TurnOutcome};
 use crate::permission;
 use crate::provider::Provider;
-use crate::sign_in::{self, DeviceCode};
+use crate::sign_in::{self, Challenge, DeviceCode, Login, LoginFailure};
 use crate::threads::team::{self, TurnWork};
 use crate::threads::wakes::{self, Opened, Queue, Wake};
 use crate::threads::{
@@ -25,7 +25,7 @@ use fronde_protocol::usage::Background;
 use fronde_protocol::{
     Card, HoldReason, Outcome, PermissionKind, RequestId, ThreadStatus, WokenBy,
 };
-use fronde_requests::{Ask, Caller, LateAnswer, Requests, Resolution, Waiter};
+use fronde_requests::{Ask, Caller, LateAnswer, Requests, Resolution, Saved, Waiter};
 use futures::future::BoxFuture;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1861,12 +1861,8 @@ impl Assistant {
         }
     }
 
-    /// Signs the thread's account in by device code when it needs to, `again` when its agent
-    /// said it is signed out: the login program's page and code go on a card of the running
-    /// turn, and the login runs until it ends. The person may refuse the card, which stops the
-    /// login, or answer it once the code is typed, which only closes it. One login of an account
-    /// runs at a time: another thread on it waits, then starts signed in when that login
-    /// succeeded. Stop gives up the wait too.
+    /// Signs in the account when needed. Other threads on the account wait for this sign-in.
+    /// The owner can stop sign-in or answer its card.
     async fn sign_in(&self, cancel: &CancellationToken, again: bool) -> anyhow::Result<SignedIn> {
         let Some(sign_in) = self.signer.sign_in().cloned() else {
             return Ok(SignedIn::Already);
@@ -1904,29 +1900,47 @@ impl Assistant {
             error.context(failed(kind))
         })?;
         let (codes, mut code) = mpsc::unbounded_channel();
-        let login = sign_in::run(&login, move |shown| {
-            let _ = codes.send(shown);
-        });
-        tokio::pin!(login);
+        let (submit, input) = tokio::sync::oneshot::channel();
+        let mut submit = Some(submit);
         let mut card = None;
-        let mut answer: Option<BoxFuture<'static, Resolution>> = None;
-        let ended = loop {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => break None,
-                ended = &mut login => break Some(ended),
-                Some(shown) = code.recv(), if card.is_none() => {
-                    let waiter = self
-                        .ask_sign_in(provider, &account, shown)
-                        .await
-                        .context(failed(SignInKind::NotStarted))?;
-                    card = Some(waiter.id());
-                    answer = Some(Box::pin(waiter.wait()));
-                }
-                resolution = async { answer.as_mut().expect("guarded").await }, if answer.is_some() => {
-                    answer = None;
-                    if resolution == Resolution::Declined {
-                        break Some(Err(CardRefused.into()));
+        let ended = {
+            let login = login.run(input, move |shown| {
+                let _ = codes.send(shown);
+            });
+            tokio::pin!(login);
+            let mut answer: Option<BoxFuture<'static, Resolution>> = None;
+            loop {
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => break None,
+                    ended = &mut login => break Some(ended),
+                    Some(shown) = code.recv(), if card.is_none() => {
+                        let waiter = self
+                            .ask_sign_in(provider, &account, shown)
+                            .await
+                            .context(failed(SignInKind::NotStarted))?;
+                        card = Some(waiter.id());
+                        answer = Some(Box::pin(waiter.wait()));
+                    }
+                    resolution = async { answer.as_mut().expect("guarded").await }, if answer.is_some() => {
+                        answer = None;
+                        match resolution {
+                            Resolution::Declined => break Some(Err(CardRefused.into())),
+                            Resolution::Saved(Saved::Conversation { secret_ref, .. }) => {
+                                let code = match self.take_sign_in_code(&secret_ref) {
+                                    Ok(code) => code,
+                                    Err(error) => break Some(Err(error.context(LoginFailure::NotCompleted))),
+                                };
+                                if let Some(submit) = submit.take() {
+                                    let _ = submit.send(code);
+                                }
+                            }
+                            Resolution::Expired | Resolution::Cancelled => {
+                                break Some(Err(anyhow::anyhow!("the sign-in card closed; start sign-in again")
+                                    .context(LoginFailure::NotCompleted)));
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }
@@ -1940,9 +1954,11 @@ impl Assistant {
         match ended {
             None => Ok(SignedIn::Stopped),
             Some(Ok(())) => {
-                sign_in
-                    .keep(provider, &account)
-                    .context(failed(SignInKind::NotKept))?;
+                match login {
+                    Login::Device(_login) => sign_in.keep(provider, &account),
+                    Login::Paste(login) => (login.install)(),
+                }
+                .context(failed(SignInKind::NotKept))?;
                 gate.count_sign_in();
                 tracing::info!("the {} account {account} is signed in", provider.name);
                 self.append(Event::Notice {
@@ -1966,30 +1982,52 @@ impl Assistant {
         }
     }
 
-    /// Shows the sign-in card of `account` in the running turn: the page as a button, the code
-    /// in its text. It expires with the code.
+    fn take_sign_in_code(&self, reference: &str) -> anyhow::Result<secrecy::SecretString> {
+        let requests = self.requests().context("the thread has no requests")?;
+        let secrets = requests
+            .secrets()
+            .context("the thread has no secret store")?;
+        let scope = fronde_db::ephemeral::EphemeralScope {
+            topic: self.topic.clone(),
+            asker: Caller::Thread(self.thread).id(),
+        };
+        Ok(secrets.ephemeral().take(reference, &scope)?)
+    }
+
     async fn ask_sign_in(
         &self,
         provider: &'static Provider,
         account: &str,
-        shown: DeviceCode,
+        shown: Challenge,
     ) -> anyhow::Result<Waiter> {
         let requests = self
             .requests()
             .context("the thread has no requests to show a card")?;
-        let card = Card::Form {
-            message: format!(
-                "Connecter le compte {} « {account} »\n\nOuvre la page, connecte-toi à ton \
-                 abonnement et saisis ce code, valable 15 minutes :\n\n{}",
-                provider.name, shown.code
-            ),
-            fields: Vec::new(),
-            submit: Some("J'ai saisi le code".into()),
-            truncated: false,
-            replaced: false,
-            during: Vec::new(),
-            url: Some(shown.url),
-            body: None,
+        let card = match shown {
+            Challenge::Device(shown) => Card::Form {
+                message: format!(
+                    "Connecter le compte {} « {account} »\n\nOuvre la page, connecte-toi à ton \
+                     abonnement et saisis ce code, valable 15 minutes :\n\n{}",
+                    provider.name, shown.code
+                ),
+                fields: Vec::new(),
+                submit: Some("J'ai saisi le code".into()),
+                truncated: false,
+                replaced: false,
+                during: Vec::new(),
+                url: Some(shown.url),
+                body: None,
+            },
+            Challenge::Paste(url) => Card::Secret {
+                label: "Code d'autorisation".into(),
+                reason: format!(
+                    "Connecter le compte {} « {account} ». Ouvre la page, connecte-toi et colle le code d'autorisation.",
+                    provider.name
+                ),
+                placeholder: None,
+                url: Some(url),
+                remember: None,
+            },
         };
         let turn = self.turn.lock().await;
         let seq = running(turn.as_ref()).context("no turn runs to show the sign-in card")?;
@@ -2418,7 +2456,7 @@ impl std::fmt::Display for CardRefused {
 
 impl std::error::Error for CardRefused {}
 
-/// The sign-in of an account by device code did not complete.
+/// The account's sign-in did not complete.
 #[derive(Debug)]
 struct SignInFailed {
     provider: &'static str,

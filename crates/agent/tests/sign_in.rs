@@ -9,7 +9,7 @@ use fronde_agent::assistant::{Assistant, Connector};
 use fronde_agent::fake::{FakeScript, fake_agent, text_chunk};
 use fronde_agent::log::{Event, TurnOutcome};
 use fronde_agent::provider::Provider;
-use fronde_agent::sign_in::{DeviceLogin, LoginBusy, SignIn};
+use fronde_agent::sign_in::{DeviceLogin, Login, LoginBusy, SignIn};
 use fronde_agent::threads::{Accounts, Binding, Budget, ChildTask, Delegation, ThreadId, Threads};
 use fronde_protocol::{Card, Outcome, Response};
 use fronde_requests::Requests;
@@ -130,12 +130,12 @@ impl SignIn for Scripted {
         Ok(provider.id == "codex" && (again || !self.dir.join("signed").exists()))
     }
 
-    fn login(&self, _provider: &'static Provider, account: &str) -> anyhow::Result<DeviceLogin> {
+    fn login(&self, _provider: &'static Provider, account: &str) -> anyhow::Result<Login> {
         if self.dir.join("busy").exists() {
             return Err(LoginBusy.into());
         }
         self.logins.lock().unwrap().push(account.to_owned());
-        Ok(DeviceLogin {
+        Ok(Login::Device(DeviceLogin {
             program: self.dir.join("codex"),
             args: vec!["login".into(), "--device-auth".into()],
             env: vec![
@@ -144,7 +144,7 @@ impl SignIn for Scripted {
             ],
             cwd: self.dir.clone(),
             lock: None,
-        })
+        }))
     }
 
     fn keep(&self, _provider: &'static Provider, account: &str) -> anyhow::Result<()> {
