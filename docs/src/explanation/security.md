@@ -330,7 +330,13 @@ The cookie is the same for every browser, and signing out only clears it from th
 out: a copy of the value, taken from a browser, stays valid until the password or the token
 changes. Someone who holds `server.token` and a copy of the cookie can test guesses of the
 password offline: treat `server.token` as your credential, which it already is (it opens
-`/mcp`). Fronde never logs the cookie.
+`/mcp`). Fronde never logs the cookie. Fronde refuses a password that is `server.token`: an MCP
+client holds the token, and could then sign in and answer cards.
+
+Fronde checks one sign-in attempt at a time, and waits one second after a wrong password before
+it checks another, even when the client hangs up. All clients together thus guess about once a
+second. While someone guesses, your own attempt may be refused (« Trop d'essais, réessaie dans
+une seconde. »): try again, or block them at your reverse proxy.
 
 Pages cannot be framed by another site (`frame-ancestors 'none'`). Browsers do not apply the
 same-origin policy to WebSockets, so `/ws` checks that the page's `Origin` matches the `Host` it

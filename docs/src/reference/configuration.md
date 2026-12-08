@@ -289,7 +289,7 @@ only the hub: `/health` and `/mcp`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `password` | secret | required without `auth` | The password of the sign-in page, `{ file = "…" }` or `{ env = "…" }`, never stored. Must not be empty; `fronde check` warns when it is shorter than 12 characters. Changing it signs every browser out. |
+| `password` | secret | required without `auth` | The password of the sign-in page, `{ file = "…" }` or `{ env = "…" }`, never stored. Must not be empty, and must not be `server.token`: Fronde refuses the same file, variable or value. `fronde check` warns when it is shorter than 12 characters. Changing it signs every browser out. |
 | `auth` | `"none"` | none | Turns signing in off. Accepted only while `[server] listen` is a loopback address, and refused beside `password`. Fronde then answers only requests for `localhost` or a loopback address, and warns at each start: every user and every process of this machine can use the chat and answer its cards. |
 | `secure_cookie` | boolean | `false` | Mark the sign-in cookie `Secure`. Set it to `true` when the page is served over https. |
 

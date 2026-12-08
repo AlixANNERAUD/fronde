@@ -22,7 +22,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use subtle::ConstantTimeEq;
-use tokio::sync::watch;
+use tokio::sync::{Mutex, watch};
 use tower_http::services::ServeDir;
 
 /// The cookie of a signed-in browser.
@@ -54,6 +54,9 @@ pub struct Web {
 pub struct SignIn {
     key: Zeroizing<[u8; 32]>,
     cookie: String,
+    /// Held while one attempt is checked, and through the wait after a wrong one: all clients
+    /// together get about one guess per [`FAILURE_DELAY`].
+    attempt: Arc<Mutex<()>>,
 }
 
 impl SignIn {
@@ -64,7 +67,11 @@ impl SignIn {
             b"fronde sign-in cookie v1",
         ));
         let cookie = hex(&keyed(key.as_slice(), password.expose_secret().as_bytes()));
-        Self { key, cookie }
+        Self {
+            key,
+            cookie,
+            attempt: Arc::default(),
+        }
     }
 
     /// Whether `typed` is the password.
@@ -286,10 +293,22 @@ async fn sign_in(
         form.password.zeroize();
         return Redirect::to("/").into_response();
     };
+    // Refused rather than queued: a queue would let one client hold many guesses ready.
+    let Ok(attempt) = sign_in.attempt.clone().try_lock_owned() else {
+        form.password.zeroize();
+        return Redirect::to("/sign-in?error=2").into_response();
+    };
     let right = sign_in.opens(&form.password);
     form.password.zeroize();
     if !right {
-        tokio::time::sleep(FAILURE_DELAY).await;
+        // In a task of its own: a client that hangs up drops this handler, not the wait.
+        let wait = tokio::spawn(async move {
+            tokio::time::sleep(FAILURE_DELAY).await;
+            drop(attempt);
+        });
+        if let Err(error) = wait.await {
+            tracing::error!("the wait after a wrong password failed: {error}");
+        }
         return Redirect::to("/sign-in?error=1").into_response();
     }
     let cookie = web.cookie(&sign_in.cookie, COOKIE_LIFETIME);

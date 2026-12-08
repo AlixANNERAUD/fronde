@@ -170,6 +170,7 @@ impl Chat {
                 last_seq,
                 user,
                 thread: _,
+                no_sign_in: _,
             } => {
                 // Another log, or one shorter than what the page shows (deleted and started
                 // again): what the page shows is gone, the server replays the whole new log.
@@ -520,6 +521,7 @@ mod tests {
             last_seq,
             user: None,
             thread: None,
+            no_sign_in: false,
         }
     }
 
@@ -973,6 +975,7 @@ mod tests {
             last_seq: 0,
             user: Some("alix".into()),
             thread: None,
+            no_sign_in: false,
         });
         let card = Card::Secret {
             label: "Mot de passe".into(),
@@ -1099,6 +1102,7 @@ mod tests {
             last_seq: 0,
             user: Some("alix".into()),
             thread: None,
+            no_sign_in: false,
         });
         apply_all(
             &mut chat,

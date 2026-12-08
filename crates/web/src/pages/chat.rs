@@ -107,6 +107,9 @@ pub fn ChatView(
     /// The default accounts' readings, one per provider, for the meter.
     #[props(default)]
     usage: Option<Usage>,
+    /// The server asks for no password: no sign-out button.
+    #[props(default)]
+    no_sign_in: bool,
 ) -> Element {
     let open = status == Status::Open;
     let tray = Tray {
@@ -188,14 +191,16 @@ pub fn ChatView(
                                 Plus {}
                             }
                         }
-                        form { method: "post", action: "/auth/sign-out",
-                            Button {
-                                variant: ButtonVariant::Ghost,
-                                size: ButtonSize::Sm,
-                                button_type: "submit",
-                                aria_label: "Se déconnecter",
-                                LogOut {}
-                                "Se déconnecter"
+                        if !no_sign_in {
+                            form { method: "post", action: "/auth/sign-out",
+                                Button {
+                                    variant: ButtonVariant::Ghost,
+                                    size: ButtonSize::Sm,
+                                    button_type: "submit",
+                                    aria_label: "Se déconnecter",
+                                    LogOut {}
+                                    "Se déconnecter"
+                                }
                             }
                         }
                     }

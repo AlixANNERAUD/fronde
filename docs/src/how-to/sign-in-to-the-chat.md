@@ -8,7 +8,9 @@ every browser, and turning signing in off on your own machine.
 Open Fronde's address. The sign-in page (*Connexion*) asks for *Mot de passe*: the password of
 [`[web] password`](../reference/configuration.md#web).
 
-A wrong password is answered after a second, with *Mot de passe incorrect.*
+A wrong password is answered after a second, with *Mot de passe incorrect.* Fronde checks one
+attempt at a time: during that second, another attempt gets *Trop d'essais, réessaie dans une
+seconde.*
 
 The browser stays signed in until 30 days pass without a visit.
 
@@ -32,7 +34,8 @@ auth = "none"
 ```
 
 Fronde accepts it only while `listen` is a loopback address, and then answers only requests for
-`localhost` or a loopback address.
+`localhost` or a loopback address. Open the chat at `http://127.0.0.1:<port>` or
+`http://localhost:<port>`, with the port of `listen`. The chat then has no *Se déconnecter*.
 
 Every user and every process of this machine can then use the chat and answer its cards,
 permission cards included. Do not use it on a shared machine, or behind a reverse proxy or a port

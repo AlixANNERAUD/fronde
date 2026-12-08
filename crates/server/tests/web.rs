@@ -279,6 +279,33 @@ fn status_of(error: tungstenite::Error) -> u16 {
     }
 }
 
+/// One attempt is checked at a time, and a client that hangs up on a wrong password does not
+/// cut the wait short.
+#[tokio::test]
+async fn sign_in_checks_one_attempt_per_second() {
+    let dir = tempfile::tempdir().unwrap();
+    let (addr, _) = start(dir.path()).await;
+
+    let started = std::time::Instant::now();
+    let hung_up = client()
+        .post(format!("http://{addr}/auth/sign-in"))
+        .header(ORIGIN, format!("http://{addr}"))
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body("password=nope")
+        .timeout(Duration::from_millis(300))
+        .send()
+        .await;
+    assert!(hung_up.unwrap_err().is_timeout());
+
+    let busy = post_password(addr, PASSWORD).await;
+    assert_eq!(busy.headers()[LOCATION], "/sign-in?error=2");
+    assert!(busy.headers().get(SET_COOKIE).is_none());
+
+    tokio::time::sleep(Duration::from_millis(1200).saturating_sub(started.elapsed())).await;
+    let right = post_password(addr, PASSWORD).await;
+    assert_eq!(right.headers()[LOCATION], "/");
+}
+
 #[tokio::test]
 async fn sign_in_sets_the_cookie_and_wrong_password_refused() {
     let dir = tempfile::tempdir().unwrap();
@@ -2658,7 +2685,26 @@ async fn auth_none_opens_loopback_names_only() {
     let mut socket = connect(addr, None, Some(&format!("http://{addr}")))
         .await
         .unwrap();
-    hello(&mut socket, 0, None).await;
+    say(
+        &mut socket,
+        ClientMsg::Hello {
+            last_seq: 0,
+            log_id: None,
+            thread: None,
+        },
+    )
+    .await;
+    let answer = next_message(&mut socket).await;
+    assert!(
+        matches!(
+            answer,
+            ServerMsg::Hello {
+                no_sign_in: true,
+                ..
+            }
+        ),
+        "{answer:?}"
+    );
 
     let rebound = format!("evil.example:{}", addr.port());
     for path in ["/", "/ws", "/sign-in"] {

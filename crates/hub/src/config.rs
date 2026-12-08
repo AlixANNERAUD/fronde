@@ -108,12 +108,23 @@ impl Config {
             .chain(sources)
     }
 
-    /// `[web]` asks for a password, or turns signing in off on a loopback address only.
+    /// `[web]` asks for a password of its own, or turns signing in off on a loopback address
+    /// only.
     pub fn check_web(&self) -> anyhow::Result<()> {
         let Some(web) = &self.web else {
             return Ok(());
         };
         let listen = self.server.listen;
+        if let Some(password) = &web.password
+            && SecretPlace::of(password) == SecretPlace::of(&self.server.token)
+        {
+            bail!(
+                "[web] password and server.token both read {}: whoever holds the token, such as \
+                 an MCP client, could sign in and answer cards; give [web] password a secret of \
+                 its own",
+                secret_place(password)
+            );
+        }
         match (web.auth, &web.password) {
             (None, None) => bail!(
                 "[web] has no password: set [web] password = {{ file = \"…\" }} or {{ env = \"…\" }}, \

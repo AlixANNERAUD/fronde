@@ -153,8 +153,9 @@ const ALLOWED: &[(&str, usize)] = &[
     ("crates/db/src/secrets.rs", 1),
     // The upstream MCP token handed to rmcp's transport.
     ("crates/hub/src/upstream.rs", 1),
-    // `check_token`'s length, `check_password`'s length, `same_secret`'s digest, which
-    // compares the `/mcp` token in constant time, and `one_line`'s check of an account token.
+    // `check_token`'s length, `check_password`'s length and compare with the token,
+    // `same_secret`'s digest, which compares the `/mcp` token in constant time, and
+    // `one_line`'s check of an account token.
     ("crates/server/src/lib.rs", 4),
     // A command source's declared variables, passed to the confinement helper.
     ("crates/server/src/stdio.rs", 1),

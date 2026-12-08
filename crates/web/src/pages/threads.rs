@@ -154,6 +154,7 @@ pub fn Workspace(
     let tray = model.tray(current);
     let title = tab_title(tray.count());
     let usage = model.usage().cloned();
+    let no_sign_in = model.no_sign_in();
     let list = rsx! {
         ThreadList { rows, archived, current, open, on_go, on_send }
     };
@@ -230,6 +231,7 @@ pub fn Workspace(
                     on_dismiss: Some(EventHandler::new(dismiss)),
                     elsewhere: tray.elsewhere,
                     usage: usage.clone(),
+                    no_sign_in,
                 }
             };
             rsx! {
@@ -343,6 +345,7 @@ mod tests {
             last_seq,
             user: Some("alix".into()),
             thread: Some(ThreadId(thread)),
+            no_sign_in: false,
         }
     }
 

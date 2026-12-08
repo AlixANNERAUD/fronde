@@ -43,6 +43,8 @@ pub struct Threads {
     refusal: Option<ThreadRefusal>,
     /// The default accounts' latest readings, one per provider; none before a reading.
     usage: Option<Usage>,
+    /// The server asks for no password, as its last hello said.
+    no_sign_in: bool,
 }
 
 impl Default for Threads {
@@ -62,6 +64,7 @@ impl Threads {
             creating: None,
             refusal: None,
             usage: None,
+            no_sign_in: false,
         }
     }
 
@@ -70,6 +73,11 @@ impl Threads {
     /// a reading.
     pub fn usage(&self) -> Option<&Usage> {
         self.usage.as_ref()
+    }
+
+    /// Whether the server asks for no password: there is nothing to sign out of.
+    pub fn no_sign_in(&self) -> bool {
+        self.no_sign_in
     }
 
     /// The thread the page shows.
@@ -246,7 +254,10 @@ impl Threads {
     /// hello of a thread just made.
     pub fn apply(&mut self, msg: &ServerMsg) -> Option<ClientMsg> {
         match msg {
-            ServerMsg::Hello { thread, .. } => {
+            ServerMsg::Hello {
+                thread, no_sign_in, ..
+            } => {
+                self.no_sign_in = *no_sign_in;
                 let id = thread.unwrap_or(ThreadId::MAIN);
                 self.streamed = Some(id);
                 self.chats
@@ -323,6 +334,7 @@ mod tests {
             last_seq,
             user: Some("alix".into()),
             thread: Some(ThreadId(thread)),
+            no_sign_in: false,
         }
     }
 

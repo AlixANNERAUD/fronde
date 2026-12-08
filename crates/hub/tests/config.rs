@@ -1612,6 +1612,27 @@ fn auth_none_is_for_a_loopback_address() {
     assert!(e.contains("none"), "{e}");
 }
 
+/// The sign-in password is never the token that `/mcp` clients hold.
+#[test]
+fn the_password_is_not_the_token() {
+    let e = refused(&format!("{MIN}[web]\npassword = {{ env = \"T\" }}\n"));
+    assert!(
+        e.contains("[web] password and server.token both read the environment variable T"),
+        "{e}"
+    );
+    let file = MIN.replace("token = { env = \"T\" }", "token = { file = \"token\" }");
+    for password in ["token", "./token"] {
+        let e = refused(&format!(
+            "{file}[web]\npassword = {{ file = \"{password}\" }}\n"
+        ));
+        assert!(e.contains("both read the file"), "{password}: {e}");
+    }
+    load_str(&format!(
+        "{file}[web]\npassword = {{ file = \"password\" }}\n"
+    ))
+    .unwrap();
+}
+
 /// An unconfined agent may be chosen with one account, not with two.
 #[test]
 fn no_unconfined_agent_with_two_accounts() {

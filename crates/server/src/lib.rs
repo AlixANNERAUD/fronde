@@ -307,18 +307,28 @@ const NO_SIGN_IN: &str = "web: warning: no sign-in ([web] auth = \"none\"): any 
 /// Sign-in passwords shorter than this are warned about.
 const SHORT_PASSWORD: usize = 12;
 
-/// A sign-in password is not empty; `key` names it in the configuration. One shorter than
-/// [`SHORT_PASSWORD`] characters gets a warning line, not a refusal: a configuration that loaded
-/// before keeps loading.
-pub fn check_password(password: &SecretString, key: &str) -> anyhow::Result<Option<String>> {
-    let length = password.expose_secret().chars().count();
+/// The sign-in password is not empty and is not `server.token`, which `/mcp` clients hold. One
+/// shorter than [`SHORT_PASSWORD`] characters gets a warning line, not a refusal: a
+/// configuration that loaded before keeps loading.
+pub fn check_password(
+    password: &SecretString,
+    token: &SecretString,
+) -> anyhow::Result<Option<String>> {
+    let value = password.expose_secret();
+    let length = value.chars().count();
     if length == 0 {
-        bail!("{key} must not be empty");
+        bail!("web.password must not be empty");
+    }
+    if same_secret(value.as_bytes(), token) {
+        bail!(
+            "web.password has the same value as server.token: whoever holds the token, such as \
+             an MCP client, could sign in and answer cards; give [web] password a value of its own"
+        );
     }
     Ok((length < SHORT_PASSWORD).then(|| {
         format!(
-            "{key}: warning: shorter than {SHORT_PASSWORD} characters; a longer passphrase \
-             resists guessing better"
+            "web.password: warning: shorter than {SHORT_PASSWORD} characters; a longer \
+             passphrase resists guessing better"
         )
     }))
 }
@@ -1050,7 +1060,7 @@ async fn start_with_stdio(
             let sign_in = match &web.password {
                 Some(password) => {
                     let password = password.resolve().context("web.password")?;
-                    if let Some(warning) = check_password(&password, "web.password")? {
+                    if let Some(warning) = check_password(&password, &token)? {
                         tracing::warn!("{warning}");
                     }
                     Some(web::SignIn::new(&password, &token))

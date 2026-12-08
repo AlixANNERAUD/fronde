@@ -19,7 +19,7 @@ another site cannot know.
 | `GET /threads` | The thread list, full screen (on a wide screen it also sits beside the chat). Without a sign-in, a redirect to `/sign-in`. |
 | `GET /new` | An empty chat whose first message starts a thread. Without a sign-in, a redirect to `/sign-in`. |
 | `GET /sign-in` | The sign-in page. |
-| `POST /auth/sign-in` | Form field `password`. The password of `[web] password`: sets the sign-in cookie and redirects to `/`. Anything else: a redirect to `/sign-in?error=1`, after one second. Only from Fronde's own pages: an `Origin` header naming another host than `Host` (or not https while `secure_cookie = true`), or none, gets `403`. |
+| `POST /auth/sign-in` | Form field `password`. The password of `[web] password`: sets the sign-in cookie and redirects to `/`. Anything else: a redirect to `/sign-in?error=1`, after one second. One attempt is checked at a time, that second included: another one meanwhile is redirected to `/sign-in?error=2` at once, unchecked. Only from Fronde's own pages: an `Origin` header naming another host than `Host` (or not https while `secure_cookie = true`), or none, gets `403`. |
 | `POST /auth/sign-out` | Clears the cookie, closes the chat's sockets and redirects to `/sign-in`. `403`, the cookie kept, unless `Origin` names the same host as `Host` (over https while `secure_cookie = true`). |
 | `GET /ws` | The chat's WebSocket, described below. |
 | `GET /assets/…` | The interface's files, cached for a year: their names change with their content. |
@@ -36,8 +36,9 @@ The cookie is `fronde_session`: `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secur
 `server.token`. Fronde stores nothing: a restart signs no one out, and a new password or a new
 `server.token` signs every browser out. It lasts 30 days, and each signed-in page and socket
 starts the 30 days again. Signing out clears it from the browser; a copy of the value taken
-before stays valid until the password or `server.token` changes. There is no limit on the number
-of attempts beyond the one-second delay of a wrong password.
+before stays valid until the password or `server.token` changes. The name `fronde_session` is
+historical: Fronde keeps no session. Sign-in attempts have no total limit. Their rate is about
+one wrong password a second, all clients together.
 
 With `[web] auth = "none"` there is no cookie and no sign-in: `/auth/sign-in` and
 `/auth/sign-out` redirect to `/`, and a request to a page, a file of the interface, a form or `/ws`

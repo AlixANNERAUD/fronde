@@ -15,12 +15,13 @@ use std::io::Write;
 /// runtime as `serve` would.
 pub async fn check(config: &Config, out: &mut impl Write) -> anyhow::Result<()> {
     config.check_inherited()?;
-    crate::check_token(&config.server.token.resolve().context("server.token")?)?;
+    let token = config.server.token.resolve().context("server.token")?;
+    crate::check_token(&token)?;
     if let Some(web) = &config.web {
         match &web.password {
             Some(password) => {
                 let password = password.resolve().context("web.password")?;
-                if let Some(warning) = crate::check_password(&password, "web.password")? {
+                if let Some(warning) = crate::check_password(&password, &token)? {
                     writeln!(out, "{warning}")?;
                 }
             }

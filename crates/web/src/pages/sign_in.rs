@@ -1,5 +1,6 @@
 //! `/sign-in`: the password form. A plain form, posted to the server, which sends back here with
-//! `?error=1` when the password is wrong.
+//! `?error=1` when the password is wrong and `?error=2` when it did not check it, another attempt
+//! being under way.
 
 use dioxus::prelude::*;
 
@@ -22,9 +23,23 @@ pub fn SignInPage(error: String) -> Element {
                 }
                 CardContent {
                     form { method: "post", action: "/auth/sign-in", class: "grid gap-4",
-                        // The server puts `error` in the address after a wrong password.
+                        // The server puts `error` in the address when it signs nobody in.
                         if !error.is_empty() {
-                            Alert { variant: AlertVariant::Destructive, "Mot de passe incorrect." }
+                            Alert { variant: AlertVariant::Destructive,
+                                if error == "2" {
+                                    "Trop d'essais, réessaie dans une seconde."
+                                } else {
+                                    "Mot de passe incorrect."
+                                }
+                            }
+                        }
+                        // Password managers file a password under a user name: there is one.
+                        input {
+                            r#type: "text",
+                            autocomplete: "username",
+                            value: "fronde",
+                            readonly: true,
+                            hidden: true,
                         }
                         div { class: "grid gap-2",
                             label {
@@ -68,6 +83,7 @@ mod tests {
             page.contains(r#"autocomplete="current-password""#),
             "{page}"
         );
+        assert!(page.contains(r#"autocomplete="username""#), "{page}");
         assert!(page.contains("autofocus=true"), "{page}");
         assert!(page.contains("Se connecter"), "{page}");
         assert!(!page.contains(r#"role="alert""#), "{page}");
@@ -75,5 +91,9 @@ mod tests {
         let page = render("1");
         assert!(page.contains(r#"role="alert""#), "{page}");
         assert!(page.contains("Mot de passe incorrect."), "{page}");
+
+        let page = render("2");
+        assert!(page.contains("essaie dans une seconde."), "{page}");
+        assert!(!page.contains("Mot de passe incorrect."), "{page}");
     }
 }
