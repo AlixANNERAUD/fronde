@@ -7,11 +7,9 @@ pub mod init;
 pub mod integrations;
 pub mod secret;
 pub mod service;
-pub mod sessions;
 mod stdio;
 pub mod thread_control;
 mod web;
-pub use web::session_binding;
 mod ws;
 pub use ws::usage_message;
 
@@ -41,14 +39,12 @@ use fronde_wasm::{Checks, ComponentHost, ComponentSource, PythonSource};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use secrecy::{ExposeSecret, SecretString};
-use sessions::Sessions;
 use sha2::{Digest, Sha256};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use subtle::ConstantTimeEq;
-use tower_sessions::ExpiredDeletion;
 use tracing_subscriber::filter::{FilterExt as _, filter_fn};
 use tracing_subscriber::layer::Filter;
 use tracing_subscriber::registry::LookupSpan;
@@ -107,7 +103,7 @@ pub fn warn_if_keychain_off() {
     }
 }
 
-/// How often expired web sessions and key-value entries are deleted.
+/// How often expired key-value entries and ephemeral secrets are deleted.
 const PURGE_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long a background task that panicked waits before it starts again.
 const RESTART_AFTER: Duration = Duration::from_secs(5);
@@ -120,7 +116,8 @@ pub fn check_token(token: &SecretString) -> anyhow::Result<()> {
 }
 
 /// Compares digests, so neither the content nor the length of the secret leaks through timing.
-/// The `/mcp` token is checked here; the web passwords are kept as digests (`web::Passwords`).
+/// The `/mcp` token is checked here; the web password is kept only as its cookie's value
+/// (`web::SignIn`).
 pub(crate) fn same_secret(given: &[u8], expected: &SecretString) -> bool {
     let given = Sha256::digest(given);
     let expected = Sha256::digest(expected.expose_secret().as_bytes());
@@ -304,6 +301,9 @@ pub async fn healthcheck(address: SocketAddr) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What `serve` and `check` warn of with `[web] auth = "none"`.
+const NO_SIGN_IN: &str = "web: warning: no sign-in ([web] auth = \"none\"): any user and any \
+                          process of this machine can use the chat and answer its cards";
 /// Sign-in passwords shorter than this are warned about.
 const SHORT_PASSWORD: usize = 12;
 
@@ -378,18 +378,11 @@ async fn wasm_sources(
     Ok(sources)
 }
 
-/// Deletes expired web sessions, key-value entries and ephemeral secrets. Reads already refuse
-/// them (the session store, `fronde_db::kv::get` and the ephemeral store check the expiry), so
-/// this only frees their rows and wipes the secrets: a failure is logged, never fatal.
-async fn purge_expired(
-    db: &fronde_db::DatabaseConnection,
-    sessions: &Sessions,
-    ephemeral: &EphemeralSecrets,
-) {
+/// Deletes expired key-value entries and ephemeral secrets. Reads already refuse them
+/// (`fronde_db::kv::get` and the ephemeral store check the expiry), so this only frees their
+/// rows and wipes the secrets: a failure is logged, never fatal.
+async fn purge_expired(db: &fronde_db::DatabaseConnection, ephemeral: &EphemeralSecrets) {
     ephemeral.sweep();
-    if let Err(error) = sessions.delete_expired().await {
-        tracing::error!("cannot delete expired web sessions: {error}");
-    }
     if let Err(error) = fronde_db::kv::purge_expired(db).await {
         tracing::error!("cannot delete expired key-value entries: {error}");
     }
@@ -398,7 +391,6 @@ async fn purge_expired(
 /// [`purge_expired`] every `period`, the first one `period` from now, for as long as it is polled.
 async fn purge_every(
     db: fronde_db::DatabaseConnection,
-    sessions: Sessions,
     ephemeral: Arc<EphemeralSecrets>,
     period: Duration,
 ) {
@@ -406,7 +398,7 @@ async fn purge_every(
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticks.tick().await;
-        purge_expired(&db, &sessions, &ephemeral).await;
+        purge_expired(&db, &ephemeral).await;
     }
 }
 
@@ -1045,16 +1037,24 @@ async fn start_with_stdio(
 ) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
     let token = config.server.token.resolve().context("server.token")?;
     check_token(&token)?;
+    config.check_web()?;
     // The password is read once, here.
-    let password = match &config.web {
+    let sign_in = match &config.web {
         Some(web) => {
-            let password = web.password.as_ref().context("[web] has no password")?;
-            let password = password.resolve().context("web.password")?;
-            if let Some(warning) = check_password(&password, "web.password")? {
-                tracing::warn!("{warning}");
-            }
-            let by_name = [(config.data.user.clone(), password)].into_iter().collect();
-            Some((web::Passwords::new(by_name, &token)?, web.secure_cookie))
+            let sign_in = match &web.password {
+                Some(password) => {
+                    let password = password.resolve().context("web.password")?;
+                    if let Some(warning) = check_password(&password, "web.password")? {
+                        tracing::warn!("{warning}");
+                    }
+                    Some(web::SignIn::new(&password, &token))
+                }
+                None => {
+                    tracing::warn!("{NO_SIGN_IN}");
+                    None
+                }
+            };
+            Some((sign_in, web.secure_cookie))
         }
         None => None,
     };
@@ -1097,34 +1097,13 @@ async fn start_with_stdio(
         fronde_db::secrets::upgrade_key_check(&db, key).await?;
     }
     let components = wasm_sources(&config, &db).await?;
-    // The store creates its own table, `tower_sessions`, which the entities leave out.
-    let sessions = Sessions::new(db.get_sqlite_connection_pool().clone());
-    sessions.migrate().await.with_context(|| {
-        format!(
-            "cannot create the web sessions table in {}",
-            fronde_db::path(&data_dir).display()
-        )
-    })?;
-    // A session from before this password, or of another name, is deleted. Without `[web]` no
-    // binding can be checked, and no session is of use: all go.
-    let signed_out = sessions
-        .keep_signed_in(|name, binding| {
-            password
-                .as_ref()
-                .is_some_and(|(passwords, _)| passwords.binds(name, binding))
-        })
-        .await
-        .context("cannot read the web sessions")?;
-    if signed_out > 0 {
-        tracing::info!("{signed_out} web session(s) signed out: they sign in again");
-    }
     // Secrets given in a card "for this conversation": in memory only.
     let ephemeral = Arc::new(EphemeralSecrets::new());
-    purge_expired(&db, &sessions, &ephemeral).await;
+    purge_expired(&db, &ephemeral).await;
     let purge = {
-        let (db, sessions, ephemeral) = (db.clone(), sessions.clone(), ephemeral.clone());
+        let (db, ephemeral) = (db.clone(), ephemeral.clone());
         restart_on_panic("the purge of expired entries", RESTART_AFTER, move || {
-            purge_every(db.clone(), sessions.clone(), ephemeral.clone(), PURGE_EVERY)
+            purge_every(db.clone(), ephemeral.clone(), PURGE_EVERY)
         })
     };
     let listener = tokio::net::TcpListener::bind(listen)
@@ -1132,8 +1111,8 @@ async fn start_with_stdio(
         .with_context(|| format!("cannot listen on {listen}"))?;
     let addr = listener.local_addr()?;
     // The chat's assistant and its requests come first: the hub's tools ask through them.
-    let chat = match password {
-        Some((password, secure_cookie)) => {
+    let chat = match sign_in {
+        Some((sign_in, secure_cookie)) => {
             // Every account and each provider's default, its token read at each start of an
             // agent on it. The configuration is read once per run: a reload would have to stop
             // the agents of every thread whose account changed.
@@ -1202,7 +1181,7 @@ async fn start_with_stdio(
                 .reserving(account_secrets(&config), [claude_origin()?]);
             let requests = Requests::open_with(db.clone(), threads.clone(), Some(secrets)).await?;
             threads.set_requests(&requests).await;
-            Some((threads, requests, password, secure_cookie))
+            Some((threads, requests, sign_in, secure_cookie))
         }
         None => None,
     };
@@ -1240,18 +1219,16 @@ async fn start_with_stdio(
     );
     let threads = chat.as_ref().map(|(threads, ..)| threads.clone());
     let mut app = router(hub, token, threads);
-    if let Some((threads, requests, password, secure_cookie)) = chat {
+    if let Some((threads, requests, sign_in, secure_cookie)) = chat {
         app = app.merge(web::router(
             web::Web {
                 threads,
                 requests,
                 owner: user,
-                passwords: password,
-                throttle: std::sync::Mutex::new(web::Throttle::new()?),
+                sign_in,
                 secure_cookie,
-                sockets: Default::default(),
+                signed_out: Default::default(),
             },
-            sessions,
             site_root,
         ));
     }
@@ -1332,7 +1309,6 @@ mod tests {
 
     use super::*;
     use std::sync::Mutex;
-    use tower_sessions::SessionStore;
 
     #[test]
     fn a_session_is_tied_to_the_token_that_opened_it() {
@@ -1354,9 +1330,7 @@ mod tests {
         assert!(sessions.allows("n0", &outside));
         assert!(!sessions.allows(&format!("n{MAX_SESSIONS}"), &outside));
     }
-    use tower_sessions::cookie::time::{self, OffsetDateTime};
-    use tower_sessions::session::{Id, Record};
-    use tower_sessions_sqlx_store::sqlx;
+    use sea_orm::sqlx;
 
     /// What is logged while it is the thread's subscriber.
     #[derive(Clone, Default)]
@@ -1402,8 +1376,14 @@ mod tests {
     async fn purge_repeats_and_outlives_its_failures() {
         let dir = tempfile::tempdir().unwrap();
         let db = fronde_db::open(dir.path()).await.unwrap();
-        // The sessions table is missing, so every session purge fails until it is created.
-        let sessions = Sessions::new(db.get_sqlite_connection_pool().clone());
+        let rename = async |sql: &'static str| {
+            sqlx::query(sql)
+                .execute(db.get_sqlite_connection_pool())
+                .await
+                .unwrap();
+        };
+        // The table is missing, so every purge fails until it is back.
+        rename("ALTER TABLE kv RENAME TO kv_away").await;
         let logs = Logs::default();
         let subscriber = tracing_subscriber::fmt()
             .with_writer({
@@ -1415,52 +1395,41 @@ mod tests {
         let _logged = tracing::subscriber::set_default(subscriber);
         let purge = tokio::spawn(purge_every(
             db.clone(),
-            sessions.clone(),
             Arc::new(EphemeralSecrets::new()),
             Duration::from_millis(20),
         ));
+        timeout_until(|| {
+            logs.text()
+                .contains("cannot delete expired key-value entries")
+        })
+        .await;
+        assert!(!purge.is_finished());
 
+        rename("ALTER TABLE kv_away RENAME TO kv").await;
         fronde_db::kv::set(&db, "test", "old", vec![1], Some(Duration::ZERO))
             .await
             .unwrap();
         fronde_db::kv::set(&db, "test", "kept", vec![2], None)
             .await
             .unwrap();
-        let kv = "SELECT count(*) FROM kv WHERE scope = 'test'";
-        // A failed session purge does not keep the key-value purge from running.
-        until_count(&db, kv, 1).await;
-        assert!(
-            logs.text().contains("cannot delete expired web sessions"),
-            "{}",
-            logs.text()
-        );
-        assert!(!purge.is_finished());
-
-        sessions.migrate().await.unwrap();
-        let now = OffsetDateTime::now_utc();
-        for (id, expiry_date) in [
-            (1, now - time::Duration::minutes(1)),
-            (2, now + time::Duration::days(1)),
-        ] {
-            let record = Record {
-                id: Id(id),
-                data: Default::default(),
-                expiry_date,
-            };
-            sessions.save(&record).await.unwrap();
-        }
-        fronde_db::kv::set(&db, "test", "later", vec![3], Some(Duration::ZERO))
-            .await
-            .unwrap();
-        // The same task goes on: the expired session and entry go, the others stay.
-        until_count(&db, "SELECT count(*) FROM tower_sessions", 1).await;
-        until_count(&db, kv, 1).await;
-        assert!(sessions.load(&Id(2)).await.unwrap().is_some());
+        // The same task goes on: the expired entry goes, the other stays.
+        until_count(&db, "SELECT count(*) FROM kv WHERE scope = 'test'", 1).await;
         assert_eq!(
             fronde_db::kv::get(&db, "test", "kept").await.unwrap(),
             Some(vec![2])
         );
         purge.abort();
+    }
+
+    /// Waits until `done`.
+    async fn timeout_until(done: impl Fn() -> bool) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !done() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("it never happened");
     }
 
     #[tokio::test]

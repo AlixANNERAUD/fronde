@@ -140,9 +140,9 @@ values. They print as redacted with
 `Debug` and their memory is zeroed when they are dropped. The plain value is read only at a few
 places in the code, each listed in a test (`crates/server/tests/secrets.rs`): the checks of the
 token's length and of the password, the constant-time compare of `/mcp` tokens (on SHA-256
-digests, so the length does not leak either), the sign-in passwords' session bindings, made
-once at start (the chat's passwords are then dropped: only their bindings are kept), the
-derivation of the session binding key from `server.token`, the component gate, the
+digests, so the length does not leak either), the value of the sign-in cookie, made once from
+the password at start (the password is then dropped), the derivation of its key from
+`server.token`, the component gate, the
 ACP header and the upstream MCP client.
 
 A component's `Authorization` header is built by the gate for each request, marked sensitive (its
@@ -288,7 +288,7 @@ As belt and braces, disable core dumps outside Fronde too: `fronde service insta
 
 Fronde creates its data directory and every directory inside it with mode 0700, and every file it
 writes (memory, the database `fronde.db`, which holds the conversation, the agent's session id,
-the web sessions and the stored secrets, its `-wal` and `-shm` files, temporary files, and the
+the stored secrets, its `-wal` and `-shm` files, temporary files, and the
 master key beside the configuration) with mode 0600, whatever the umask. At start, a data
 directory that group or others could enter is tightened to 0700 and a warning is logged. Other
 users on the same machine cannot read your memory or conversation. Only stored secrets are
@@ -305,34 +305,31 @@ encrypted: see above, and below.
   *Fronde* or *assistant*, one with a name over 40 characters, or one whose name holds a control
   character; a name is never what makes a caller one of Fronde's agents, only its token is. `/mcp` skips the `Host` check against DNS
   rebinding: a page that rebinds a name to Fronde still cannot send a token.
-- **The chat** needs the password of `[web] password`. A wrong one is answered after a second,
-  and five, each within 15 minutes of the one before, lock sign-in for a minute, whoever tries.
-  The password is read once at start and kept only as its session binding (an HMAC, never a plain
-  digest); a typed one is bound the same way and compared in constant time, so neither its content
-  nor its length leaks through timing. A typed name is never logged (a password may be typed there
-  by mistake) and is wiped with the password. The forms take posts from Fronde's own pages only
-  (`Origin`, over https when `secure_cookie` is on): another site can neither sign your browser in,
-  nor lock sign-in from its visitors' browsers, nor sign you out. Signing in issues a new session
-  id, so an id planted before sign-in is worthless after it.
+- **The chat** needs the password of `[web] password`. A wrong one is answered after a second.
+  Nothing else limits the attempts: use a long password, above all when Fronde is reachable from
+  the network. The password is read once at start and kept only as the value of the cookie (an
+  HMAC, never a plain digest); a typed one is put through the same HMAC and compared in constant
+  time, so neither its content nor its length leaks through timing. The forms take posts from
+  Fronde's own pages only (`Origin`, over https when `secure_cookie` is on): another site can
+  neither try passwords from its visitors' browsers nor sign you out.
+- **The chat without a password** (`[web] auth = "none"`) is accepted only on a loopback
+  address. It trusts the whole machine: every user and every process on it can use the chat,
+  answer permission cards and give secrets. That includes a command source and a compromised
+  agent process, which reach the same port. The agent's own tools (web search and web fetch) open
+  no WebSocket and post no form. Fronde answers only requests whose `Host` is `localhost` or a
+  loopback address, so a web page that resolves its own name to your machine (DNS rebinding) gets
+  nothing. A proxy or a port forward that rewrites `Host` removes that protection.
 
 ## The browser
 
-The session cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` behind https. A session carries
-a binding of the password, an HMAC-SHA256 under a key derived from `server.token`: a session is
-valid only while its binding is the one the current password makes. Changing the password is thus
-how you sign every browser out, and so is changing `server.token`. The key lives where
-`server.token` does, outside `fronde.db`, so a copy of the database gives no way to test guesses
-of the password offline. Someone who holds `server.token` and can read `fronde.db` could: treat
-`server.token` as your credential, which it already is (it opens `/mcp`). Someone who can write
-`fronde.db` can make a session from a binding they read there, but writing Fronde's database
-already gives them everything. A session whose binding no longer matches is refused at its next
-request and deleted at the next start. Sessions live in `fronde.db`, so a restart does not sign
-you out. Their ids are stored hashed (SHA-256): a copy of that file, a backup for instance, does
-not let anyone take over a signed-in browser. Fronde never logs a session id. Signing out deletes
-the session at once. Its other open sockets, in other tabs, are closed with it (close code 4401),
-without a database read per message. A session is refused as soon as it expires, after 30 days
-without use, and its row is deleted within the hour. Only a successful sign-in stores a session: a
-cookie a client made up is never saved.
+The sign-in cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` behind https. Its value is the
+HMAC-SHA256 of the password under a key derived from `server.token`. Fronde stores no session.
+Changing the password is thus how you sign every browser out, and so is changing `server.token`.
+The cookie is the same for every browser, and signing out only clears it from the one that signs
+out: a copy of the value, taken from a browser, stays valid until the password or the token
+changes. Someone who holds `server.token` and a copy of the cookie can test guesses of the
+password offline: treat `server.token` as your credential, which it already is (it opens
+`/mcp`). Fronde never logs the cookie.
 
 Pages cannot be framed by another site (`frame-ancestors 'none'`). Browsers do not apply the
 same-origin policy to WebSockets, so `/ws` checks that the page's `Origin` matches the `Host` it

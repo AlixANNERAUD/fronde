@@ -14,13 +14,13 @@ another site cannot know.
 
 | Method and path | Answer |
 | --- | --- |
-| `GET /` | The chat of the main thread. Without a session, a redirect to `/sign-in`. |
-| `GET /t/<id>` | The chat of thread `<id>`. Without a session, a redirect to `/sign-in`. |
-| `GET /threads` | The thread list, full screen (on a wide screen it also sits beside the chat). Without a session, a redirect to `/sign-in`. |
-| `GET /new` | An empty chat whose first message starts a thread. Without a session, a redirect to `/sign-in`. |
+| `GET /` | The chat of the main thread. Without a sign-in, a redirect to `/sign-in`. |
+| `GET /t/<id>` | The chat of thread `<id>`. Without a sign-in, a redirect to `/sign-in`. |
+| `GET /threads` | The thread list, full screen (on a wide screen it also sits beside the chat). Without a sign-in, a redirect to `/sign-in`. |
+| `GET /new` | An empty chat whose first message starts a thread. Without a sign-in, a redirect to `/sign-in`. |
 | `GET /sign-in` | The sign-in page. |
-| `POST /auth/sign-in` | Form fields `name` and `password`. `name` is empty, left out, or `[data] user` (spaces around it ignored); `password` is `[web] password`: a new session and a redirect to `/`. Anything else: a redirect to `/sign-in?error=1`, after one second. Only from Fronde's own pages: an `Origin` header naming another host than `Host` (or not https while `secure_cookie = true`), or none, gets `403` before anything is checked or counted. |
-| `POST /auth/sign-out` | Ends the session, then redirects to `/sign-in`. `403`, the session kept, unless `Origin` names the same host as `Host` (over https while `secure_cookie = true`). |
+| `POST /auth/sign-in` | Form field `password`. The password of `[web] password`: sets the sign-in cookie and redirects to `/`. Anything else: a redirect to `/sign-in?error=1`, after one second. Only from Fronde's own pages: an `Origin` header naming another host than `Host` (or not https while `secure_cookie = true`), or none, gets `403`. |
+| `POST /auth/sign-out` | Clears the cookie, closes the chat's sockets and redirects to `/sign-in`. `403`, the cookie kept, unless `Origin` names the same host as `Host` (over https while `secure_cookie = true`). |
 | `GET /ws` | The chat's WebSocket, described below. |
 | `GET /assets/…` | The interface's files, cached for a year: their names change with their content. |
 | Other paths | Files of the built interface, else `404`. |
@@ -29,25 +29,19 @@ These pages and `/sign-in` serve the same page, the Dioxus app, which shows the 
 interface is not built, they answer `503` and say to run `mise run web-build`. Files are sent
 compressed with Brotli or gzip when the browser accepts it.
 
-### Sign-in throttle
+### The sign-in cookie
 
-After 5 wrong passwords, each within 15 minutes of the one before, sign-in is refused for 60
-seconds, for every client at once, with a redirect to `/sign-in?error=2`. Mistakes are forgotten
-15 minutes after the last one, and a right password starts the count again. Mistakes under another
-name than `[data] user` are counted under that name, by its HMAC-SHA256 under a key made at each
-start, for at most 4096 names at once.
+The cookie is `fronde_session`: `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` when
+`secure_cookie = true`. Its value is the HMAC-SHA256 of the password under a key derived from
+`server.token`. Fronde stores nothing: a restart signs no one out, and a new password or a new
+`server.token` signs every browser out. It lasts 30 days, and each signed-in page and socket
+starts the 30 days again. Signing out clears it from the browser; a copy of the value taken
+before stays valid until the password or `server.token` changes. There is no limit on the number
+of attempts beyond the one-second delay of a wrong password.
 
-### Sessions
-
-The session cookie is `fronde_session`: `HttpOnly`, `SameSite=Lax`, and `Secure` when
-`secure_cookie = true`. A session carries a binding of the password (an HMAC-SHA256 under a key
-derived from `server.token`, which `fronde.db` does not hold), and every page, socket and form
-requires it. A session ends after 30 days without a signed-in request; each request renews it.
-Sessions are kept in `fronde.db`, so they survive a restart. Signing out deletes the session; an
-expired one is refused at once and its row deleted within the hour.
-
-A session made with another password, another `[data] user` or another `server.token` is refused
-at once, and deleted at the next start.
+With `[web] auth = "none"` there is no cookie and no sign-in: `/auth/sign-in` and
+`/auth/sign-out` redirect to `/`, and a request to a page, a file of the interface, a form or `/ws`
+whose `Host` is not `localhost` or a loopback address gets `403`.
 
 ### Security headers
 
@@ -63,9 +57,10 @@ The pages, assets and forms carry:
 
 `GET /ws` upgrades only when the `Origin` header names the same host as `Host`, over https while
 `secure_cookie = true`, else `403`.
-Without a session, it upgrades and closes at once with code `4401`, which the page reads as
-"sign in again": a refused upgrade would look like a network failure. The same code closes every
-socket of a session when it signs out (`POST /auth/sign-out`) in any tab.
+Without a sign-in, it upgrades and closes at once with code `4401`, which the page reads as
+"sign in again": a refused upgrade would look like a network failure. A sign-out
+(`POST /auth/sign-out`) closes every socket with code `1012`; each page reconnects, and only a
+browser that still has the cookie gets back in.
 
 Messages are JSON objects tagged by `type`. A page's message is at most 64 KiB; a bigger one
 closes the socket.

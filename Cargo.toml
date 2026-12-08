@@ -37,7 +37,7 @@ http-body = "1"
 getrandom = "0.4"
 http-body-util = "0.1"
 # The component gate's HTTP client (crates/wasm/src/dial.rs): the crates wasmtime-wasi-http uses.
-# Keyed digests of the web sign-in (crates/server/src/web.rs): session bindings, throttle keys.
+# Keyed digests of the web sign-in cookie (crates/server/src/web.rs).
 hmac = "0.13"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -71,9 +71,6 @@ tokio-tungstenite = "0.29"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 tokio-util = "0.7"
 tower-http = { version = "0.7.1", features = ["fs"] }
-tower-sessions = { version = "0.15", default-features = false, features = ["axum-core"] }
-# Web sessions in fronde.db, on SeaORM's sqlx pool (one sqlx in the tree).
-tower-sessions-sqlx-store = { version = "0.16", default-features = false, features = ["sqlite"] }
 toml = "0.9"
 toml_edit = "0.25"
 tracing = "0.1"

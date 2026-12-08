@@ -228,7 +228,7 @@ dx serve --package fronde-web --platform web
 # The throwaway database and the generated files live under target/ rather than the system
 # temporary directory, and the committed entities are only replaced once generation succeeded.
 # The example applies the migrations without building the server. FTS5 tables (virtual and
-# shadow) and the session store's table are not entities.
+# shadow) are not entities.
 [tasks.entities]
 description = "Regenerate the SeaORM entities from the migrations"
 run = '''
@@ -237,7 +237,7 @@ directory=target/entities-schema
 rm -rf "$directory"
 mkdir -p "$directory"
 cargo run --quiet --package fronde-migration --example migrate -- "sqlite://$PWD/$directory/schema.db?mode=rwc"
-sea-orm-cli generate entity --database-url "sqlite://$PWD/$directory/schema.db" --output-dir "$directory/entities" --with-serde both --date-time-crate chrono --banner-version off --ignore-tables seaql_migrations,tower_sessions,memory_fts,memory_fts_data,memory_fts_idx,memory_fts_content,memory_fts_docsize,memory_fts_config
+sea-orm-cli generate entity --database-url "sqlite://$PWD/$directory/schema.db" --output-dir "$directory/entities" --with-serde both --date-time-crate chrono --banner-version off --ignore-tables seaql_migrations,memory_fts,memory_fts_data,memory_fts_idx,memory_fts_content,memory_fts_docsize,memory_fts_config
 rm -rf crates/entity/src/entities
 mv "$directory/entities" crates/entity/src/entities
 rm -rf "$directory"

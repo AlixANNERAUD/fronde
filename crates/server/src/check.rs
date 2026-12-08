@@ -17,10 +17,14 @@ pub async fn check(config: &Config, out: &mut impl Write) -> anyhow::Result<()> 
     config.check_inherited()?;
     crate::check_token(&config.server.token.resolve().context("server.token")?)?;
     if let Some(web) = &config.web {
-        let password = web.password.as_ref().context("[web] has no password")?;
-        let password = password.resolve().context("web.password")?;
-        if let Some(warning) = crate::check_password(&password, "web.password")? {
-            writeln!(out, "{warning}")?;
+        match &web.password {
+            Some(password) => {
+                let password = password.resolve().context("web.password")?;
+                if let Some(warning) = crate::check_password(&password, "web.password")? {
+                    writeln!(out, "{warning}")?;
+                }
+            }
+            None => writeln!(out, "{}", crate::NO_SIGN_IN)?,
         }
     }
     let checks = approval_checks(config).await?;

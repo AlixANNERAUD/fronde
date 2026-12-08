@@ -10,8 +10,11 @@ To use Fronde from a phone or from outside your home, serve it over https behind
   that rewrites `Host` to `127.0.0.1:8484`, or drops a port other than 443, gets
   `403 Forbidden` on `/ws` and on signing in.
 - **Pass WebSocket upgrades through** on `/ws`, and keep them open: a turn can stream for minutes.
-- **Serve https**, then set `secure_cookie = true` under `[web]` so the session cookie is only
+- **Serve https**, then set `secure_cookie = true` under `[web]` so the sign-in cookie is only
   sent over https.
+
+Behind a proxy, always set `[web] password`. `auth = "none"` would give the chat to everyone who
+reaches the proxy.
 
 ```toml
 [web]

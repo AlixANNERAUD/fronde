@@ -1,10 +1,10 @@
 //! The chat WebSocket: a thread's log streamed to the page, the thread list kept up to date,
 //! and the page's messages passed to Fronde.
 
-use crate::web::{Web, renew, same_origin, signed_in};
+use crate::web::{Web, same_origin};
 use anyhow::bail;
 use axum::extract::State;
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use fronde_agent::assistant::Assistant;
@@ -16,11 +16,9 @@ use fronde_protocol::{
 use std::sync::Arc;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::watch;
-use tower_sessions::Session;
 
 pub async fn upgrade(
     State(web): State<Arc<Web>>,
-    session: Session,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
@@ -28,7 +26,9 @@ pub async fn upgrade(
     if !same_origin(&headers, web.secure_cookie) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !signed_in(&session, &web).await {
+    // Watched before the check: a sign-out from now on closes this socket.
+    let signed_out = web.signed_out.subscribe();
+    if !web.signed_in(&headers) {
         return upgrade.on_upgrade(|mut socket| async move {
             let close = CloseFrame {
                 code: CLOSE_SIGNED_OUT,
@@ -37,15 +37,13 @@ pub async fn upgrade(
             let _ = socket.send(Message::Close(Some(close))).await;
         });
     }
-    let Some(id) = session.id() else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    // Watched before the next await: a sign-out from now on closes this socket.
-    let ended = web.sockets.watch(id);
-    renew(&session);
-    upgrade
-        .max_message_size(MAX_MESSAGE)
-        .on_upgrade(move |socket| chat(socket, web, ended))
+    let mut response = upgrade.max_message_size(MAX_MESSAGE).on_upgrade({
+        let web = web.clone();
+        move |socket| chat(socket, web, signed_out)
+    });
+    // The chat page stays open on its socket: opening it renews the cookie too.
+    web.renew(&mut response);
+    response
 }
 
 /// The largest message a page may send: a message to Fronde or a card's answer is far smaller,
@@ -53,7 +51,7 @@ pub async fn upgrade(
 const MAX_MESSAGE: usize = 64 * 1024;
 
 /// Streams a thread's log once the page said hello, and passes the page's messages to Fronde.
-async fn chat(mut socket: WebSocket, web: Arc<Web>, mut ended: watch::Receiver<()>) {
+async fn chat(mut socket: WebSocket, web: Arc<Web>, mut signed_out: watch::Receiver<()>) {
     let mut talk = Talk {
         web: &web,
         current: None,
@@ -66,9 +64,9 @@ async fn chat(mut socket: WebSocket, web: Arc<Web>, mut ended: watch::Receiver<(
     };
     loop {
         tokio::select! {
-            // The sender is dropped when the session signs out.
-            _ = ended.changed() => {
-                let close = CloseFrame { code: CLOSE_SIGNED_OUT, reason: "".into() };
+            // A browser signed out. The page reconnects, which only a cookie still there opens.
+            _ = signed_out.changed() => {
+                let close = CloseFrame { code: close_code::RESTART, reason: "".into() };
                 let _ = socket.send(Message::Close(Some(close))).await;
                 return;
             }

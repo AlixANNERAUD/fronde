@@ -50,7 +50,7 @@ Required.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `listen` | address | `"127.0.0.1:8484"` | Address and port to listen on. Use `"0.0.0.0:8484"` in a container. |
-| `token` | secret | required | Bearer token for `/mcp`. At least 32 characters. Fronde's own agent uses it too. The chat's sessions are bound with a key derived from it: changing it signs everyone out of the chat. |
+| `token` | secret | required | Bearer token for `/mcp`. At least 32 characters. Fronde's own agent uses it too. The chat's sign-in cookie is made with a key derived from it: changing it signs every browser out. |
 
 ## `[data]`
 
@@ -289,8 +289,9 @@ only the hub: `/health` and `/mcp`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `password` | secret | required | The password of the sign-in page, `{ file = "…" }` or `{ env = "…" }`, never stored. Must not be empty; `fronde check` warns when it is shorter than 12 characters. Changing it signs every browser out. |
-| `secure_cookie` | boolean | `false` | Mark the session cookie `Secure`. Set it to `true` when the page is served over https. |
+| `password` | secret | required without `auth` | The password of the sign-in page, `{ file = "…" }` or `{ env = "…" }`, never stored. Must not be empty; `fronde check` warns when it is shorter than 12 characters. Changing it signs every browser out. |
+| `auth` | `"none"` | none | Turns signing in off. Accepted only while `[server] listen` is a loopback address, and refused beside `password`. Fronde then answers only requests for `localhost` or a loopback address, and warns at each start: every user and every process of this machine can use the chat and answer its cards. |
+| `secure_cookie` | boolean | `false` | Mark the sign-in cookie `Secure`. Set it to `true` when the page is served over https. |
 
 ```toml
 [web]

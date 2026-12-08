@@ -88,6 +88,9 @@ token = { env = "MCPHUB_TOKEN" }
 [web]
 # The password of the sign-in page: { file = "…" } or { env = "…" }.
 password = { file = "/run/secrets/fronde_password" }
+# Or no password at all, only when [server] listen is a loopback address: every user and every
+# process of the machine can then use the chat.
+# auth = "none"
 # Set to true when the page is served over https.
 secure_cookie = false
 

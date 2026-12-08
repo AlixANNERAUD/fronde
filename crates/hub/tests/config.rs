@@ -1580,6 +1580,30 @@ fn users_are_refused_and_web_needs_a_password() {
     load_str(&owned_by_alix("[web]\npassword = { env = \"P\" }\n")).unwrap();
 }
 
+/// `[web] auth = "none"` turns signing in off on a loopback address only, and never beside a
+/// password.
+#[test]
+fn auth_none_is_for_a_loopback_address() {
+    for listen in ["127.0.0.1:8484", "[::1]:8484"] {
+        let loopback = MIN.replace("[server]\n", &format!("[server]\nlisten = \"{listen}\"\n"));
+        load_str(&format!("{loopback}[web]\nauth = \"none\"\n")).unwrap();
+    }
+    for listen in ["0.0.0.0:8484", "[::]:8484", "192.168.1.10:8484"] {
+        let network = MIN.replace("[server]\n", &format!("[server]\nlisten = \"{listen}\"\n"));
+        let e = refused(&format!("{network}[web]\nauth = \"none\"\n"));
+        assert!(
+            e.contains("only for a loopback") && e.contains("[web] password"),
+            "{listen}: {e}"
+        );
+    }
+    let e = refused(&format!(
+        "{MIN}[web]\nauth = \"none\"\npassword = {{ env = \"P\" }}\n"
+    ));
+    assert!(e.contains("both set"), "{e}");
+    let e = refused(&format!("{MIN}[web]\nauth = \"password\"\n"));
+    assert!(e.contains("none"), "{e}");
+}
+
 /// An unconfined agent may be chosen with one account, not with two.
 #[test]
 fn no_unconfined_agent_with_two_accounts() {

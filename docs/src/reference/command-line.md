@@ -117,6 +117,8 @@ it creates the directory (mode 0700), writes a probe file and removes it, and ot
 path and the fix (set `[data] dir` to a directory you own, such as `~/.local/share/fronde`). A
 `[server] listen` that is not an address is reported by the parse. When `[web]` is set and the
 agent command is not found on `PATH` (or at the path given), it prints a warning, not an error.
+With `[web] auth = "none"` it warns that every user and every process of the machine can use the
+chat.
 It prints `config OK` when all is well. It does not connect to anything.
 
 ## `fronde secret`

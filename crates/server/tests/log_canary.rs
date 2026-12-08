@@ -26,8 +26,7 @@ const SETUP_CANARY: &str = "canary-setup-secret-3b9d1e";
 const CONFIG_CANARY: &str = "canary-config-line-5e2f81";
 const ACCOUNT_CANARY: &str = "canary-account-token-8c1d4e";
 const USER_CANARY: &str = "canary-user-password-2d7f3a";
-/// A password typed in the name's box, and one typed wrong.
-const NAME_CANARY: &str = "canary-typed-as-a-name-1f4a9d";
+/// A password typed wrong.
 const WRONG_CANARY: &str = "canary-wrong-password-7c3e5b";
 
 fn dist(file: &str) -> PathBuf {
@@ -316,7 +315,7 @@ async fn log_canary_never_appears() {
 /// The assistant's own `/mcp` token, made at each start and kept in memory, is never logged:
 /// not at start, not when the agent gets it, not when the assistant calls the hub with it. Nor
 /// is the account token, read at the agent's start, nor the password given to sign in, nor a
-/// password typed in the name's box or typed wrong.
+/// password typed wrong.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn assistant_token_never_appears() {
     use fronde_agent::acp::{AgentClient, AgentSpec};
@@ -330,15 +329,9 @@ async fn assistant_token_never_appears() {
     let _serial = SERIAL.lock().await;
     let scanner = capture();
     *scanner.0.lock().unwrap() = Scan {
-        secrets: [
-            MCP_CANARY,
-            USER_CANARY,
-            ACCOUNT_CANARY,
-            NAME_CANARY,
-            WRONG_CANARY,
-        ]
-        .map(String::from)
-        .to_vec(),
+        secrets: [MCP_CANARY, USER_CANARY, ACCOUNT_CANARY, WRONG_CANARY]
+            .map(String::from)
+            .to_vec(),
         wanted: vec!["memory_search".to_string(), "user_ask".to_string()],
         keep: true,
         ..Scan::default()
@@ -398,7 +391,7 @@ async fn assistant_token_never_appears() {
         .await
         .unwrap();
 
-    // Two attempts fail first: a password typed in the name's box, a password typed wrong.
+    // One attempt fails first: a password typed wrong.
     let sign_in = |body: String| async move {
         reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -412,17 +405,10 @@ async fn assistant_token_never_appears() {
             .await
             .unwrap()
     };
-    for body in [
-        format!("name={NAME_CANARY}&password={USER_CANARY}"),
-        format!("name=me&password={WRONG_CANARY}"),
-    ] {
-        assert_eq!(
-            sign_in(body).await.headers()["location"],
-            "/sign-in?error=1"
-        );
-    }
+    let wrong = sign_in(format!("password={WRONG_CANARY}")).await;
+    assert_eq!(wrong.headers()["location"], "/sign-in?error=1");
     // A message from the chat starts the agent, which gets its token.
-    let signed_in = sign_in(format!("name=me&password={USER_CANARY}")).await;
+    let signed_in = sign_in(format!("password={USER_CANARY}")).await;
     let cookie = signed_in.headers()["set-cookie"]
         .to_str()
         .unwrap()

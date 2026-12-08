@@ -158,8 +158,8 @@ const ALLOWED: &[(&str, usize)] = &[
     ("crates/server/src/lib.rs", 4),
     // A command source's declared variables, passed to the confinement helper.
     ("crates/server/src/stdio.rs", 1),
-    // The web sign-in: each password's digest and session binding, made once at start (the
-    // password is then dropped), and the binding key derived from `server.token`.
+    // The web sign-in: the cookie's value, made once from the password at start (the password is
+    // then dropped), and its key derived from `server.token`.
     ("crates/server/src/web.rs", 2),
     // The gate: the Basic and Bearer headers built for each request, and the Bearer token's
     // bytes checked once when the grants are made.

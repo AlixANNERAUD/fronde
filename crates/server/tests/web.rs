@@ -1,16 +1,16 @@
-use fronde::sessions::Sessions;
 use fronde_agent::acp::{AgentClient, AgentSpec};
 use fronde_agent::assistant::Connector;
 use fronde_agent::fake::{FakeScript, fake_agent, text_chunk};
 use fronde_protocol::{
-    CLOSE_SIGNED_OUT, ClientMsg, Entry, Event, Response, ServerMsg, ThreadId, ThreadStatus,
-    ThreadSummary, TurnOutcome,
+    ClientMsg, Entry, Event, Response, ServerMsg, ThreadId, ThreadStatus, ThreadSummary,
+    TurnOutcome,
 };
 use futures::{SinkExt, StreamExt};
 use reqwest::header::{
     ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, COOKIE, LOCATION, ORIGIN,
     SET_COOKIE,
 };
+use sea_orm::sqlx;
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -23,10 +23,6 @@ use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
-use tower_sessions::SessionStore;
-use tower_sessions::cookie::time::{self, OffsetDateTime};
-use tower_sessions::session::{Id, Record};
-use tower_sessions_sqlx_store::sqlx;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 const PASSWORD: &str = "correct horse battery staple";
@@ -34,7 +30,7 @@ const WAIT: Duration = Duration::from_secs(10);
 const INDEX: &str =
     "<!doctype html><title>Fronde</title><script src=\"/assets/app-1a2b.js\"></script>";
 const CSS: &str = "body{color:red}";
-/// A well-formed session id the server never issued.
+/// A cookie the server never issued.
 const FORGED: &str = "fronde_session=AAAAAAAAAAAAAAAAAAAAAA";
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -138,28 +134,11 @@ async fn post_password(addr: SocketAddr, password: &str) -> reqwest::Response {
     .unwrap()
 }
 
-/// Signs in and returns the session cookie (`name=value`).
+/// Signs in and returns the cookie (`name=value`).
 async fn sign_in(addr: SocketAddr) -> String {
     let response = post_password(addr, PASSWORD).await;
     let cookie = response.headers()[SET_COOKIE].to_str().unwrap();
     cookie.split(';').next().unwrap().to_owned()
-}
-
-/// Posts the sign-in form with `name` and `password`.
-async fn post_sign_in(addr: SocketAddr, name: &str, password: &str) -> reqwest::Response {
-    let body = form_body(&[("name", name), ("password", password)]);
-    timeout(
-        WAIT,
-        client()
-            .post(format!("http://{addr}/auth/sign-in"))
-            .header(ORIGIN, format!("http://{addr}"))
-            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(body)
-            .send(),
-    )
-    .await
-    .unwrap()
-    .unwrap()
 }
 
 /// `pairs` as a form body.
@@ -180,14 +159,6 @@ fn form_body(pairs: &[(&str, &str)]) -> String {
         .map(|(key, value)| format!("{}={}", encode(key), encode(value)))
         .collect::<Vec<_>>()
         .join("&")
-}
-
-/// Signs in as `name` and returns the session cookie (`name=value`).
-async fn sign_in_as(addr: SocketAddr, name: &str, password: &str) -> String {
-    let response = post_sign_in(addr, name, password).await;
-    assert_eq!(response.headers()[LOCATION], "/", "{name} did not sign in");
-    let cookie = response.headers()[SET_COOKIE].to_str().unwrap();
-    cookie.split(';').next().unwrap().to_owned()
 }
 
 async fn get(addr: SocketAddr, path: &str, cookie: Option<&str>) -> reqwest::Response {
@@ -309,7 +280,7 @@ fn status_of(error: tungstenite::Error) -> u16 {
 }
 
 #[tokio::test]
-async fn sign_in_sets_session_and_wrong_password_refused() {
+async fn sign_in_sets_the_cookie_and_wrong_password_refused() {
     let dir = tempfile::tempdir().unwrap();
     let (addr, _) = start(dir.path()).await;
 
@@ -318,7 +289,9 @@ async fn sign_in_sets_session_and_wrong_password_refused() {
     assert_eq!(home.headers()[LOCATION], "/sign-in");
     assert_eq!(get(addr, "/sign-in", None).await.status(), 200);
 
+    let before = std::time::Instant::now();
     let wrong = post_password(addr, "nope").await;
+    assert!(before.elapsed() >= Duration::from_secs(1));
     assert_eq!(wrong.status(), 303);
     assert_eq!(wrong.headers()[LOCATION], "/sign-in?error=1");
     assert!(wrong.headers().get(SET_COOKIE).is_none());
@@ -351,13 +324,16 @@ async fn sign_in_sets_session_and_wrong_password_refused() {
     .unwrap();
     assert_eq!(out.status(), 303);
     assert_eq!(out.headers()[LOCATION], "/sign-in");
-    assert_eq!(get(addr, "/", Some(cookie)).await.status(), 303);
+    // The browser drops the cookie.
+    let cleared = out.headers()[SET_COOKIE].to_str().unwrap();
+    assert!(cleared.starts_with("fronde_session=;"), "{cleared}");
+    assert!(cleared.contains("Max-Age=0"), "{cleared}");
 }
 
 #[tokio::test]
-async fn session_is_renewed_by_use() {
-    // Sessions expire after 30 days without a request, not 30 days after sign-in: each
-    // signed-in request sends the cookie again with a fresh lifetime.
+async fn the_cookie_is_renewed_by_use() {
+    // The cookie expires after 30 days without a request, not 30 days after sign-in: each
+    // signed-in request sends it again with a fresh lifetime.
     let dir = tempfile::tempdir().unwrap();
     let (addr, _) = start(dir.path()).await;
     let cookie = sign_in(addr).await;
@@ -368,7 +344,7 @@ async fn session_is_renewed_by_use() {
     let renewed = page
         .headers()
         .get(SET_COOKIE)
-        .expect("the session cookie is not renewed")
+        .expect("the cookie is not renewed")
         .to_str()
         .unwrap();
     assert!(renewed.starts_with(&format!("{cookie};")), "{renewed}");
@@ -377,7 +353,7 @@ async fn session_is_renewed_by_use() {
         "{renewed}"
     );
 
-    // The chat page stays open on its socket: opening it renews the session too.
+    // The chat page stays open on its socket: opening it renews the cookie too.
     let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
     let headers = request.headers_mut();
     headers.insert("cookie", cookie.parse().unwrap());
@@ -389,19 +365,19 @@ async fn session_is_renewed_by_use() {
     let renewed = response
         .headers()
         .get(SET_COOKIE)
-        .expect("the socket does not renew the session")
+        .expect("the socket does not renew the cookie")
         .to_str()
         .unwrap();
     assert!(renewed.starts_with(&format!("{cookie};")), "{renewed}");
 }
 
 #[tokio::test]
-async fn ws_requires_session_and_same_origin() {
+async fn ws_requires_sign_in_and_same_origin() {
     let dir = tempfile::tempdir().unwrap();
     let (addr, _) = start(dir.path()).await;
     let origin = format!("http://{addr}");
 
-    // Without a session the socket opens and closes at once with 4401, which a page can read
+    // Without a sign-in the socket opens and closes at once with 4401, which a page can read
     // (a refused upgrade only shows as 1006) to go and sign in.
     for cookie in [None, Some("fronde_session=forged")] {
         let mut socket = connect(addr, cookie, Some(&origin)).await.unwrap();
@@ -624,7 +600,7 @@ async fn hub_url_follows_the_listen_address() {
 }
 
 #[tokio::test]
-async fn secure_cookie_marks_the_session_cookie_secure() {
+async fn secure_cookie_marks_the_cookie_secure() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = config(dir.path(), true);
     config.web.as_mut().unwrap().secure_cookie = true;
@@ -714,7 +690,7 @@ async fn sign_in_serves_index() {
 }
 
 #[tokio::test]
-async fn root_redirects_without_session() {
+async fn root_redirects_without_sign_in() {
     let dir = tempfile::tempdir().unwrap();
     let (addr, _) = start(dir.path()).await;
 
@@ -748,7 +724,7 @@ async fn assets_are_cached_long() {
     let dir = tempfile::tempdir().unwrap();
     let (addr, _) = start(dir.path()).await;
 
-    // Asset names change with their content, so browsers may keep them for good, without a session.
+    // Asset names change with their content, so browsers may keep them for good, without a sign-in.
     let css = get(addr, "/assets/app-1a2b.css", None).await;
     assert_eq!(css.status(), 200);
     assert_security_headers(&css);
@@ -804,8 +780,8 @@ async fn unknown_path_is_404() {
 }
 
 #[tokio::test]
-async fn forged_cookie_creates_no_session() {
-    // Only signed-in sessions are saved again; an unknown id must not become a session.
+async fn a_forged_cookie_opens_nothing() {
+    // Only a signed-in request is given the cookie again: a made-up one never is.
     let dir = tempfile::tempdir().unwrap();
     let (addr, _) = start(dir.path()).await;
 
@@ -827,7 +803,6 @@ async fn forged_cookie_creates_no_session() {
         .await
         .unwrap();
     assert_eq!(close_code(&mut socket).await, 4401);
-    assert_eq!(session_rows(dir.path()).await, 0);
 }
 
 #[tokio::test]
@@ -1061,56 +1036,6 @@ async fn database(dir: &Path) -> fronde_db::DatabaseConnection {
     fronde_db::open(&dir.join("data")).await.unwrap()
 }
 
-/// The server's own session store, which keys the rows by the hash of each id.
-fn session_store(db: &fronde_db::DatabaseConnection) -> Sessions {
-    Sessions::new(db.get_sqlite_connection_pool().clone())
-}
-
-/// How many web sessions the database holds.
-async fn session_rows(dir: &Path) -> i64 {
-    let db = database(dir).await;
-    sqlx::query_scalar("SELECT count(*) FROM tower_sessions")
-        .fetch_one(db.get_sqlite_connection_pool())
-        .await
-        .unwrap()
-}
-
-/// Writes a session signed in as Alix that expires at `expiry_date` straight into the database,
-/// and returns its cookie.
-async fn plant_session(dir: &Path, id: i128, expiry_date: OffsetDateTime) -> String {
-    plant_session_with(
-        dir,
-        id,
-        expiry_date,
-        [
-            ("user", "Alix".into()),
-            ("binding", binding_of("Alix", PASSWORD).into()),
-        ],
-    )
-    .await
-}
-
-/// Writes a session holding `key = value` alone, that expires at `expiry_date`, straight into the
-/// database, and returns its cookie.
-async fn plant_session_holding(
-    dir: &Path,
-    id: i128,
-    expiry_date: OffsetDateTime,
-    key: &str,
-    value: serde_json::Value,
-) -> String {
-    let db = database(dir).await;
-    let store = session_store(&db);
-    store.migrate().await.unwrap();
-    let record = Record {
-        id: Id(id),
-        data: [(key.to_owned(), value)].into(),
-        expiry_date,
-    };
-    store.save(&record).await.unwrap();
-    format!("fronde_session={}", Id(id))
-}
-
 async fn sign_out(addr: SocketAddr, cookie: &str) -> reqwest::Response {
     timeout(
         WAIT,
@@ -1125,99 +1050,12 @@ async fn sign_out(addr: SocketAddr, cookie: &str) -> reqwest::Response {
     .unwrap()
 }
 
+/// The server purges expired key-value entries at start, then every hour.
 #[tokio::test]
-async fn sign_out_deletes_the_session_row() {
-    let dir = tempfile::tempdir().unwrap();
-    let (addr, _) = start(dir.path()).await;
-    assert_eq!(session_rows(dir.path()).await, 0);
-
-    let cookie = sign_in(addr).await;
-    assert_eq!(session_rows(dir.path()).await, 1);
-    // A second browser signs in beside the first.
-    let other = sign_in(addr).await;
-    assert_eq!(session_rows(dir.path()).await, 2);
-
-    assert_eq!(sign_out(addr, &cookie).await.status(), 303);
-    assert_eq!(session_rows(dir.path()).await, 1);
-    assert_eq!(get(addr, "/", Some(&cookie)).await.status(), 303);
-    assert_eq!(get(addr, "/", Some(&other)).await.status(), 200);
-}
-
-#[tokio::test]
-async fn the_database_holds_no_session_id() {
-    let dir = tempfile::tempdir().unwrap();
-    let (addr, _) = start(dir.path()).await;
-    let cookie = sign_in(addr).await;
-    assert_eq!(get(addr, "/", Some(&cookie)).await.status(), 200);
-
-    let id = cookie
-        .strip_prefix("fronde_session=")
-        .unwrap()
-        .parse::<Id>()
-        .unwrap();
-    let db = database(dir.path()).await;
-    let rows: Vec<(String, Vec<u8>)> = sqlx::query_as("SELECT id, data FROM tower_sessions")
-        .fetch_all(db.get_sqlite_connection_pool())
-        .await
-        .unwrap();
-    assert_eq!(rows.len(), 1);
-    let (stored, data) = &rows[0];
-    assert_eq!(*stored, fronde::sessions::stored_id(&id).to_string());
-    assert_ne!(*stored, id.to_string());
-    for raw in [id.0.to_le_bytes(), id.0.to_be_bytes()] {
-        assert!(
-            !data.windows(raw.len()).any(|window| window == raw),
-            "the row's data holds the session id"
-        );
-    }
-    assert!(!String::from_utf8_lossy(data).contains(&id.to_string()));
-}
-
-#[tokio::test]
-async fn expired_session_is_refused_before_the_purge() {
-    let dir = tempfile::tempdir().unwrap();
-    let (addr, _) = start(dir.path()).await;
-    // Planted after the start, so the purge has not seen it: only its expiry refuses it.
-    let expired = plant_session(
-        dir.path(),
-        7,
-        OffsetDateTime::now_utc() - time::Duration::minutes(1),
-    )
-    .await;
-    let live = plant_session(
-        dir.path(),
-        8,
-        OffsetDateTime::now_utc() + time::Duration::days(1),
-    )
-    .await;
-
-    let page = get(addr, "/", Some(&expired)).await;
-    assert_eq!(page.status(), 303);
-    assert_eq!(page.headers()[LOCATION], "/sign-in");
-    // The browser may be told to drop the cookie, never given a fresh lifetime for it.
-    if let Some(cleared) = page.headers().get(SET_COOKIE) {
-        let cleared = cleared.to_str().unwrap();
-        assert!(cleared.contains("Max-Age=0"), "{cleared}");
-    }
-    let mut socket = connect(addr, Some(&expired), Some(&format!("http://{addr}")))
-        .await
-        .unwrap();
-    assert_eq!(close_code(&mut socket).await, 4401);
-    assert_eq!(session_rows(dir.path()).await, 2);
-
-    // The same row with a later expiry opens the chat: the expiry alone refused it.
-    assert_eq!(get(addr, "/", Some(&live)).await.status(), 200);
-}
-
-#[tokio::test]
-async fn expired_sessions_are_purged() {
+async fn expired_entries_are_purged() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     fronde_hub::private::prepare_data_dir(&data).unwrap();
-    let past = OffsetDateTime::now_utc() - time::Duration::minutes(1);
-    let future = OffsetDateTime::now_utc() + time::Duration::days(1);
-    plant_session(dir.path(), 1, past).await;
-    let live = plant_session(dir.path(), 2, future).await;
     {
         let db = database(dir.path()).await;
         fronde_db::kv::set(&db, "test", "old", b"x".to_vec(), Some(Duration::ZERO))
@@ -1227,13 +1065,9 @@ async fn expired_sessions_are_purged() {
             .await
             .unwrap();
     }
-    assert_eq!(session_rows(dir.path()).await, 2);
 
-    // The server purges at start, then every hour.
-    let (addr, _) = start(dir.path()).await;
+    let _server = start(dir.path()).await;
 
-    assert_eq!(session_rows(dir.path()).await, 1);
-    assert_eq!(get(addr, "/", Some(&live)).await.status(), 200);
     let db = database(dir.path()).await;
     let keys: Vec<String> = sqlx::query_scalar(r#"SELECT "key" FROM kv WHERE scope = 'test'"#)
         .fetch_all(db.get_sqlite_connection_pool())
@@ -1382,7 +1216,7 @@ async fn oversized_message_closes_the_socket() {
 }
 
 #[tokio::test]
-async fn session_survives_restart() {
+async fn the_cookie_survives_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let first = Server::spawn(dir.path(), "info");
     let cookie = sign_in(first.addr).await;
@@ -1397,11 +1231,7 @@ async fn session_survives_restart() {
     let (log_id, _) = hello(&mut socket, 0, None).await;
     assert!(!log_id.is_empty());
 
-    // Signing out still ends it, across the restart too.
-    assert_eq!(sign_out(second.addr, &cookie).await.status(), 303);
     second.kill();
-    let third = Server::spawn(dir.path(), "info");
-    assert_eq!(get(third.addr, "/", Some(&cookie)).await.status(), 303);
 }
 
 #[tokio::test]
@@ -1456,7 +1286,7 @@ async fn bad_answer_is_a_notice_not_a_log_line() {
 }
 
 #[tokio::test]
-async fn session_id_is_never_logged() {
+async fn the_cookie_and_password_are_never_logged() {
     let dir = tempfile::tempdir().unwrap();
     // Everything every library logs, from every thread of the process.
     let server = Server::spawn(dir.path(), "trace");
@@ -1466,21 +1296,13 @@ async fn session_id_is_never_logged() {
     let mut socket = open_chat(addr, &cookie).await;
     hello(&mut socket, 0, None).await;
     drop(socket);
-    assert_eq!(get(addr, "/", Some(FORGED)).await.status(), 303);
     assert_eq!(sign_out(addr, &cookie).await.status(), 303);
-    assert_eq!(get(addr, "/", Some(&cookie)).await.status(), 303);
     let log = server.kill();
 
-    // The session layer's own lines are there: the filter let everything through.
-    assert!(log.contains("saving session"), "{log}");
+    assert!(log.contains("TRACE"), "{log}");
     let value = cookie.strip_prefix("fronde_session=").unwrap();
-    let id = value.parse::<Id>().unwrap();
-    // The cookie's text, and the number it encodes, which `Id`'s `Debug` prints.
-    for secret in [value.to_owned(), id.0.to_string()] {
-        assert!(
-            !log.contains(&secret),
-            "the log shows the session id {secret}"
-        );
+    for secret in [value, PASSWORD] {
+        assert!(!log.contains(secret), "the log shows {secret}");
     }
 }
 
@@ -2629,32 +2451,6 @@ async fn usage_pushed_on_change() {
     assert_eq!(again, usage);
 }
 
-/// A session from before names (`signed_in` alone) signs no one in: one in the database at the
-/// upgrade is deleted at start, one written later is refused at its first request.
-#[tokio::test]
-async fn old_session_signs_in_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("data");
-    fronde_hub::private::prepare_data_dir(&data).unwrap();
-    let later = OffsetDateTime::now_utc() + time::Duration::days(1);
-    let before = plant_session_holding(dir.path(), 1, later, "signed_in", true.into()).await;
-    let (addr, _) = start(dir.path()).await;
-    assert_eq!(session_rows(dir.path()).await, 0);
-    let after = plant_session_holding(dir.path(), 2, later, "signed_in", true.into()).await;
-    for cookie in [&before, &after] {
-        let page = get(addr, "/", Some(cookie)).await;
-        assert_eq!(page.status(), 303);
-        assert_eq!(page.headers()[LOCATION], "/sign-in");
-        let mut socket = connect(addr, Some(cookie), Some(&format!("http://{addr}")))
-            .await
-            .unwrap();
-        assert_eq!(close_code(&mut socket).await, 4401);
-    }
-    // Signing in again opens the chat.
-    let cookie = sign_in(addr).await;
-    assert_eq!(get(addr, "/", Some(&cookie)).await.status(), 200);
-}
-
 /// Starts `config` with a fake agent; the server task is returned to stop it.
 async fn run(
     config: fronde_hub::config::Config,
@@ -2697,67 +2493,6 @@ async fn opens(addr: SocketAddr, cookie: &str) -> bool {
     };
     assert_eq!(page, socket_opens);
     page
-}
-
-/// When `[data] user` changes (Alix, then bob, in the legacy form), Alix's session never acts as
-/// bob: it is signed out, and bob signs in himself.
-#[tokio::test]
-async fn a_renamed_owners_session_never_acts_as_the_new_owner() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path();
-    let (addr, server) = run(config(path, true), path).await;
-    let alix = sign_in(addr).await;
-    assert!(opens(addr, &alix).await);
-    stop(server).await;
-
-    let mut renamed = config(path, true);
-    renamed.data.user = "bob".into();
-    let (addr, _server) = run(renamed, path).await;
-    assert_eq!(session_rows(path).await, 0);
-    assert!(!opens(addr, &alix).await);
-    let bob = sign_in(addr).await;
-    let mut socket = open_chat(addr, &bob).await;
-    say(
-        &mut socket,
-        ClientMsg::Hello {
-            last_seq: 0,
-            log_id: None,
-            thread: None,
-        },
-    )
-    .await;
-    let ServerMsg::Hello { user, .. } = next_message(&mut socket).await else {
-        panic!("no hello");
-    };
-    assert_eq!(user.as_deref(), Some("bob"));
-}
-
-/// The form without a name still signs in, as do their
-/// name and the name with spaces around it; another name does not, even with the right password.
-#[tokio::test]
-async fn single_user_signs_in_without_a_name() {
-    let dir = tempfile::tempdir().unwrap();
-    let (addr, _) = start(dir.path()).await;
-    for name in ["", "Alix", "  Alix "] {
-        let cookie = sign_in_as(addr, name, PASSWORD).await;
-        let mut socket = open_chat(addr, &cookie).await;
-        say(
-            &mut socket,
-            ClientMsg::Hello {
-                last_seq: 0,
-                log_id: None,
-                thread: None,
-            },
-        )
-        .await;
-        let ServerMsg::Hello { user, .. } = next_message(&mut socket).await else {
-            panic!("no hello");
-        };
-        assert_eq!(user.as_deref(), Some("Alix"), "{name:?}");
-    }
-    let other = post_sign_in(addr, "Bob", PASSWORD).await;
-    assert_eq!(other.headers()[LOCATION], "/sign-in?error=1");
-    assert!(other.headers().get(SET_COOKIE).is_none());
 }
 
 /// `fronde serve` keeps the accounts' stored tokens out of every card: an outside client
@@ -2826,25 +2561,18 @@ async fn post_sign_in_from(
 }
 
 /// The sign-in and sign-out forms take posts from Fronde's own pages only: another site can
-/// neither sign a browser in as someone else (login CSRF), nor lock a name out by posting wrong
-/// passwords from its visitors' browsers, nor sign them out.
+/// neither try passwords from its visitors' browsers, nor sign them out.
 #[tokio::test]
 async fn sign_in_forms_refuse_other_origins() {
     let dir = tempfile::tempdir().unwrap();
     let (addr, _) = start(dir.path()).await;
-    let right = form_body(&[("name", "Alix"), ("password", PASSWORD)]);
+    let right = form_body(&[("password", PASSWORD)]);
     for origin in [Some("http://evil.example"), Some("null"), None] {
         let refused = post_sign_in_from(addr, origin, right.clone()).await;
         assert_eq!(refused.status(), 403, "{origin:?}");
         assert!(refused.headers().get(SET_COOKIE).is_none(), "{origin:?}");
     }
-    // Wrong passwords posted from elsewhere are not counted.
-    let wrong = form_body(&[("name", "Alix"), ("password", "nope")]);
-    for _ in 0..6 {
-        let refused = post_sign_in_from(addr, Some("http://evil.example"), wrong.clone()).await;
-        assert_eq!(refused.status(), 403);
-    }
-    let cookie = sign_in_as(addr, "Alix", PASSWORD).await;
+    let cookie = sign_in(addr).await;
 
     let out = timeout(
         WAIT,
@@ -2858,46 +2586,31 @@ async fn sign_in_forms_refuse_other_origins() {
     .unwrap()
     .unwrap();
     assert_eq!(out.status(), 403);
-    assert_eq!(get(addr, "/", Some(&cookie)).await.status(), 200);
+    assert!(out.headers().get(SET_COOKIE).is_none());
 }
 
-/// Signing out in one tab closes the session's other sockets at once, and only that session's.
+/// Signing out closes every socket, so that the other tabs of that browser stop. A page whose
+/// browser still has the cookie reconnects. A sign-out without the cookie closes nothing.
 #[tokio::test]
-async fn signing_out_closes_the_sessions_other_sockets() {
+async fn signing_out_closes_the_sockets() {
     let dir = tempfile::tempdir().unwrap();
     let (addr, _) = start(dir.path()).await;
-    let cookie = sign_in_as(addr, "Alix", PASSWORD).await;
-    let elsewhere = sign_in_as(addr, "Alix", PASSWORD).await;
+    let cookie = sign_in(addr).await;
     let mut other_tab = open_chat(addr, &cookie).await;
-    let mut third_tab = open_chat(addr, &cookie).await;
-    let mut other_session = open_chat(addr, &elsewhere).await;
-    for socket in [&mut other_tab, &mut third_tab, &mut other_session] {
-        hello(socket, 0, None).await;
-    }
+    hello(&mut other_tab, 0, None).await;
 
-    let out = timeout(
-        WAIT,
-        client()
-            .post(format!("http://{addr}/auth/sign-out"))
-            .header(ORIGIN, format!("http://{addr}"))
-            .header(COOKIE, &cookie)
-            .send(),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(out.status(), 303);
+    assert_eq!(sign_out(addr, FORGED).await.status(), 303);
+    let quiet = timeout(Duration::from_millis(500), other_tab.next()).await;
+    assert!(quiet.is_err(), "a sign-out without the cookie closed it");
 
-    assert_eq!(close_code(&mut other_tab).await, CLOSE_SIGNED_OUT);
-    assert_eq!(close_code(&mut third_tab).await, CLOSE_SIGNED_OUT);
-    let quiet = timeout(Duration::from_millis(500), other_session.next()).await;
-    assert!(quiet.is_err(), "another session's socket was closed");
+    assert_eq!(sign_out(addr, &cookie).await.status(), 303);
+    assert_eq!(close_code(&mut other_tab).await, 1012);
+    assert!(opens(addr, &cookie).await);
 }
 
-/// Changing the password signs out every session: the one way to revoke a browser left signed
-/// in.
+/// Changing the password or `server.token` signs every browser out.
 #[tokio::test]
-async fn a_password_change_signs_out() {
+async fn a_new_password_or_token_signs_out() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     let (addr, server) = run(config(path, true), path).await;
@@ -2907,70 +2620,90 @@ async fn a_password_change_signs_out() {
 
     let changed = config(path, true);
     fronde_hub::private::write(path.join("password"), "a new password to type").unwrap();
+    let (addr, server) = run(changed, path).await;
+    assert!(!opens(addr, &first).await);
+    stop(server).await;
+
+    let changed = config(path, true);
+    fronde_hub::private::write(
+        path.join("token"),
+        "another token of at least 32 characters",
+    )
+    .unwrap();
     let (addr, _server) = run(changed, path).await;
     assert!(!opens(addr, &first).await);
-    assert_eq!(
-        session_rows(path).await,
-        0,
-        "the old session is deleted at start"
-    );
-    sign_in_as(addr, "Alix", "a new password to type").await;
 }
 
-/// A session written while the server runs is read as no one's unless it carries the binding
-/// of the password: the session is checked at each request, not only at start.
+/// [`config`] with `[web] auth = "none"`, listening on `listen`.
+fn open_config(dir: &Path, listen: &str) -> fronde_hub::config::Config {
+    let mut config = config(dir, false);
+    config.server.listen = listen.parse().unwrap();
+    config.web = Some(toml::from_str("auth = \"none\"").unwrap());
+    config
+}
+
+/// With `[web] auth = "none"` there is no sign-in on a loopback address. Only requests for a
+/// loopback name are answered, so a page of another site that resolves its name to this machine
+/// gets nothing.
 #[tokio::test]
-async fn a_session_planted_while_running_is_refused() {
+async fn auth_none_opens_loopback_names_only() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path();
-    let (addr, _) = start(path).await;
-    let later = OffsetDateTime::now_utc() + time::Duration::days(1);
-    let other = plant_session_with(
-        path,
-        11,
-        later,
-        [
-            ("user", "paul".into()),
-            ("binding", binding_of("paul", "password-of-paul").into()),
-        ],
-    )
-    .await;
-    let forged = plant_session_with(
-        path,
-        12,
-        later,
-        [("user", "Alix".into()), ("binding", "0".repeat(64).into())],
-    )
-    .await;
-    let unbound = plant_session_with(path, 13, later, [("user", "Alix".into())]).await;
-    for cookie in [&other, &forged, &unbound] {
-        assert!(!opens(addr, cookie).await, "{cookie}");
+    let (connector, _) = fake_connector();
+    let config = open_config(dir.path(), "127.0.0.1:0");
+    let addr = start_with(config, connector, &site(dir.path())).await;
+
+    let home = get(addr, "/", None).await;
+    assert_eq!(home.status(), 200);
+    assert!(home.headers().get(SET_COOKIE).is_none());
+    let mut socket = connect(addr, None, Some(&format!("http://{addr}")))
+        .await
+        .unwrap();
+    hello(&mut socket, 0, None).await;
+
+    let rebound = format!("evil.example:{}", addr.port());
+    for path in ["/", "/ws", "/sign-in"] {
+        let page = timeout(
+            WAIT,
+            client()
+                .get(format!("http://{addr}{path}"))
+                .header(reqwest::header::HOST, &rebound)
+                .send(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(page.status(), 403, "{path}");
     }
+    let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
+    let headers = request.headers_mut();
+    headers.insert("host", rebound.parse().unwrap());
+    headers.insert("origin", format!("http://{rebound}").parse().unwrap());
+    let refused = timeout(WAIT, tokio_tungstenite::connect_async(request))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(status_of(refused), 403);
+    // `/mcp` and `/health` do not depend on the chat's sign-in.
+    assert_eq!(get(addr, "/health", None).await.status(), 200);
 }
 
-/// Writes a session holding `data`, that expires at `expiry_date`, straight into the database,
-/// and returns its cookie.
-/// The binding a session signed in as `name` with `password` carries, under [`TOKEN`].
-fn binding_of(name: &str, password: &str) -> String {
-    fronde::session_binding(&TOKEN.to_owned().into(), name, &password.to_owned().into())
-}
-
-async fn plant_session_with<const N: usize>(
-    dir: &Path,
-    id: i128,
-    expiry_date: OffsetDateTime,
-    data: [(&str, serde_json::Value); N],
-) -> String {
-    let db = database(dir).await;
-    let store = session_store(&db);
-    store.migrate().await.unwrap();
-    let record = Record {
-        id: Id(id),
-        data: data.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
-        expiry_date,
-    };
-    store.save(&record).await.unwrap();
-    format!("fronde_session={}", Id(id))
+/// `[web] auth = "none"` never serves an address the network may reach.
+#[tokio::test]
+async fn auth_none_refuses_to_serve_the_network() {
+    let dir = tempfile::tempdir().unwrap();
+    let (connector, _) = fake_connector();
+    let config = open_config(dir.path(), "0.0.0.0:0");
+    let error = timeout(
+        WAIT,
+        fronde::start_with(config, connector, &site(dir.path())),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("only for a loopback"),
+        "{error:#}"
+    );
 }
 
 /// A refused `hello` leaves the socket streaming nothing: the page now shows the thread it named,

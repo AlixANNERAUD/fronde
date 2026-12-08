@@ -108,6 +108,28 @@ impl Config {
             .chain(sources)
     }
 
+    /// `[web]` asks for a password, or turns signing in off on a loopback address only.
+    pub fn check_web(&self) -> anyhow::Result<()> {
+        let Some(web) = &self.web else {
+            return Ok(());
+        };
+        let listen = self.server.listen;
+        match (web.auth, &web.password) {
+            (None, None) => bail!(
+                "[web] has no password: set [web] password = {{ file = \"…\" }} or {{ env = \"…\" }}, \
+                 or auth = \"none\" when [server] listen is a loopback address"
+            ),
+            (Some(WebAuthentication::Disabled), Some(_)) => {
+                bail!("[web] auth = \"none\" and password are both set: remove one")
+            }
+            (Some(WebAuthentication::Disabled), None) if !listen.ip().is_loopback() => bail!(
+                "[web] auth = \"none\" is only for a loopback [server] listen address, such as \
+                 127.0.0.1:8484: {listen} may be reached from the network; set [web] password"
+            ),
+            _ => Ok(()),
+        }
+    }
+
     /// The provider accounts agents sign in with: the `[accounts]` declared, or else the one
     /// account the legacy form stands for, named [`LEGACY_ACCOUNT`], on Claude, reading
     /// `[agent] oauth_token`, else `CLAUDE_CODE_OAUTH_TOKEN` when Fronde's environment held it
@@ -411,11 +433,21 @@ pub struct PythonConfig {
 /// The name of the source that serves `code_run_python`.
 pub const PYTHON_SOURCE: &str = "python";
 
+/// `[web] auth`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum WebAuthentication {
+    /// `"none"`: no sign-in.
+    #[serde(rename = "none")]
+    Disabled,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebConfig {
-    /// The password the chat asks for: required.
+    /// The password the chat asks for; required unless `auth` turns signing in off.
     pub password: Option<Secret>,
+    /// `"none"` turns signing in off, on a loopback `[server] listen` address only.
+    pub auth: Option<WebAuthentication>,
     /// Mark the session cookie `Secure`; turn on when the page is served over https.
     #[serde(default)]
     pub secure_cookie: bool,
@@ -1180,15 +1212,7 @@ fn parse(text: &str, base: &Path, name: &str) -> anyhow::Result<Config> {
         password.anchor(base);
         password.not_stored("web.password")?;
     }
-    if config
-        .web
-        .as_ref()
-        .is_some_and(|web| web.password.is_none())
-    {
-        bail!(
-            "[web] has no password: set [web] password = {{ file = \"…\" }} or {{ env = \"…\" }}"
-        );
-    }
+    config.check_web()?;
     for source in &mut config.sources {
         match source {
             SourceConfig::Mcp(m) => {
