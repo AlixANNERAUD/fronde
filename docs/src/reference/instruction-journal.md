@@ -342,6 +342,10 @@ the history gives no reason, the entry says so.
   redirect to a site that is not allowed also fails." Rationale: the agent can ask for the named
   origin. Expected: the agent sends `permission` for it. Observed: to observe. Scope: general.
   Evaluation: `extension/test/runner.test.ts` and `extension/end-to-end`.
+- 2026-12-08, commit `fix: run no page command after the tab changed origin`. Surface: `pages.ts`
+  `moved`. Change: add "The tab left <origin>: take a new snapshot, then try again." Rationale:
+  say why the command did nothing. Expected: the agent reads the page again before it acts.
+  Observed: to observe. Scope: general. Evaluation: `extension/test/pages.test.ts`.
 
 ## Surfaces
 

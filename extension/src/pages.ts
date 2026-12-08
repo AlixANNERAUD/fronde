@@ -28,15 +28,23 @@ async function allowedTab(request: PageRequest, { tabs, gate }: PageDependencies
   return tab;
 }
 
-async function inPage(tab: number, command: PageCommand): Promise<Record<string, unknown>> {
-  const target = { tabId: tab };
+/** The tab can navigate between the check of its origin and a script: the script checks again. */
+const moved = (origin: string): RequestError =>
+  new RequestError("failed", `The tab left ${origin}: take a new snapshot, then try again.`);
+
+async function inPage(tab: { id: number; url: string }, command: PageCommand): Promise<Record<string, unknown>> {
+  const target = { tabId: tab.id };
+  const origin = originOf(tab.url);
   await browser.scripting.executeScript({ target, files: ["page.js"] });
   const [injected] = await browser.scripting.executeScript({
     target,
-    func: (given: PageCommand) =>
-      (globalThis as unknown as { frondePage(c: PageCommand): PageOutcome }).frondePage(given),
-    args: [command],
+    func: (given: PageCommand, expected: string) =>
+      location.origin === expected
+        ? (globalThis as unknown as { frondePage(c: PageCommand): PageOutcome }).frondePage(given)
+        : "moved",
+    args: [command, origin],
   });
+  if (injected?.result === "moved") throw moved(origin);
   const outcome = injected?.result as PageOutcome | undefined;
   if (!outcome) throw new RequestError("failed", "The page did not answer: it may be loading. Wait, then try again.");
   if (!outcome.ok) throw new RequestError(outcome.code, outcome.message);
@@ -65,7 +73,7 @@ async function wait(request: PageRequest, dependencies: PageDependencies) {
       const command: PageCommand = { action: "wait" };
       if (request.selector) command.selector = request.selector;
       if (request.text) command.text = request.text;
-      if ((await inPage(tab.id, command))["found"]) return {};
+      if ((await inPage(tab, command))["found"]) return {};
     } catch (error) {
       // A page that is loading takes no script, and a sign-in may pass through another site.
       const transient = !(error instanceof RequestError) || ["failed", "origin_not_permitted"].includes(error.code);
@@ -85,6 +93,8 @@ async function screenshot(request: PageRequest, dependencies: PageDependencies) 
   await browser.tabs.update(tab.id, { active: true });
   await delay(300);
   const image = await browser.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  // The tab may show another site by now.
+  await allowedTab(request, dependencies);
   const body = image.slice(image.indexOf(",") + 1);
   if (body.length > (MAX_BODY_BYTES * 4) / 3) {
     throw new RequestError("too_large", "The screenshot is too large: make the window smaller.");
@@ -135,10 +145,12 @@ async function downloadStarted(tab: string, click: () => Promise<unknown>, timeo
 }
 
 /** Reads a `blob:` or `data:` address, which only the page itself can reach. */
-async function readInPage(tab: number, url: string) {
+async function readInPage(tab: { id: number; url: string }, url: string) {
+  const origin = originOf(tab.url);
   const [injected] = await browser.scripting.executeScript({
-    target: { tabId: tab },
-    func: async (address: string, limit: number) => {
+    target: { tabId: tab.id },
+    func: async (address: string, limit: number, expected: string) => {
+      if (location.origin !== expected) return "moved";
       const blob = await (await fetch(address)).blob();
       const reader = new FileReader();
       const encoded = await new Promise<string>((resolve, reject) => {
@@ -148,8 +160,9 @@ async function readInPage(tab: number, url: string) {
       });
       return { mime: blob.type, body: encoded.slice(encoded.indexOf(",") + 1), truncated: blob.size > limit };
     },
-    args: [url, MAX_BODY_BYTES],
+    args: [url, MAX_BODY_BYTES, origin],
   });
+  if (injected?.result === "moved") throw moved(origin);
   const result = injected?.result as { mime: string; body: string; truncated: boolean } | undefined;
   if (!result) throw new RequestError("failed", "The page could not read its own download.");
   return result;
@@ -162,10 +175,10 @@ async function download(request: PageRequest, dependencies: PageDependencies) {
     const command: PageCommand = { action: "click" };
     if (request.ref) command.ref = request.ref;
     if (request.selector) command.selector = request.selector;
-    url = await downloadStarted(tab.url, () => inPage(tab.id, command), request.timeout_ms ?? DEFAULT_TIMEOUT_MS);
+    url = await downloadStarted(tab.url, () => inPage(tab, command), request.timeout_ms ?? DEFAULT_TIMEOUT_MS);
   }
   if (url.startsWith("blob:") || url.startsWith("data:")) {
-    return { url: url.slice(0, 200), filename: "download", ...(await readInPage(tab.id, url)) };
+    return { url: url.slice(0, 200), filename: "download", ...(await readInPage(tab, url)) };
   }
   const value = await runFetch({ method: "GET", url }, dependencies.runner);
   if (value.status >= 400) throw new RequestError("failed", `The site answered ${value.status} to the download.`);
@@ -212,7 +225,7 @@ export async function runPage(request: PageRequest, dependencies: PageDependenci
         command.text = request.text;
         command.submit = request.submit === true;
       }
-      return inPage(tab.id, command);
+      return inPage(tab, command);
     }
     default:
       throw new RequestError("unsupported", `Unknown page action "${request.action}": update the extension.`);

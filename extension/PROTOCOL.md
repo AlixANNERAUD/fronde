@@ -254,7 +254,8 @@ not private windows, not Firefox containers.
 All page requests have `"type": "page"` and an `action`. A `tab` is a number that the extension
 gave. The extension acts only on tabs that it opened, and on tabs that those tabs opened. All of
 them are in one window, in a tab group "Fronde" where the browser has tab groups. The current
-origin of the tab must be approved.
+origin of the tab must be approved. A script that finds the tab on another origin does nothing,
+and the result is `failed`.
 
 | `action` | Fields | Result value |
 | --- | --- | --- |
