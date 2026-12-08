@@ -503,6 +503,7 @@ pub fn form(message: &str, schema: &Value) -> Result<Elicited, Refused> {
         truncated: notes.truncated,
         replaced: notes.replaced,
         during: Vec::new(),
+        url: None,
     };
     // Cleaned texts fit by construction; a check that fails here is a bug to refuse, not show.
     card.check().map_err(refuse)?;

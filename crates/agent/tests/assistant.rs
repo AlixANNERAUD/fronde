@@ -986,6 +986,7 @@ async fn requests_are_shown_in_the_conversation() {
         truncated: false,
         replaced: false,
         during: Vec::new(),
+        url: None,
     };
     let waiter = requests
         .ask(Ask {
@@ -1066,6 +1067,7 @@ fn question_card() -> fronde_protocol::Card {
         truncated: false,
         replaced: false,
         during: Vec::new(),
+        url: None,
     }
 }
 

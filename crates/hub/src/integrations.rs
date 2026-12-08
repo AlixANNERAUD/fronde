@@ -539,6 +539,7 @@ fn setup_card(
         truncated: notes.truncated,
         replaced: notes.replaced,
         during: Vec::new(),
+        url: None,
     };
     card.check()?;
     Ok(card)
@@ -1114,6 +1115,7 @@ async fn confirm(
         truncated: false,
         replaced: false,
         during: Vec::new(),
+        url: None,
     };
     match ask(setup, context, card, timeout).await {
         Ok(Resolution::Answered(_)) => Ok(()),
@@ -1290,6 +1292,7 @@ async fn show_snippet(setup: &Setup, context: &CallContext, name: &str, snippet:
         truncated: false,
         replaced: false,
         during: Vec::new(),
+        url: None,
     };
     if let Err(error) = card.check() {
         tracing::warn!(

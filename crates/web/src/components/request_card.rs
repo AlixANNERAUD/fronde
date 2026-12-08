@@ -107,7 +107,7 @@ pub fn RequestCard(
     open: bool,
     on_send: EventHandler<Outgoing>,
 ) -> Element {
-    let (message, fields, submit, truncated, replaced, during) = match card {
+    let (message, fields, submit, truncated, replaced, during, url) = match card {
         Card::Permission {
             title,
             tool,
@@ -140,7 +140,8 @@ pub fn RequestCard(
             truncated,
             replaced,
             during,
-        } => (message, fields, submit, truncated, replaced, during),
+            url,
+        } => (message, fields, submit, truncated, replaced, during, url),
         Card::Secret {
             label,
             reason,
@@ -179,6 +180,7 @@ pub fn RequestCard(
                 truncated,
                 replaced,
                 during,
+                url,
                 // Who gets what is typed here, when it is not Fronde.
                 goes_to: from.as_deref().map(|name| format!("« {name} » {}", outside(server))),
                 refusal,
@@ -486,9 +488,9 @@ fn key_place(place: KeyPlace) -> &'static str {
     }
 }
 
-/// The page a secret card links to and the host its button names, for an https address only:
-/// anything else (another scheme, a user before the host) gets no link, whatever the server let
-/// through.
+/// The page a secret card or a form links to and the host its button names, for an https
+/// address only: anything else (another scheme, a user before the host) gets no link, whatever
+/// the server let through.
 fn link(url: &str) -> Option<(String, String)> {
     let rest = url.strip_prefix("https://")?;
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
@@ -940,6 +942,8 @@ fn FormCard(
     replaced: bool,
     /// For an upstream server's form, whose calls the server was serving.
     during: Vec<CallBy>,
+    /// A page to open: Fronde's own forms only.
+    url: Option<String>,
     /// Who gets the answer, quoted and marked, when it is not Fronde.
     goes_to: Option<String>,
     refusal: Option<String>,
@@ -969,7 +973,13 @@ fn FormCard(
         truncated,
         replaced,
         during: during.clone(),
+        url: url.clone(),
     };
+    let link_class = format!(
+        "inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium [&_svg]:size-4 {} {} {BUTTON_CLASS}",
+        ButtonVariant::Outline.as_str(),
+        ButtonSize::Default.as_str()
+    );
     let send = use_callback({
         let radios = radios.clone();
         let fields = fields.clone();
@@ -1032,6 +1042,17 @@ fn FormCard(
             CardContent { class: "flex flex-col gap-6",
                 if !message.is_empty() {
                     p { class: "text-sm whitespace-pre-wrap wrap-break-word", "{message}" }
+                }
+                if let Some((href, host)) = url.as_deref().and_then(link) {
+                    a {
+                        id: "r{id}-url",
+                        href,
+                        target: "_blank",
+                        rel: "noopener noreferrer",
+                        class: "{link_class}",
+                        ExternalLink {}
+                        "Ouvrir {host}"
+                    }
                 }
                 if let Some(calls) = calls_text(&during) {
                     p { id: "r{id}-during", class: "text-muted-foreground text-xs", "{calls}" }
@@ -1643,6 +1664,7 @@ mod tests {
             truncated: false,
             replaced: false,
             during: Vec::new(),
+            url: None,
         }
     }
 
@@ -2488,6 +2510,34 @@ mod tests {
             let page = render(props(secret_card(Some(url), false)));
             assert!(tag(&page, "r7-url").is_none(), "{url}: {page}");
             assert!(!page.contains("Ouvrir"), "{url}: {page}");
+        }
+    }
+
+    /// A sign-in card: a form with no field, its page as a button, https only.
+    #[test]
+    fn form_url_only_https() {
+        let form = |url: &str| Card::Form {
+            message: "Connecter le compte Codex « work »\n\nABCD-EFGH".into(),
+            fields: Vec::new(),
+            submit: Some("J'ai saisi le code".into()),
+            truncated: false,
+            replaced: false,
+            during: Vec::new(),
+            url: Some(url.into()),
+        };
+        let page = render(props(form("https://auth.openai.com/codex/device")));
+        let link = tag(&page, "r7-url").unwrap_or_else(|| panic!("{page}"));
+        assert!(
+            link.contains(r#"href="https://auth.openai.com/codex/device""#),
+            "{link}"
+        );
+        assert!(link.contains(r#"rel="noopener noreferrer""#), "{link}");
+        assert!(page.contains("Ouvrir auth.openai.com"), "{page}");
+        assert!(page.contains("ABCD-EFGH"), "{page}");
+        assert!(page.contains("saisi le code"), "{page}");
+        for url in ["http://auth.openai.com/", "https://a@evil.example/"] {
+            let page = render(props(form(url)));
+            assert!(tag(&page, "r7-url").is_none(), "{url}: {page}");
         }
     }
 

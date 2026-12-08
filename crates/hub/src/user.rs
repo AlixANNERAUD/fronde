@@ -727,6 +727,7 @@ fn check(args: &AskArgs) -> Result<(Card, Duration), String> {
         truncated: false,
         replaced: false,
         during: Vec::new(),
+        url: None,
     };
     Ok((card, timeout))
 }

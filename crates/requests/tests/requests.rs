@@ -138,6 +138,7 @@ fn question() -> Card {
         truncated: false,
         replaced: false,
         during: Vec::new(),
+        url: None,
     }
 }
 
@@ -870,6 +871,7 @@ async fn every_card_is_checked_before_it_is_written() {
         truncated: false,
         replaced: false,
         during: Vec::new(),
+        url: None,
     };
     let error = requests.ask(hidden).await.unwrap_err();
     assert!(format!("{error:#}").contains("U+200B"), "{error:#}");
@@ -911,6 +913,7 @@ fn setup_form() -> Card {
         truncated: false,
         replaced: false,
         during: Vec::new(),
+        url: None,
     }
 }
 
@@ -1372,6 +1375,7 @@ async fn cut_tool_call_answer_is_delivered_late() {
                 truncated: false,
                 replaced: false,
                 during: Vec::new(),
+                url: None,
             },
             ..ask()
         })

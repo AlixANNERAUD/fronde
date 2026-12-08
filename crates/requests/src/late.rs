@@ -179,6 +179,7 @@ mod tests {
             truncated: false,
             replaced: false,
             during: Vec::new(),
+            url: None,
         }
     }
 

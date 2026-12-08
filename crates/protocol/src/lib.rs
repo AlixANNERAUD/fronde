@@ -565,6 +565,7 @@ mod tests {
             truncated: false,
             replaced: false,
             during: Vec::new(),
+            url: None,
         };
         let asked = Event::Request {
             id: 4,
@@ -933,6 +934,7 @@ mod tests {
                 truncated: false,
                 replaced: false,
                 during: Vec::new(),
+                url: None,
             },
             from: None,
             server: false,
@@ -958,6 +960,7 @@ mod tests {
                 truncated: false,
                 replaced: false,
                 during: Vec::new(),
+                url: None,
             },
             from: None,
             server: false,

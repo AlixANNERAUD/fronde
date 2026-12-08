@@ -128,6 +128,7 @@ fn question() -> Card {
         truncated: false,
         replaced: false,
         during: Vec::new(),
+        url: None,
     }
 }
 
@@ -2578,6 +2579,7 @@ fn setup_ask(assistant: &Assistant, turn: Option<u64>, password: bool) -> Ask {
             truncated: false,
             replaced: false,
             during: Vec::new(),
+            url: None,
         },
         admin_only: true,
         tied: true,

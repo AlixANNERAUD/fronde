@@ -100,6 +100,10 @@ pub enum Card {
         /// own, never a name the server or a client could fake.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         during: Vec<CallBy>,
+        /// A page to open, over https, shown as a button naming its host: only on Fronde's own
+        /// forms (an account's sign-in by device code), never on an agent's or a server's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
     },
     /// One secret, typed in a password box. Its value never comes back: not in the card, the
     /// stream, the request's row or the asker's answer.
@@ -160,9 +164,16 @@ impl Card {
                 fields,
                 submit,
                 during,
+                url,
                 ..
             } => {
                 text("message", message, MAX_MESSAGE, true)?;
+                if let Some(url) = url {
+                    text("url", url, MAX_URL, false)?;
+                    if !url.starts_with("https://") {
+                        return Err("a form's url must start with https://".into());
+                    }
+                }
                 for call in during {
                     if let CallBy::Client { name } = call {
                         text("a caller's name", name, MAX_LABEL, false)?;
@@ -1215,6 +1226,7 @@ mod tests {
             truncated: false,
             replaced: false,
             during: Vec::new(),
+            url: None,
         }
     }
 
@@ -1264,6 +1276,7 @@ mod tests {
             truncated: false,
             replaced: false,
             during: Vec::new(),
+            url: None,
         };
         let json = serde_json::to_string(&card).unwrap();
         assert_eq!(
@@ -2169,5 +2182,34 @@ mod tests {
             .without_secrets(),
             None
         );
+    }
+
+    /// A form's page is an https address, checked as any text.
+    #[test]
+    fn a_form_url_is_https() {
+        let form = |url: &str| Card::Form {
+            message: "Connecter le compte".into(),
+            fields: Vec::new(),
+            submit: None,
+            truncated: false,
+            replaced: false,
+            during: Vec::new(),
+            url: Some(url.into()),
+        };
+        assert_eq!(form("https://auth.openai.com/codex/device").check(), Ok(()));
+        for url in [
+            "http://auth.openai.com/",
+            "javascript:alert(1)",
+            "https://a\u{202e}b/",
+        ] {
+            assert!(form(url).check().is_err(), "{url}");
+        }
+        let json = serde_json::to_value(form("https://example.com/")).unwrap();
+        assert_eq!(json["url"], "https://example.com/");
+        let without: Card = serde_json::from_value(serde_json::json!({
+            "kind": "form", "fields": []
+        }))
+        .unwrap();
+        assert!(matches!(without, Card::Form { url: None, .. }));
     }
 }
