@@ -453,6 +453,7 @@ impl ToolHandler for UseTool {
 /// `search_tools`: the deferred tools that match a need and, for a thread's agent, the
 /// integrations that may bring some.
 struct SearchTools {
+    database: Option<fronde_db::DatabaseConnection>,
     registry: std::sync::Weak<Registry>,
     integrations: Option<Arc<dyn Integrations>>,
     /// Which threads are sub-agents', which are not told of the integrations.
@@ -490,6 +491,27 @@ impl SearchTools {
                 "description": integration.description,
                 "status": crate::integrations::AVAILABLE,
             }));
+        }
+        if let Some(database) = &self.database {
+            match crate::services::list(database).await {
+                Ok(services) => {
+                    let need = a.need.to_lowercase();
+                    for service in services
+                        .into_iter()
+                        .filter(|service| service.matches(&need))
+                    {
+                        found.push(
+                            json!({"service": service.name, "description": service.description}),
+                        );
+                    }
+                }
+                Err(error) => tracing::error!("Cannot list services for search: {error:#}"),
+            }
+        }
+        if found.len() > tools + listed.len() {
+            return ToolOutput::ok(found).with_next(
+                "Use a service through its gateway route, or call use_tool with a tool name.",
+            );
         }
         match (tools, listed.len()) {
             (0, 0) => ToolOutput::ok(found)
@@ -539,6 +561,7 @@ pub fn meta_tools(
     registry: &Arc<Registry>,
     integrations: Option<Arc<dyn Integrations>>,
     threads: Option<Arc<dyn ThreadControl>>,
+    database: Option<fronde_db::DatabaseConnection>,
 ) -> Vec<Tool> {
     let def = ToolDef {
         name: "search_tools".to_string(),
@@ -548,6 +571,7 @@ pub fn meta_tools(
         source: "hub".to_string(),
     };
     let h: Arc<dyn ToolHandler> = Arc::new(SearchTools {
+        database,
         registry: Arc::downgrade(registry),
         integrations,
         threads,

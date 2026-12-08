@@ -1,15 +1,69 @@
-//! Bound service credentials and direct connections.
+//! Services and their credentials, setup cards and discovery.
 
 mod credentials;
+mod tools;
 
 pub use credentials::{credential_headers, is_hop_header};
+pub(crate) use tools::service_tools;
 
 use crate::origin::{Locality, Origin, is_local, is_loopback, is_never_allowed};
 use anyhow::{Context as _, ensure};
+use fronde_db::DatabaseConnection;
+use fronde_db::services;
+use serde::Serialize;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+pub const GATEWAY_FORM: &str = "/s/<token>/<service>/<host>/<path>";
 pub const BROWSER_REQUIRED: &str = "The browser extension is not connected. Use a direct service or connect the extension when it is available.";
+
+#[derive(Serialize)]
+pub(crate) struct Listing {
+    pub name: String,
+    pub origins: Vec<String>,
+    pub policy: String,
+    pub via: String,
+    pub description: String,
+}
+
+impl Listing {
+    pub fn matches(&self, need: &str) -> bool {
+        let terms = |character: char| !character.is_alphanumeric();
+        need.split(terms)
+            .filter(|word| !word.is_empty() && !matches!(*word, "http" | "https"))
+            .any(|word| {
+                self.name.split(terms).any(|part| part == word)
+                    || self
+                        .origins
+                        .iter()
+                        .any(|origin| origin.split(terms).any(|part| part == word))
+            })
+    }
+}
+
+pub(crate) async fn list(db: &DatabaseConnection) -> anyhow::Result<Vec<Listing>> {
+    Ok(services::list(db)
+        .await?
+        .into_iter()
+        .map(|(service, origins)| {
+            let origins: Vec<_> = origins.into_iter().map(|origin| origin.origin).collect();
+            let description = format!(
+                "Service for {}. Policy: {}. Connection: {}. Use {}.",
+                origins.join(", "),
+                service.policy,
+                service.via,
+                GATEWAY_FORM
+            );
+            Listing {
+                name: service.name,
+                origins,
+                policy: service.policy,
+                via: service.via,
+                description,
+            }
+        })
+        .collect())
+}
 
 /// Resolve once and give the HTTP client only addresses that this origin may reach.
 pub async fn direct_client(

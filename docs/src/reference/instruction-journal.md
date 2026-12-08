@@ -330,6 +330,11 @@ the history gives no reason, the entry says so.
   Change: name the gateway fix for denied hosts, write policy and upstream authentication.
   Expected: a thread can resolve a refusal from the response. Observed: to observe.
   Evaluation: `crates/server/tests/services.rs`.
+- 2026-12-08, `feat: configure services and approve write leases`. Surfaces: thread home
+  instructions, `services_*` descriptions and answers, and `search_tools`. Change: state the
+  access ladder, show the gateway command and write lease workflow, and list configured
+  services in search. Expected: a thread starts with the official interface and asks for
+  access through cards. Observed: to observe. Evaluation: `crates/server/tests/services.rs`.
 
 ## Agent cannot recover from a failed browser request
 
@@ -365,7 +370,8 @@ the history gives no reason, the entry says so.
 | Persona | `crates/server/src/lib.rs` `system_prompt` | 2026-12-08 |
 | Sub-agent persona | `crates/agent/src/threads/children.rs` `SYSTEM_PROMPT` | 2026-11-17 |
 | MCP instructions | `crates/hub/src/guide.rs` `instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-12-08 |
-| `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools` | 2026-11-16 |
+| `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools` | 2026-12-08 |
+| Service tools | `crates/hub/src/services/tools.rs` | 2026-12-08 |
 | Gateway refusals and hints | `crates/server/src/gateway.rs` | 2026-12-08 |
 | Unknown tool answer | `crates/hub/src/tools.rs` `unknown_tool` | 2026-11-18 |
 | `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-11-16 |

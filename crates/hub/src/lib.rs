@@ -99,7 +99,20 @@ impl Hub {
         // the threads check the turn that asks: without them, a turn a sub-agent's result
         // started would not be refused.
         let integrations = integrations.filter(|_| requests.is_some() && threads.is_some());
-        let mut own = meta_tools(&registry, integrations.clone(), threads.clone());
+        let mut own = meta_tools(
+            &registry,
+            integrations.clone(),
+            threads.clone(),
+            Some(db.clone()),
+        );
+        own.extend(services::service_tools(
+            &db,
+            requests.as_ref().map(|requests| user::Asking {
+                requests: requests.clone(),
+                threads: threads.clone(),
+            }),
+            config.master_key_backends().ok(),
+        ));
         own.extend(memory_tools(memory.clone(), index, config.memory.git));
         // Upstream servers' forms go to the user.
         let asking = requests

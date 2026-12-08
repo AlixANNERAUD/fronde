@@ -44,7 +44,7 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
-    /// Manage the systemd user service.
+    /// Configure HTTP services or manage the systemd user service.
     Service {
         #[command(subcommand)]
         action: ServiceCommand,
@@ -130,6 +130,8 @@ enum ServiceCommand {
     Uninstall,
     /// Show the status of the systemd user service.
     Status,
+    #[command(flatten)]
+    Hub(client::ServiceCommand),
 }
 
 /// A warning, not an error: the agent only starts at the first chat message.
@@ -352,6 +354,10 @@ async fn run(command: &Command) -> anyhow::Result<ExitCode> {
             .map(|()| ExitCode::SUCCESS),
             ServiceCommand::Uninstall => fronde::service::uninstall().map(|()| ExitCode::SUCCESS),
             ServiceCommand::Status => fronde::service::status(),
+            ServiceCommand::Hub(action) => client::Command::Service(action.clone())
+                .run()
+                .await
+                .map(|()| ExitCode::SUCCESS),
         },
         Command::Secret { action } => secret(action).await,
         Command::Confine { .. } => unreachable!("handled before the runtime starts"),

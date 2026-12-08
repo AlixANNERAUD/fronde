@@ -100,6 +100,10 @@ fn prepare_provider_files(spec: &AgentSpec, data: &Path) -> anyhow::Result<()> {
         text,
         "From the shell, `fronde search`, `fronde run <tool> --json '…'` and the Python module `fronde` call the hub's tools as this thread."
     )?;
+    writeln!(
+        text,
+        "For an outside service, use its official MCP server first, then its official API with a token Service. For a private web API, use the browser extension when connected or ask for Copy as cURL. Drive pages only when no API works. Use `fronde service ls` or `fronde.run(\"services_list\")` to find origins. Call a Service with `curl -H \"Authorization: Bearer $FRONDE_HUB_TOKEN\" \"$FRONDE_URL/s/<service>/<host>/<path>\"`. Fronde adds the origin's credentials. For writes under the lease policy, dry-run the batch, then use `fronde lease <service> --plan plan.md --max N`. Choose read_only for banks."
+    )?;
     fronde_fs::write_atomic(&instructions, text)
         .with_context(|| format!("cannot write {}", instructions.display()))?;
 

@@ -190,7 +190,7 @@ The container image uses it as its health check.
 
 ## `fronde service`
 
-Manages Fronde as a systemd user service (`fronde.service`). See
+The `install`, `uninstall` and `status` commands manage Fronde as a systemd user service (`fronde.service`). See
 [Run as a systemd service](../how-to/run-as-a-service.md).
 
 ```text
@@ -224,8 +224,8 @@ requires HTTPS for remote hubs.
 
 | Command | Output |
 | --- | --- |
-| `fronde search "<need>" [--limit N] [--json]` | Name and one-line description per match. The limit is 1 to 10 and defaults to 5. JSON output is an array of matches. |
-| `fronde ls [prefix] [--json]` | A tree of tools grouped by the part of the name before the first underscore. For example, `fronde ls memory` shows the `memory` group. JSON output is an array of tool definitions. |
+| `fronde search "<need>" [--limit N] [--json]` | Tool or service name and one-line description per match. The tool limit is 1 to 10 and defaults to 5. JSON output is an array of matches. |
+| `fronde ls [prefix] [--json]` | A tree of tools grouped by the part of the name before the first underscore. For example, `fronde ls memory` shows the `memory` group. JSON output is an array of tool definitions and matching service entries with a `service` field. |
 | `fronde describe <tool> [--json]` | The tool description, its typed signature and its parameter descriptions. A question mark marks an optional parameter. JSON output is the tool definition with its input schema. |
 | `fronde run <tool> [--json '<object>'] [--json-output]` | The tool result. Pass `--json -` to read arguments from standard input. Omit `--json` to pass an empty object. The client prints strings as text and other values as JSON. With `--json-output`, it also encodes strings as JSON. |
 | `fronde ask "<question>" [--choice A --choice B …] [--json]` | The answer and any note, or the status when there is no answer. Supply two to four distinct choices of 1 to 60 characters each after trimming spaces, or omit them to invite a typed answer. The person can type an answer in either case. JSON output gives the status and, when answered, the answer fields. This command requires the chat. |
@@ -242,6 +242,33 @@ Invalid command-line syntax exits with status 2. A declined, expired or cancelle
 returns its status with exit status 0.
 
 See [Call tools from a script](../how-to/call-tools-from-a-script.md) for examples.
+
+## Configure and use services
+
+These commands use `FRONDE_URL` and `FRONDE_HUB_TOKEN` like the tool commands above.
+
+```text
+fronde service ls
+fronde service add <name> --origin <origin> [--credential token|curl|none]
+                    [--header <name>] [--policy read_only|lease|allow] [--via direct|browser]
+fronde service connect <service> --start <url>
+fronde lease <service> --plan <file> --max <writes>
+fronde journal <service> [--since <timestamp>]
+```
+
+- `service ls` lists the origins and gateway route for each service. `fronde ls services/`
+  includes services and their tools.
+- `service add` opens a setup card in the chat. The default card asks for a token. The
+  default header is `Authorization: Bearer <token>`. With `--header`, Fronde sends the
+  token as the selected header's value. With `--credential curl`, the card asks for the
+  browser's Copy as cURL (bash) command. With `--credential none`, the card confirms the
+  settings without collecting or removing a credential.
+- `service connect` returns the browser extension requirement.
+- `lease` shows the plan file in the chat. Use UTF-8 text with at most 4000 characters
+  and at most 300 characters per line. Only the calling thread can use the approved lease.
+- `journal` prints one JSON record per line in journal entry order. `--since` uses an
+  inclusive RFC 3339 timestamp with a time zone. `journal`, `service ls` and
+  `service connect` also accept `--timeout`.
 
 ## Other options
 

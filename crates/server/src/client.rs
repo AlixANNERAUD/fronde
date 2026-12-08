@@ -1,5 +1,5 @@
 use anyhow::{Context as _, Result, bail, ensure};
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use fronde_hub::mcp::COMMAND_LINE_CLIENT;
 use fronde_hub::origin::Origin;
 use fronde_protocol::request::MAX_LABEL;
@@ -15,18 +15,19 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Read as _, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::PathBuf;
 use std::time::Duration;
 
 const FREE_TEXT_CHOICES: [&str; 2] = ["Answer in my own words", "No answer"];
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 pub struct Connection {
     /// Base URL of the hub. Overrides FRONDE_URL.
     #[arg(long)]
     url: Option<String>,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 pub struct CallOptions {
     #[command(flatten)]
     connection: Connection,
@@ -90,8 +91,92 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Export a service's writes as JSON Lines.
+    Journal {
+        #[command(flatten)]
+        options: CallOptions,
+        service: String,
+        /// Include writes at or after this RFC 3339 timestamp.
+        #[arg(long)]
+        since: Option<String>,
+    },
+    /// Approve a batch of writes from this thread.
+    Lease {
+        #[command(flatten)]
+        connection: Connection,
+        service: String,
+        /// Read the plan shown on the approval card from this file.
+        #[arg(long)]
+        plan: PathBuf,
+        /// Maximum number of writes during the lease.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        max: u32,
+    },
+    #[command(skip)]
+    Service(ServiceCommand),
     /// Print the bundled Python module.
     PythonModule,
+}
+
+#[derive(Clone, Subcommand)]
+pub enum ServiceCommand {
+    /// List services and their origins.
+    Ls {
+        #[command(flatten)]
+        options: CallOptions,
+    },
+    /// Open a setup card for a service origin.
+    Add {
+        #[command(flatten)]
+        connection: Connection,
+        name: String,
+        #[arg(long)]
+        origin: String,
+        /// How to collect the credential on the card.
+        #[arg(long, value_enum)]
+        credential: Option<Credential>,
+        /// Header for an API token. Defaults to Authorization with the Bearer scheme.
+        #[arg(long)]
+        header: Option<String>,
+        /// Write policy. A new service defaults to lease.
+        #[arg(long, value_enum)]
+        policy: Option<Policy>,
+        /// Connection method. A new service defaults to direct.
+        #[arg(long, value_enum)]
+        via: Option<Via>,
+    },
+    /// Connect a service in the browser.
+    Connect {
+        #[command(flatten)]
+        options: CallOptions,
+        service: String,
+        #[arg(long)]
+        start: String,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Credential {
+    Token,
+    Curl,
+    None,
+}
+
+#[derive(Clone, Copy, ValueEnum, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Policy {
+    #[value(name = "read_only", alias = "read-only")]
+    ReadOnly,
+    Lease,
+    Allow,
+}
+
+#[derive(Clone, Copy, ValueEnum, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Via {
+    Direct,
+    Browser,
 }
 
 type Client = RunningService<RoleClient, ClientConfig>;
@@ -118,8 +203,14 @@ impl Command {
             Self::Search { options, .. }
             | Self::Ls { options, .. }
             | Self::Describe { options, .. }
-            | Self::Run { options, .. } => (&options.connection, Some(options.timeout)),
-            Self::Ask { connection, .. } => (connection, None),
+            | Self::Run { options, .. }
+            | Self::Journal { options, .. }
+            | Self::Service(
+                ServiceCommand::Ls { options } | ServiceCommand::Connect { options, .. },
+            ) => (&options.connection, Some(options.timeout)),
+            Self::Ask { connection, .. }
+            | Self::Lease { connection, .. }
+            | Self::Service(ServiceCommand::Add { connection, .. }) => (connection, None),
             Self::PythonModule => {
                 let mut output = io::stdout();
                 output.write_all(fronde::PYTHON_MODULE)?;
@@ -132,6 +223,38 @@ impl Command {
             Self::Ask {
                 question, choices, ..
             } => Some(("user_ask", question_arguments(question, choices)?)),
+            Self::Lease {
+                service, plan, max, ..
+            } => {
+                let plan = std::fs::read_to_string(plan)
+                    .with_context(|| format!("Cannot read the plan file {}", plan.display()))?;
+                Some((
+                    "services_lease",
+                    object(json!({"service": service, "plan": plan, "max": max}))?,
+                ))
+            }
+            Self::Service(ServiceCommand::Add {
+                name,
+                origin,
+                credential,
+                header,
+                policy,
+                via,
+                ..
+            }) => {
+                let credential = credential.unwrap_or(Credential::Token);
+                Some((
+                    "services_add",
+                    object(json!({
+                        "name": name, "origin": origin, "credential": credential,
+                        "header": header, "policy": policy, "via": via
+                    }))?,
+                ))
+            }
+            Self::Service(ServiceCommand::Connect { service, start, .. }) => Some((
+                "services_connect",
+                object(json!({"service": service, "start": start}))?,
+            )),
             _ => None,
         };
         let mut client = connect(connection.url.as_deref()).await?;
@@ -174,7 +297,8 @@ impl Command {
                 for item in matches {
                     let name = item["name"]
                         .as_str()
-                        .or_else(|| item["integration"].as_str());
+                        .or_else(|| item["integration"].as_str())
+                        .or_else(|| item["service"].as_str());
                     if let Some(name) = name {
                         let description = item["description"].as_str().unwrap_or_default();
                         let description =
@@ -190,16 +314,27 @@ impl Command {
             }
             Self::Ls { prefix, json, .. } => {
                 let mut tools = client.list_all_tools().await.context("cannot list tools")?;
-                tools.retain(|tool| {
-                    prefix
-                        .as_ref()
-                        .is_none_or(|prefix| group(&tool.name) == prefix)
-                });
+                let prefix = prefix.as_deref().map(|prefix| prefix.trim_end_matches('/'));
+                let services = if prefix.is_none_or(|prefix| prefix == "services")
+                    && tools.iter().any(|tool| tool.name == "services_list")
+                {
+                    let (services, _) = call_tool(client, "services_list", Map::new()).await?;
+                    service_entries(services)?
+                } else {
+                    Vec::new()
+                };
+                tools.retain(|tool| prefix.is_none_or(|prefix| group(&tool.name) == prefix));
                 tools.sort_by(|first, second| first.name.cmp(&second.name));
                 if *json {
-                    write_json(out, &tools)?;
+                    let mut entries = tools
+                        .iter()
+                        .map(serde_json::to_value)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    entries.extend(services);
+                    write_json(out, &entries)?;
                 } else {
                     write_tree(out, &tools)?;
+                    write_services(out, &services)?;
                 }
                 None
             }
@@ -241,10 +376,67 @@ impl Command {
                 }
                 next
             }
+            Self::Journal { service, since, .. } => {
+                let mut after = None;
+                loop {
+                    let arguments =
+                        object(json!({"service": service, "since": since, "after": after}))?;
+                    let (result, _) = call_tool(client, "services_journal", arguments).await?;
+                    for entry in result["entries"]
+                        .as_array()
+                        .context("Expected journal entries.")?
+                    {
+                        write_json(out, entry)?;
+                    }
+                    after = result["after"].as_i64();
+                    if after.is_none() {
+                        break;
+                    }
+                }
+                None
+            }
+            Self::Service(ServiceCommand::Ls { .. }) => {
+                let (services, next) = call_tool(client, "services_list", Map::new()).await?;
+                write_services(out, &service_entries(services)?)?;
+                next
+            }
+            Self::Lease { .. } | Self::Service(_) => {
+                let (name, arguments) = call.expect("tool call prepared before connecting");
+                let (result, next) = call_tool(client, name, arguments).await?;
+                write_json(out, &result)?;
+                next
+            }
             Self::PythonModule => unreachable!("the module is printed without a connection"),
         };
         Ok(next)
     }
+}
+
+fn service_entries(value: Value) -> Result<Vec<Value>> {
+    let Value::Array(entries) = value else {
+        bail!("Expected a list from services_list.");
+    };
+    Ok(entries
+        .into_iter()
+        .map(|mut entry| {
+            if let Some(fields) = entry.as_object_mut()
+                && let Some(name) = fields.remove("name")
+            {
+                fields.insert("service".to_owned(), name);
+            }
+            entry
+        })
+        .collect())
+}
+
+fn write_services(out: &mut impl Write, services: &[Value]) -> io::Result<()> {
+    for entry in services {
+        if let Some(name) = entry["service"].as_str() {
+            let description = entry["description"].as_str().unwrap_or_default();
+            writeln!(out, "services/{name}\t{description}")?;
+        }
+    }
+    Ok(())
 }
 
 async fn connect(override_url: Option<&str>) -> Result<Client> {

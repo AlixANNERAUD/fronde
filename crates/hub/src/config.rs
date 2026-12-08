@@ -1149,12 +1149,13 @@ fn default_user() -> String {
 /// Prefixes of the hub's own tools (`search_tools`, `use_tool`, `memory_*`, `code_run_python`,
 /// `user_*`, `threads_*`, `integrations_*`) and of its source name: no component may declare
 /// them.
-pub const RESERVED_TOOL_PREFIXES: [&str; 8] = [
+pub const RESERVED_TOOL_PREFIXES: [&str; 9] = [
     "code_",
     "hub_",
     "integrations_",
     "memory_",
     "search_",
+    "services_",
     "threads_",
     "use_",
     "user_",
