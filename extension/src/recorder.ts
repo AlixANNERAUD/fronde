@@ -3,7 +3,12 @@ import { browser, isFirefox } from "./browser.ts";
 import type { PageReport, RecordStore } from "./records.ts";
 import type { HeaderList } from "./protocol.ts";
 
-type Recorded = (tab: number) => boolean;
+export interface Watched {
+  /** The extension records this tab. */
+  tab(id: number): boolean;
+  /** The person allowed the origin of this address. */
+  url(url: string): boolean;
+}
 
 function headerList(headers: chrome.webRequest.HttpHeader[] | undefined): HeaderList {
   return (headers ?? []).map((header) => [header.name.toLowerCase(), header.value ?? ""]);
@@ -27,7 +32,10 @@ function requestText(body: chrome.webRequest.OnBeforeRequestDetails["requestBody
 }
 
 /** Registers the listeners. Call it at the top level, so that events wake the background page. */
-export function listen(store: RecordStore, recorded: Recorded, ready: Promise<unknown>): void {
+export function listen(store: RecordStore, watched: Watched, ready: Promise<unknown>): void {
+  // The screenshot permission covers all sites, so the browser also shows requests to others.
+  const recorded = (details: { tabId: number; url: string }): boolean =>
+    watched.tab(details.tabId) && watched.url(details.url);
   const filter: chrome.webRequest.RequestFilter = {
     urls: ["<all_urls>"],
     types: ["main_frame", "sub_frame", "xmlhttprequest"],
@@ -37,7 +45,7 @@ export function listen(store: RecordStore, recorded: Recorded, ready: Promise<un
 
   browser.webRequest.onBeforeRequest.addListener(
     (details) => {
-      if (recorded(details.tabId)) {
+      if (recorded(details)) {
         store.begin(details.requestId, details.tabId, details.method, details.url, requestText(details.requestBody));
       }
       return undefined;
@@ -47,14 +55,14 @@ export function listen(store: RecordStore, recorded: Recorded, ready: Promise<un
   );
   browser.webRequest.onSendHeaders.addListener(
     (details) => {
-      if (recorded(details.tabId)) store.requestHeaders(details.requestId, headerList(details.requestHeaders));
+      if (recorded(details)) store.requestHeaders(details.requestId, headerList(details.requestHeaders));
     },
     filter,
     ["requestHeaders", ...extra] as `${chrome.webRequest.OnSendHeadersOptions}`[],
   );
   browser.webRequest.onResponseStarted.addListener(
     (details) => {
-      if (recorded(details.tabId)) {
+      if (recorded(details)) {
         store.response(details.requestId, details.statusCode, headerList(details.responseHeaders));
       }
     },
@@ -66,7 +74,7 @@ export function listen(store: RecordStore, recorded: Recorded, ready: Promise<un
   // `webRequest` only, without their response bodies.
   browser.webNavigation.onCommitted.addListener((details) => {
     void ready.then(() => {
-      if (details.frameId === 0 && recorded(details.tabId)) inject(details.tabId);
+      if (details.frameId === 0 && recorded(details)) inject(details.tabId);
     });
   });
 }

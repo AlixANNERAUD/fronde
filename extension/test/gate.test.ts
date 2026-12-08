@@ -40,8 +40,10 @@ describe("permission gating", () => {
     // Approved, but the browser holds no permission for it.
     await gate.approve(other);
     expect(enforced).toEqual([bank]);
+    expect([gate.holds(`${bank}/a`), gate.holds(other), gate.holds("about:blank")]).toEqual([true, false, false]);
     await gate.forget(bank);
     expect(enforced).toEqual([]);
+    expect(gate.holds(bank)).toBe(false);
 
     const [block, allow] = originRules([`${bank}:8443`], "extension");
     expect(block).toMatchObject({ priority: 1, action: { type: "block" } });

@@ -32,6 +32,8 @@ export interface GateStore {
 
 export class Gate {
   private readonly store: GateStore;
+  // The origins in force: approved, with the browser's permission. Event listeners cannot wait.
+  private current = new Set<string>();
   // Changes run one after the other: two approvals at once must both be kept.
   private changes: Promise<unknown> = Promise.resolve();
 
@@ -65,6 +67,11 @@ export class Gate {
     return (await this.approved()).includes(origin) && this.store.contains(hostPattern(origin));
   }
 
+  /** True when the origin of `url` is in force, as of the last change or `sync`. */
+  holds(url: string): boolean {
+    return URL.canParse(url) && this.current.has(new URL(url).origin);
+  }
+
   async require(origin: string): Promise<void> {
     if (!(await this.allows(origin))) {
       throw new RequestError(
@@ -80,7 +87,8 @@ export class Gate {
       const origins = edit(await this.store.load());
       await this.store.save(origins);
       const permitted = await Promise.all(origins.map((origin) => this.store.contains(hostPattern(origin))));
-      await this.store.enforce?.(origins.filter((_, index) => permitted[index]));
+      this.current = new Set(origins.filter((_, index) => permitted[index]));
+      await this.store.enforce?.([...this.current]);
     });
     this.changes = next.catch(() => undefined);
     return next;

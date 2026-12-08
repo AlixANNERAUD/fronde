@@ -92,7 +92,7 @@ const requestDependencies: RequestDependencies = {
   signedIn: async (id) => {
     const tab = await tabs.get(id);
     tabs.record(id);
-    inject(id);
+    if (gate.holds(tab.url)) inject(id);
     return { tab: id, url: tab.url };
   },
 };
@@ -209,10 +209,11 @@ browser.runtime.onMessage.addListener((message: PopupMessage | { kind: "record";
   if (message.kind === "record") {
     const tab = sender.tab?.id;
     const report = pageReport(message.report);
-    if (report && tab !== undefined && sender.url) {
-      const page = new URL(sender.url).origin;
+    const url = sender.url;
+    if (report && tab !== undefined && url) {
       void ready.then(() => {
-        if (tabs.recorded(tab)) records.report(tab, report, page);
+        // The page may have lost its approval since the script went in.
+        if (tabs.recorded(tab) && gate.holds(url)) records.report(tab, report, new URL(url).origin);
       });
     }
     return false;
@@ -224,7 +225,7 @@ browser.runtime.onMessage.addListener((message: PopupMessage | { kind: "record";
 });
 
 tabs.listen();
-listen(records, (tab) => tabs.recorded(tab), ready);
+listen(records, { tab: (id) => tabs.recorded(id), url: (url) => gate.holds(url) }, ready);
 
 // An alarm wakes a stopped background page, which then reconnects.
 browser.alarms.onAlarm.addListener(() => void connection.start());

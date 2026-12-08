@@ -289,7 +289,8 @@ origin of the tab must be approved.
 
 ## Network record
 
-The extension records the requests of the tabs that it drives. The node reads the record:
+The extension records the requests of the tabs that it drives, on approved origins. The node
+reads the record:
 
 ```json
 {"type": "requests", "id": "r5", "tab": 12, "after": 0, "limit": 100}
@@ -317,9 +318,10 @@ still running. Fields that are not known are absent.
 Sources:
 
 - `webRequest` gives method, URL, request headers, request body, status and response headers, for
-  approved origins.
+  requests to approved origins.
 - A script in the page's main world wraps `fetch` and `XMLHttpRequest`. It gives the response
-  bodies. It also sees requests to origins that are not approved.
+  bodies. The extension puts it only in a page of an approved origin. Such a page can request an
+  origin that is not approved: the script reports that request too, with what the page saw.
 
 Placeholders replace:
 
