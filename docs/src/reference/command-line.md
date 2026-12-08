@@ -317,6 +317,20 @@ The command uses `FRONDE_URL`, or `--url`, and the token that Fronde gives the t
 `--timeout` sets the maximum time in seconds. The React interface shows the report in the
 conversation and in **Documents**.
 
+## `fronde schedule`
+
+```text
+fronde schedule [--url <url>] propose --title <title> --rule '<cron>' --task <task> [--provider <provider>] [--account <account>]
+fronde schedule [--url <url>] ls
+fronde schedule [--url <url>] remove <id>
+```
+
+These commands use the same connection settings as the other hub commands. Their
+results are JSON. The proposal and removal commands wait for approval in the chat.
+Use the identifier from `ls` to remove a schedule.
+
+See [Set up a recurring task](../how-to/set-up-a-recurring-task.md).
+
 ## Other options
 
 `fronde --help` lists the commands, `fronde --version` prints the version.

@@ -2,7 +2,7 @@
 
 These are the tools the hub serves at `/mcp`, to its own agents and to any other client. Tool
 names match `^[a-z][a-z0-9_]{0,63}$`. The hub's own tools use the prefixes `code_`, `hub_`,
-`integrations_`, `memory_`, `search_`, `services_`, `skill_`, `threads_`, `use_` and `user_`.
+`integrations_`, `memory_`, `schedules_`, `search_`, `services_`, `skill_`, `threads_`, `use_` and `user_`.
 Upstream servers and components cannot use these prefixes.
 
 ## Results
@@ -83,6 +83,25 @@ still waiting. Calls from a thread return `pending` with the request identifier 
 card opens. An outside client waits up to ten minutes, then returns `pending` if the card is
 still open. The proposal expires after seven days. Use `memory_propose` for facts derived from
 work or outside sources. Keep secrets out of proposals.
+
+## Schedules
+
+These tools require the chat.
+
+| Tool | Arguments | Does |
+| --- | --- | --- |
+| `schedules_propose` | `title`, `rule`, `task`, `provider` (optional), `account` (optional) | Shows a proposal card with the next three run times. Saves the schedule on approval and returns its record with status `created`. |
+| `schedules_list` | None | Returns the stored schedules in identifier order. |
+| `schedules_remove` | `id` (integer) | Shows a removal card. Deletes the schedule on approval and returns status `removed`. Runs already started continue. |
+
+Use up to 100 characters for the title and 1400 for the task. Use five cron fields
+in this order: minute, hour, day of month, month and day of week. The rule uses the
+node's time zone. Leave the provider out to use the node's provider. Leave the account
+out to use that provider's default. Keep secrets out of the task.
+
+Proposal and removal calls wait up to ten minutes for approval. A call that ends
+without approval returns `declined`, `expired` or `cancelled`. See
+[Scheduling](../explanation/scheduling.md).
 
 ## Asking the user
 

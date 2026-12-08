@@ -41,11 +41,18 @@ for the original task. The sandbox lets an agent read and write those two direct
 thread's, and on a Codex account that account's Codex home and no other account's. See
 [Security](../explanation/security.md#threads).
 
+The `schedules` table holds approved recurring tasks. Each row has an identifier, a
+title, a task, a cron rule, a provider, an optional named account, creation and run
+timestamps, and an enabled flag. Timestamps are stored in UTC. The last run time is
+empty until the scheduler starts a run. Skips advance the next run time. A run's
+`threads.started_by` value is `schedule:<id>`. Removing a schedule deletes its row.
+Its previous threads and their logs remain.
+
 To start a new conversation, stop Fronde, delete `fronde.db`, `fronde.db-wal` and `fronde.db-shm`,
 and start it again. This also drops the memory's search index, rebuilt at the start, signs every
 browser out, forgets the component approvals stored there (hashes in the configuration stay),
-drops the list of published reports and
-drops the stored secrets: set them again afterwards (the master key can stay). Deleting
+drops the list of published reports, the schedules and
+the stored secrets: set them again afterwards (the master key can stay). Deleting
 `fronde.db` leaves the `reports/<id>.md` files on disk as orphans; Fronde neither reads nor
 deletes them. To remove them, delete the `reports/` directory while Fronde is stopped
 (`rm -rf reports`). A command that starts a new conversation without touching the rest is planned.

@@ -531,6 +531,18 @@ threshold outside 1 to 255.
 
 Set only the values you want to change. Restart Fronde to apply the policy.
 
+## `[schedules]`
+
+Optional. The scheduler runs when the node serves the chat.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `wait_timeout` | duration | `"24h"` | Maximum time that a scheduled run waits on a card, measured from the time the card opens. Use a positive duration such as `"30m"`. The scheduler checks waiting cards every five seconds. |
+
+A schedule uses `[data] timezone` and the background reserve in `[threads] reserve`.
+See [Scheduling](../explanation/scheduling.md).
+
+
 ## Environment variables
 
 | Variable | Meaning |

@@ -165,3 +165,7 @@ child_turn_timeout = "30m"
 # Turns a thread may be woken by sub-agents' results in a row without a message from you;
 # later results wait for your next message.
 wakes_without_owner = 10
+
+# End a scheduled run if its request card still waits after this time.
+[schedules]
+wait_timeout = "24h"

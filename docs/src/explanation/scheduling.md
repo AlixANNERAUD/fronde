@@ -1,0 +1,34 @@
+# Scheduling
+
+A schedule stores a task and the rule that determines when to run it. The owner approves
+the task, account policy and three upcoming times in one chat card. A task can be a
+short instruction or a request to use a skill from the node's skills directory.
+
+The node uses the configured [time zone](../reference/configuration.md#data) to evaluate
+the five fields of a cron rule. The approval card describes simple rules in French and
+shows complex rules as cron text. The next three dates show their UTC offsets so the
+owner can check the local times. On a clock change, a fixed time in a gap runs when the
+clock moves forward. A fixed time in a repeated hour runs on its first occurrence.
+
+Each run starts a root thread with a title that begins with *Planning*. The task is its
+first message. If the schedule names an account, the run uses that account. Otherwise it
+uses the provider's current default account. The run shares the pool of background slots
+with sub-agents. It skips an occurrence when the subscription reserve is reached,
+when the account is unavailable or when the pool has only the owner's slot. The main
+conversation shows the reason for the skip. The daily sub-agent counts still apply to
+sub-agents started by a scheduled run.
+
+After downtime, each overdue schedule runs once if the account and a background slot
+permit it. The scheduler advances to the first occurrence after the current time. The
+database saves the next due time and creates the thread in one transaction. If the node
+stops during a run, the thread follows the same interruption rules as other threads.
+A change to the node's time zone takes effect when the next due time is calculated. The
+stored due time remains in effect until then.
+
+The owner answers ordinary request cards in the thread of the run. The server logs a
+notice when a card opens. If a card remains open at the
+[wait limit](../reference/configuration.md#schedules), the server closes it and stops
+the associated turn if it is still running. A notice in the thread names the missing
+answer. A card can also expire earlier under its own timeout.
+
+See [Set up a recurring task](../how-to/set-up-a-recurring-task.md).
