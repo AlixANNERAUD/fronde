@@ -352,6 +352,18 @@ mod tests {
     }
 
     #[test]
+    fn omitted_account_activity_counts_default_to_zero() {
+        let activity: AccountActivity = serde_json::from_value(serde_json::json!({
+            "account": "work", "provider": "claude"
+        }))
+        .unwrap();
+        assert_eq!(
+            (activity.running, activity.idle, activity.queued),
+            (0, 0, 0)
+        );
+    }
+
+    #[test]
     fn window_kind_json_shape() {
         let kinds = [
             (WindowKind::Session, "session"),

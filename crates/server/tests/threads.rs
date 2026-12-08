@@ -1303,7 +1303,8 @@ async fn wait_ends_when_the_child_asks() {
 
 #[tokio::test]
 async fn wait_timeout_leaves_the_child_running() {
-    let bench = held_bench().await;
+    let child_gate = Arc::new(Notify::new());
+    let bench = held_parent(held(&child_gate)).await;
     let main = bench
         .client(&bench.start(ThreadId::MAIN).await, "claude-code", &[])
         .await;
@@ -1320,8 +1321,9 @@ async fn wait_timeout_leaves_the_child_running() {
     assert!(assistant.current_turn().await.is_some());
     // It ends on its own, with its answer, read in the parent's next turn.
     let before = turn_of(&bench, ThreadId::MAIN).await;
-    bench.gate.notify_waiters();
+    child_gate.notify_one();
     until_idle(&assistant).await;
+    bench.gate.notify_one();
     next_turn(&bench, ThreadId::MAIN, before).await;
     let read = call(
         &main,
@@ -3061,8 +3063,9 @@ async fn reserve_refusal_is_server_side() {
     .await;
     let expected = "the owner's reserve of the 5-hour window is reached (75 % used, 30 % kept for \
                     the owner, the setting [threads] reserve); it resets at 2100-01-01 00:00 UTC; \
-                    sub-agents can neither start nor get messages until then: do the task \
-                    yourself or tell the user";
+                    sub-agents cannot start or get messages on this account until then: do the \
+                    task yourself, tell the user, or start it on another account of the provider \
+                    (see `accounts` in threads_list)";
     assert_eq!(refused, json!({"error": expected}), "{refused}");
     let refused = call(
         &main,
@@ -3165,7 +3168,7 @@ async fn threads_start_checks_and_uses_the_account() {
     assert!(children_of(&bench, ThreadId::MAIN).await.is_empty());
 
     let arguments = json!({"arguments": {
-        "task": TASK, "account": "work", "client_request_id": "account-choice"
+        "task": TASK, "account": "  work  ", "client_request_id": "account-choice"
     }});
     let started = call(&main, "threads_start", arguments.clone()).await;
     let child = ThreadId(started["result"]["thread"].as_i64().unwrap());
@@ -3332,6 +3335,44 @@ async fn reserve_is_per_account() {
     start_child(&main, TASK).await;
     assert_eq!(children_of(&bench, work).await.len(), 1);
     assert_eq!(children_of(&bench, ThreadId::MAIN).await.len(), 1);
+    bench.gate.notify_waiters();
+}
+
+/// A caller can use the default account when an explicit choice is past its reserve.
+#[tokio::test]
+async fn threads_start_refuses_an_explicit_account_past_its_reserve() {
+    let bench = held_bench().await;
+    let resets_at = chrono::DateTime::from_timestamp(4_102_444_800, 0).unwrap();
+    bench.usage.record("work", reading(0.8, 0.2, resets_at));
+    let main = bench
+        .client(&bench.start(ThreadId::MAIN).await, "claude-code", &[])
+        .await;
+
+    let refused = call(
+        &main,
+        "threads_start",
+        json!({"arguments": {"task": TASK, "account": "work"}}),
+    )
+    .await;
+    let error = refused["error"].as_str().unwrap();
+    assert!(error.contains("reserve of the 5-hour window"), "{refused}");
+    assert!(
+        error.contains(
+            "start it on another account of the provider (see `accounts` in threads_list)"
+        ),
+        "{refused}"
+    );
+    assert!(children_of(&bench, ThreadId::MAIN).await.is_empty());
+
+    let started = call(
+        &main,
+        "threads_start",
+        json!({"arguments": {"task": TASK, "account": "  "}}),
+    )
+    .await;
+    let child = ThreadId(started["result"]["thread"].as_i64().unwrap());
+    wait_for_connected(&bench.threads, child).await;
+    assert_eq!(sign_ins_of(&bench, child), [on("claude", ALIX_TOKEN)]);
     bench.gate.notify_waiters();
 }
 
@@ -3991,6 +4032,60 @@ async fn switch_stops_idle_agents_and_resumes_the_session() {
         &*resumed[0].session_id.0,
         fronde_agent::fake::FAKE_SESSION_ID
     );
+}
+
+/// A root account switch replaces an explicit sub-agent account and stops its idle agent.
+#[tokio::test]
+async fn switch_moves_a_sub_agent_with_an_explicit_account() {
+    let bench = held_parent(FakeScript {
+        resume: true,
+        ..FakeScript::default()
+    })
+    .await;
+    let root = bench.new_thread().await;
+    let main = bench
+        .client(&bench.start(root).await, "claude-code", &[])
+        .await;
+    let started = call(
+        &main,
+        "threads_start",
+        json!({"arguments": {"task": TASK, "account": "work", "wait": true}}),
+    )
+    .await;
+    assert_eq!(started["result"]["status"], "done", "{started}");
+    let child = ThreadId(started["result"]["thread"].as_i64().unwrap());
+    let assistant = bench.assistant(child).await;
+    until_idle(&assistant).await;
+    assert!(assistant.agent_running());
+    assert_eq!(sign_ins_of(&bench, child), [on("work", WORK_TOKEN)]);
+
+    bench.gate.notify_one();
+    until_idle(&*bench.assistant(root).await).await;
+    bench
+        .threads
+        .set_account(root, Some("claude"))
+        .await
+        .unwrap();
+    let row = bench.threads.get(child).await.unwrap().unwrap();
+    assert_eq!(row.account.as_deref(), Some("claude"));
+    assert!(!assistant.agent_running());
+
+    let main = bench
+        .client(&bench.start(root).await, "claude-code", &[])
+        .await;
+    let sent = call(
+        &main,
+        "threads_send",
+        json!({"arguments": {"thread": child, "text": "Et une autre ?", "wait": true}}),
+    )
+    .await;
+    assert_eq!(sent["result"]["status"], "done", "{sent}");
+    assert_eq!(
+        sign_ins_of(&bench, child),
+        [on("work", WORK_TOKEN), on("claude", ALIX_TOKEN)]
+    );
+    bench.gate.notify_one();
+    until_idle(&*bench.assistant(root).await).await;
 }
 
 /// A switch names a configured account: any other name is refused, and the row stays as it

@@ -636,6 +636,100 @@ async fn pool_caps_running_agents() {
     assert!(!events(&second).contains(&waiting()));
 }
 
+/// A turn counts as running before its agent connects and leaves the count on timeout.
+#[tokio::test]
+async fn account_load_covers_connection_start_and_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let connecting = Arc::new(Notify::new());
+    let connector: Connector = Arc::new({
+        let connecting = connecting.clone();
+        move |_, _, _| {
+            let connecting = connecting.clone();
+            Box::pin(async move {
+                connecting.notify_one();
+                std::future::pending().await
+            })
+        }
+    });
+    let threads = open(dir.path(), connector).await;
+    let main = threads.main();
+
+    main.send("Bonjour".into()).await;
+    timeout(WAIT, connecting.notified()).await.unwrap();
+    assert!(!main.agent_running());
+    let load = &threads.loads()[0].activity;
+    assert_eq!(load.account, "claude");
+    assert_eq!((load.running, load.idle, load.queued), (1, 0, 0));
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(61)).await;
+    tokio::time::resume();
+    let shown = wait_for_turns(&main, 1).await;
+    assert!(shown.contains(&Event::Notice {
+        text: "L'agent ne répond pas au démarrage.".into(),
+    }));
+    assert_eq!(
+        shown.last(),
+        Some(&Event::TurnEnded {
+            outcome: TurnOutcome::Error
+        })
+    );
+    wait_for_load(&threads, (0, 0, 0)).await;
+}
+
+/// A failed prompt drops the session and leaves neither a running nor an idle count.
+#[tokio::test]
+async fn account_load_clears_after_a_failed_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Notify::new());
+    let paused = Arc::new(tokio::sync::Semaphore::new(0));
+    let (connector, handles) = fake_connector(FakeScript {
+        updates: vec![text_chunk("Je regarde")],
+        pause: Some((0, gate.clone())),
+        paused: Some(paused.clone()),
+        fail_prompt: true,
+        ..FakeScript::default()
+    });
+    let threads = open(dir.path(), connector).await;
+    let main = threads.main();
+
+    main.send("Bonjour".into()).await;
+    timeout(WAIT, paused.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    assert!(main.agent_running());
+    wait_for_load(&threads, (1, 0, 0)).await;
+
+    gate.notify_one();
+    assert_eq!(
+        wait_for_turns(&main, 1).await.last(),
+        Some(&Event::TurnEnded {
+            outcome: TurnOutcome::Error
+        })
+    );
+    let handle = handles.lock().unwrap()[0].clone();
+    wait_closed(&handle).await;
+    assert!(!main.agent_running());
+    wait_for_load(&threads, (0, 0, 0)).await;
+}
+
+/// An idle agent that exits on its own leaves the idle count.
+#[tokio::test]
+async fn account_load_clears_after_an_idle_agent_exits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (threads, pooled) = open_pooled(dir.path(), 1).await;
+    let main = threads.main();
+
+    main.send("Bonjour".into()).await;
+    wait_for_turns(&main, 1).await;
+    wait_for_load(&threads, (0, 1, 0)).await;
+    pooled.handles(main.thread())[0].exit();
+    wait_for_load(&threads, (0, 0, 0)).await;
+    assert!(!main.agent_running());
+}
+
 /// Two idle agents and a third thread's turn: the agent idle for longer stops, the other stays.
 #[tokio::test]
 async fn lru_idle_agent_makes_room() {
@@ -704,6 +798,7 @@ async fn children_never_take_the_last_slot() {
     assert_eq!(pooled.threads(), [first.thread(), main.thread()]);
 
     // Stop gives up a wait.
+    wait_for_load(&threads, (1, 1, 2)).await;
     third.cancel().await;
     assert_eq!(
         wait_for_turns(&third, 1).await.last(),
@@ -711,6 +806,9 @@ async fn children_never_take_the_last_slot() {
             outcome: TurnOutcome::Cancelled
         })
     );
+
+    until_done(&third).await;
+    assert_eq!(threads.loads()[0].activity.queued, 1);
 
     // Once the first child's turn ends, the second's starts in its place.
     pooled.open(first.thread());
@@ -3343,8 +3441,9 @@ async fn reserve_refuses_start_past_the_line() {
             refused.to_string(),
             format!(
                 "the owner's reserve of the {name} is reached ({used} % used, 30 % kept for the \
-                 owner, the setting [threads] reserve); it resets at {reset}; sub-agents can \
-                 neither start nor get messages until then: do the task yourself or tell the user"
+                 owner, the setting [threads] reserve); it resets at {reset}; sub-agents cannot \
+                 start or get messages on this account until then: do the task yourself, tell the \
+                 user, or start it on another account of the provider (see `accounts` in threads_list)"
             )
         );
         assert_eq!(threads.summaries().await.unwrap().len(), 1, "none started");

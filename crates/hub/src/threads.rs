@@ -814,7 +814,9 @@ fn check_start(args: &StartArgs) -> Result<NewChild, String> {
     let account = match args.account.as_deref().map(str::trim) {
         Some("") | None => None,
         Some(account) if crate::config::is_valid_name(account) => Some(account.to_owned()),
-        Some(_) => return Err("give an account name from threads_list, or leave account out".into()),
+        Some(_) => {
+            return Err("give an account name from threads_list, or leave account out".into());
+        }
     };
     let model = match args.model.as_deref().map(str::trim) {
         Some("") | None => None,
