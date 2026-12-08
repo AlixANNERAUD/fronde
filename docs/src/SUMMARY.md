@@ -21,6 +21,8 @@
 - [Store a secret](how-to/store-a-secret.md)
 - [Set up an integration from the chat](how-to/set-up-an-integration-from-the-chat.md)
 - [Run behind a reverse proxy](how-to/reverse-proxy.md)
+- [Install the Fronde browser extension](how-to/install-the-browser-extension.md)
+- [Publish the browser extension](how-to/publish-the-browser-extension.md)
 - [Develop and contribute](how-to/develop.md)
 
 # Reference
@@ -34,6 +36,7 @@
 - [Component interface (WIT)](reference/wit-interface.md)
 - [Component manifest](reference/component-manifest.md)
 - [Container image](reference/container-image.md)
+- [Browser extension](reference/browser-extension.md)
 
 # Explanation
 

@@ -29,6 +29,8 @@ does. Text shown only to people (card labels, page text, French chat notices) is
   `user_ask`, `user_secret` and `integrations_request_setup`, the form refusal `SECRET_REFUSAL`
   (`crates/requests/src/elicitation.rs`), and the wake prompts `prompt` and `with_held`
   (`crates/agent/src/threads/wakes.rs`).
+- Error messages of the browser extension (`RequestError` in `extension/src`), which a node returns
+  to the agent when a browser request fails.
 
 The rule: **any change to an instruction surface adds or extends an entry here, in the same
 commit.** The observed effect is filled in later, when it is known.
@@ -324,6 +326,16 @@ the history gives no reason, the entry says so.
   the agent can use the shell client for tool calls. Observed: to observe. Scope: Claude Code.
   Evaluation: `thread_home_refreshes_at_agent_start` checks the sentence.
 
+## Agent cannot recover from a failed browser request
+
+- 2026-12-08, `b5ea4f3`. Surface: the `RequestError` messages of `extension/src`. Change: each
+  error says the next step, for example "Send a \"permission\" request for it, then try again.",
+  "take a new snapshot." and "Do not ask again unless they want it." Rationale: a tool error must
+  say how to fix it. Expected: the agent asks for the permission, takes a snapshot or stops,
+  instead of repeating the same call. Observed: to observe, once the node uses the extension.
+  Scope: general (no agent has read it yet). Evaluation: `extension/test` checks the error codes;
+  none for the wording.
+
 ## Surfaces
 
 | Surface | File and symbol | Last journal entry |
@@ -343,3 +355,4 @@ the history gives no reason, the entry says so.
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
 | Turn start notices | `crates/agent/src/assistant.rs` `NO_ACCOUNT`, `NOT_CONNECTED` | 2026-12-08 |
+| Browser extension errors | `extension/src` `RequestError` messages | 2026-12-08 |

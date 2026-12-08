@@ -24,6 +24,7 @@ and offers a web chat. One node serves one person. The architecture decisions ar
 | `wit/` | The components' WIT, one frozen directory per released version of `fronde:component`. |
 | `components/` | The tool components, each a standalone Cargo project for `wasm32-wasip2` with its manifest `fronde-component.toml`: `echo` (the host's test bench) and `calendar` (CalDAV). |
 | `crates/server` (`fronde`) | The `fronde` binary and library serve `/mcp`, handle sign-in and the chat WebSocket (`lib.rs`, `web.rs`, `ws.rs`), provide the commands `serve`, `init`, `check`, `healthcheck`, `service` and `secret`, and install each thread's home files (`agent_home.rs`). This crate also provides what the hub needs from the process (`stdio.rs`, `thread_control.rs`, `integrations.rs`, `config_edit.rs`), and on Linux no core dumps and no tracing (`hardening.rs`, `FRONDE_ALLOW_CORE_DUMPS`). The commands `search`, `ls`, `describe`, `run`, `ask` and `python-module` are an MCP client of a running hub (`client.rs`), and `python-module` prints the Python module `fronde.py`. |
+| `extension/` | The browser extension (TypeScript, Manifest V3), a standalone npm project with its own tests; `PROTOCOL.md` defines its WebSocket messages with the node. It depends on no Fronde crate. |
 
 Components are built by `mise run components`, which builds each project listed in
 `$FRONDE_COMPONENTS` and copies the `.wasm` files to `components/dist`, each with its manifest
@@ -66,6 +67,8 @@ through mr-boxington.
 | `mise run web-build` | Release build of the Dioxus interface into `target/dx/fronde-web/release/web/public` |
 | `mise run build` | Release build: `web-build`, `components` and `python`, then `target/release/fronde` |
 | `mise run docs` | Builds the user guide (mdBook, `docs/`) into `docs/book` |
+| `mise run extension-build` | Builds the browser extension into `extension/dist` (Chromium and Firefox) |
+| `mise run extension-test` | Type check, unit tests and the headless Chromium test of the extension; not part of `test` or `check` |
 | `mise run entities` | Regenerates `crates/entity` from the migrations with `sea-orm-cli` |
 
 Builds are heavy: run one cargo command at a time, through `mise exec -- cargo …` or a mise task.

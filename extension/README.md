@@ -1,0 +1,61 @@
+# Fronde browser extension
+
+A WebExtension (Manifest V3) that connects your browser to your own Fronde node. It runs in
+Chrome and Edge (116 or later), Firefox (140 or later) and Zen.
+
+The node uses it to reach a site as you: with your cookies, from your computer, on the sites that
+you allow. [PROTOCOL.md](PROTOCOL.md) defines the messages between the node and the extension.
+
+This is a standalone project. It shares no code with the Rust crates.
+
+## Build and test
+
+From the root of the repository:
+
+```sh
+mise run extension-build   # dist/chromium and dist/firefox
+mise run extension-test    # type check, unit tests, end-to-end test
+```
+
+The end-to-end test loads the built extension in headless Chromium with a new profile under
+`dist/`. It uses `/usr/bin/chromium`, or the program named by `FRONDE_CHROMIUM`. It is skipped
+when there is no Chromium. Firefox has no automated test: Playwright cannot load extensions in it.
+
+Chromium refuses a long `TMPDIR` ("Socket path too long").
+
+## Load it without a store
+
+### Chrome
+
+1. Open `chrome://extensions`.
+2. Turn on **Developer mode**.
+3. Select **Load unpacked** and choose `extension/dist/chromium`.
+
+### Edge
+
+1. Open `edge://extensions`.
+2. Turn on **Developer mode**.
+3. Select **Load unpacked** and choose `extension/dist/chromium`.
+
+### Firefox and Zen
+
+1. Open `about:debugging#/runtime/this-firefox`.
+2. Select **Load Temporary Add-on** and choose `extension/dist/firefox/manifest.json`.
+
+The browser removes a temporary add-on when it closes. A permanent installation needs a signed
+package: see [Publish the browser extension](../docs/src/how-to/publish-the-browser-extension.md).
+
+## Source layout
+
+| Path | Role |
+| --- | --- |
+| `src/background.ts` | Wires the parts to the browser |
+| `src/connection.ts`, `src/protocol.ts` | The WebSocket to the node: pairing, reconnection, messages |
+| `src/requests.ts`, `src/approvals.ts` | Carries out a request; the requests that wait for the person |
+| `src/gate.ts` | The origins that the person allowed |
+| `src/runner.ts`, `src/force_headers.ts` | The gateway `fetch` |
+| `src/pages.ts`, `src/tabs.ts`, `src/content/page.ts` | Page driving, in the extension's own tabs |
+| `src/records.ts`, `src/recorder.ts`, `src/content/wrapper.ts`, `src/content/relay.ts` | The network record |
+| `src/placeholders.ts` | Replaces secrets, and puts them back for the same origin |
+| `src/popup/` | The popup, in French like the rest of the interface |
+| `manifest.ts`, `build.ts` | The two manifests and the build |
