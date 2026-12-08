@@ -828,7 +828,7 @@ async fn a_codex_thread_signs_in_on_a_card() {
     );
     assert!(
         spec.system_prompt
-            .ends_with("\n\n## USER.md\nLives in Paris\n"),
+            .contains("\n\n## USER.md\nLives in Paris\n\nFrom the shell, `fronde search`"),
         "{}",
         spec.system_prompt
     );
