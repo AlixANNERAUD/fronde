@@ -61,3 +61,4 @@
   - [0012. Agents use their provider's native tools and home files](explanation/decisions/0012-native-tools-and-home-files.md)
   - [0013. The agent pool keeps one slot for your threads](explanation/decisions/0013-kept-agent-slot.md)
   - [0014. Live tests use the owner's subscriptions, by hand only](explanation/decisions/0014-live-tests.md)
+  - [0017. The browser extension](explanation/decisions/0017-browser-extension.md)
