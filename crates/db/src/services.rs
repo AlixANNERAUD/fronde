@@ -1,5 +1,7 @@
 //! Services and their origin-bound credentials.
 
+pub mod journal;
+
 use crate::master_key::Backends;
 use crate::{DatabaseConnection, begin_write, secrets};
 use anyhow::{Context as _, ensure};
