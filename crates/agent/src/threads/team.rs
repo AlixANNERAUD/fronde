@@ -16,7 +16,7 @@ use crate::acp::Model;
 use crate::assistant::Assistant;
 use crate::log::{Event, TurnOutcome};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Route {
     pub provider: String,
     pub model: String,
@@ -171,10 +171,12 @@ impl Threads {
         filters: RouteFilters<'_>,
         refusal: &mut Delegation,
     ) -> Vec<(Route, f64)> {
-        let provider = &choice.provider;
-        if filters.authors.iter().any(|author| {
-            &author.provider == provider && same_model(provider, &author.model, model)
-        }) {
+        let provider = choice.provider.as_str();
+        if filters
+            .authors
+            .iter()
+            .any(|author| author.provider == provider && same_model(provider, &author.model, model))
+        {
             return Vec::new();
         }
         self.accounts
