@@ -58,6 +58,7 @@ pub use children::{
     StartedChild, TurnResult, final_answer, may_access,
 };
 pub use fronde_protocol::usage::Background;
+use fronde_protocol::usage::{AccountUsage, background};
 
 /// The main thread's title.
 const MAIN_TITLE: &str = "Fronde";
@@ -654,6 +655,25 @@ impl Accounts {
     pub fn names(&self) -> Vec<String> {
         self.by_name.keys().cloned().collect()
     }
+}
+
+pub(crate) enum AccountActivity {
+    Running,
+    Idle,
+    Queued,
+}
+
+/// A subscription account's usage and the current load on its agent processes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccountLoad {
+    pub account: String,
+    pub provider: String,
+    pub default: bool,
+    pub usage: Option<AccountUsage>,
+    pub background: Background,
+    pub running: usize,
+    pub idle: usize,
+    pub queued: usize,
 }
 
 /// The registry as every thread's assistant reaches it: set once it is made; weak, since it
@@ -1340,6 +1360,48 @@ impl Threads {
     /// Changes the thread list may show: the counter moves on at each.
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.changes.0.subscribe()
+    }
+
+    /// Every configured account, in name order. Count only connected processes and turns
+    /// waiting for a pool slot. These counts use the same watch as the thread list.
+    pub fn loads(&self) -> Vec<AccountLoad> {
+        let mut counts = HashMap::<_, (usize, usize, usize)>::new();
+        for assistant in lock(&self.pool.members).iter().filter_map(Weak::upgrade) {
+            if let Some((account, status)) = assistant.account_activity() {
+                let (running, idle, queued) = counts.entry(account).or_default();
+                match status {
+                    AccountActivity::Running => *running += 1,
+                    AccountActivity::Idle => *idle += 1,
+                    AccountActivity::Queued => *queued += 1,
+                }
+            }
+        }
+        let now = Utc::now();
+        self.accounts
+            .by_name
+            .values()
+            .map(|binding| {
+                let (running, idle, queued) = counts.remove(&binding.account).unwrap_or_default();
+                let usage = self
+                    .spec
+                    .usage
+                    .as_ref()
+                    .and_then(|book| book.get(&binding.account));
+                AccountLoad {
+                    account: binding.account.clone(),
+                    provider: binding.provider.clone(),
+                    default: self
+                        .accounts
+                        .default_of(&binding.provider)
+                        .is_some_and(|default| default.account == binding.account),
+                    background: background(usage.as_ref(), self.limits().reserve, now),
+                    usage,
+                    running,
+                    idle,
+                    queued,
+                }
+            })
+            .collect()
     }
 
     /// Every thread, archived ones included, oldest first, as the thread list shows them.

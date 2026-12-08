@@ -560,6 +560,22 @@ async fn wait_closed(handle: &FakeHandle) {
     .expect("the agent's connection was never closed");
 }
 
+async fn wait_for_load(threads: &Threads, expected: (usize, usize, usize)) {
+    let mut changes = threads.changes();
+    timeout(WAIT, async {
+        loop {
+            let loads = threads.loads();
+            let load = &loads[0];
+            if (load.running, load.idle, load.queued) == expected {
+                return;
+            }
+            changes.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("expected {expected:?}, found {:?}", threads.loads()));
+}
+
 /// With two agents at most, a third thread's turn waits, says so once, and starts once one of
 /// the running turns ends: that agent, now idle, makes room.
 #[tokio::test]
@@ -584,6 +600,7 @@ async fn pool_caps_running_agents() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(pooled.threads(), [main.thread(), second.thread()]);
     assert!(!third.agent_running());
+    wait_for_load(&threads, (2, 0, 1)).await;
 
     // The main turn ends: its idle agent stops for the third thread's.
     pooled.open(main.thread());
@@ -593,6 +610,7 @@ async fn pool_caps_running_agents() {
     wait_closed(&pooled.handles(main.thread())[0]).await;
     assert!(!main.agent_running());
     assert!(second.agent_running());
+    wait_for_load(&threads, (2, 0, 0)).await;
 
     pooled.open(second.thread());
     pooled.open(third.thread());
@@ -611,6 +629,9 @@ async fn pool_caps_running_agents() {
         "{shown:?}"
     );
     wait_for_turns(&second, 1).await;
+    wait_for_load(&threads, (0, 2, 0)).await;
+    assert!(second.stop_agent().await);
+    wait_for_load(&threads, (0, 1, 0)).await;
     assert!(!events(&main).contains(&waiting()));
     assert!(!events(&second).contains(&waiting()));
 }

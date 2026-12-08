@@ -13,8 +13,8 @@ use crate::sign_in::{self, Challenge, Login, LoginFailure};
 use crate::threads::team::{self, TurnWork};
 use crate::threads::wakes::{self, Opened, Queue, Wake};
 use crate::threads::{
-    self, Changes, Delegation, Handoff, Limits, Pause, Pool, Registry, Signer, Slot, StartedBy,
-    ThreadId, TurnResult,
+    self, AccountActivity, Changes, Delegation, Handoff, Limits, Pause, Pool, Registry, Signer,
+    Slot, StartedBy, ThreadId, TurnResult,
 };
 use crate::tokens::{TokenLease, Tokens};
 use agent_client_protocol::v1::schema::CreateElicitationResponse;
@@ -270,6 +270,7 @@ struct Start {
 /// A connected agent and the task recording its events.
 #[derive(Clone)]
 struct Session {
+    account: Arc<str>,
     client: Arc<AgentClient>,
     flushes: UnboundedSender<oneshot::Sender<()>>,
     /// The agent process's hub token: revoked once the last clone of the session is dropped,
@@ -1290,7 +1291,7 @@ impl Assistant {
     }
 
     pub(crate) fn release_team_agent(&self) {
-        self.session_slot().take();
+        self.take_session();
     }
 
     pub(crate) fn is_team_follow_up(&self) -> bool {
@@ -1706,9 +1707,7 @@ impl Assistant {
         // The owner may have granted a lasting permission to this agent process: it would hold
         // the rule, which must not apply to a turn the owner did not start. A new process,
         // resuming the session, starts without it.
-        if from_wake
-            && self.lasting.swap(false, Ordering::SeqCst)
-            && self.session_slot().take().is_some()
+        if from_wake && self.lasting.swap(false, Ordering::SeqCst) && self.take_session().is_some()
         {
             tracing::info!(
                 "thread {}: its agent may hold a lasting permission, restarted for a turn of \
@@ -1797,7 +1796,7 @@ impl Assistant {
         if end.is_err() || wedged {
             // A failed turn may leave the connection broken, and a wedged agent is stopped by
             // dropping its client: the next message reconnects.
-            *self.session_slot() = None;
+            self.take_session();
         }
         Ok(match end? {
             _ if attempt_timed_out => TurnOutcome::Error,
@@ -2084,6 +2083,7 @@ impl Assistant {
         // Its token, read at each start and before anything starts: one not connected yet
         // starts nothing either.
         let mut spec = self.spec.clone();
+        let account = Arc::from(binding.account.as_str());
         spec.account = Some(binding.account);
         spec.read_only_workspace = matches!(work, Some(TurnWork::FollowUp { review: true, .. }));
         if let Some(read) = &binding.token {
@@ -2127,6 +2127,7 @@ impl Assistant {
             flush_requests,
         );
         let session = Session {
+            account,
             client,
             flushes,
             lease: Arc::new(lease),
@@ -2134,6 +2135,7 @@ impl Assistant {
         };
         // In its slot before its events are read: a connection that ended at once finds it.
         *self.session_slot() = Some(session.clone());
+        self.changes.notify();
         tokio::spawn(recorder);
         Ok(session)
     }
@@ -2155,7 +2157,7 @@ impl Assistant {
         if let Some(timer) = lock(&self.idle_timer).take() {
             timer.cancel();
         }
-        self.session_slot().take().is_some()
+        self.take_session().is_some()
     }
 
     /// Lets the thread's agent go, as archiving does to the thread and every thread under it:
@@ -2167,12 +2169,36 @@ impl Assistant {
         if let Some(timer) = lock(&self.idle_timer).take() {
             timer.cancel();
         }
-        let session = self.session_slot().take();
+        let session = self.take_session();
         if let Some(session) = session {
             session.lease.revoke();
             tracing::info!("the agent of thread {} was let go", self.thread);
         }
         was_running
+    }
+
+    fn take_session(&self) -> Option<Session> {
+        let session = self.session_slot().take();
+        if session.is_some() {
+            self.changes.notify();
+        }
+        session
+    }
+
+    /// The account and state that contribute to the live load.
+    pub(crate) fn account_activity(&self) -> Option<(String, AccountActivity)> {
+        let activity = lock(&self.activity);
+        if activity.queued {
+            return Some((self.signer.account()?, AccountActivity::Queued));
+        }
+        let session = self.session_slot();
+        let account = session.as_ref()?.account.to_string();
+        let status = if activity.running {
+            AccountActivity::Running
+        } else {
+            AccountActivity::Idle
+        };
+        Some((account, status))
     }
 
     /// Whether the thread's agent process is running, as far as Fronde knows.
@@ -2190,6 +2216,8 @@ impl Assistant {
         {
             tracing::info!("the agent of thread {} stopped", self.thread);
             *slot = None;
+            drop(slot);
+            self.changes.notify();
         }
     }
 
