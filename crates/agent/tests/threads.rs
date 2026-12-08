@@ -3882,11 +3882,21 @@ async fn team_routes_using_headroom_and_active_turns() {
     accounts.set_default("claude", "default");
     let gate = Arc::new(Notify::new());
     let paused = Arc::new(tokio::sync::Semaphore::new(0));
-    let (connector, _) = fake_connector(FakeScript {
-        models: true,
-        pause: Some((0, gate.clone())),
-        paused: Some(paused.clone()),
-        ..Default::default()
+    let connector: Connector = Arc::new({
+        let (gate, paused) = (gate.clone(), paused.clone());
+        move |spec, resume, events| {
+            let (spec, gate, paused) = (spec.clone(), gate.clone(), paused.clone());
+            Box::pin(async move {
+                let (transport, _) = fake_agent(FakeScript {
+                    models: true,
+                    updates: vec![text_chunk("Task result.")],
+                    pause: (spec.thread != ThreadId::MAIN).then_some((0, gate)),
+                    paused: Some(paused),
+                    ..Default::default()
+                });
+                AgentClient::connect(transport, &spec, resume, events).await
+            })
+        }
     });
     let threads = Threads::open_accounts_with_team(
         database,
@@ -3911,12 +3921,6 @@ async fn team_routes_using_headroom_and_active_turns() {
     .unwrap();
     let main = threads.main();
     main.send("Load the model catalog".into()).await;
-    timeout(WAIT, paused.acquire())
-        .await
-        .unwrap()
-        .unwrap()
-        .forget();
-    gate.notify_one();
     wait_for_turns(&main, 1).await;
     let child = threads
         .start_child(
