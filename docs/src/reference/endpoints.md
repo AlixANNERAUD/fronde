@@ -14,10 +14,12 @@ another site cannot know.
 
 Use `/s/<token>/<service>/<host>/<path>` or send `Authorization: Bearer <token>` to
 `/s/<service>/<host>/<path>`. The token follows the same rules as `/mcp`. Use the host and
-optional port exactly as `fronde service ls` shows it. The stored origin supplies the scheme.
+optional port exactly as `fronde services ls` shows it. The stored origin supplies the scheme.
 The gateway forwards the method, path, query and body. It adds credentials for that origin
-and removes connection-specific headers. It does not follow redirects or pass their
-`Location` headers to the client.
+and removes connection-specific headers. It returns the upstream redirect status.
+It rewrites relative and same-origin `Location` values to gateway paths and removes
+`Location` values that point to another origin. It removes `Set-Cookie` and passes
+response bodies with their original encoding.
 
 `GET` and `HEAD` bypass the write policy. A write refused by the policy returns
 `403`. Writes under `lease` require a thread token and an approved lease with capacity.

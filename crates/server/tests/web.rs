@@ -607,7 +607,7 @@ async fn thread_home_refreshes_at_agent_start() {
     ));
     for service_instruction in [
         "try its official MCP server first",
-        "fronde service schema",
+        "fronde services schema",
         "ask for Copy as cURL",
         "$FRONDE_SERVICES/<service>/<host>/<path>",
         "fronde lease <service> --plan plan.md --max N",

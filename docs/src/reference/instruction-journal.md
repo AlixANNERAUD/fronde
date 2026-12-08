@@ -341,6 +341,13 @@ the history gives no reason, the entry says so.
   Expected: a thread can find and describe published operations before constructing requests.
   Observed: to observe. Evaluation: `crates/server/tests/services.rs` and the thread home test.
 
+- 2026-12-08, `fix: preserve service gateway responses`. Surfaces: thread home instructions,
+  service search, operation descriptions and gateway refusals. Change: use `fronde services`
+  for HTTP services, show the Bearer command, and return paths relative to `$FRONDE_SERVICES`.
+  Name the lease command and distinguish an expired lease from a spent lease. Expected:
+  callers can construct a gateway request and request the right approval. Observed: to observe.
+  Evaluation: `crates/server/tests/services.rs` and the thread home test.
+
 ## Agent cannot recover from a failed browser request
 
 - 2026-12-08, commit `feat: run gateway requests, drive pages and record the network in the

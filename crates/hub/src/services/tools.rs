@@ -231,7 +231,7 @@ async fn save_schema(db: &DatabaseConnection, args: Schema) -> ToolOutput {
     .await
     {
         Ok(true) => ToolOutput::ok(json!({"service": args.service, "authority": args.authority})),
-        Ok(false) => ToolOutput::error("Choose a service and host from fronde service ls."),
+        Ok(false) => ToolOutput::error("Choose a service and host from fronde services ls."),
         Err(error) => failed(error),
     }
 }

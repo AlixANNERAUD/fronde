@@ -15,6 +15,8 @@ pub enum WriteAccess {
     Allowed,
     ReadOnly,
     LeaseRequired,
+    LeaseExpired,
+    LeaseSpent,
     Browser,
     Missing,
 }
@@ -93,7 +95,14 @@ pub async fn authorize_write(
             if spent.rows_affected == 1 {
                 WriteAccess::Allowed
             } else {
-                WriteAccess::LeaseRequired
+                match service_leases::Entity::find_by_id((service.to_owned(), thread))
+                    .one(&transaction)
+                    .await?
+                {
+                    Some(lease) if lease.expires_at <= now => WriteAccess::LeaseExpired,
+                    Some(_) => WriteAccess::LeaseSpent,
+                    None => WriteAccess::LeaseRequired,
+                }
             }
         }
         ("lease", None) => WriteAccess::LeaseRequired,

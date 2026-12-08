@@ -29,6 +29,17 @@ fn allowed(name: &HeaderName) -> bool {
         && !name.as_str().starts_with("x-forwarded-")
 }
 
+fn copied_header(name: &HeaderName) -> bool {
+    allowed(name)
+        && !matches!(
+            name.as_str(),
+            "user-agent" | "priority" | "cache-control" | "pragma" | "dnt" | "via" | "x-real-ip"
+        )
+        && !["accept", "sec-", "content-"]
+            .iter()
+            .any(|prefix| name.as_str().starts_with(prefix))
+}
+
 fn checked_name(name: &str) -> anyhow::Result<HeaderName> {
     let name = HeaderName::from_bytes(name.as_bytes())
         .map_err(|_| anyhow!("Use a valid HTTP header name."))?;
@@ -81,6 +92,7 @@ pub(crate) fn curl(command: &SecretString, origin: &Origin) -> anyhow::Result<Se
     );
     let mut fields = BTreeMap::new();
     let mut target = None;
+    let mut connection_headers = Vec::new();
     while let Some(word) = words.next() {
         let (option, inline) = word.split_once('=').unwrap_or((&word, ""));
         let mut argument = || {
@@ -100,18 +112,14 @@ pub(crate) fn curl(command: &SecretString, origin: &Origin) -> anyhow::Result<Se
                     .ok_or_else(|| anyhow!("Paste cURL headers in name: value form."))?;
                 let name = HeaderName::from_bytes(name.as_bytes())
                     .map_err(|_| anyhow!("Paste a command with valid HTTP header names."))?;
-                if matches!(
-                    name.as_str(),
-                    "authorization"
-                        | "cookie"
-                        | "origin"
-                        | "referer"
-                        | "csrf-token"
-                        | "xsrf-token"
-                        | "api-key"
-                        | "access-token"
-                ) || name.as_str().starts_with("x-") && allowed(&name)
-                {
+                if name == header::CONNECTION {
+                    connection_headers.extend(
+                        value
+                            .split(',')
+                            .filter_map(|name| HeaderName::from_bytes(name.trim().as_bytes()).ok()),
+                    );
+                }
+                if copied_header(&name) {
                     fields.insert(name.to_string(), value.trim().to_owned());
                 }
             }
@@ -143,6 +151,9 @@ pub(crate) fn curl(command: &SecretString, origin: &Origin) -> anyhow::Result<Se
                 ));
             }
         }
+    }
+    for name in connection_headers {
+        fields.remove(name.as_str());
     }
     let url = target
         .and_then(|target| Url::parse(&target).ok())

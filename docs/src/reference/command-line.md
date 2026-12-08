@@ -243,36 +243,36 @@ returns its status with exit status 0.
 
 See [Call tools from a script](../how-to/call-tools-from-a-script.md) for examples.
 
-## Configure and use services
+## `fronde services`
 
 These commands use `FRONDE_URL` and `FRONDE_HUB_TOKEN` like the tool commands above.
 
 ```text
-fronde service ls
-fronde service add <name> --origin <origin> [--credential token|curl|none]
+fronde services ls
+fronde services add <name> --origin <origin> [--credential token|curl|none]
                     [--header <name>] [--policy read_only|lease|allow] [--bank]
-fronde service schema <service> <host[:port]> <file> [--path <path>]
+fronde services schema <service> <host[:port]> <file> [--path <path>]
 fronde lease <service> --plan <file> --max <writes>
 fronde journal <service> [--since <timestamp>]
 ```
 
-- `service ls` lists the origins and gateway route for each service. `fronde ls services/`
+- `services ls` lists the origins and gateway route for each service. `fronde ls services/`
   includes services and their tools.
-- `service add` opens a setup card in the chat. The default card asks for a token. The
+- `services add` opens a setup card in the chat. The default card asks for a token. The
   default header is `Authorization: Bearer <token>`. With `--header`, Fronde sends the
   token as the selected header's value. With `--credential curl`, the card asks for the
   browser's Copy as cURL (bash) command. With `--credential none`, the card confirms the
   settings without collecting or removing a credential.
 - `--bank` selects `read_only` unless you give an explicit policy. With neither option,
   a new service uses `lease` and an existing service keeps its policy.
-- `service schema` reads an OpenAPI 3 document or a GraphQL introspection result in JSON.
+- `services schema` reads an OpenAPI 3 document or a GraphQL introspection result in JSON.
   It replaces the searchable operations for the selected origin. See
   [Index service operations](../how-to/index-service-operations.md).
 - `lease` shows the plan file in the chat. Use UTF-8 text with at most 4000 characters
   and at most 300 characters per line. Only the calling thread can use the approved lease.
 - `journal` prints one JSON record per line in journal entry order. `--since` uses an
-  inclusive RFC 3339 timestamp with a time zone. `journal`, `service ls` and
-  `service schema` also accept `--timeout`.
+  inclusive RFC 3339 timestamp with a time zone. `journal`, `services ls` and
+  `services schema` also accept `--timeout`.
 
 ## Other options
 

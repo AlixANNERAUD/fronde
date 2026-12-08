@@ -44,10 +44,15 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
-    /// Configure HTTP services or manage the systemd user service.
+    /// Manage the systemd user service.
     Service {
         #[command(subcommand)]
         action: ServiceCommand,
+    },
+    /// Configure HTTP services.
+    Services {
+        #[command(subcommand)]
+        action: client::ServiceCommand,
     },
     /// Store, list and remove the secrets kept encrypted in the database; rotate or move the
     /// master key that seals them.
@@ -130,8 +135,6 @@ enum ServiceCommand {
     Uninstall,
     /// Show the status of the systemd user service.
     Status,
-    #[command(flatten)]
-    Hub(client::ServiceCommand),
 }
 
 /// A warning, not an error: the agent only starts at the first chat message.
@@ -294,13 +297,7 @@ fn main() -> ExitCode {
         return confine(policy, command);
     }
     // The MCP initialization response includes the hub's instructions and memory.
-    let log = if matches!(
-        &cli.command,
-        Command::Client(_)
-            | Command::Service {
-                action: ServiceCommand::Hub(_)
-            }
-    ) {
+    let log = if matches!(&cli.command, Command::Client(_) | Command::Services { .. }) {
         Some(std::env::var("FRONDE_LOG").unwrap_or_else(|_| "off".to_owned()))
     } else {
         std::env::var("RUST_LOG").ok()
@@ -360,11 +357,11 @@ async fn run(command: &Command) -> anyhow::Result<ExitCode> {
             .map(|()| ExitCode::SUCCESS),
             ServiceCommand::Uninstall => fronde::service::uninstall().map(|()| ExitCode::SUCCESS),
             ServiceCommand::Status => fronde::service::status(),
-            ServiceCommand::Hub(action) => client::Command::Service(action.clone())
-                .run()
-                .await
-                .map(|()| ExitCode::SUCCESS),
         },
+        Command::Services { action } => client::Command::Service(action.clone())
+            .run()
+            .await
+            .map(|()| ExitCode::SUCCESS),
         Command::Secret { action } => secret(action).await,
         Command::Confine { .. } => unreachable!("handled before the runtime starts"),
     }

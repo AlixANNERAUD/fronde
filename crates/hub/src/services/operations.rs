@@ -185,7 +185,10 @@ pub(crate) fn search(
             )
             .to_lowercase();
             let score = words(need)
-                .filter(|word| words(&keywords).any(|keyword| keyword.starts_with(word)))
+                .filter(|word| {
+                    word.chars().count() >= 3
+                        && words(&keywords).any(|keyword| keyword.starts_with(word))
+                })
                 .count();
             if score > 0 {
                 matches.push((score, name(origin, &operation), operation.description));
@@ -217,7 +220,7 @@ pub(super) async fn describe(db: &DatabaseConnection, name: &str) -> anyhow::Res
                 "title": operation.title,
                 "origin": origin.origin,
                 "method": operation.method,
-                "gateway_path": format!("/s/{service}/{authority}{}", operation.path),
+                "gateway_path": format!("/{service}/{authority}{}", operation.path),
                 "details": operation.details,
             })
         }))

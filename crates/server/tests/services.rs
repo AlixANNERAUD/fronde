@@ -212,7 +212,13 @@ async fn service_setup_seals_copied_credentials_and_the_gateway_streams_writes()
     let (id, card, _) = bench.card().await;
     assert!(matches!(card, Card::Form { .. }));
     let copied = format!(
-        "curl '{origin}/items' \\\n  -H 'Authorization: Bearer {CREDENTIAL}' \\\n  -b 'session={COOKIE}' --compressed"
+        "curl '{origin}/items' -H 'Authorization: Bearer {CREDENTIAL}' -b 'session={COOKIE}' \
+         -H 'client-token: 1' -H 'app-platform: WebPlayer' \
+         -H 'requestverificationtoken: csrf' -H 'Referer: {origin}/items' \
+         -H 'Accept-Language: fr' -H 'User-Agent: browser' -H 'Sec-Fetch-Mode: cors' \
+         -H 'Priority: u=1' -H 'Content-Type: text/plain' -H 'Cache-Control: no-cache' \
+         -H 'Pragma: no-cache' -H 'DNT: 1' -H 'X-Forwarded-For: 192.0.2.1' \
+         -H 'Connection: custom-hop' -H 'Custom-Hop: value' --compressed"
     );
     bench
         .requests
@@ -253,9 +259,15 @@ async fn service_setup_seals_copied_credentials_and_the_gateway_streams_writes()
         "inventory"
     );
 
+    let description = search.value.as_array().unwrap().last().unwrap()["description"]
+        .as_str()
+        .unwrap();
+    assert!(description.contains("Authorization: Bearer $FRONDE_HUB_TOKEN"));
+    assert!(description.contains("$FRONDE_SERVICES/<service>/<host>/<path>"));
+
     let write = "x".repeat(journal::BODY_LIMIT + 50);
     let response_body = format!(
-        "token={CREDENTIAL}; cookie={COOKIE}\n{}",
+        "1 fruit; referer={origin}/items; token={CREDENTIAL}; cookie={COOKIE}\n{}",
         "y".repeat(journal::BODY_LIMIT + 50)
     );
     Mock::given(method("POST"))
@@ -266,6 +278,10 @@ async fn service_setup_seals_copied_credentials_and_the_gateway_streams_writes()
             format!("Bearer {CREDENTIAL}").as_str(),
         ))
         .and(header("cookie", format!("session={COOKIE}").as_str()))
+        .and(header("client-token", "1"))
+        .and(header("app-platform", "WebPlayer"))
+        .and(header("requestverificationtoken", "csrf"))
+        .and(header("referer", format!("{origin}/items").as_str()))
         .and(body_string(&write))
         .respond_with(
             ResponseTemplate::new(401)
@@ -273,7 +289,7 @@ async fn service_setup_seals_copied_credentials_and_the_gateway_streams_writes()
                 .insert_header("connection", "x-hop")
                 .insert_header("x-hop", "response-hop")
                 .insert_header("x-echo", CREDENTIAL)
-                .set_body_string(response_body),
+                .set_body_string(response_body.clone()),
         )
         .expect(1)
         .mount(&upstream)
@@ -291,31 +307,53 @@ async fn service_setup_seals_copied_credentials_and_the_gateway_streams_writes()
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert!(response.headers().contains_key("fronde-service-hint"));
-    for header in ["set-cookie", "x-hop", "x-echo"] {
+    for header in ["set-cookie", "x-hop"] {
         assert!(!response.headers().contains_key(header));
     }
-    let body = response.text().await.unwrap();
-    assert!(body.len() > journal::BODY_LIMIT);
-    assert!(body.starts_with("token=[redacted]; cookie=[redacted]"));
+    assert_eq!(response.headers()["x-echo"], CREDENTIAL);
+    assert_eq!(response.text().await.unwrap(), response_body);
     let requests = upstream.received_requests().await.unwrap();
-    assert!(!requests[0].headers.contains_key("x-hop"));
+    for header in [
+        "x-hop",
+        "custom-hop",
+        "accept-language",
+        "user-agent",
+        "sec-fetch-mode",
+        "priority",
+        "content-type",
+        "cache-control",
+        "pragma",
+        "dnt",
+        "x-forwarded-for",
+    ] {
+        assert!(!requests[0].headers.contains_key(header), "{header}");
+    }
 
-    let entries = journal::page(&bench.hub.db, "inventory", None, 0)
-        .await
-        .unwrap();
+    let entries = tokio::time::timeout(WAIT, async {
+        loop {
+            let entries = journal::page(&bench.hub.db, "inventory", None, 0)
+                .await
+                .unwrap();
+            if entries.first().is_some_and(|entry| entry.status.is_some()) {
+                break entries;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
     assert_eq!(entries.len(), 1);
     let entry = &entries[0];
     assert_eq!(entry.thread, None);
-    assert_eq!(entry.path, "/items");
+    assert_eq!(entry.path, "/items?color=blue");
     assert_eq!(entry.status, Some(401));
     assert_eq!(entry.request_body.len(), journal::BODY_LIMIT);
     assert_eq!(entry.response_body.len(), journal::BODY_LIMIT);
-    assert!(!serde_json::to_string(entry).unwrap().contains(CREDENTIAL));
-    assert!(!serde_json::to_string(entry).unwrap().contains(COOKIE));
+    assert_eq!(&entry.response_body, &response_body[..journal::BODY_LIMIT]);
     let mut cli = tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"));
     cli.env("FRONDE_URL", bench.url(""))
         .env("FRONDE_HUB_TOKEN", HUB_TOKEN);
-    let list = cli.args(["service", "ls"]).output().await.unwrap();
+    let list = cli.args(["services", "ls"]).output().await.unwrap();
     assert!(
         list.status.success(),
         "{}",
@@ -451,7 +489,7 @@ async fn service_gateway_refuses_unlisted_origins_metadata_and_writes_without_pe
 
 #[tokio::test]
 async fn service_lease_card_grants_only_its_thread_and_concurrent_writes_spend_once() {
-    use journal::WriteAccess::{Allowed, LeaseRequired};
+    use journal::WriteAccess::{Allowed, LeaseExpired, LeaseRequired, LeaseSpent};
     let mut bench = Bench::new().await;
     bench
         .add("shop", "https://shop.example.org", "lease", "direct")
@@ -508,13 +546,13 @@ async fn service_lease_card_grants_only_its_thread_and_concurrent_writes_spend_o
         journal::authorize_write(&bench.hub.db, "shop", Some(thread.0), expires)
             .await
             .unwrap(),
-        LeaseRequired
+        LeaseExpired
     );
     let spend = || journal::authorize_write(&bench.hub.db, "shop", Some(thread.0), now);
     let (first, second) = tokio::join!(spend(), spend());
     assert!(matches!(
         (first.unwrap(), second.unwrap()),
-        (Allowed, LeaseRequired) | (LeaseRequired, Allowed)
+        (Allowed, LeaseSpent) | (LeaseSpent, Allowed)
     ));
     assert!(expires - now > TimeDelta::minutes(29));
 }
@@ -631,7 +669,7 @@ async fn service_schema_operations_are_searchable_and_describable_from_the_cli()
         std::fs::write(&schema, serde_json::to_vec(&document).unwrap()).unwrap();
         let reply = bench
             .command(&[
-                "service",
+                "services",
                 "schema",
                 "inventory",
                 authority,
@@ -657,11 +695,15 @@ async fn service_schema_operations_are_searchable_and_describable_from_the_cli()
             "{results:?}"
         );
     }
+    let short = bench.command(&["search", "it", "--json"]).await;
+    let short: Vec<Value> = serde_json::from_slice(&short).unwrap();
+    assert!(short.iter().all(|result| result.get("operation").is_none()));
+
     let rest = bench.command(&["describe", rest, "--json"]).await;
     let rest: Value = serde_json::from_slice(&rest).unwrap();
     assert_eq!(
         rest["gateway_path"],
-        "/s/inventory/api.example.org/api/items/{id}"
+        "/inventory/api.example.org/api/items/{id}"
     );
     assert_eq!(rest["details"]["path_parameters"][0]["name"], "id");
     let mutation = bench.command(&["describe", mutation, "--json"]).await;
@@ -670,6 +712,104 @@ async fn service_schema_operations_are_searchable_and_describable_from_the_cli()
     assert_eq!(mutation["details"]["arguments"][0]["name"], "id");
     assert_eq!(
         mutation["gateway_path"],
-        "/s/inventory/graph.example.org/graph"
+        "/inventory/graph.example.org/graph"
     );
+}
+
+#[tokio::test]
+async fn service_gateway_rewrites_same_origin_redirects_and_relays_encoded_responses() {
+    // The gzip encoding of "1 fruit".
+    const ENCODED: &[u8] = &[
+        31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 51, 84, 72, 43, 42, 205, 44, 1, 0, 36, 81, 253, 242, 7,
+        0, 0, 0,
+    ];
+
+    let upstream = MockServer::start().await;
+    let bench = Bench::new().await;
+    let origin = Origin::parse(&upstream.uri()).unwrap();
+    let host = origin.authority();
+    services::save(
+        &bench.hub.db,
+        &bench.hub.config.master_key_backends().unwrap(),
+        AllowedOrigin {
+            service: "inventory".into(),
+            origin: origin.to_string(),
+            authority: host.clone(),
+            operations: None,
+        },
+        Some("read_only"),
+        None,
+        Some(&r#"{"client-token":"1"}"#.into()),
+    )
+    .await
+    .unwrap();
+
+    let absolute = format!("{origin}/items/?page=1#top");
+    for (path_name, location) in [
+        ("/items", "items/?page=1#top"),
+        ("/absolute", &absolute),
+        ("/other", "https://example.org/items/"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(path_name))
+            .respond_with(ResponseTemplate::new(301).insert_header("location", location))
+            .mount(&upstream)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/items/"))
+        .and(query_param("page", "1"))
+        .and(header("client-token", "1"))
+        .and(header("accept-encoding", "gzip"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-encoding", "gzip")
+                .set_body_bytes(ENCODED),
+        )
+        .expect(1)
+        .mount(&upstream)
+        .await;
+
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .no_gzip()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let bearer_route = format!("/s/inventory/{host}");
+    let token_route = format!("/s/{HUB_TOKEN}/inventory/{host}");
+    for (route, path) in [(&bearer_route, "/items"), (&token_route, "/absolute")] {
+        let request = client.get(bench.url(&format!("{route}{path}")));
+        let request = if route == &bearer_route {
+            request.bearer_auth(HUB_TOKEN)
+        } else {
+            request
+        };
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::MOVED_PERMANENTLY);
+        assert_eq!(
+            response.headers()["location"].to_str().unwrap(),
+            format!("{route}/items/?page=1#top")
+        );
+    }
+
+    let response = client
+        .get(bench.url(&format!("{bearer_route}/other")))
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::MOVED_PERMANENTLY);
+    assert!(!response.headers().contains_key("location"));
+
+    let response = client
+        .get(bench.url(&format!("{bearer_route}/items/?page=1")))
+        .bearer_auth(HUB_TOKEN)
+        .header("accept-encoding", "gzip")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-encoding"], "gzip");
+    assert_eq!(response.bytes().await.unwrap().as_ref(), ENCODED);
 }

@@ -1,15 +1,15 @@
 # Service gateway and writes
 
-A service groups one or more HTTP origins under one name. An origin is a scheme, host and
-optional port. The owner approves each origin in a setup card. Each host and optional port in a service identifies one origin. Fronde sends the saved
-credentials only to that origin. Each setup card replaces the credentials for one origin.
-An API token and a copied browser request are two ways to fill that card.
+An origin is a scheme, host and optional port. A service groups one or more origins under
+one name. The owner approves each origin in a setup card. The host and optional port identify
+the origin within the service. Fronde sends saved credentials only to that origin. Use an
+API token or a copied browser request to replace the credentials for one origin.
 
 Use the most stable interface available. Add an official MCP server as an upstream source
 when one is available. The next option is the official API with a token. For a private web API, copy an authenticated request as cURL.
 Page driving is the last option.
 
-Register a published schema with `fronde service schema` to make its operations available
+Register a published schema with `fronde services schema` to make its operations available
 in `fronde search` and `fronde describe`. See [Index service operations](../how-to/index-service-operations.md).
 
 ## Call an origin
@@ -51,8 +51,11 @@ A UTF-8 body that starts with `base64:` or `text:` gains a `text:` prefix. Bodie
 gateway did not read are empty. Fronde reads at most one second of a refused upload.
 A status of `null`
 indicates that Fronde did not finish the journal entry. An outside client's thread is
-`null`. Headers and query strings have no journal fields. The gateway masks literal echoes
-of configured credentials and requires identity response encoding when credentials are set.
+`null`. The path includes the query string. The journal stores the upstream status
+when the service responds and the gateway status when the gateway refuses the call
+or cannot reach the service. There are no separate fields for headers.
+Response bodies keep their upstream encoding. A service can expose private data in
+its response, including credentials that it echoes.
 
 Export the journal with `fronde journal inventory`. Backups and undo scripts depend on the
 service. Export affected data before a write batch if the service needs a backup. Use the

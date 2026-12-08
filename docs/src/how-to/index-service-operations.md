@@ -1,6 +1,6 @@
 # Index service operations
 
-1. Use `fronde service ls` to find the service name and the host and port of its API.
+1. Use `fronde services ls` to find the service name and the host and port of its API.
 2. Save the published OpenAPI 3 document or the result of a GraphQL schema introspection
    query as a JSON file. Convert OpenAPI YAML to JSON before you import it. The file can
    have up to 1 MiB.
@@ -8,7 +8,7 @@
    relative to it. For GraphQL, use `--path` if the endpoint differs from `/graphql`.
 
    ```sh
-   fronde service schema inventory api.example.org schema.json --path /api
+   fronde services schema inventory api.example.org schema.json --path /api
    ```
 
 4. Search for the action you need. Copy its operation name to `fronde describe`.
@@ -18,7 +18,8 @@
    fronde describe 'services/inventory/api.example.org/GET/api/items/{id}'
    ```
 
-5. Use the gateway path and method to construct the request. For OpenAPI, consult the
+5. Append the gateway path to `$FRONDE_SERVICES`. Send the displayed method and
+   `Authorization: Bearer $FRONDE_HUB_TOKEN`. For OpenAPI, consult the
    original document for schema references. For GraphQL, use the field and its arguments
    to build a query or mutation. Use `GET` for queries when the service supports it.
    A service that requires `POST` for queries applies the same write policy as for mutations.

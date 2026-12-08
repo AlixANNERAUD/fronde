@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::time::Duration;
 
-pub const GATEWAY_FORM: &str = "/s/<token>/<service>/<host>/<path>";
+const GATEWAY_FORM: &str = r#"`curl -H "Authorization: Bearer $FRONDE_HUB_TOKEN" "$FRONDE_SERVICES/<service>/<host>/<path>"`"#;
 pub const BROWSER_REQUIRED: &str = "The browser extension is not connected. Use a direct service or connect the extension when it is available.";
 
 #[derive(Serialize)]
@@ -129,8 +129,13 @@ pub async fn direct_client(
         addresses.iter().all(permits),
         "The origin resolves outside its permitted network."
     );
+    // Keep the response body and its encoding headers in sync.
     let mut builder = reqwest::Client::builder()
         .no_proxy()
+        .no_gzip()
+        .no_brotli()
+        .no_zstd()
+        .no_deflate()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(10))

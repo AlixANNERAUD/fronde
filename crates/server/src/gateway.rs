@@ -1,7 +1,5 @@
 //! The HTTP gateway for a service's approved origins.
 
-mod redaction;
-
 use crate::{Gate, bearer};
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -23,7 +21,6 @@ use fronde_hub::origin::Origin;
 use fronde_hub::services::{BROWSER_REQUIRED, credential_headers, direct_client, is_hop_header};
 use futures::{StreamExt as _, stream};
 use http_body::Body as _;
-use redaction::Redaction;
 use reqwest::Url;
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -46,8 +43,16 @@ pub(super) fn router(hub: &Hub, gate: Arc<Gate>) -> Router {
 }
 
 const UPSTREAM_HINT: &str =
-    "The service may need new credentials. Run fronde service add to update them.";
-const LEASE_HINT: &str = "Run fronde lease from a thread to approve this batch of writes.";
+    "The service may need new credentials. Run fronde services add to update them.";
+const LEASE_HINT: &str = "Run fronde lease <service> --plan plan.md --max N from a thread.";
+const EXPIRED_LEASE_HINT: &str = concat!(
+    "The write lease expired. ",
+    "Run fronde lease <service> --plan plan.md --max N from a thread."
+);
+const USED_LEASE_HINT: &str = concat!(
+    "The write lease has no writes left. ",
+    "Run fronde lease <service> --plan plan.md --max N from a thread."
+);
 const UNAVAILABLE: &str =
     "The gateway could not reach the service. Check its origin and try again.";
 
@@ -62,7 +67,8 @@ struct Target<'a> {
 async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Response {
     let path = request.uri().path().to_owned();
     let path = path.strip_prefix("/s/").unwrap_or_default();
-    let (token, target) = match bearer(request.headers()) {
+    let bearer = bearer(request.headers());
+    let (token, target) = match bearer {
         Some(token) => (token, path),
         None => path.split_once('/').unwrap_or((path, "")),
     };
@@ -83,14 +89,24 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
     if !is_valid_name(service) || !valid_authority(authority) {
         return (
             StatusCode::BAD_REQUEST,
-            "Use a service name and host from fronde service ls.",
+            "Use a service name and host from fronde services ls.",
         )
             .into_response();
+    }
+    let route = if bearer.is_some() {
+        format!("/s/{service}/{authority}")
+    } else {
+        format!("/s/{token}/{service}/{authority}")
+    };
+    let mut path = format!("/{}", parts.next().unwrap_or_default());
+    if let Some(query) = request.uri().query() {
+        path.push('?');
+        path.push_str(query);
     }
     let target = Target {
         service,
         authority,
-        path: format!("/{}", parts.next().unwrap_or_default()),
+        path,
     };
     let capture =
         if matches!(*request.method(), Method::GET | Method::HEAD) {
@@ -123,28 +139,26 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
         .prepare(target, &parts, thread, capture.is_some())
         .await
     {
-        Ok((outbound, redaction)) => {
-            let outbound = stream_request(outbound, body, capture.as_ref(), &redaction);
+        Ok(outbound) => {
+            let outbound = stream_request(outbound, body, capture.as_ref());
             match outbound.send().await {
-                Ok(response) if response.status() != StatusCode::SWITCHING_PROTOCOLS => {
-                    relay(response, redaction, capture).await
+                Ok(response) if response.status() == StatusCode::SWITCHING_PROTOCOLS => {
+                    if let Some(capture) = capture {
+                        capture
+                            .finish(response.status(), UNAVAILABLE.to_owned())
+                            .await;
+                    }
+                    (StatusCode::BAD_GATEWAY, UNAVAILABLE).into_response()
                 }
-                _ => {
-                    refusal(
-                        capture,
-                        StatusCode::BAD_GATEWAY,
-                        UNAVAILABLE,
-                        Some(&redaction),
-                    )
-                    .await
-                }
+                Ok(response) => relay(response, &route, capture),
+                Err(_) => refusal(capture, StatusCode::BAD_GATEWAY, UNAVAILABLE).await,
             }
         }
         Err((status, message)) => {
             if let Some(capture) = &capture {
                 capture.read_refused_body(body).await;
             }
-            refusal(capture, status, message, None).await
+            refusal(capture, status, message).await
         }
     }
 }
@@ -153,10 +167,9 @@ async fn refusal(
     capture: Option<WriteJournal>,
     status: StatusCode,
     message: &'static str,
-    redaction: Option<&Redaction>,
 ) -> Response {
     if let Some(capture) = capture {
-        capture.finish(status, message.to_owned(), redaction).await;
+        capture.finish(status, message.to_owned()).await;
     }
     (status, message).into_response()
 }
@@ -174,7 +187,7 @@ impl Gateway {
         request: &axum::http::request::Parts,
         thread: Option<i64>,
         write: bool,
-    ) -> Result<(reqwest::RequestBuilder, Redaction), Refusal> {
+    ) -> Result<reqwest::RequestBuilder, Refusal> {
         let database_error = (
             StatusCode::SERVICE_UNAVAILABLE,
             "Check the node database before retrying.",
@@ -184,7 +197,7 @@ impl Gateway {
             .map_err(|_| database_error)?
             .ok_or((
                 StatusCode::NOT_FOUND,
-                "Choose a service from fronde service ls.",
+                "Choose a service from fronde services ls.",
             ))?;
         let allowed = services::origin(
             &self.database,
@@ -195,7 +208,7 @@ impl Gateway {
         .map_err(|_| database_error)?
         .ok_or((
             StatusCode::FORBIDDEN,
-            "Use a host listed for this service in fronde service ls.",
+            "Use a host listed for this service in fronde services ls.",
         ))?;
         if settings.via == "browser" {
             return Err((StatusCode::SERVICE_UNAVAILABLE, BROWSER_REQUIRED));
@@ -209,9 +222,8 @@ impl Gateway {
 
         let origin =
             Origin::parse(&allowed.origin).map_err(|_| (StatusCode::BAD_GATEWAY, UNAVAILABLE))?;
-        let mut url = Url::parse(&format!("{origin}{}", target.path))
+        let url = Url::parse(&format!("{origin}{}", target.path))
             .map_err(|_| (StatusCode::BAD_REQUEST, "Use a valid path for the service."))?;
-        url.set_query(request.uri.query());
 
         if write {
             use journal::WriteAccess;
@@ -221,6 +233,10 @@ impl Gateway {
             {
                 WriteAccess::Allowed => {}
                 WriteAccess::LeaseRequired => return Err((StatusCode::FORBIDDEN, LEASE_HINT)),
+                WriteAccess::LeaseExpired => {
+                    return Err((StatusCode::FORBIDDEN, EXPIRED_LEASE_HINT));
+                }
+                WriteAccess::LeaseSpent => return Err((StatusCode::FORBIDDEN, USED_LEASE_HINT)),
                 WriteAccess::ReadOnly => {
                     return Err((
                         StatusCode::FORBIDDEN,
@@ -233,7 +249,7 @@ impl Gateway {
                 WriteAccess::Missing => {
                     return Err((
                         StatusCode::NOT_FOUND,
-                        "Choose a service from fronde service ls.",
+                        "Choose a service from fronde services ls.",
                     ));
                 }
             }
@@ -249,7 +265,6 @@ impl Gateway {
             .transpose()
             .map_err(|_| credential_error)?
             .unwrap_or_default();
-        let redaction = Redaction::new(&credentials).map_err(|_| credential_error)?;
         let client = direct_client(&origin, !credentials.is_empty())
             .await
             .map_err(|_| (StatusCode::BAD_GATEWAY, UNAVAILABLE))?;
@@ -263,7 +278,6 @@ impl Gateway {
                     | "authorization"
                     | "cookie"
                     | "expect"
-                    | "accept-encoding"
                     | "forwarded"
                     | "referer"
                     | "origin"
@@ -271,12 +285,7 @@ impl Gateway {
             ) && !name.as_str().starts_with("x-forwarded-")
         });
         headers.extend(credentials);
-        headers.insert(
-            header::ACCEPT_ENCODING,
-            HeaderValue::from_static("identity"),
-        );
-        let outbound = client.request(request.method.clone(), url).headers(headers);
-        Ok((outbound, redaction))
+        Ok(client.request(request.method.clone(), url).headers(headers))
     }
 }
 
@@ -284,29 +293,17 @@ fn stream_request(
     outbound: reqwest::RequestBuilder,
     body: Body,
     journal: Option<&WriteJournal>,
-    redaction: &Redaction,
 ) -> reqwest::RequestBuilder {
     if body.is_end_stream() {
         return outbound;
     }
-    let captured = journal.map(|journal| {
-        // A credential can start just before the journal's limit.
-        journal
-            .request
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .limit += redaction.lookahead();
-        journal.request.clone()
-    });
+    let captured = journal.map(|journal| journal.request.clone());
     let body = body.into_data_stream().inspect(move |part| {
-        if let Some(capture) = &captured {
-            let mut capture = capture
+        if let (Some(capture), Ok(bytes)) = (&captured, part) {
+            capture
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            match part {
-                Ok(bytes) => capture.append(bytes),
-                Err(_) => capture.incomplete = true,
-            }
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .append(bytes);
         }
     });
     outbound.body(reqwest::Body::wrap_stream(body))
@@ -335,27 +332,15 @@ fn retain_headers(headers: &mut HeaderMap, keep: impl Fn(&HeaderName, &HeaderVal
     *headers = retained;
 }
 
+#[derive(Default)]
 struct Capture {
     bytes: Vec<u8>,
-    limit: usize,
-    incomplete: bool,
-}
-
-impl Default for Capture {
-    fn default() -> Self {
-        Self {
-            bytes: Vec::new(),
-            limit: journal::BODY_LIMIT,
-            incomplete: false,
-        }
-    }
 }
 
 impl Capture {
     fn append(&mut self, bytes: &[u8]) {
-        let take = bytes.len().min(self.limit - self.bytes.len());
+        let take = bytes.len().min(journal::BODY_LIMIT - self.bytes.len());
         self.bytes.extend_from_slice(&bytes[..take]);
-        self.incomplete |= take < bytes.len();
     }
 
     fn text(&self) -> String {
@@ -383,7 +368,7 @@ impl WriteJournal {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
             while let Some(Ok(bytes)) = body.next().await {
                 captured.append(&bytes);
-                if captured.bytes.len() == captured.limit {
+                if captured.bytes.len() == journal::BODY_LIMIT {
                     break;
                 }
             }
@@ -395,22 +380,12 @@ impl WriteJournal {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = captured;
     }
 
-    async fn finish(&self, status: StatusCode, response: String, redaction: Option<&Redaction>) {
-        let request = {
-            let mut request = self
-                .request
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(redaction) = redaction {
-                let complete = !request.incomplete;
-                let redacted = redaction.take(&mut request.bytes, complete);
-                let mut capped = Capture::default();
-                capped.append(&redacted);
-                capped.text()
-            } else {
-                request.text()
-            }
-        };
+    async fn finish(&self, status: StatusCode, response: String) {
+        let request = self
+            .request
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .text();
         if journal::finish(&self.database, self.id, status.as_u16(), request, response)
             .await
             .is_err()
@@ -420,15 +395,31 @@ impl WriteJournal {
     }
 }
 
-async fn relay(
-    upstream: reqwest::Response,
-    redaction: Redaction,
-    journal: Option<WriteJournal>,
-) -> Response {
+fn gateway_location(url: &Url, route: &str, location: &HeaderValue) -> Option<HeaderValue> {
+    let target = url.join(location.to_str().ok()?).ok()?;
+    if target.scheme() != url.scheme() || target.origin() != url.origin() {
+        return None;
+    }
+    let mut rewritten = format!("{route}{}", target.path());
+    if let Some(query) = target.query() {
+        rewritten.push('?');
+        rewritten.push_str(query);
+    }
+    if let Some(fragment) = target.fragment() {
+        rewritten.push('#');
+        rewritten.push_str(fragment);
+    }
+    HeaderValue::from_str(&rewritten).ok()
+}
+
+fn relay(upstream: reqwest::Response, route: &str, journal: Option<WriteJournal>) -> Response {
     let status = upstream.status();
     let mut headers = upstream.headers().clone();
     strip_hop_headers(&mut headers);
-    retain_headers(&mut headers, |name, value| {
+    let location = headers
+        .get(header::LOCATION)
+        .and_then(|location| gateway_location(upstream.url(), route, location));
+    retain_headers(&mut headers, |name, _| {
         !matches!(
             name.as_str(),
             "set-cookie"
@@ -443,27 +434,9 @@ async fn relay(
                 | "content-security-policy"
                 | "content-security-policy-report-only"
         ) && !name.as_str().starts_with("access-control-")
-            && !redaction.contains(value.as_bytes())
     });
-    if redaction.is_active() {
-        headers.remove(header::CONTENT_LENGTH);
-        if upstream
-            .headers()
-            .get_all(header::CONTENT_ENCODING)
-            .iter()
-            .any(|value| !value.as_bytes().eq_ignore_ascii_case(b"identity"))
-        {
-            if let Some(journal) = journal {
-                journal
-                    .finish(
-                        StatusCode::BAD_GATEWAY,
-                        "Use an identity response encoding.".to_owned(),
-                        Some(&redaction),
-                    )
-                    .await;
-            }
-            return (StatusCode::BAD_GATEWAY, "The service returned an encoded response. Configure it to accept identity encoding.").into_response();
-        }
+    if let Some(location) = location {
+        headers.insert(header::LOCATION, location);
     }
     if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
         headers.insert(
@@ -488,17 +461,20 @@ async fn relay(
     let (send, receive) = mpsc::channel::<Result<Bytes, io::Error>>(1);
     tokio::spawn(async move {
         let mut upstream = upstream.bytes_stream();
-        let mut pending = Vec::new();
         let mut captured = Capture::default();
         loop {
             let next = tokio::select! {
                 () = send.closed() => break,
                 next = upstream.next() => next,
             };
-            let complete = match next {
+            match next {
                 Some(Ok(bytes)) => {
-                    pending.extend_from_slice(&bytes);
-                    false
+                    if journal.is_some() {
+                        captured.append(&bytes);
+                    }
+                    if send.send(Ok(bytes)).await.is_err() {
+                        break;
+                    }
                 }
                 Some(Err(_)) => {
                     let _ = send
@@ -508,25 +484,11 @@ async fn relay(
                         .await;
                     break;
                 }
-                None => true,
-            };
-            let output = redaction.take(&mut pending, complete);
-            if !output.is_empty() {
-                if journal.is_some() {
-                    captured.append(&output);
-                }
-                if send.send(Ok(output.into())).await.is_err() {
-                    break;
-                }
-            }
-            if complete {
-                break;
+                None => break,
             }
         }
         if let Some(journal) = journal {
-            journal
-                .finish(status, captured.text(), Some(&redaction))
-                .await;
+            journal.finish(status, captured.text()).await;
         }
     });
     let body = Body::from_stream(stream::unfold(receive, |mut receive| async {
