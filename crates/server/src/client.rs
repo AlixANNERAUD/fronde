@@ -284,7 +284,7 @@ impl MemoryProposal {
 
 #[derive(Subcommand)]
 pub enum ScheduleCommand {
-    /// Ask the owner to approve a recurring task.
+    /// Ask the owner to approve a recurring task. Waits up to 10 minutes.
     Propose {
         #[arg(long)]
         title: String,
@@ -300,7 +300,7 @@ pub enum ScheduleCommand {
     },
     /// List recurring tasks.
     Ls,
-    /// Ask the owner to approve removal of a recurring task.
+    /// Ask the owner to approve removal of a recurring task. Waits up to 10 minutes.
     Remove { id: i64 },
 }
 

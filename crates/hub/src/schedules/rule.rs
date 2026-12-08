@@ -82,6 +82,10 @@ impl Rule {
             0,
         )?;
 
+        let day = day.map(|day| match day {
+            1 => "1er".to_owned(),
+            day => day.to_string(),
+        });
         let date = match (day, month, weekday) {
             (None, None, None) => "chaque jour".into(),
             (Some(day), None, None) => format!("le {day} de chaque mois"),
@@ -152,6 +156,8 @@ mod tests {
             ("0 9 3 * *", "le 3 de chaque mois à 9 h 00"),
             ("15 18 * JAN MON", "chaque lundi en janvier à 18 h 15"),
             ("0 13 3 2 *", "le 3 février à 13 h 00"),
+            ("0 9 1 * *", "le 1er de chaque mois à 9 h 00"),
+            ("0 9 1 1 *", "le 1er janvier à 9 h 00"),
             ("15 * * * *", "chaque jour à la minute 15 de chaque heure"),
             ("0 12 * * 7", "chaque dimanche à 12 h 00"),
             ("*/15 13 * * *", "*/15 13 * * *"),

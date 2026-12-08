@@ -16,7 +16,7 @@ use super::Rule;
 use crate::config::{Config, PROVIDERS};
 use crate::source::Tool;
 use crate::tools::{CallContext, ToolOutput, typed_tool, typed_tool_with_context};
-use crate::user::{Asking, NotShown};
+use crate::user::{Asking, NotShown, check_asker};
 
 const PROPOSE: &str = "schedules_propose";
 const REMOVE: &str = "schedules_remove";
@@ -69,7 +69,7 @@ pub(crate) fn tools(db: DatabaseConnection, config: &Config, asking: Asking) -> 
     vec![
         typed_tool_with_context(
             PROPOSE,
-            "Propose a recurring task. Wait for the owner's approval before it is saved.",
+            "Propose a recurring task. Wait for the owner's approval before it is saved. In a shell, give the command a 10-minute timeout.",
             false,
             {
                 let schedules = schedules.clone();
@@ -93,7 +93,7 @@ pub(crate) fn tools(db: DatabaseConnection, config: &Config, asking: Asking) -> 
         ),
         typed_tool_with_context(
             REMOVE,
-            "Ask the owner to approve removal of a recurring task by ID.",
+            "Ask the owner to approve removal of a recurring task by ID. In a shell, give the command a 10-minute timeout.",
             false,
             move |context, removal: Removal| {
                 let schedules = schedules.clone();
@@ -208,9 +208,11 @@ impl Schedules {
             }
             Err(error) => return database_error(REMOVE, error),
         };
+        // A stored rule that this version cannot read is still shown, and can still be removed.
+        let rule = Rule::parse(&row.rule).map_or_else(|_| row.rule.clone(), |rule| rule.french());
         let message = format!(
-            "Supprimer le planning n° {} « {} » ?\n\n{}\n\nLes exécutions déjà lancées continuent.",
-            row.id, row.title, row.rule
+            "Supprimer le planning n° {} « {} » ?\n\n{rule}\n\nLes exécutions déjà lancées continuent.",
+            row.id, row.title
         );
         if let Err(output) = self
             .approve(&context, REMOVE, message, "Supprimer le planning")
@@ -231,6 +233,7 @@ impl Schedules {
         message: String,
         submit: &str,
     ) -> Result<(), ToolOutput> {
+        check_asker(&context.caller).map_err(ToolOutput::error)?;
         if matches!(context.caller, Caller::Thread(_)) && context.turn.is_none() {
             return Err(ToolOutput::error("ask for approval during an active turn"));
         }

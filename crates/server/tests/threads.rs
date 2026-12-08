@@ -4006,3 +4006,65 @@ async fn schedule_changes_require_approval() {
     );
     assert_eq!(list().await["result"], json!([]));
 }
+
+#[tokio::test]
+async fn command_line_manages_schedules() {
+    let bench = Bench::held().await;
+    let main = bench.assistant(ThreadId::MAIN).await;
+    let token = bench.start(ThreadId::MAIN).await;
+    let run = |arguments: &[&str]| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"));
+        command
+            .arg("schedule")
+            .args(arguments)
+            .env("FRONDE_URL", format!("http://{}", bench.addr))
+            .env("FRONDE_HUB_TOKEN", &token)
+            .env_remove("FRONDE_LOG")
+            .kill_on_drop(true);
+        tokio::spawn(async move {
+            let output = timeout(WAIT, command.output()).await.unwrap().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            serde_json::from_slice::<Value>(&output.stdout).unwrap()
+        })
+    };
+    let approve = || Response::Form {
+        values: Default::default(),
+    };
+
+    let proposed = run(&[
+        "propose",
+        "--title",
+        "Bilan",
+        "--rule",
+        "0 9 1 * *",
+        "--task",
+        "Use the skill bilan",
+    ]);
+    let (id, shown) = next_request(&main, 0).await;
+    bench.requests.answer(id, approve(), "alix").await.unwrap();
+    let schedule = proposed.await.unwrap()["schedule"].clone();
+    assert_eq!(schedule["rule"], "0 9 1 * *");
+    assert_eq!(run(&["ls"]).await.unwrap(), json!([schedule]));
+
+    let removed = run(&["remove", &schedule["id"].to_string()]);
+    let (id, shown) = next_request(&main, shown).await;
+    let Event::Request {
+        card: Card::Form { message, .. },
+        ..
+    } = main.log().since(shown - 1).remove(0).event
+    else {
+        panic!("expected a removal form");
+    };
+    assert!(
+        message.contains("le 1er de chaque mois à 9 h 00"),
+        "{message}"
+    );
+    bench.requests.answer(id, approve(), "alix").await.unwrap();
+    assert_eq!(removed.await.unwrap()["status"], "removed");
+    assert_eq!(run(&["ls"]).await.unwrap(), json!([]));
+    bench.gate.notify_waiters();
+}

@@ -326,7 +326,8 @@ fronde schedule [--url <url>] remove <id>
 ```
 
 These commands use the same connection settings as the other hub commands. Their
-results are JSON. The proposal and removal commands wait for approval in the chat.
+results are JSON. The proposal and removal commands wait for approval in the chat, for
+up to ten minutes. The card closes if the command stops first.
 Use the identifier from `ls` to remove a schedule.
 
 See [Set up a recurring task](../how-to/set-up-a-recurring-task.md).

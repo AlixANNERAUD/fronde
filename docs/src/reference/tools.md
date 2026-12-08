@@ -99,8 +99,9 @@ in this order: minute, hour, day of month, month and day of week. The rule uses 
 node's time zone. Leave the provider out to use the node's provider. Leave the account
 out to use that provider's default. Keep secrets out of the task.
 
-Proposal and removal calls wait up to ten minutes for approval. A call that ends
-without approval returns `declined`, `expired` or `cancelled`. See
+Proposal and removal calls wait up to ten minutes for approval. The card closes when
+the call or the turn ends, so give a shell command a timeout of ten minutes. A call that
+ends without approval returns `declined`, `expired` or `cancelled`. See
 [Scheduling](../explanation/scheduling.md).
 
 ## Asking the user

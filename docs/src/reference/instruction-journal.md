@@ -21,7 +21,8 @@ does. Text shown only to people (card labels, page text, French chat notices) is
   `crates/hub/src/guide.rs`, sent by `crates/hub/src/mcp.rs`.
 - Tool descriptions: the hub's `search_tools` and `use_tool` (`crates/hub/src/tools.rs`),
   `memory_*` (`crates/hub/src/memory/tools.rs`), `threads_*` (`crates/hub/src/threads.rs`),
-  `user_ask` and `user_secret` (`crates/hub/src/user.rs`), `integrations_request_setup`
+  `user_ask` and `user_secret` (`crates/hub/src/user.rs`), `schedules_*`
+  (`crates/hub/src/schedules/tools.rs`), `integrations_request_setup`
   (`crates/hub/src/integrations.rs`) and `code_run_python` (`crates/wasm/src/python.rs`).
 - Texts returned to the agent that steer it: the unknown tool answer (`unknown_tool` in
   `crates/hub/src/tools.rs`), the `threads_*` refusals, hints and the data note
@@ -538,6 +539,7 @@ the history gives no reason, the entry says so.
 | `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-08 |
 | `user_ask` | `crates/hub/src/user.rs` `DESCRIPTION` | 2026-11-17 |
 | `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-11-17 |
+| `schedules_*` | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-08 |
 | `integrations_request_setup` | `crates/hub/src/integrations.rs` `DESCRIPTION` | 2026-11-17 |
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
@@ -556,6 +558,14 @@ the history gives no reason, the entry says so.
   Rationale: the owner checks the task and local run times before the node saves a schedule.
   Expected: propose a schedule when the owner asks for recurring work. Observed: to observe.
   Scope: general. Evaluation: `schedule_changes_require_approval` checks the card flow.
+- 2026-12-08, schedule review fixes. Surface: `guide.rs` `tool_rules`, `schedules/tools.rs` and
+  the `fronde schedule` help. Change: the rule is in English, like the others, and names
+  `schedules_propose` and the shell command. The rule, the two tool descriptions and the help ask
+  for a 10-minute timeout. Rationale: the approval card closes when the call ends, and a shell
+  command usually has a shorter timeout. Expected: the card stays open until the owner answers.
+  Observed: to observe. Scope: general. Evaluation:
+  `schedule_rule_names_the_tool_and_the_command` checks that the rule is sent.
+
 
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-08 |
 | `fronde report` help and refusals | `crates/server/src/client.rs` `Command::Report`, `publish_report` | 2026-12-09 |

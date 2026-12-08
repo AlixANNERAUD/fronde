@@ -69,7 +69,7 @@ fn tool_rules(tools: &[ToolDef]) -> String {
     }
     if tools.iter().any(|d| d.name == "schedules_propose") {
         s.push_str(
-            "- Pour une tâche régulière, propose un planning avec `fronde schedule propose`.\n",
+            "- A task to repeat: schedules_propose, or `fronde schedule propose` in a shell with a 10-minute timeout. The owner approves it on a card.\n",
         );
     }
     s.push_str("- Never poll: if something is not ready, say so and stop.\n");
@@ -131,6 +131,14 @@ mod tests {
         );
         assert!(text.contains("## About alix (USER.md)\n- is called Alix\n"));
         assert!(text.contains("## Memory (MEMORY.md)\n- likes tea\n"));
+    }
+
+    #[test]
+    fn schedule_rule_names_the_tool_and_the_command() {
+        let rule = "- A task to repeat: schedules_propose, or `fronde schedule propose`";
+        assert!(!instructions("alix", &[], None).contains(rule));
+        let tools = [def("schedules_propose", "hub")];
+        assert!(instructions("alix", &tools, None).contains(rule));
     }
 
     #[test]
