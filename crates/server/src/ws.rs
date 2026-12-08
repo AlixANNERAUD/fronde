@@ -60,6 +60,7 @@ async fn chat(mut socket: WebSocket, web: Arc<Web>, mut signed_out: watch::Recei
         list: None,
         shown: None,
         usage: None,
+        load: None,
         usage_sent: None,
     };
     loop {
@@ -121,6 +122,13 @@ async fn chat(mut socket: WebSocket, web: Arc<Web>, mut signed_out: watch::Recei
                     return;
                 }
             }
+            changed = next_change(&mut talk.load) => {
+                if !changed {
+                    talk.load = None;
+                } else if talk.send_usage(&mut socket).await.is_err() {
+                    return;
+                }
+            }
             changed = next_change(&mut talk.usage) => {
                 if !changed {
                     talk.usage = None;
@@ -146,17 +154,37 @@ struct Talk<'a> {
     shown: Option<Vec<ThreadSummary>>,
     /// The usage book's changes, once a hello came.
     usage: Option<watch::Receiver<u64>>,
-    /// The meter's usage last sent: a change of a reading the page is not shown sends nothing.
+    /// Live count changes, once a hello came.
+    load: Option<watch::Receiver<u64>>,
+    /// The meter's usage and counts last sent.
     usage_sent: Option<ServerMsg>,
 }
 
-/// The usage a page is sent for the meter: the default accounts' readings and the reserve.
-/// Only once there is a reading.
+/// Every configured account's reading and counts, with the defaults' readings first.
 pub fn usage_message(threads: &Threads) -> Option<ServerMsg> {
-    let usage = threads.usage();
-    (!usage.is_empty()).then(|| ServerMsg::Usage {
+    let mut loads = threads.loads();
+    if loads.is_empty() {
+        return None;
+    }
+    loads.sort_by_key(|load| !load.default);
+    let mut usage = Vec::new();
+    let accounts = loads
+        .into_iter()
+        .map(|load| {
+            usage.extend(load.usage);
+            fronde_protocol::usage::AccountActivity {
+                account: load.account,
+                provider: load.provider,
+                running: load.running,
+                idle: load.idle,
+                queued: load.queued,
+            }
+        })
+        .collect();
+    Some(ServerMsg::Usage {
         reserve: threads.limits().reserve,
         usage,
+        accounts,
     })
 }
 
@@ -301,6 +329,9 @@ impl Talk<'_> {
     async fn start_usage(&mut self, socket: &mut WebSocket) -> Result<(), ()> {
         if self.usage.is_none() {
             self.usage = self.web.threads.usage_changes();
+        }
+        if self.load.is_none() {
+            self.load = Some(self.web.threads.changes());
         }
         self.usage_sent = None;
         self.send_usage(socket).await

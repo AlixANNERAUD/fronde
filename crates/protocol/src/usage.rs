@@ -7,6 +7,18 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
 
+/// The current counts for one configured account, independent of its usage reading.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct AccountActivity {
+    pub account: String,
+    pub provider: String,
+    pub running: usize,
+    #[serde(default)]
+    pub idle: usize,
+    pub queued: usize,
+}
+
 /// The latest windows read for one subscription account (one provider's, a person's).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS))]

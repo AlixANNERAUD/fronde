@@ -95,7 +95,7 @@ export type ServerMsg = { "type": "hello", log_id: string, last_seq: number, use
   | { "type": "threads", threads: Array<ThreadSummary>, }
   | { "type": "created", client_id: string, thread: ThreadId, }
   | { "type": "thread_refused", thread?: ThreadId, client_id?: string, reason: string, }
-  | { "type": "usage", reserve: number, usage: Array<AccountUsage>, };
+  | { "type": "usage", reserve: number, usage: Array<AccountUsage>, accounts?: Array<AccountActivity>, };
 
 export type Card = { "kind": "permission", 
 /**
@@ -279,6 +279,8 @@ export type Outcome = { "type": "answered", summary: string, }
   | { "type": "declined" }
   | { "type": "expired" }
   | { "type": "cancelled" };
+
+export type AccountActivity = { account: string, provider: string, running: number, idle: number, queued: number, };
 
 export type AccountUsage = { 
 /**

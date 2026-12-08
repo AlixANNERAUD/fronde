@@ -34,24 +34,32 @@ fn level_word(level: Level) -> &'static str {
     }
 }
 
-/// The meter of `usage`: the pill is the default account's, its panel lists that account's
-/// windows. Nothing without a window read.
+/// The pill uses the first available reading. Its panel shows every account.
 #[component]
 pub fn UsageMeter(usage: Usage) -> Element {
     let mut shown = use_signal(|| false);
     let reserve = usage.reserve;
     // Read at each render, opening the panel included: the pause line and the ages follow the
     // clock, a reset passed since the last reading among them.
-    let reading = usage.readings.first().and_then(|reading| {
-        let (now, _) = now_and_offset(reading.known_since);
-        meter(reading, reserve, now, &offset_at)
-    });
-    let Some(reading) = reading else {
+    let readings: Vec<_> = usage
+        .readings
+        .iter()
+        .filter_map(|reading| {
+            let (now, _) = now_and_offset(reading.known_since);
+            let details = meter(reading, reserve, now, &offset_at)?;
+            Some((&reading.account, details))
+        })
+        .collect();
+    let summary = readings.first().map(|(_, details)| details);
+    if summary.is_none() && usage.accounts.is_empty() {
         return rsx! {};
-    };
+    }
+    let level = summary.map_or(Level::Low, |details| details.level);
+    let label = summary.map_or("utilisation inconnue", |details| details.label.as_str());
+    let pill_text = summary.map_or("Abonnements", |details| details.pill.as_str());
     let pill = format!(
         "inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-3 text-xs font-medium whitespace-nowrap tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-8 {}",
-        level_class(reading.level)
+        level_class(level)
     );
     rsx! {
         div {
@@ -68,12 +76,12 @@ pub fn UsageMeter(usage: Usage) -> Element {
                 id: BUTTON,
                 r#type: "button",
                 class: pill,
-                "data-level": "{reading.level:?}",
-                aria_label: "Abonnement : {reading.label}",
+                "data-level": "{level:?}",
+                aria_label: "Abonnements : {label}",
                 aria_expanded: if shown() { "true" } else { "false" },
                 aria_controls: PANEL,
                 onclick: move |_| shown.toggle(),
-                "{reading.pill}"
+                "{pill_text}"
             }
             if shown() {
                 // A tap anywhere else closes the panel.
@@ -87,7 +95,24 @@ pub fn UsageMeter(usage: Usage) -> Element {
                     role: "group",
                     aria_label: "Utilisation de l'abonnement",
                     class: "bg-popover text-popover-foreground absolute top-full right-0 z-20 mt-1 flex max-h-[70dvh] w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto rounded-md border p-3 text-sm shadow-md",
-                    MeterDetails { meter: reading.clone() }
+                    if usage.accounts.is_empty() {
+                        if let Some(details) = summary {
+                            MeterDetails { meter: details.clone() }
+                        }
+                    }
+                    for account in &usage.accounts {
+                        section { key: "{account.account}", class: "flex flex-col gap-2 border-b pb-2 last:border-b-0 last:pb-0",
+                            h3 { class: "font-medium", "{account.account}" }
+                            p { class: "text-xs",
+                                "{account.running} en cours, {account.idle} au repos, {account.queued} en attente"
+                            }
+                            if let Some((_, details)) = readings.iter().find(|(name, _)| name.as_str() == account.account.as_str()) {
+                                MeterDetails { meter: details.clone() }
+                            } else {
+                                p { class: "text-muted-foreground text-xs", "Utilisation inconnue" }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -161,6 +186,13 @@ mod tests {
     fn usage_of(reading: AccountUsage) -> Usage {
         Usage {
             reserve: 30,
+            accounts: vec![fronde_protocol::usage::AccountActivity {
+                account: reading.account.clone(),
+                provider: "claude".into(),
+                running: 2,
+                idle: 3,
+                queued: 1,
+            }],
             readings: vec![reading],
         }
     }
@@ -198,7 +230,7 @@ mod tests {
             );
             assert!(page.contains(level_class(level)), "{page}");
             assert!(
-                page.contains(r#"aria-label="Abonnement : 5 h : "#),
+                page.contains(r#"aria-label="Abonnements : 5 h : "#),
                 "{page}"
             );
             assert!(page.contains(r#"aria-expanded="false""#), "{page}");
@@ -208,18 +240,19 @@ mod tests {
     }
 
     #[test]
-    fn meter_hidden_without_reading() {
+    fn meter_shows_configured_accounts_without_readings() {
         let empty = AccountUsage {
             account: "claude".into(),
             known_since: DateTime::<Utc>::MIN_UTC,
             windows: Vec::new(),
         };
-        assert_eq!(render(empty.clone()), "");
-        // Nor without any reading at all.
+        assert!(render(empty).contains(">Abonnements</button>"));
+        // No meter when the server has neither accounts nor readings.
         assert_eq!(
             render_usage(Usage {
                 reserve: 30,
                 readings: Vec::new(),
+                accounts: Vec::new(),
             }),
             ""
         );
@@ -235,11 +268,31 @@ mod tests {
             Some(0.1),
             None,
         ));
+        let mut usage = usage_of(usage);
+        let mut second_reading = reading(Some(0.31), None);
+        second_reading.account = "work".into();
+        usage.readings.push(second_reading);
+        usage
+            .accounts
+            .push(fronde_protocol::usage::AccountActivity {
+                account: "work".into(),
+                provider: "claude".into(),
+                running: 0,
+                idle: 1,
+                queued: 0,
+            });
+        usage
+            .accounts
+            .push(fronde_protocol::usage::AccountActivity {
+                account: "spare".into(),
+                provider: "claude".into(),
+                running: 0,
+                idle: 0,
+                queued: 0,
+            });
         let mut page = Live::new(VirtualDom::new_with_props(
             UsageMeter,
-            UsageMeterProps {
-                usage: usage_of(usage),
-            },
+            UsageMeterProps { usage },
         ));
         assert!(
             !page.html().contains(r#"id="usage-panel""#),
@@ -248,6 +301,11 @@ mod tests {
         page.click("usage-meter");
         let html = page.html();
         for text in [
+            "2 en cours, 3 au repos, 1 en attente",
+            "work</h3>",
+            "31 % utilisé",
+            "spare</h3>",
+            "Utilisation inconnue",
             "5 h",
             "72 % utilisé",
             "réserve atteinte",

@@ -136,10 +136,10 @@ for your next message (see
 account's: one account past it never stops the background work of another. The daily counts that
 stand in when no reading decides are each account's too.
 
-The chat's header shows the default account's windows as a meter (see
-[Use several conversations](../how-to/use-threads.md#see-how-much-of-your-subscription-is-used));
-`fronde check` and the start log print one `usage:` line per account (see
-[Command line](../reference/command-line.md)).
+The chat's usage meter and `fronde accounts` show quota readings and live counts for every
+configured account. `fronde check` and the start log print one `usage:` line per account.
+See [Use several conversations](../how-to/use-threads.md#see-how-much-of-your-subscription-is-used)
+and [Command line](../reference/command-line.md).
 
 ## Why MCP for the tools
 

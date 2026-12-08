@@ -277,10 +277,15 @@ impl Threads {
                 }
             }
             ServerMsg::Threads { threads } => self.list = threads.clone(),
-            ServerMsg::Usage { reserve, usage } => {
+            ServerMsg::Usage {
+                reserve,
+                usage,
+                accounts,
+            } => {
                 self.usage = Some(Usage {
                     reserve: *reserve,
                     readings: usage.clone(),
+                    accounts: accounts.clone(),
                 })
             }
             ServerMsg::Created { client_id, thread } => {
@@ -570,6 +575,7 @@ mod tests {
         let message = ServerMsg::Usage {
             reserve: 30,
             usage: vec![reading.clone()],
+            accounts: Vec::new(),
         };
         assert_eq!(threads.apply(&message), None);
         let usage = threads.usage().unwrap();

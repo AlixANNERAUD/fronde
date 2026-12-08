@@ -26,11 +26,16 @@ const offset = (at: number) => -new Date(at).getTimezoneOffset();
 
 export function UsageMeter({ usage }: { usage: Usage }) {
   const [shown, setShown] = useState(false);
-  const [reading] = usage.readings;
-  // Read at each render, opening the panel included: the pause line and the ages follow the
-  // clock, a reset passed since the last reading among them.
-  const read = reading && meter(reading, usage.reserve, Date.now(), offset);
-  if (!read) return null;
+  // Read at each render, including when the panel opens, to account for quota resets.
+  const now = Date.now();
+  const readings = new Map<string, Meter>();
+  for (const reading of usage.readings) {
+    const details = meter(reading, usage.reserve, now, offset);
+    if (details) readings.set(reading.account, details);
+  }
+  const summary = readings.values().next().value;
+  if (!summary && usage.accounts.length === 0) return null;
+  const level = summary?.level ?? "low";
   const close = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || !shown) return;
     event.preventDefault();
@@ -42,17 +47,17 @@ export function UsageMeter({ usage }: { usage: Usage }) {
       <button
         id="usage-meter"
         type="button"
-        data-level={read.level}
-        aria-label={`Abonnement : ${read.label}`}
+        data-level={level}
+        aria-label={`Abonnements : ${summary?.label ?? "utilisation inconnue"}`}
         aria-expanded={shown}
         aria-controls="usage-panel"
         onClick={() => setShown(!shown)}
         className={cn(
           "inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-3 text-xs font-medium whitespace-nowrap tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-8",
-          LEVEL_CLASSES[read.level],
+          LEVEL_CLASSES[level],
         )}
       >
-        {read.pill}
+        {summary?.pill ?? "Abonnements"}
       </button>
       {shown && (
         <>
@@ -61,10 +66,26 @@ export function UsageMeter({ usage }: { usage: Usage }) {
           <div
             id="usage-panel"
             role="group"
-            aria-label="Utilisation de l'abonnement"
+            aria-label="Utilisation des abonnements"
             className="absolute top-full right-0 z-20 mt-1 flex max-h-[70dvh] w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto rounded-md border bg-popover p-3 text-sm text-popover-foreground shadow-md"
           >
-            <Details meter={read} />
+            {usage.accounts.length === 0 && summary && <Details meter={summary} />}
+            {usage.accounts.map((account) => {
+              const details = readings.get(account.account);
+              return (
+                <section key={account.account} className="flex flex-col gap-2 border-b pb-2 last:border-b-0 last:pb-0">
+                  <h3 className="font-medium">{account.account}</h3>
+                  <p className="text-xs">
+                    {account.running ?? 0} en cours, {account.idle ?? 0} au repos, {account.queued ?? 0} en attente
+                  </p>
+                  {details ? (
+                    <Details meter={details} />
+                  ) : (
+                    <p className="text-xs text-muted-foreground">Utilisation inconnue</p>
+                  )}
+                </section>
+              );
+            })}
           </div>
         </>
       )}

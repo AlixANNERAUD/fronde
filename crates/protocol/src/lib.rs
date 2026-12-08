@@ -440,12 +440,13 @@ pub enum ServerMsg {
         client_id: Option<String>,
         reason: String,
     },
-    /// How much of the default subscription accounts is used, one reading per account read so
-    /// far, and the share of each window kept for the owner (`[threads] reserve`, in percent):
-    /// after a hello, and when a reading changes. Sent once there is a reading.
+    /// Quota readings and live counts for the configured accounts, with the owner's reserve
+    /// in percent. Sent after a hello and when a reading or a count changes.
     Usage {
         reserve: u8,
         usage: Vec<usage::AccountUsage>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        accounts: Vec<usage::AccountActivity>,
     },
 }
 

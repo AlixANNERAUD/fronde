@@ -795,19 +795,6 @@ impl Threads {
         fronde_protocol::usage::background(usage.as_ref(), self.limits().reserve, Utc::now())
     }
 
-    /// The latest usage of each provider's default account, as far as it was read: what the
-    /// chat's meter shows. Empty without a usage book or a reading.
-    pub fn usage(&self) -> Vec<fronde_protocol::usage::AccountUsage> {
-        let Some(book) = &self.spec.usage else {
-            return Vec::new();
-        };
-        self.providers()
-            .into_iter()
-            .filter_map(|provider| self.accounts().default_of(provider))
-            .filter_map(|binding| book.get(&binding.account))
-            .collect()
-    }
-
     /// Moves on each new usage reading; `None` without a usage book.
     pub fn usage_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         self.spec.usage.as_ref().map(|book| book.changes())

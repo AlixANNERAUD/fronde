@@ -3245,26 +3245,37 @@ async fn command_line_accounts_prints_live_usage() {
     bench.gate.notify_waiters();
 }
 
-/// A page gets the meter's usage only once the default account has a reading, and no other
-/// account's.
+/// Every account is visible before a reading, with default readings first once available.
 #[tokio::test]
-async fn usage_is_the_default_accounts() {
+async fn usage_includes_all_accounts() {
     let bench = bench(FakeScript::default()).await;
     let resets_at = chrono::DateTime::from_timestamp(4_102_444_800, 0).unwrap();
-    assert_eq!(fronde::usage_message(&bench.threads), None);
-    bench.usage.record("work", reading(0.3, 0.3, resets_at));
-    assert_eq!(fronde::usage_message(&bench.threads), None);
+    let message = fronde::usage_message(&bench.threads).unwrap();
+    let encoded = serde_json::to_value(&message).unwrap();
+    assert_eq!(encoded["usage"], json!([]));
+    assert_eq!(
+        encoded["accounts"][1],
+        json!({
+            "account": "other", "provider": "codex", "running": 0, "idle": 0, "queued": 0
+        })
+    );
+    assert_eq!(encoded["accounts"][2]["account"], "work");
+
+    let work = reading(0.3, 0.3, resets_at);
+    bench.usage.record("work", work.clone());
     let windows = reading(0.42, 0.18, resets_at);
     bench.usage.record("claude", windows.clone());
-    let Some(fronde_protocol::ServerMsg::Usage { reserve, usage }) =
+    let Some(fronde_protocol::ServerMsg::Usage { reserve, usage, .. }) =
         fronde::usage_message(&bench.threads)
     else {
-        panic!("the default account's usage");
+        panic!("expected usage for both accounts");
     };
     assert_eq!(reserve, 30);
-    assert_eq!(usage.len(), 1);
+    assert_eq!(usage.len(), 2);
     assert_eq!(usage[0].account, "claude");
     assert_eq!(usage[0].windows, windows);
+    assert_eq!(usage[1].account, "work");
+    assert_eq!(usage[1].windows, work);
 }
 
 /// The reserve is each account's: `claude` past its line stops the background work of its

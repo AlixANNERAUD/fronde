@@ -162,7 +162,11 @@ export class Threads {
         this.list = message.threads;
         break;
       case "usage":
-        this.usage = { reserve: message.reserve, readings: message.usage };
+        this.usage = {
+          reserve: message.reserve,
+          readings: message.usage,
+          accounts: message.accounts ?? [],
+        };
         break;
       case "created":
         if (this.creating?.clientId === message.client_id) {

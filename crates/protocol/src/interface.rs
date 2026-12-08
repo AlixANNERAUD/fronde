@@ -97,6 +97,7 @@ fn typescript_types_are_current() {
         ChoiceAnswer,
         Outcome,
         // Subscription usage.
+        usage::AccountActivity,
         usage::AccountUsage,
         usage::Window,
         usage::WindowKind,

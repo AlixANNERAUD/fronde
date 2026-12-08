@@ -2,14 +2,15 @@
 // panel says of each window. The levels and the pause line are those of
 // `fronde_protocol::usage`. Times are in milliseconds.
 
-import type { AccountUsage, Window, WindowKind } from "../protocol/generated";
+import type { AccountActivity, AccountUsage, Window, WindowKind } from "../protocol/generated";
 
-/** What the server last said of the default accounts' subscriptions. */
+/** The latest quota readings and live counts from the server. */
 export type Usage = {
   /** The share of each window kept for the owner, in percent. */
   reserve: number;
-  /** The default accounts' readings, one per provider: the pill is the first's. */
+  /** One reading per account, with the defaults first. */
   readings: AccountUsage[];
+  accounts: AccountActivity[];
 };
 
 /** A window's short name: « 5 h », « semaine ». */

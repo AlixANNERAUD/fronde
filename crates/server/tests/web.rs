@@ -206,7 +206,7 @@ async fn say(socket: &mut Socket, message: ClientMsg) {
         .unwrap();
 }
 
-async fn next_message(socket: &mut Socket) -> ServerMsg {
+async fn next_frame(socket: &mut Socket) -> ServerMsg {
     loop {
         let message = timeout(WAIT, socket.next())
             .await
@@ -215,6 +215,16 @@ async fn next_message(socket: &mut Socket) -> ServerMsg {
             .unwrap();
         if let Message::Text(text) = message {
             return serde_json::from_str(&text).unwrap();
+        }
+    }
+}
+
+/// The next chat message, skipping the independent subscription meter updates.
+async fn next_message(socket: &mut Socket) -> ServerMsg {
+    loop {
+        let message = next_frame(socket).await;
+        if !matches!(message, ServerMsg::Usage { .. }) {
+            return message;
         }
     }
 }
@@ -1361,7 +1371,7 @@ async fn reconnect_in_the_middle_of_an_answer_gets_the_rest_once() {
     );
     // Nothing comes twice.
     assert!(
-        timeout(Duration::from_millis(200), second.next())
+        timeout(Duration::from_millis(200), next_message(&mut second))
             .await
             .is_err()
     );
@@ -2292,7 +2302,7 @@ async fn hello_thread(
                 break (log_id, last_seq);
             }
             // As are the meter's readings, sent after each hello's replay.
-            ServerMsg::Entry(_) | ServerMsg::Threads { .. } | ServerMsg::Usage { .. } => {}
+            ServerMsg::Entry(_) | ServerMsg::Threads { .. } => {}
             other => panic!("expected the server's hello, got {other:?}"),
         }
     };
@@ -2953,15 +2963,17 @@ fn rate_limit(session: f64) -> serde_json::Value {
     })
 }
 
-/// The meter's usage reaches the admin's page: nothing before a reading, then each new reading
-/// as the agent sends it, and the latest at once after a later hello.
+/// The meter starts with counts, receives a quota reading during a turn, and updates when
+/// the agent becomes idle.
 #[tokio::test]
 async fn usage_pushed_on_change() {
     let dir = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Notify::new());
     let (connector, _) = fake_connector_with(FakeScript {
+        pause: Some((1, gate.clone())),
         updates: vec![
-            text_chunk("Bonjour"),
             fronde_agent::fake::usage_update(rate_limit(0.42)),
+            text_chunk("Bonjour"),
         ],
         ..FakeScript::default()
     });
@@ -2969,6 +2981,16 @@ async fn usage_pushed_on_change() {
     let cookie = sign_in(addr).await;
     let mut socket = open_chat(addr, &cookie).await;
     hello(&mut socket, 0, None).await;
+    let ServerMsg::Usage {
+        usage, accounts, ..
+    } = next_frame(&mut socket).await
+    else {
+        panic!("expected initial account counts");
+    };
+    assert!(usage.is_empty());
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].running, 0);
+    assert_eq!(accounts[0].idle, 0);
     say(
         &mut socket,
         ClientMsg::Send {
@@ -2977,24 +2999,23 @@ async fn usage_pushed_on_change() {
         },
     )
     .await;
-    let mut seen = Vec::new();
-    let usage = loop {
-        match next_message(&mut socket).await {
-            ServerMsg::Usage { reserve, usage, .. } => break (reserve, usage),
-            other => seen.push(other),
+    let (reserve, usage) = loop {
+        if let ServerMsg::Usage {
+            reserve,
+            usage,
+            accounts,
+        } = next_frame(&mut socket).await
+            && !usage.is_empty()
+        {
+            assert_eq!(accounts.len(), 1);
+            assert_eq!(accounts[0].account, "claude");
+            assert_eq!(accounts[0].provider, "claude");
+            assert_eq!(accounts[0].queued, 0);
+            assert_eq!(accounts[0].running, 1);
+            assert_eq!(accounts[0].idle, 0);
+            break (reserve, usage);
         }
     };
-    assert!(
-        matches!(
-            seen.first(),
-            Some(ServerMsg::Entry(Entry {
-                event: Event::User { .. },
-                ..
-            }))
-        ),
-        "nothing before the turn: {seen:?}"
-    );
-    let (reserve, usage) = usage;
     assert_eq!(reserve, 30);
     assert_eq!(usage.len(), 1);
     assert_eq!(usage[0].account, "claude");
@@ -3003,11 +3024,26 @@ async fn usage_pushed_on_change() {
         .unwrap();
     assert_eq!(session.used, Some(0.42));
 
+    gate.notify_one();
+    loop {
+        if let ServerMsg::Usage {
+            usage: updated,
+            accounts,
+            ..
+        } = next_frame(&mut socket).await
+        {
+            assert_eq!(updated, usage);
+            assert_eq!(accounts[0].running, 0);
+            assert_eq!(accounts[0].idle, 1);
+            break;
+        }
+    }
+
     // A later page gets the latest reading right after its hello and the log.
     let mut later = open_chat(addr, &cookie).await;
     hello(&mut later, 0, None).await;
     let again = loop {
-        if let ServerMsg::Usage { usage, .. } = next_message(&mut later).await {
+        if let ServerMsg::Usage { usage, .. } = next_frame(&mut later).await {
             break usage;
         }
     };
@@ -3161,6 +3197,10 @@ async fn signing_out_closes_the_sockets() {
     let cookie = sign_in(addr).await;
     let mut other_tab = open_chat(addr, &cookie).await;
     hello(&mut other_tab, 0, None).await;
+    assert!(matches!(
+        next_frame(&mut other_tab).await,
+        ServerMsg::Usage { .. }
+    ));
 
     assert_eq!(sign_out(addr, FORGED).await.status(), 303);
     let quiet = timeout(Duration::from_millis(500), other_tab.next()).await;

@@ -99,9 +99,9 @@ refusal carried (see [Usage and quotas](../explanation/subscriptions.md#usage-an
 
 ## See how much of your subscription is used
 
-Once Fronde has a reading (it comes with a turn, see
-[Usage and quotas](../explanation/subscriptions.md#usage-and-quotas)), the chat's header shows a
-pill with the window nearest its line, such as « 5 h 42 % ». Its colour says how close it is:
+The chat header shows « Abonnements » until Fronde has a reading. With a reading, the pill
+shows the window nearest its limit, such as « 5 h 42 % ». It uses a default account's reading
+when available. Its colour says how close the window is to its limit:
 grey well below your reserve's line, amber within 10 points of it, orange at the line (background
 work paused), red when Claude refuses turns until the window resets; the words say the same for a
 screen reader. Tap it to see each window with its use and when it resets in your time
@@ -112,9 +112,9 @@ how old the reading is (« relevé il y a 12 min »), and whether background wor
 30 %) », or, when no reading decides, that the daily counts limit it. Escape or a tap elsewhere
 closes it. The pill follows each new reading without reloading the page.
 
-The pill is the default account's subscription. Without a reading of it, there is no pill. The
-readings of the other accounts are in `fronde check` (see
-[Command line](../reference/command-line.md)).
+The panel lists the quota readings, running agents, idle agents and queued turns for each
+configured account. Run `fronde accounts` to see the same information in the terminal.
+See [Command line](../reference/command-line.md).
 
 ## Change the limits on sub-agents
 

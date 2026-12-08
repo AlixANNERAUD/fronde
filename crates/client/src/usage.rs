@@ -4,16 +4,18 @@
 
 use chrono::{DateTime, Datelike, Duration, Utc};
 use fronde_protocol::usage::{
-    self, AccountUsage, Background, GUARDED, LimitStatus, Window, WindowKind, percent,
+    self, AccountActivity, AccountUsage, Background, GUARDED, LimitStatus, Window, WindowKind,
+    percent,
 };
 
-/// What the server last said of the default accounts' subscriptions.
+/// The latest quota readings and live counts from the server.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Usage {
     /// The share of each window kept for the owner, in percent.
     pub reserve: u8,
-    /// The default accounts' readings, one per provider: the pill is the first's.
+    /// One reading per account, with the defaults first.
     pub readings: Vec<AccountUsage>,
+    pub accounts: Vec<AccountActivity>,
 }
 
 /// A window's short name, as the chat shows it: « 5 h », « semaine ».

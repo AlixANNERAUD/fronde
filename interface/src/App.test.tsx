@@ -187,9 +187,16 @@ describe("the interface", () => {
 
   it("shows the subscription meter and its panel", async () => {
     await open();
-    await receive(hello(1, "main", 0), {
+    const accounts = [
+      { account: "claude", provider: "claude", running: 2, idle: 3, queued: 1 },
+      { account: "spare", provider: "claude", running: 0, idle: 0, queued: 0 },
+    ];
+    await receive(hello(1, "main", 0), { type: "usage", reserve: 30, accounts, usage: [] });
+    expect(screen.getByRole("button", { name: "Abonnements : utilisation inconnue" })).toBeTruthy();
+    await receive({
       type: "usage",
       reserve: 30,
+      accounts,
       usage: [
         {
           account: "claude",
@@ -198,14 +205,17 @@ describe("the interface", () => {
         },
       ],
     });
-    const pill = screen.getByRole("button", { name: "Abonnement : 5 h : 72 % utilisé" });
+    const pill = screen.getByRole("button", { name: "Abonnements : 5 h : 72 % utilisé" });
     expect(pill.textContent).toBe("5 h 72 %");
     expect(pill.dataset.level).toBe("paused");
     await userEvent.click(pill);
-    const panel = screen.getByRole("group", { name: "Utilisation de l'abonnement" });
+    const panel = screen.getByRole("group", { name: "Utilisation des abonnements" });
     expect(panel.textContent).toContain("réserve atteinte");
+    expect(panel.textContent).toContain("2 en cours, 3 au repos, 1 en attente");
+    expect(panel.textContent).toContain("spare");
+    expect(panel.textContent).toContain("Utilisation inconnue");
     await userEvent.keyboard("{Escape}");
-    expect(screen.queryByRole("group", { name: "Utilisation de l'abonnement" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Utilisation des abonnements" })).toBeNull();
   });
 
   it("says that it reconnects, and sends nothing meanwhile", async () => {
