@@ -1,10 +1,17 @@
+use std::time::Duration;
+
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
-use fronde_entity::{schedules, threads};
-use fronde_protocol::{Card, Event, RequestId};
+use fronde_entity::schedules;
+use fronde_protocol::{Card, Event};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
 
+use super::children::MAX_CHAIN;
 use super::{Background, StartedBy, ThreadId, Threads};
+
+/// How long a card of a scheduled run stays open past the wait limit, so that the scheduler ends
+/// it, also after a short stop of the node.
+pub(super) const SCHEDULE_CARD_MARGIN: Duration = Duration::from_secs(60 * 60);
 
 impl Threads {
     /// Advance the schedule and create its thread together so concurrent ticks and removal use
@@ -102,21 +109,40 @@ impl Threads {
         None
     }
 
-    /// End waits that reached the schedule limit. A regular answer can win before cancellation.
+    /// The thread of the scheduled run that thread `id` belongs to: itself, or the thread above
+    /// it for a sub-agent. `None` outside a scheduled run.
+    pub(super) async fn schedule_run(&self, id: ThreadId) -> anyhow::Result<Option<ThreadId>> {
+        let mut current = id;
+        for _ in 0..MAX_CHAIN {
+            let Some(row) = self.get(current).await? else {
+                break;
+            };
+            if matches!(row.started_by, StartedBy::Schedule(_)) {
+                return Ok(Some(current));
+            }
+            let Some(parent) = row.parent else {
+                break;
+            };
+            current = parent;
+        }
+        Ok(None)
+    }
+
+    /// Ends the scheduled runs whose card opened before `before`: closes the card, stops the run
+    /// with its sub-agents if the turn that asked still runs, and says what is missing. A regular
+    /// answer can win before the cancellation.
     pub async fn end_schedule_waits(&self, before: DateTime<Utc>) -> anyhow::Result<()> {
         let Some(requests) = self.requests.get().and_then(std::sync::Weak::upgrade) else {
             return Ok(());
         };
         for waiting in requests.pending_before(before).await? {
-            let Some(row) = threads::Entity::find()
-                .filter(threads::Column::Topic.eq(&waiting.topic))
-                .filter(threads::Column::StartedBy.like("schedule:%"))
-                .one(&self.db)
-                .await?
-            else {
+            let Some(id) = self.id_of_topic(&waiting.topic).await? else {
                 continue;
             };
-            let Some(assistant) = self.assistant(ThreadId(row.id)).await? else {
+            let Some(run) = self.schedule_run(id).await? else {
+                continue;
+            };
+            let Some(assistant) = self.assistant(id).await? else {
                 continue;
             };
             let missing = match &waiting.card {
@@ -131,20 +157,23 @@ impl Threads {
             let (missing, cut) = fronde_protocol::text::readable(&missing, 300);
             let missing = missing.split_whitespace().collect::<Vec<_>>().join(" ");
             let suffix = if cut { "…" } else { "" };
-            assistant
-                .expire_scheduled_request(
-                    &requests,
-                    waiting.id,
-                    waiting.turn,
-                    format!("Exécution arrêtée. Réponse attendue : {missing}{suffix}"),
-                )
+            let notice = format!("Exécution arrêtée. Réponse attendue : {missing}{suffix}");
+            let starting = self.children.starting.lock().await;
+            let stopped = assistant
+                .expire_scheduled_request(&requests, waiting.id, waiting.turn, notice.clone())
                 .await?;
+            let Some(stopped) = stopped else {
+                continue;
+            };
+            if stopped {
+                self.stop_tree(run, false, &starting).await?;
+            }
+            if run != id
+                && let Some(run) = self.assistant(run).await?
+            {
+                run.log().append(Event::Notice { text: notice }).await?;
+            }
         }
         Ok(())
     }
-}
-
-/// The node has no remote notification transport yet.
-pub(crate) fn notify(schedule: i64, thread: ThreadId, request: RequestId) {
-    tracing::info!(schedule, %thread, %request, "scheduled run is waiting for an answer");
 }

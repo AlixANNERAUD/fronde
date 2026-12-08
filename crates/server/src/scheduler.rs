@@ -5,7 +5,6 @@ use chrono::{DateTime, TimeDelta, Utc};
 use chrono_tz::Tz;
 use fronde_agent::threads::Threads;
 use fronde_db::DatabaseConnection;
-use fronde_hub::config::SchedulesConfig;
 use fronde_hub::schedules::{Rule, due};
 
 const CHECK_EVERY: Duration = Duration::from_secs(5);
@@ -15,21 +14,14 @@ pub(crate) struct Scheduler {
     db: DatabaseConnection,
     threads: Arc<Threads>,
     timezone: Tz,
-    settings: SchedulesConfig,
 }
 
 impl Scheduler {
-    pub(crate) fn new(
-        db: DatabaseConnection,
-        threads: Arc<Threads>,
-        timezone: Tz,
-        settings: SchedulesConfig,
-    ) -> Self {
+    pub(crate) fn new(db: DatabaseConnection, threads: Arc<Threads>, timezone: Tz) -> Self {
         Self {
             db,
             threads,
             timezone,
-            settings,
         }
     }
 
@@ -60,7 +52,7 @@ impl Scheduler {
             }
             Err(error) => tracing::error!("cannot read due schedules: {error:#}"),
         }
-        if let Some(before) = TimeDelta::from_std(self.settings.wait_timeout)
+        if let Some(before) = TimeDelta::from_std(self.threads.limits().schedule_wait)
             .ok()
             .and_then(|limit| now.checked_sub_signed(limit))
             && let Err(error) = self.threads.end_schedule_waits(before).await
@@ -74,18 +66,21 @@ impl Scheduler {
 mod tests {
     use super::*;
     use fronde_agent::acp::{AgentClient, AgentSpec};
-    use fronde_agent::assistant::{Assistant, Connector};
-    use fronde_agent::fake::{FakeHandle, FakeScript, fake_agent};
+    use fronde_agent::assistant::{Assistant, Connector, SCHEDULE_TIMED_OUT};
+    use fronde_agent::fake::{FakeHandle, FakeScript, fake_agent, text_chunk};
     use fronde_agent::provider::Provider;
-    use fronde_agent::threads::{Accounts, Binding, Budget, StartedBy, ThreadId, thread_dirs};
+    use fronde_agent::threads::{
+        Accounts, Binding, Budget, ChildTask, Limits, StartedBy, ThreadId, thread_dirs,
+    };
     use fronde_agent::usage::UsageBook;
-    use fronde_entity::schedules;
+    use fronde_entity::{requests, schedules};
     use fronde_protocol::usage::{LimitStatus, Window, WindowKind};
     use fronde_protocol::{Event, Outcome, TurnOutcome};
     use fronde_requests::Requests;
     use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
     use secrecy::SecretString;
     use std::sync::Mutex;
+    use tokio::sync::Notify;
 
     struct Bench {
         scheduler: Scheduler,
@@ -97,6 +92,14 @@ mod tests {
 
     impl Bench {
         async fn open(script: FakeScript, max_running: usize) -> Self {
+            let budget = Budget {
+                max_running,
+                ..Budget::default()
+            };
+            Self::open_with(script, budget).await
+        }
+
+        async fn open_with(script: FakeScript, budget: Budget) -> Self {
             let directory = tempfile::tempdir().unwrap();
             let data = directory.path();
             let db = fronde_db::open(data).await.unwrap();
@@ -128,10 +131,6 @@ mod tests {
                 usage: Some(usage.clone()),
                 account: Some("subscription".into()),
             };
-            let budget = Budget {
-                max_running,
-                ..Budget::default()
-            };
             let mut accounts = Accounts::default();
             for name in ["subscription", "work"] {
                 accounts.insert(Binding {
@@ -149,14 +148,7 @@ mod tests {
                 .await
                 .unwrap();
             threads.set_requests(&requests).await;
-            let scheduler = Scheduler::new(
-                db,
-                threads,
-                chrono_tz::Europe::Paris,
-                SchedulesConfig {
-                    wait_timeout: Duration::from_secs(30),
-                },
-            );
+            let scheduler = Scheduler::new(db, threads, chrono_tz::Europe::Paris);
             Self {
                 scheduler,
                 requests,
@@ -370,7 +362,7 @@ mod tests {
             .unwrap();
         bench
             .scheduler
-            .tick(Utc::now() + TimeDelta::seconds(31))
+            .tick(Utc::now() + TimeDelta::hours(25))
             .await;
         wait_for(&run, |event| matches!(event, Event::TurnEnded { .. })).await;
         assert!(bench.requests.pending_by_topic().await.unwrap().is_empty());
@@ -381,5 +373,126 @@ mod tests {
         assert!(events.iter().any(|entry| {
             matches!(&entry.event, Event::Notice { text } if text.contains("Réponse attendue") && text.contains("autorisation"))
         }));
+    }
+
+    async fn start_child(bench: &Bench, run: &Assistant) -> Arc<Assistant> {
+        let task = ChildTask {
+            task: "Lis les relevés".into(),
+            title: None,
+            provider: None,
+            model: None,
+            client_request_id: None,
+        };
+        let started = bench
+            .scheduler
+            .threads
+            .start_child(run.thread(), run.current_turn().await, task)
+            .await
+            .unwrap();
+        bench
+            .scheduler
+            .threads
+            .assistant(started.row.id)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    /// With the default card timeouts, which are shorter than the schedule's wait limit.
+    #[tokio::test]
+    async fn cards_of_a_run_and_its_sub_agents_wait_for_the_scheduler() {
+        let script = FakeScript {
+            ask_permission: true,
+            ..FakeScript::default()
+        };
+        let bench = Bench::open(script, 3).await;
+        let now = Utc::now();
+        let schedule = bench.schedule(now).await;
+        bench.scheduler.tick(now).await;
+        let run = bench.run_thread(schedule.id).await;
+        let request = |event: &Event| matches!(event, Event::Request { .. });
+        let ended = |event: &Event| matches!(event, Event::TurnEnded { .. });
+        let Event::Request { id: of_the_run, .. } = wait_for(&run, request).await else {
+            unreachable!();
+        };
+        let child = start_child(&bench, &run).await;
+        wait_for(&child, request).await;
+        schedules::Entity::delete_by_id(schedule.id)
+            .exec(&bench.scheduler.db)
+            .await
+            .unwrap();
+
+        let wait = TimeDelta::hours(24);
+        let cards = requests::Entity::find()
+            .all(&bench.scheduler.db)
+            .await
+            .unwrap();
+        assert_eq!(cards.len(), 2);
+        for card in cards {
+            assert!(card.expires_at.unwrap() > card.created_at + wait);
+        }
+        bench
+            .scheduler
+            .tick(Utc::now() + wait - TimeDelta::minutes(1))
+            .await;
+        assert_eq!(bench.requests.pending_by_topic().await.unwrap().len(), 2);
+
+        // Only the sub-agent's card is left, with the run's own turn over.
+        bench.requests.cancel(of_the_run).await.unwrap();
+        wait_for(&run, ended).await;
+        bench
+            .scheduler
+            .tick(Utc::now() + wait + TimeDelta::seconds(1))
+            .await;
+        assert!(bench.requests.pending_by_topic().await.unwrap().is_empty());
+        wait_for(&child, ended).await;
+        for thread in [&run, &child] {
+            wait_for(thread, |event| {
+                matches!(event, Event::Notice { text } if text.contains("Réponse attendue"))
+            })
+            .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn turns_of_a_run_end_after_the_wait_limit() {
+        let gate = Arc::new(Notify::new());
+        let script = FakeScript {
+            updates: vec![text_chunk("Je regarde."), text_chunk(" Voilà.")],
+            pause: Some((1, gate.clone())),
+            ..FakeScript::default()
+        };
+        let budget = Budget {
+            limits: Limits {
+                child_turn_timeout: Duration::from_millis(10),
+                schedule_wait: Duration::from_secs(2),
+                ..Limits::default()
+            },
+            ..Budget::default()
+        };
+        let bench = Bench::open_with(script, budget).await;
+        let now = Utc::now();
+        let schedule = bench.schedule(now).await;
+        bench.scheduler.tick(now).await;
+        let run = bench.run_thread(schedule.id).await;
+        let answering = |event: &Event| matches!(event, Event::Assistant { .. });
+        wait_for(&run, answering).await;
+        let child = start_child(&bench, &run).await;
+        wait_for(&child, answering).await;
+        // A sub-agent of a run gets the run's limit, not `child_turn_timeout`.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(child.current_turn().await.is_some());
+        assert!(run.current_turn().await.is_some());
+        for thread in [&run, &child] {
+            wait_for(thread, |event| {
+                matches!(event, Event::Notice { text } if text.starts_with(SCHEDULE_TIMED_OUT))
+            })
+            .await;
+        }
+        // The fake agent holds its turn past the cancel until it is released.
+        gate.notify_waiters();
+        for thread in [&run, &child] {
+            wait_for(thread, |event| matches!(event, Event::TurnEnded { .. })).await;
+        }
     }
 }

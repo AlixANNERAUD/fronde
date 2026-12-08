@@ -2171,6 +2171,7 @@ fn the_limits_come_from_threads_config() {
             wakes_without_owner: 10,
             proposal_review_tool_calls: 8,
             reserve: 30,
+            schedule_wait: Duration::from_secs(24 * 60 * 60),
         }
     );
     assert_eq!(
@@ -2195,6 +2196,7 @@ fn the_limits_come_from_threads_config() {
             wakes_without_owner: 4,
             proposal_review_tool_calls: 3,
             reserve: 15,
+            schedule_wait: Duration::from_secs(24 * 60 * 60),
         }
     );
     assert!(

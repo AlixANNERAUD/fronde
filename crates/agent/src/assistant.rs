@@ -56,6 +56,10 @@ pub const TIMED_OUT: &str = "Délai dépassé : ce tour de sous-agent a été ar
 /// followed by how long.
 pub const WAKE_TIMED_OUT: &str =
     "Délai dépassé : ce tour lancé par un résultat de sous-agent a été arrêté au bout de";
+/// Shown when a turn of a scheduled run, or of its sub-agents, ran past its limit, followed by
+/// how long.
+pub const SCHEDULE_TIMED_OUT: &str =
+    "Délai dépassé : ce tour d’un planning a été arrêté au bout de";
 /// The main thread's stream in the database.
 pub const TOPIC: &str = "conversation";
 /// How long the agent gets to start and open its session.
@@ -128,6 +132,8 @@ pub struct Assistant {
     /// The thread's starter: a user's thread may take the pool's last slot.
     started_by: StartedBy,
     team_follow_up: bool,
+    /// A scheduled run, or a sub-agent of one.
+    scheduled: bool,
     log: ConversationLog,
     db: DatabaseConnection,
     /// The thread is archived: it refuses messages.
@@ -303,6 +309,7 @@ impl Assistant {
         started_by: StartedBy,
         parent: Option<ThreadId>,
         turn_timeout: Option<Duration>,
+        scheduled: bool,
     ) -> anyhow::Result<(Arc<Self>, Option<String>)> {
         let Shared {
             db,
@@ -326,6 +333,7 @@ impl Assistant {
             pool,
             started_by,
             team_follow_up,
+            scheduled,
             log,
             db,
             archived: AtomicBool::new(archived),
@@ -1364,17 +1372,18 @@ impl Assistant {
         true
     }
 
-    /// Stop the turn only if the card still needs an answer and belongs to that turn.
+    /// Cancels a card that waited too long, and stops the turn that asked it if that one still
+    /// runs. `None` when the card was answered first; else whether a turn was stopped.
     pub(crate) async fn expire_scheduled_request(
         &self,
         requests: &Requests,
         id: RequestId,
         asked_in: Option<u64>,
         notice: String,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<bool>> {
         let mut current = self.turn.lock().await;
         if !requests.cancel(id).await? {
-            return Ok(());
+            return Ok(None);
         }
         let stopped = match current.as_mut() {
             Some(turn) if asked_in.is_some() && running(Some(turn)) == asked_in => {
@@ -1389,7 +1398,7 @@ impl Assistant {
         if stopped {
             self.cancel_requests(asked_in).await;
         }
-        shown.map(|_| ())
+        shown.map(|_| Some(stopped))
     }
 
     /// Cancels the pending requests of the turn whose user message is `seq`, at its end, but for
@@ -1736,7 +1745,7 @@ impl Assistant {
         let prompt = session.client.prompt(&start.prompt);
         tokio::pin!(prompt);
         // From here the agent has the turn: a sub-agent's may last this long, and so may a turn
-        // its result woke.
+        // its result woke, and each turn of a scheduled run.
         let child_limit = *lock(&self.turn_timeout);
         let limit = child_limit
             .or((wake.is_some() || proposal_review).then_some(self.limits.child_turn_timeout));
@@ -1760,9 +1769,16 @@ impl Assistant {
                     "the turn of thread {} ran past {limit}: stopped",
                     self.thread
                 );
-                let notice = if child_limit.is_some() { TIMED_OUT } else { WAKE_TIMED_OUT };
+                let (notice, setting) = if self.scheduled {
+                    let setting = "[threads] child_turn_timeout + [schedules] wait_timeout";
+                    (SCHEDULE_TIMED_OUT, setting)
+                } else if child_limit.is_some() {
+                    (TIMED_OUT, "[threads] child_turn_timeout")
+                } else {
+                    (WAKE_TIMED_OUT, "[threads] child_turn_timeout")
+                };
                 self.append(Event::Notice {
-                    text: format!("{notice} {limit} ([threads] child_turn_timeout)."),
+                    text: format!("{notice} {limit} ({setting})."),
                 })
                 .await;
                 attempt_timed_out = start.work.is_some();
@@ -2662,9 +2678,6 @@ impl Assistant {
                 carries,
             })
             .await?;
-        if let StartedBy::Schedule(schedule) = self.started_by {
-            threads::notify(schedule, self.thread, id);
-        }
         Ok(entry.seq)
     }
 

@@ -332,6 +332,12 @@ pub trait Journal: Send + Sync {
             answer.request
         )
     }
+
+    /// The shortest time that a card in `topic` stays open, whatever timeout its asker gives.
+    async fn minimum_wait(&self, topic: &str) -> anyhow::Result<Option<Duration>> {
+        let _ = topic;
+        Ok(None)
+    }
 }
 
 /// The asker's side of a request: resolves once the request ends. Dropped unread with the end
@@ -604,10 +610,14 @@ impl Requests {
             return Ok(waiter);
         }
         let now = Utc::now();
-        let expires_at = chrono::Duration::from_std(ask.timeout)
+        let timeout = match self.journal.minimum_wait(&ask.topic).await? {
+            Some(minimum) => ask.timeout.max(minimum),
+            None => ask.timeout,
+        };
+        let expires_at = chrono::Duration::from_std(timeout)
             .ok()
             .and_then(|timeout| now.checked_add_signed(timeout))
-            .with_context(|| format!("timeout {:?} is too long", ask.timeout))?;
+            .with_context(|| format!("timeout {timeout:?} is too long"))?;
         let mut card = serde_json::to_value(&ask.card)?;
         let kind = if let Some(change) = &ask.proposal {
             anyhow::ensure!(

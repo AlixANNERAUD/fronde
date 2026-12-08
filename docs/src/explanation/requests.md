@@ -34,6 +34,9 @@ request expires: no answer means no. The row keeps who asked (`thread:<id>` for 
 rows from before threads say `assistant` and read as thread 1's), who answered, when, and a short
 summary of the answer, as an audit trail.
 
+The times on this page do not apply to the cards of a [scheduled run](scheduling.md): those
+cards stay open until the schedule's wait limit ends the run.
+
 ## Answers are checked
 
 The card is a form, and the answer must fit it. A form holds up to 12 fields of four kinds:

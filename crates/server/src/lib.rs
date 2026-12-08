@@ -614,6 +614,7 @@ pub fn budget(config: &Config) -> Budget {
             wakes_without_owner: threads.wakes_without_owner,
             proposal_review_tool_calls: threads.proposal_review_tool_calls,
             reserve: threads.reserve.0,
+            schedule_wait: config.schedules.wait_timeout,
         },
     }
 }
@@ -1215,7 +1216,6 @@ async fn start_with_stdio(
     let data_dir = config.data.dir.clone();
     let user = config.data.user.clone();
     let timezone = config.data.timezone;
-    let schedules = config.schedules;
     let agent = config.agent.clone();
     // The configuration is read once per run: a future reload must restart the agents of every
     // thread whose account changed.
@@ -1383,7 +1383,7 @@ async fn start_with_stdio(
     };
     let requests = chat.as_ref().map(|(_, requests, ..)| requests.clone());
     let scheduler = chat.as_ref().map(|(threads, ..)| {
-        let scheduler = scheduler::Scheduler::new(db.clone(), threads.clone(), timezone, schedules);
+        let scheduler = scheduler::Scheduler::new(db.clone(), threads.clone(), timezone);
         restart_on_panic("the scheduler", RESTART_AFTER, move || {
             scheduler.clone().run()
         })

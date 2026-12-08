@@ -46,7 +46,7 @@ use crate::tokens::Tokens;
 mod children;
 pub(crate) use children::review_answer;
 mod schedules;
-pub(crate) use schedules::notify;
+use schedules::SCHEDULE_CARD_MARGIN;
 pub(crate) mod team;
 pub(crate) mod wakes;
 
@@ -821,6 +821,7 @@ impl Threads {
             StartedBy::User,
             None,
             None,
+            false,
         )
         .await?;
         pool.register(&main);
@@ -962,7 +963,12 @@ impl Threads {
             }
             _ => None,
         };
-        let turn_timeout = row.parent.map(|_| self.limits().child_turn_timeout);
+        let scheduled = self.schedule_run(id).await?.is_some();
+        let turn_timeout = if scheduled {
+            Some(self.limits().scheduled_turn_timeout())
+        } else {
+            row.parent.map(|_| self.limits().child_turn_timeout)
+        };
         let signer = Signer {
             accounts: self.accounts.clone(),
             provider: row.provider.clone(),
@@ -978,6 +984,7 @@ impl Threads {
             row.started_by,
             parent,
             turn_timeout,
+            scheduled,
         )
         .await?;
         self.pool.register(&assistant);
@@ -1064,6 +1071,15 @@ impl Threads {
     /// The live hub tokens of the threads' agent processes.
     pub fn tokens(&self) -> &Tokens {
         &self.tokens
+    }
+
+    /// The thread over the stream `topic`.
+    async fn id_of_topic(&self, topic: &str) -> anyhow::Result<Option<ThreadId>> {
+        Ok(threads::Entity::find()
+            .filter(threads::Column::Topic.eq(topic))
+            .one(&self.db)
+            .await?
+            .map(|row| ThreadId(row.id)))
     }
 
     /// The assistant of the thread over the stream `topic`.
@@ -1783,5 +1799,19 @@ impl Journal for Threads {
         );
         assistant.answer_late(answer).await;
         Ok(())
+    }
+
+    /// A card of a scheduled run outlives the schedule's wait limit, so that the scheduler ends
+    /// the run and says what is missing.
+    async fn minimum_wait(&self, topic: &str) -> anyhow::Result<Option<Duration>> {
+        let scheduled = match self.id_of_topic(topic).await? {
+            Some(id) => self.schedule_run(id).await?.is_some(),
+            None => false,
+        };
+        Ok(scheduled.then(|| {
+            self.limits()
+                .schedule_wait
+                .saturating_add(SCHEDULE_CARD_MARGIN)
+        }))
     }
 }

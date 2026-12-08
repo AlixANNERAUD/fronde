@@ -25,10 +25,14 @@ stops during a run, the thread follows the same interruption rules as other thre
 A change to the node's time zone takes effect when the next due time is calculated. The
 stored due time remains in effect until then.
 
-The owner answers ordinary request cards in the thread of the run. The server logs a
-notice when a card opens. If a card remains open at the
-[wait limit](../reference/configuration.md#schedules), the server closes it and stops
-the associated turn if it is still running. A notice in the thread names the missing
-answer. A card can also expire earlier under its own timeout.
+The owner answers ordinary request cards in the thread of the run, or in the thread of
+one of its sub-agents. These cards ignore their usual timeout: they stay open for the
+[wait limit](../reference/configuration.md#schedules) and one more hour. If a card remains
+open at the wait limit, the scheduler closes it. If the turn that asked still runs, the
+scheduler stops the run and its sub-agents. A notice in the thread of the run names the
+missing answer. The node sends no push notification.
+
+Each turn of a run, and of its sub-agents, runs at most `[threads] child_turn_timeout`
+plus the wait limit.
 
 See [Set up a recurring task](../how-to/set-up-a-recurring-task.md).

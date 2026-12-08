@@ -537,7 +537,7 @@ Optional. The scheduler runs when the node serves the chat.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `wait_timeout` | duration | `"24h"` | Maximum time that a scheduled run waits on a card, measured from the time the card opens. Use a positive duration such as `"30m"`. The scheduler checks waiting cards every five seconds. |
+| `wait_timeout` | duration | `"24h"` | Maximum time that a scheduled run, or a sub-agent of it, waits on a card, measured from the time the card opens. Use a positive duration such as `"30m"`. The scheduler checks waiting cards every five seconds. These cards stay open for this time and one more hour, whatever their usual timeout. A turn of a run runs at most `[threads] child_turn_timeout` plus this time. |
 
 A schedule uses `[data] timezone` and the background reserve in `[threads] reserve`.
 See [Scheduling](../explanation/scheduling.md).

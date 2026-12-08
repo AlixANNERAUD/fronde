@@ -101,6 +101,17 @@ pub struct Limits {
     /// `child_turns_per_day` do not apply; they do when no usage reading decides
     /// ([`Background::Unknown`]). 0 turns it off.
     pub reserve: u8,
+    /// How long a card of a scheduled run, or of its sub-agents, waits before the scheduler ends
+    /// the run: `[schedules] wait_timeout`.
+    pub schedule_wait: Duration,
+}
+
+impl Limits {
+    /// How long a turn of a scheduled run, or of its sub-agents, may run: the time to work, and
+    /// the whole wait of a card.
+    pub fn scheduled_turn_timeout(&self) -> Duration {
+        self.child_turn_timeout.saturating_add(self.schedule_wait)
+    }
 }
 
 impl Default for Limits {
@@ -115,6 +126,7 @@ impl Default for Limits {
             wakes_without_owner: DEFAULT_WAKES_WITHOUT_OWNER,
             proposal_review_tool_calls: 0,
             reserve: DEFAULT_RESERVE,
+            schedule_wait: Duration::from_secs(24 * 60 * 60),
         }
     }
 }
