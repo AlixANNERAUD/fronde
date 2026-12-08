@@ -1,0 +1,219 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type { RequestItem } from "../../model/chat";
+import type { Card, ClientMsg, Outcome } from "../../protocol/generated";
+import { RequestCard } from "./RequestCard";
+import { linkOf } from "./SecretCard";
+
+const item = (card: Card, more: Partial<RequestItem> = {}): RequestItem => ({
+  kind: "request",
+  id: 7,
+  card,
+  from: undefined,
+  server: false,
+  wokenBy: undefined,
+  carries: 0,
+  outcome: null,
+  refusal: undefined,
+  by: undefined,
+  ...more,
+});
+
+function show(card: Card, more: Partial<RequestItem> = {}, delivered = true) {
+  const send = vi.fn((_message: ClientMsg) => delivered);
+  const view = render(<RequestCard item={item(card, more)} open send={send} />);
+  const answered = () => send.mock.calls.at(-1)?.[0];
+  return { send, answered, ...view };
+}
+
+const button = (name: string) => screen.getByRole("button", { name });
+
+const PERMISSION: Card = {
+  kind: "permission",
+  title: "Lancer une commande",
+  tool: "execute",
+  body: "1\n2\n3\n4\n5\n6\n7\n8",
+  options: [
+    { id: "yes", kind: "allow_once" },
+    { id: "no", kind: "reject_once", detail: "Ne rien lancer" },
+  ],
+  truncated: true,
+};
+
+const FORM: Card = {
+  kind: "form",
+  message: "Quelques précisions.",
+  fields: [
+    {
+      type: "choice",
+      key: "app",
+      header: "Appli",
+      question: "Laquelle ?",
+      options: [{ label: "Mealie", recommended: true, preview: "aperçu" }, { label: "Seerr" }],
+      multi: false,
+      other: true,
+      required: true,
+    },
+    { type: "text", key: "mail", title: "Adresse", format: "email", required: false },
+    { type: "number", key: "n", title: "Nombre", integer: true, required: false },
+    { type: "toggle", key: "on", title: "Activer", default: true },
+    { type: "secret", key: "token", title: "Jeton", required: true },
+  ],
+};
+
+describe("permission card", () => {
+  it("offers one button per option, then waits for the server", async () => {
+    const { answered } = show(PERMISSION);
+    expect(screen.getByText("Commande")).toBeTruthy();
+    expect(screen.getByText("Afficher tout (8 lignes)")).toBeTruthy();
+    expect(screen.getByText("« Ne rien lancer »")).toBeTruthy();
+    expect(screen.getByRole("note").textContent).toContain("Texte tronqué");
+    await userEvent.click(button("Autoriser une fois"));
+    expect(answered()).toEqual({ type: "answer", id: 7, response: { type: "permission", choice: "yes" } });
+    expect(button("Refuser").hasAttribute("disabled")).toBe(true);
+  });
+
+  it("says how it ended, and who answered", () => {
+    show(PERMISSION, { outcome: { type: "expired" }, by: "sam" });
+    expect(screen.getByText("Expirée, refusée")).toBeTruthy();
+    expect(screen.getByText("par sam")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("form card", () => {
+  it("says what is wrong, then sends every field at once", async () => {
+    const { send, answered, container } = show(FORM);
+    await userEvent.click(button("Envoyer"));
+    expect(screen.getByRole("alert").textContent).toBe("Réponds à cette question.");
+    expect(send).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("radio", { name: "Mealie" }));
+    expect(screen.getAllByText("aperçu")).toHaveLength(2);
+    await userEvent.type(screen.getByRole("textbox", { name: /Adresse/ }), "alix@");
+    await userEvent.type(screen.getByRole("textbox", { name: /Nombre/ }), "1,000");
+    await userEvent.click(button("Envoyer"));
+    expect(screen.getByRole("alert").textContent).toContain("Nombre ambigu");
+
+    await userEvent.clear(screen.getByRole("textbox", { name: /Nombre/ }));
+    await userEvent.type(screen.getByRole("textbox", { name: /Nombre/ }), "12");
+    await userEvent.click(button("Envoyer"));
+    expect(screen.getByRole("alert").textContent).toBe("Adresse e-mail invalide.");
+    await userEvent.type(screen.getByRole("textbox", { name: /Adresse/ }), "example.org");
+    await userEvent.click(button("Envoyer"));
+    expect(screen.getByRole("alert").textContent).toBe("Saisis ce secret.");
+
+    const secret = container.querySelector<HTMLInputElement>('input[type="password"]');
+    if (!secret) throw new Error("no masked box");
+    await userEvent.type(secret, "hunter2{Enter}");
+    expect(answered()).toEqual({
+      type: "answer",
+      id: 7,
+      response: {
+        type: "form",
+        values: {
+          app: { selected: ["Mealie"] },
+          mail: "alix@example.org",
+          n: 12,
+          on: true,
+          token: { secret: "hunter2" },
+        },
+      },
+    });
+    expect(secret.value).toBe("");
+  });
+
+  it("takes « Autre » and a note, and drops a note taken away", async () => {
+    const { answered } = show({ kind: "form", fields: [FORM.fields[0]!] });
+    await userEvent.click(screen.getByRole("radio", { name: "Autre" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Autre réponse" }), "Paperless");
+    await userEvent.click(button("Ajouter une précision"));
+    await userEvent.type(screen.getByRole("textbox", { name: "Précision" }), "le soir");
+    await userEvent.click(button("Retirer la précision"));
+    await userEvent.click(button("Envoyer"));
+    expect(answered()).toMatchObject({
+      response: { values: { app: { selected: [], other: "Paperless" } } },
+    });
+    expect(JSON.stringify(answered())).not.toContain("le soir");
+  });
+
+  it("names an outside asker and where the answer goes", () => {
+    show(
+      { kind: "form", fields: [FORM.fields[1]!], during: [{ by: "client", name: "Codex" }] },
+      { from: "github", server: true },
+    );
+    expect(screen.getByText("Question de « github » (serveur MCP)")).toBeTruthy();
+    expect(screen.getByText("Pendant un appel de « Codex » (client MCP)")).toBeTruthy();
+    expect(screen.getByRole("note").textContent).toContain("est envoyé à « github » (serveur MCP)");
+  });
+
+  it("shows the server's refusal and the closed answer", () => {
+    show(FORM, { refusal: "Cette demande est close." });
+    expect(screen.getByRole("alert").textContent).toBe("Cette demande est close.");
+    show(FORM, { outcome: { type: "answered", summary: "Mealie" } });
+    expect(screen.getByText("Réponse : Mealie")).toBeTruthy();
+  });
+});
+
+describe("secret card", () => {
+  const SECRET: Card = {
+    kind: "secret",
+    label: "Mot de passe",
+    reason: "Pour lire ton agenda.",
+    url: "https://cloud.example.org/settings",
+    remember: { name: "agenda", origin: "https://cloud.example.org", replaces: true },
+  };
+  const box = () => screen.getByLabelText("Mot de passe") as HTMLInputElement;
+
+  it("links to the https page, masks the box and keeps the secret only when asked", async () => {
+    const { answered } = show(SECRET);
+    const link = screen.getByRole("link", { name: "Ouvrir cloud.example.org" });
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(box().type).toBe("password");
+    expect(box().autocomplete).toBe("new-password");
+    await userEvent.click(button("Enregistrer"));
+    expect(screen.getByRole("alert").textContent).toBe("Saisis le secret, ou refuse la demande.");
+    await userEvent.type(box(), "hunter2");
+    await userEvent.click(screen.getByRole("checkbox", { name: "Garder pour https://cloud.example.org" }));
+    expect(screen.getByText(/Remplace le secret « agenda »/)).toBeTruthy();
+    await userEvent.click(button("Enregistrer"));
+    expect(answered()).toEqual({
+      type: "answer",
+      id: 7,
+      response: { type: "secret", value: "hunter2", keep: "stored" },
+    });
+    expect(box().value).toBe("");
+  });
+
+  it("keeps what was typed when the answer did not go out", async () => {
+    show(SECRET, {}, false);
+    await userEvent.type(box(), "hunter2{Enter}");
+    expect(screen.getByRole("alert").textContent).toBe("Connexion perdue, réessaie.");
+    expect(box().value).toBe("hunter2");
+  });
+
+  it("gives no link to anything but a plain https address", () => {
+    expect(linkOf("https://example.org/a?b")).toEqual({
+      href: "https://example.org/a?b",
+      host: "example.org",
+    });
+    for (const url of [
+      "http://example.org",
+      "javascript:alert(1)",
+      "https://user@example.org",
+      "https:///path",
+      "https://exa mple.org",
+    ]) {
+      expect(linkOf(url)).toBeUndefined();
+    }
+  });
+
+  it("never shows the secret once closed", () => {
+    const outcome: Outcome = { type: "saved", kept: "stored", new_key: "file" };
+    show(SECRET, { outcome });
+    expect(screen.getByText("Gardé pour https://cloud.example.org")).toBeTruthy();
+    expect(screen.getByText("clé maîtresse créée : fichier")).toBeTruthy();
+    expect(document.querySelector("input")).toBeNull();
+  });
+});
