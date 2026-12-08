@@ -9,6 +9,7 @@ use std::str::FromStr;
 
 /// The latest windows read for one subscription account (one provider's, a person's).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct AccountUsage {
     /// The account's name (`[accounts.<name>]`, `claude` for the legacy form's): whose
     /// subscription the windows are. Read from `provider` too, as readings were first stored.
@@ -180,6 +181,7 @@ impl WindowKind {
 
 /// One usage window of a subscription, as last read.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Window {
     pub kind: WindowKind,
     /// The fraction used, from 0 to 1, when the provider gave one.
@@ -227,6 +229,12 @@ impl Window {
 ///
 /// As JSON, a string: `session`, `weekly`, `weekly_model:<model>`, `extra`, `other:<id>`.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+// The same strings as `Display` writes.
+#[cfg_attr(
+    test,
+    ts(type = "'session' | 'weekly' | `weekly_model:${string}` | 'extra' | `other:${string}`")
+)]
 pub enum WindowKind {
     /// The 5-hour window.
     Session,
@@ -298,6 +306,7 @@ impl<'de> Deserialize<'de> for WindowKind {
 
 /// What the provider says of a window.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum LimitStatus {
     Allowed,

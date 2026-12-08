@@ -153,7 +153,7 @@ run = [
 
 [tasks.check]
 description = "Everything CI checks, except the release build"
-depends = ["lint", "test", "deny"]
+depends = ["lint", "test", "deny", "interface-test"]
 
 # Writes a development configuration under target/dev at each run, so it follows this file: a
 # random token and the password `fronde`, both made once, and a data directory of its own.
@@ -224,6 +224,35 @@ tailwindcss --input crates/web/style/tailwind.css --output crates/web/assets/tai
 trap 'kill $!' EXIT
 dx serve --package fronde-web --platform web
 '''
+
+# `interface/` is the React web interface; Node.js comes from [tools]. `npm ci` runs again only
+# when the lock file changes.
+[tasks.interface-modules]
+description = "Install the web interface's packages from interface/package-lock.json"
+hide = true
+sources = ["interface/package.json", "interface/package-lock.json"]
+outputs = ["interface/node_modules/.package-lock.json"]
+run = "npm ci --prefix interface --no-audit --no-fund"
+
+[tasks.interface-dev]
+description = "Serve the React interface with hot reload on http://127.0.0.1:5173; `mise run dev` answers /ws and the sign-in forms"
+depends = ["interface-modules"]
+run = "npm run dev --prefix interface"
+
+[tasks.interface-build]
+description = "Build the React interface into interface/dist"
+depends = ["interface-modules"]
+run = "npm run build --prefix interface"
+
+[tasks.interface-test]
+description = "Type-check and test the React interface"
+depends = ["interface-modules"]
+run = "npm run check --prefix interface"
+
+# The same tests fail when these files are stale (`mise run test`).
+[tasks.interface-types]
+description = "Write the React interface's types and test vectors from crates/protocol"
+run = "FRONDE_WRITE_INTERFACE=1 cargo nextest run --package fronde-protocol interface::"
 
 # The throwaway database and the generated files live under target/ rather than the system
 # temporary directory, and the committed entities are only replaced once generation succeeded.

@@ -57,6 +57,7 @@ pub const MAX_URL: usize = 2000;
 
 /// What a request's card shows. Never a secret.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Card {
     /// The agent asks to use a tool. Its texts come from the agent: one line of at most
@@ -359,6 +360,7 @@ fn check_field(field: &Field) -> Result<(), String> {
 
 /// Who made a call: Fronde's assistant, or an outside MCP client by the name it gave.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "by", rename_all = "snake_case")]
 pub enum CallBy {
     Assistant,
@@ -367,6 +369,7 @@ pub enum CallBy {
 
 /// One option of a permission card.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PermissionChoice {
     /// The agent's id for the option: what the answer names.
     pub id: String,
@@ -379,6 +382,7 @@ pub struct PermissionChoice {
 
 /// What a permission option grants, as ACP names it.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionKind {
     AllowOnce,
@@ -410,6 +414,7 @@ impl PermissionKind {
 
 /// What kind of tool a permission card is about, as ACP names it.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ToolKind {
     Read,
@@ -445,6 +450,7 @@ impl ToolKind {
 /// Where a secret card offers to keep the secret: under `name`, for the canonical `origin`
 /// only.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Remember {
     pub name: String,
     pub origin: String,
@@ -456,6 +462,7 @@ pub struct Remember {
 
 /// How long a secret given in a card is kept.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Keep {
     /// In memory, for this conversation, until used once or expired.
@@ -466,6 +473,7 @@ pub enum Keep {
 
 /// Where a master key is kept: the backends of the stored secrets.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum KeyPlace {
     Keychain,
@@ -476,6 +484,7 @@ pub enum KeyPlace {
 /// A secret on its way from the page to the server's store. It prints as `[REDACTED]` and is
 /// wiped from memory when dropped; the server turns it into a `SecretString` at once.
 #[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SecretValue(String);
 
 impl SecretValue {
@@ -524,6 +533,7 @@ impl<'de> Deserialize<'de> for SecretValue {
 
 /// One field of a form; `key` is unique in its form.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Field {
     /// A question with options to pick from.
@@ -646,6 +656,7 @@ impl Field {
 
 /// What a [`Field::Text`] must hold, as JSON Schema's `format` names it.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum TextFormat {
     /// `name@domain.tld`.
@@ -659,6 +670,7 @@ pub enum TextFormat {
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ChoiceOption {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -672,6 +684,7 @@ pub struct ChoiceOption {
 
 /// What the page answers to a request.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
     /// The form's answers, by field key.
@@ -707,6 +720,7 @@ impl Response {
 /// The answer to one field, as its JSON says: an object for a [`Field::Choice`], a string for a
 /// [`Field::Text`], a number for a [`Field::Number`], `true` or `false` for a [`Field::Toggle`].
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(untagged)]
 pub enum FieldValue {
     Toggle(bool),
@@ -720,6 +734,7 @@ pub enum FieldValue {
 
 /// The answer to a [`Field::Secret`]: it prints as `[REDACTED]` and is wiped when dropped.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct SecretAnswer {
     pub secret: SecretValue,
@@ -736,6 +751,7 @@ impl From<ChoiceAnswer> for FieldValue {
 
 /// The answer to a [`Field::Choice`].
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ChoiceAnswer {
     /// Labels of the picked options, in the card's order.
     #[serde(default)]
@@ -750,6 +766,7 @@ pub struct ChoiceAnswer {
 
 /// How a request ended, as its card shows it.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Outcome {
     /// `summary`: what was answered, short (see [`summary`]).

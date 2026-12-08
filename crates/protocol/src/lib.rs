@@ -1,5 +1,7 @@
 //! Types shared by the conversation log, the server and the frontend.
 
+#[cfg(test)]
+mod interface;
 pub mod request;
 pub mod text;
 pub mod usage;
@@ -15,6 +17,7 @@ pub use request::{
 
 /// Why sub-agents' results wait for the owner's next message ([`Event::WakesHeld`]).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum HoldReason {
     /// `[threads] wakes_without_owner` wake turns ran since the owner's last message, a
@@ -40,6 +43,7 @@ impl HoldReason {
 
 /// State of a tool call shown in the conversation.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ToolState {
     Running,
@@ -49,6 +53,7 @@ pub enum ToolState {
 
 /// How a turn ended.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnOutcome {
     Done,
@@ -63,6 +68,7 @@ pub enum TurnOutcome {
 
 /// One thing that happened in the conversation.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     /// A message to the thread's agent. `by`: who wrote it, when it was not the page's user (a
@@ -191,6 +197,7 @@ fn is_zero(count: &u32) -> bool {
 
 /// The sub-agent whose result woke a thread, as a card asked in that wake's turn names it.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct WokenBy {
     pub thread: ThreadId,
     pub title: String,
@@ -201,6 +208,7 @@ pub const MAX_ANSWER: usize = 8_000;
 
 /// A numbered, timestamped event of the conversation log.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Entry {
     pub seq: u64,
     pub at: DateTime<Utc>,
@@ -210,6 +218,7 @@ pub struct Entry {
 /// A thread, one conversation over a stream of its own. Not a secret: every access is checked
 /// against who asks, never against knowing an id.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(transparent)]
 pub struct ThreadId(pub i64);
 
@@ -234,6 +243,7 @@ pub const CLOSE_SIGNED_OUT: u16 = 4401;
 /// threads talks to the main thread as before. An unknown thread is refused
 /// ([`ServerMsg::ThreadRefused`]).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMsg {
     /// Start streaming `thread`: the entries after `last_seq`, then the live ones. A page that
@@ -324,6 +334,7 @@ pub fn check_title(title: &str) -> Result<String, &'static str> {
 
 /// Where a thread stands, computed live.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadStatus {
     /// No turn ran yet.
@@ -341,6 +352,7 @@ pub enum ThreadStatus {
 
 /// A thread as the thread list shows it.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ThreadSummary {
     pub id: ThreadId,
     pub title: String,
@@ -359,6 +371,7 @@ pub struct ThreadSummary {
 
 /// What the server sends over the WebSocket.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMsg {
     /// The answer to [`ClientMsg::Hello`], before any entry. `log_id` changes when the log is

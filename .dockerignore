@@ -1,5 +1,7 @@
 target
 agent/node_modules
+interface/node_modules
+interface/dist
 .git
 .superpowers
 docs/superpowers

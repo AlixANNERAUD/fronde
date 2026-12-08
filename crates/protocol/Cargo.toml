@@ -17,3 +17,8 @@ zeroize.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# Writes the web interface's TypeScript types (src/interface.rs). It knows what serde's
+# attributes mean, and would warn of the ones that change nothing in the types.
+ts-rs = { version = "12.0.1", features = ["chrono-impl", "no-serde-warnings"] }

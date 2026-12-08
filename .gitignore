@@ -11,6 +11,8 @@ lcov.info
 /crates/component-sdk/target
 /components/dist
 /agent/node_modules
+/interface/node_modules
+/interface/dist
 
 # Local configuration and secrets (never commit)
 /fronde.toml
