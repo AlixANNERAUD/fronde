@@ -1689,6 +1689,25 @@ fn python_source_name_is_always_reserved() {
     );
 }
 
+/// A Codex account signs in with a file in its Codex home, never with a variable: an upstream
+/// server may use `OPENAI_*`, `CODEX_*` and `MODEL_PROVIDER` variables for its own API, as its
+/// token, in its command or in its environment. `[agent] env` still refuses them.
+#[test]
+fn upstream_servers_may_use_openai_variables() {
+    load_str(&format!(
+        "{MIN}\n[[sources]]\nkind = \"mcp\"\nname = \"shop\"\nurl = \"https://x/mcp\"\n\
+         token = {{ env = \"OPENAI_API_KEY\" }}\n[[sources]]\nkind = \"mcp\"\nname = \"notes\"\n\
+         command = [\"env\", \"CODEX_HOME=/srv/codex\", \"MODEL_PROVIDER=openai\", \"notes\"]\n\
+         [sources.env]\nOPENAI_API_KEY = {{ env = \"OPENAI_API_KEY\" }}\n\
+         OPENAI_BASE_URL = {{ env = \"NOTES_URL\" }}\n"
+    ))
+    .unwrap();
+    let e = refused(&format!(
+        "{MIN}[agent]\nenv = {{ MODEL_PROVIDER = \"x\" }}\n"
+    ));
+    assert!(e.contains("MODEL_PROVIDER"), "{e}");
+}
+
 /// No upstream server is handed a sign-in variable: not as its token, nor set by its command
 /// (`env CLAUDE_CODE_OAUTH_TOKEN=… server`). The same names `[agent] env` refuses.
 #[test]

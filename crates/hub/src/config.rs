@@ -365,11 +365,21 @@ pub fn signs_in(name: &str) -> Option<&'static str> {
     })
 }
 
+/// The providers whose accounts sign in with a token from the configuration, which no source
+/// may get. A Codex account's sign-in is a file in its Codex home, never a variable: a server
+/// may use `OPENAI_*` or `CODEX_*` variables for its own API.
+const TOKEN_PROVIDERS: [&str; 1] = [LEGACY_PROVIDER];
+
+/// [`signs_in`], for the providers of [`TOKEN_PROVIDERS`] only: what a source may not name.
+fn names_account_token(name: &str) -> Option<&'static str> {
+    signs_in(name).filter(|provider| TOKEN_PROVIDERS.contains(provider))
+}
+
 /// The sign-in variable `arg` assigns, `NAME=` anywhere in it (`env NAME=…`, `--env=NAME=…`,
 /// `-eNAME=…`, `sh -c 'export NAME=…'`), with its provider. A guard against a mistake in the
 /// configuration, not a boundary: a command can always build a name Fronde does not see.
 fn sets_sign_in(arg: &str) -> Option<(String, &'static str)> {
-    for provider in PROVIDERS {
+    for provider in TOKEN_PROVIDERS {
         for name in sign_in_vars(provider) {
             if arg
                 .match_indices(name)
@@ -1836,8 +1846,8 @@ fn check_sources(sources: &[SourceConfig]) -> anyhow::Result<()> {
                             "source {name:?}: env has an invalid or reserved variable name {variable:?}"
                         );
                     }
-                    if signs_in(variable).is_some()
-                        || matches!(secret, Secret::Env { env } if signs_in(env).is_some())
+                    if names_account_token(variable).is_some()
+                        || matches!(secret, Secret::Env { env } if names_account_token(env).is_some())
                     {
                         bail!(
                             "source {name:?}: env.{variable} names an agent's sign-in variable; give the server a secret of its own"
@@ -1847,7 +1857,7 @@ fn check_sources(sources: &[SourceConfig]) -> anyhow::Result<()> {
                 // An account's token goes to its agents only: never to a server, as its token
                 // or in its command's environment.
                 if let Some(Secret::Env { env }) = &m.token
-                    && let Some(provider) = signs_in(env)
+                    && let Some(provider) = names_account_token(env)
                 {
                     bail!(
                         "source {name:?}: token = {{ env = \"{env}\" }} names a variable that \
