@@ -1,0 +1,287 @@
+// Loads the built extension in headless Chromium, against a local site and a fake node. It uses a
+// new profile under dist/, never a profile of this machine's user.
+import { existsSync } from "node:fs";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
+import { type BrowserContext, chromium, type Page } from "playwright-core";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { type WebSocket, WebSocketServer } from "ws";
+
+const executable = [process.env["FRONDE_CHROMIUM"], "/usr/bin/chromium", "/usr/bin/chromium-browser"]
+  .concat(chromium.executablePath())
+  .find((path) => path && existsSync(path));
+if (!executable) console.warn("Chromium is missing: the end-to-end test is skipped (set FRONDE_CHROMIUM).");
+
+const dist = fileURLToPath(new URL("../dist", import.meta.url));
+const work = `${dist}/end-to-end`;
+
+const APPLICATION = `<!doctype html><title>Test bank</title>
+<h1>Accounts</h1>
+<p id="name">loading</p>
+<label>Search <input id="search"></label>
+<label>Pin <input type="password" value="9999"></label>
+<button onclick="document.getElementById('name').textContent = 'clicked ' + search.value">Apply</button>
+<a href="/export.csv">Export</a>
+<script>
+  // Late enough for the recorder to be in place, as for a request that follows a click.
+  setTimeout(async () => {
+    const me = await fetch("/api/me", { headers: { authorization: "Bearer header-secret" } });
+    document.getElementById("name").textContent = (await me.json()).name;
+    const old = new XMLHttpRequest();
+    old.open("POST", "/api/echo");
+    old.setRequestHeader("x-csrf-token", "csrf-secret");
+    old.send("password=body-secret");
+  }, 800);
+</script>`;
+
+interface Result {
+  id: string;
+  ok: boolean;
+  value?: any;
+  error?: { code: string; message: string; origin?: string };
+}
+
+class FakeNode {
+  readonly server = new WebSocketServer({ port: 0, host: "127.0.0.1", path: "/ws/browser" });
+  readonly received: Record<string, unknown>[] = [];
+  private socket: WebSocket | undefined;
+  private readonly waiting = new Map<string, (result: Result) => void>();
+  private next = 0;
+
+  constructor() {
+    this.server.on("connection", (socket) => {
+      this.socket = socket;
+      socket.on("message", (data) => {
+        const message = JSON.parse(String(data));
+        this.received.push(message);
+        if (message.type === "pair") {
+          socket.send(JSON.stringify({ type: "paired", device_id: "d1", device_token: "token" }));
+        }
+        if (message.type === "result") this.waiting.get(message.id)?.(message);
+      });
+    });
+  }
+
+  get url(): string {
+    return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+  }
+
+  request(message: Record<string, unknown>): Promise<Result> {
+    const id = `r${++this.next}`;
+    const result = new Promise<Result>((resolve) => this.waiting.set(id, resolve));
+    this.socket!.send(JSON.stringify({ ...message, id }));
+    return result;
+  }
+
+  async value(message: Record<string, unknown>): Promise<any> {
+    const result = await this.request(message);
+    expect(result.error).toBeUndefined();
+    return result.value;
+  }
+}
+
+async function bodyOf(request: IncomingMessage): Promise<string> {
+  let body = "";
+  for await (const chunk of request) body += chunk;
+  return body;
+}
+
+function site(): Server {
+  return createServer(async (request, response) => {
+    const send = (type: string, body: string, headers: Record<string, string> = {}) =>
+      response.writeHead(200, { "content-type": type, ...headers }).end(body);
+    if (request.url === "/login") {
+      return send("text/html", "<title>Sign in</title><p>Signed in</p>", {
+        "set-cookie": "session=cookie-secret; HttpOnly; SameSite=Strict; Path=/",
+      });
+    }
+    if (request.url === "/application") return send("text/html", APPLICATION);
+    if (request.url === "/api/me") return send("application/json", '{"name":"Ann","access_token":"response-secret"}');
+    if (request.url === "/export.csv") {
+      return send("text/csv", "date,amount\n2026-12-08,12\n", {
+        "content-disposition": 'attachment; filename="export.csv"',
+      });
+    }
+    if (request.url === "/api/echo") {
+      const { authorization, cookie, origin, referer } = request.headers;
+      const body = await bodyOf(request);
+      return send("application/json", JSON.stringify({ authorization, cookie, origin, referer, body }));
+    }
+    response.writeHead(404).end();
+  });
+}
+
+const decoded = (base64: string): string => Buffer.from(base64, "base64").toString("utf8");
+
+describe.skipIf(!executable)("the extension in Chromium", () => {
+  const node = new FakeNode();
+  const server = site();
+  let origin: string;
+  let context: BrowserContext;
+  let popup: Page;
+
+  const click = (name: string) => popup.getByRole("button", { name, exact: true }).click();
+
+  beforeAll(async () => {
+    expect(existsSync(`${dist}/chromium/manifest.json`), "run `npm run build` first").toBe(true);
+    await rm(work, { recursive: true, force: true });
+    await cp(`${dist}/chromium`, `${work}/extension`, { recursive: true });
+    // Headless Chromium cannot answer a permission prompt: the browser grants everything here, so
+    // the test also checks that the extension still waits for the person's approval.
+    const manifest = JSON.parse(await readFile(`${work}/extension/manifest.json`, "utf8"));
+    manifest.host_permissions = ["<all_urls>"];
+    await writeFile(`${work}/extension/manifest.json`, JSON.stringify(manifest));
+    await mkdir(`${work}/home`, { recursive: true });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    context = await chromium.launchPersistentContext(`${work}/profile`, {
+      executablePath: executable!,
+      headless: false,
+      env: { ...(process.env as Record<string, string>), HOME: `${work}/home`, XDG_CONFIG_HOME: `${work}/home` },
+      args: [
+        "--headless=new",
+        `--disable-extensions-except=${work}/extension`,
+        `--load-extension=${work}/extension`,
+      ],
+    });
+    const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+    popup = await context.newPage();
+    await popup.goto(`chrome-extension://${new URL(worker.url()).host}/popup.html`);
+  }, 60_000);
+
+  afterAll(async () => {
+    await context?.close();
+    server.closeAllConnections();
+    server.close();
+    node.server.close();
+    await rm(work, { recursive: true, force: true });
+  });
+
+  test("pairs with the code", async () => {
+    await popup.getByLabel("Adresse de ton nœud").fill(node.url);
+    await popup.getByLabel("Code d'appairage").fill("K7QF-2MXD");
+    await click("Appairer");
+    await popup.getByText(`Connecté à ${node.url}`).waitFor();
+    expect(node.received[0]).toMatchObject({ type: "pair", protocol: 1, code: "K7QF-2MXD" });
+  });
+
+  test("acts on an origin only after the person allows it", async () => {
+    const refused = await node.request({ type: "page", action: "open", url: `${origin}/application` });
+    expect(refused.error).toMatchObject({ code: "origin_not_permitted", origin });
+    const granted = node.value({ type: "permission", service: "bank", origin });
+    await click("Autoriser");
+    expect(await granted).toEqual({ granted: true });
+  });
+
+  test("signs in with the person's two clicks", async () => {
+    const signedIn = node.value({ type: "sign_in", service: "bank", url: `${origin}/login` });
+    await click("Ouvrir la page");
+    await popup.getByRole("button", { name: "C'est fait" }).waitFor();
+    // The Fronde window has the sign-in page now.
+    await vi.waitFor(() => expect(context.pages().some((page) => page.url() === `${origin}/login`)).toBe(true));
+    await click("C'est fait");
+    expect(await signedIn).toMatchObject({ url: `${origin}/login`, tab: expect.any(Number) });
+  });
+
+  let tab: number;
+
+  test("drives a page", async () => {
+    const opened = await node.value({ type: "page", action: "open", url: `${origin}/application` });
+    expect(opened).toMatchObject({ url: `${origin}/application`, title: "Test bank" });
+    tab = opened.tab;
+    await node.value({ type: "page", action: "wait", tab, text: "Ann" });
+
+    const { content } = await node.value({ type: "page", action: "snapshot", tab, mode: "accessibility" });
+    expect(content).toContain('heading(1) "Accounts"');
+    expect(content).toMatch(/\[e\d+\] textbox "Search"/);
+    expect(content).not.toContain("9999");
+    const ref = /\[(e\d+)\] textbox "Search"/.exec(content)![1];
+    await node.value({ type: "page", action: "type", tab, ref, text: "rent" });
+    await node.value({ type: "page", action: "click", tab, selector: "button" });
+    await node.value({ type: "page", action: "wait", tab, text: "clicked rent" });
+    const text = await node.value({ type: "page", action: "snapshot", tab, mode: "text" });
+    expect(text.content).toContain("clicked rent");
+
+    const missing = await node.request({ type: "page", action: "click", tab, selector: "#absent" });
+    expect(missing.error?.code).toBe("no_such_element");
+    const foreign = await node.request({ type: "page", action: "snapshot", tab: 999999 });
+    expect(foreign.error?.code).toBe("no_such_tab");
+
+    const image = await node.value({ type: "page", action: "screenshot", tab });
+    expect(Buffer.from(image.body, "base64").subarray(1, 4).toString()).toBe("PNG");
+  });
+
+  test("records the page's requests, without their secrets", async () => {
+    const read = async () => (await node.value({ type: "requests", tab })).records as any[];
+    let records: any[] = [];
+    await vi.waitFor(
+      async () => {
+        records = await read();
+        expect(records.find((r) => r.url === `${origin}/api/echo`)?.response_body).toBeDefined();
+      },
+      { timeout: 10_000 },
+    );
+    const me = records.find((r) => r.url === `${origin}/api/me`);
+    expect(me.status).toBe(200);
+    expect(me.request_headers).toContainEqual(["authorization", "Bearer {{fronde:authorization}}"]);
+    expect(me.response_body.text).toContain('"access_token":"{{fronde:access_token}}"');
+    const echo = records.find((r) => r.url === `${origin}/api/echo`);
+    expect(echo.request_headers).toContainEqual(["x-csrf-token", "{{fronde:x-csrf-token}}"]);
+    expect(echo.request_body.text).toBe("password={{fronde:password}}");
+    expect(echo.request_headers).toContainEqual(["cookie", "{{fronde:cookie}}"]);
+    expect(JSON.stringify(records.map((r) => [r.url, r.request_headers, r.request_body]))).not.toMatch(
+      /header-secret|csrf-secret|body-secret|cookie-secret/,
+    );
+  });
+
+  test("runs a gateway request with the browser's cookies and the recorded token", async () => {
+    const value = await node.value({
+      type: "fetch",
+      service: "bank",
+      method: "POST",
+      url: `${origin}/api/echo`,
+      headers: [
+        ["authorization", "Bearer {{fronde:authorization}}"],
+        ["referer", `${origin}/application`],
+        ["cookie", "session=forged"],
+      ],
+      body: Buffer.from("hello").toString("base64"),
+    });
+    expect(value.status).toBe(200);
+    expect(JSON.parse(decoded(value.body))).toEqual({
+      authorization: "Bearer header-secret",
+      cookie: "session=cookie-secret",
+      origin,
+      referer: `${origin}/application`,
+      body: "hello",
+    });
+    // The same site under another name is another origin.
+    const other = origin.replace("127.0.0.1", "localhost");
+    const refused = await node.request({ type: "fetch", service: "bank", method: "GET", url: `${other}/api/me` });
+    expect(refused.error).toMatchObject({ code: "origin_not_permitted", origin: other });
+  });
+
+  test("downloads a file that a click starts", async () => {
+    const file = await node.value({ type: "page", action: "download", tab, selector: "a" });
+    expect(file).toMatchObject({ filename: "export.csv", url: `${origin}/export.csv`, truncated: false });
+    expect(decoded(file.body)).toContain("2026-12-08,12");
+  });
+
+  test("exports the service's cookies after a click", async () => {
+    const exported = node.value({ type: "export_cookies", service: "bank", origins: [origin] });
+    await click("Copier");
+    expect((await exported).cookies).toEqual([
+      expect.objectContaining({ name: "session", value: "cookie-secret", http_only: true, same_site: "strict" }),
+    ]);
+  });
+
+  test("forgets everything when the person unpairs", async () => {
+    await click("Dissocier ce navigateur");
+    await popup.getByText("Non appairé").waitFor();
+    await vi.waitFor(() => expect(node.received.at(-1)).toEqual({ type: "unpair" }));
+  });
+});
