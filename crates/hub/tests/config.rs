@@ -989,6 +989,7 @@ fn threads_default_and_parse() {
             child_turn_timeout: Duration::from_secs(30 * 60),
             wakes_without_owner: 10,
             reserve: fronde_hub::config::Percent(30),
+            team: Default::default(),
         }
     );
     let threads = |table: &str| {
@@ -1768,4 +1769,22 @@ fn upstream_servers_get_no_sign_in_variable() {
          command = [\"env\", \"NOTES_DIR=/srv/notes\", \"notes-server\"]\n"
     ))
     .unwrap();
+}
+
+#[test]
+fn team_policy_overrides_only_the_settings_given() {
+    let source = format!(
+        "{MIN}\n[threads.team]\ncross_review = false\nreview_rejections = 1\n\
+         implement = [[{{ provider = \"claude\", model = \"custom\" }}]]\n"
+    );
+    let team = load_str(&source).unwrap().threads.team;
+    assert!(!team.cross_review);
+    assert!(team.escalate);
+    assert_eq!(team.review_rejections.get(), 1);
+    assert_eq!(team.implement[0][0].model, "custom");
+    assert_eq!(
+        team.lookup,
+        fronde_protocol::team::TeamPolicy::default().lookup
+    );
+    assert!(load_str(&source.replace("review_rejections = 1", "review_rejections = 0")).is_err());
 }
