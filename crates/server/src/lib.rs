@@ -9,6 +9,7 @@ pub mod hardening;
 pub mod init;
 pub mod integrations;
 pub mod reports;
+mod scheduler;
 pub mod secret;
 pub mod service;
 mod stdio;
@@ -1214,6 +1215,7 @@ async fn start_with_stdio(
     let data_dir = config.data.dir.clone();
     let user = config.data.user.clone();
     let timezone = config.data.timezone;
+    let schedules = config.schedules;
     let agent = config.agent.clone();
     // The configuration is read once per run: a future reload must restart the agents of every
     // thread whose account changed.
@@ -1380,6 +1382,12 @@ async fn start_with_stdio(
         None => None,
     };
     let requests = chat.as_ref().map(|(_, requests, ..)| requests.clone());
+    let scheduler = chat.as_ref().map(|(threads, ..)| {
+        let scheduler = scheduler::Scheduler::new(db.clone(), threads.clone(), timezone, schedules);
+        restart_on_panic("the scheduler", RESTART_AFTER, move || {
+            scheduler.clone().run()
+        })
+    });
     // The `threads_*` tools drive the threads through the bridge, which checks nothing itself:
     // the threads do, against the calling thread the gate found from its token.
     let control = chat.as_ref().map(|(threads, ..)| {
@@ -1440,6 +1448,9 @@ async fn start_with_stdio(
         // server's task, so that it stops with the server. A panic restarts it.
         let mut background = tokio::task::JoinSet::new();
         background.spawn(purge);
+        if let Some(scheduler) = scheduler {
+            background.spawn(scheduler);
+        }
         if let Some((listener, router)) = agent_router {
             background.spawn(async move {
                 if let Err(error) = axum::serve(listener, router).await {

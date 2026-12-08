@@ -1,0 +1,385 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use chrono_tz::Tz;
+use fronde_agent::threads::Threads;
+use fronde_db::DatabaseConnection;
+use fronde_hub::config::SchedulesConfig;
+use fronde_hub::schedules::{Rule, due};
+
+const CHECK_EVERY: Duration = Duration::from_secs(5);
+
+#[derive(Clone)]
+pub(crate) struct Scheduler {
+    db: DatabaseConnection,
+    threads: Arc<Threads>,
+    timezone: Tz,
+    settings: SchedulesConfig,
+}
+
+impl Scheduler {
+    pub(crate) fn new(
+        db: DatabaseConnection,
+        threads: Arc<Threads>,
+        timezone: Tz,
+        settings: SchedulesConfig,
+    ) -> Self {
+        Self {
+            db,
+            threads,
+            timezone,
+            settings,
+        }
+    }
+
+    pub(crate) async fn run(self) {
+        let mut ticks = tokio::time::interval(CHECK_EVERY);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticks.tick().await;
+            self.tick(Utc::now()).await;
+        }
+    }
+
+    async fn tick(&self, now: DateTime<Utc>) {
+        match due(&self.db, now).await {
+            Ok(schedules) => {
+                for schedule in schedules {
+                    let result = async {
+                        let next = Rule::parse(&schedule.rule)?.next(now, self.timezone)?;
+                        self.threads
+                            .run_schedule(&schedule, now, next.to_utc())
+                            .await
+                    }
+                    .await;
+                    if let Err(error) = result {
+                        tracing::error!("cannot run schedule {}: {error:#}", schedule.id);
+                    }
+                }
+            }
+            Err(error) => tracing::error!("cannot read due schedules: {error:#}"),
+        }
+        if let Some(before) = TimeDelta::from_std(self.settings.wait_timeout)
+            .ok()
+            .and_then(|limit| now.checked_sub_signed(limit))
+            && let Err(error) = self.threads.end_schedule_waits(before).await
+        {
+            tracing::error!("cannot end scheduled runs waiting on a card: {error:#}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fronde_agent::acp::{AgentClient, AgentSpec};
+    use fronde_agent::assistant::{Assistant, Connector};
+    use fronde_agent::fake::{FakeHandle, FakeScript, fake_agent};
+    use fronde_agent::provider::Provider;
+    use fronde_agent::threads::{Accounts, Binding, Budget, StartedBy, ThreadId, thread_dirs};
+    use fronde_agent::usage::UsageBook;
+    use fronde_entity::schedules;
+    use fronde_protocol::usage::{LimitStatus, Window, WindowKind};
+    use fronde_protocol::{Event, Outcome, TurnOutcome};
+    use fronde_requests::Requests;
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use secrecy::SecretString;
+    use std::sync::Mutex;
+
+    struct Bench {
+        scheduler: Scheduler,
+        requests: Arc<Requests>,
+        fakes: Arc<Mutex<Vec<FakeHandle>>>,
+        usage: Arc<UsageBook>,
+        _directory: tempfile::TempDir,
+    }
+
+    impl Bench {
+        async fn open(script: FakeScript, max_running: usize) -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            let data = directory.path();
+            let db = fronde_db::open(data).await.unwrap();
+            let main = thread_dirs(data, ThreadId::MAIN);
+            let fakes = Arc::new(Mutex::new(Vec::new()));
+            let connector: Connector = Arc::new({
+                let fakes = fakes.clone();
+                move |spec, resume, events| {
+                    let (transport, handle) = fake_agent(script.clone());
+                    fakes.lock().unwrap().push(handle);
+                    let spec = spec.clone();
+                    Box::pin(
+                        async move { AgentClient::connect(transport, &spec, resume, events).await },
+                    )
+                }
+            });
+            let usage = UsageBook::in_memory();
+            let spec = AgentSpec {
+                thread: ThreadId::MAIN,
+                provider: &Provider::CLAUDE,
+                command: vec!["fake-agent".into()],
+                env: Vec::new(),
+                cwd: main.work,
+                home: main.home,
+                hub_url: "http://127.0.0.1:1/mcp".into(),
+                hub_token: SecretString::from(String::new()),
+                oauth_token: None,
+                system_prompt: String::new(),
+                usage: Some(usage.clone()),
+                account: Some("subscription".into()),
+            };
+            let budget = Budget {
+                max_running,
+                ..Budget::default()
+            };
+            let mut accounts = Accounts::default();
+            for name in ["subscription", "work"] {
+                accounts.insert(Binding {
+                    account: name.into(),
+                    provider: "claude".into(),
+                    token: None,
+                });
+            }
+            accounts.set_default("claude", "subscription");
+            let threads =
+                Threads::open_accounts(db.clone(), data, spec, connector, accounts, budget)
+                    .await
+                    .unwrap();
+            let requests = Requests::open_with(db.clone(), threads.clone(), None)
+                .await
+                .unwrap();
+            threads.set_requests(&requests).await;
+            let scheduler = Scheduler::new(
+                db,
+                threads,
+                chrono_tz::Europe::Paris,
+                SchedulesConfig {
+                    wait_timeout: Duration::from_secs(30),
+                },
+            );
+            Self {
+                scheduler,
+                requests,
+                fakes,
+                usage,
+                _directory: directory,
+            }
+        }
+
+        async fn schedule(&self, first: DateTime<Utc>) -> schedules::Model {
+            schedules::Entity::insert(schedules::ActiveModel {
+                title: Set("Bilan".into()),
+                task: Set("Use the skill bilan".into()),
+                rule: Set("* * * * *".into()),
+                provider: Set("claude".into()),
+                account: Set(None),
+                created_at: Set(first - TimeDelta::days(1)),
+                last_run: Set(None),
+                next_run: Set(first),
+                enabled: Set(true),
+                ..Default::default()
+            })
+            .exec_with_returning(&self.scheduler.db)
+            .await
+            .unwrap()
+        }
+
+        async fn saved(&self, id: i64) -> schedules::Model {
+            schedules::Entity::find_by_id(id)
+                .one(&self.scheduler.db)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+
+        async fn run_thread(&self, schedule: i64) -> Arc<Assistant> {
+            let rows = self.scheduler.threads.list(false).await.unwrap();
+            assert_eq!(rows.len(), 2);
+            let row = &rows[1];
+            assert_eq!(row.parent, None);
+            assert_eq!(row.started_by, StartedBy::Schedule(schedule));
+            assert_eq!(row.title, "Planning : Bilan");
+            self.scheduler
+                .threads
+                .assistant(row.id)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    }
+
+    async fn wait_for(assistant: &Assistant, matches: impl Fn(&Event) -> bool) -> Event {
+        let mut live = assistant.log().subscribe();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            for entry in assistant.log().since(0) {
+                if matches(&entry.event) {
+                    return entry.event;
+                }
+            }
+            loop {
+                let event = live.recv().await.unwrap().event;
+                if matches(&event) {
+                    return event;
+                }
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn due_schedule_starts_root_with_task() {
+        let bench = Bench::open(FakeScript::default(), 2).await;
+        let now = Utc::now();
+        let schedule = bench.schedule(now).await;
+        bench.scheduler.tick(now - TimeDelta::seconds(1)).await;
+        assert_eq!(bench.scheduler.threads.list(false).await.unwrap().len(), 1);
+        bench.scheduler.tick(now).await;
+        let run = bench.run_thread(schedule.id).await;
+        wait_for(&run, |event| {
+            matches!(
+                event,
+                Event::TurnEnded {
+                    outcome: TurnOutcome::Done
+                }
+            )
+        })
+        .await;
+        assert_eq!(
+            bench.fakes.lock().unwrap()[0].record().prompts,
+            [schedule.task]
+        );
+        assert_eq!(bench.saved(schedule.id).await.last_run, Some(now));
+    }
+
+    #[tokio::test]
+    async fn scheduler_catches_up_once_after_downtime() {
+        let bench = Bench::open(FakeScript::default(), 2).await;
+        let now = Utc::now();
+        let schedule = bench.schedule(now - TimeDelta::days(3)).await;
+        let first = bench.scheduler.clone();
+        let second = bench.scheduler.clone();
+        tokio::join!(first.tick(now), second.tick(now));
+        bench.run_thread(schedule.id).await;
+        assert!(bench.saved(schedule.id).await.next_run > now);
+        bench.scheduler.tick(now).await;
+        bench.run_thread(schedule.id).await;
+    }
+
+    #[tokio::test]
+    async fn reserve_skips_the_occurrence_with_a_notice() {
+        let bench = Bench::open(FakeScript::default(), 2).await;
+        let now = Utc::now();
+        bench.usage.record(
+            "subscription",
+            vec![Window {
+                kind: WindowKind::Session,
+                used: Some(0.8),
+                status: Some(LimitStatus::Allowed),
+                resets_at: Some(now + TimeDelta::hours(2)),
+                as_of: now,
+                reset_since_reading: false,
+            }],
+        );
+        let schedule = bench.schedule(now).await;
+        bench.scheduler.tick(now).await;
+        assert_eq!(bench.scheduler.threads.list(false).await.unwrap().len(), 1);
+        let saved = bench.saved(schedule.id).await;
+        assert!(saved.next_run > now);
+        assert!(saved.last_run.is_none());
+        assert!(bench.scheduler.threads.main().log().since(0).iter().any(|entry| {
+            matches!(&entry.event, Event::Notice { text } if text.contains("réserve de l’abonnement"))
+        }));
+    }
+
+    #[tokio::test]
+    async fn named_account_uses_its_own_reserve() {
+        let bench = Bench::open(FakeScript::default(), 2).await;
+        let now = Utc::now();
+        bench.usage.record(
+            "subscription",
+            vec![Window {
+                kind: WindowKind::Session,
+                used: Some(0.8),
+                status: Some(LimitStatus::Allowed),
+                resets_at: Some(now + TimeDelta::hours(2)),
+                as_of: now,
+                reset_since_reading: false,
+            }],
+        );
+        let schedule = bench.schedule(now).await;
+        let mut named: schedules::ActiveModel = schedule.clone().into();
+        named.account = Set(Some("work".into()));
+        named.update(&bench.scheduler.db).await.unwrap();
+
+        bench.scheduler.tick(now).await;
+        let run = bench.run_thread(schedule.id).await;
+        wait_for(&run, |event| {
+            matches!(
+                event,
+                Event::TurnEnded {
+                    outcome: TurnOutcome::Done
+                }
+            )
+        })
+        .await;
+        let row = bench
+            .scheduler
+            .threads
+            .existing(run.thread())
+            .await
+            .unwrap();
+        assert_eq!(row.account.as_deref(), Some("work"));
+    }
+
+    #[tokio::test]
+    async fn schedule_keeps_the_only_slot_for_the_owner() {
+        let bench = Bench::open(FakeScript::default(), 1).await;
+        let now = Utc::now();
+        let schedule = bench.schedule(now).await;
+        bench.scheduler.tick(now).await;
+        assert_eq!(bench.scheduler.threads.list(false).await.unwrap().len(), 1);
+        assert!(bench.saved(schedule.id).await.last_run.is_none());
+    }
+
+    #[tokio::test]
+    async fn waiting_run_ends_with_the_missing_permission() {
+        let bench = Bench::open(
+            FakeScript {
+                ask_permission: true,
+                ..FakeScript::default()
+            },
+            2,
+        )
+        .await;
+        let now = Utc::now();
+        let schedule = bench.schedule(now).await;
+        bench.scheduler.tick(now).await;
+        let run = bench.run_thread(schedule.id).await;
+        let Event::Request { id, .. } =
+            wait_for(&run, |event| matches!(event, Event::Request { .. })).await
+        else {
+            unreachable!();
+        };
+        // Wait for the request to finish opening before the injected scheduler time expires it.
+        let turn = run.current_turn().await;
+        assert!(turn.is_some());
+        schedules::Entity::delete_by_id(schedule.id)
+            .exec(&bench.scheduler.db)
+            .await
+            .unwrap();
+        bench
+            .scheduler
+            .tick(Utc::now() + TimeDelta::seconds(31))
+            .await;
+        wait_for(&run, |event| matches!(event, Event::TurnEnded { .. })).await;
+        assert!(bench.requests.pending_by_topic().await.unwrap().is_empty());
+        let events = run.log().since(0);
+        assert!(events.iter().any(|entry| {
+            matches!(entry.event, Event::RequestClosed { id: closed, outcome: Outcome::Cancelled, .. } if closed == id)
+        }));
+        assert!(events.iter().any(|entry| {
+            matches!(&entry.event, Event::Notice { text } if text.contains("Réponse attendue") && text.contains("autorisation"))
+        }));
+    }
+}

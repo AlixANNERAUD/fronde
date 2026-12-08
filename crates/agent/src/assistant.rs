@@ -13,8 +13,8 @@ use crate::sign_in::{self, DeviceCode};
 use crate::threads::team::{self, TurnWork};
 use crate::threads::wakes::{self, Opened, Queue, Wake};
 use crate::threads::{
-    self, Changes, Delegation, Handoff, Limits, Pause, Pool, Registry, Signer, Slot, ThreadId,
-    TurnResult,
+    self, Changes, Delegation, Handoff, Limits, Pause, Pool, Registry, Signer, Slot, StartedBy,
+    ThreadId, TurnResult,
 };
 use crate::tokens::{TokenLease, Tokens};
 use agent_client_protocol::v1::schema::CreateElicitationResponse;
@@ -125,8 +125,8 @@ pub struct Assistant {
     tokens: Tokens,
     /// Where its agent gets a place among those running at once.
     pool: Arc<Pool>,
-    /// You started this thread: its agent may take the pool's last slot.
-    started_by_user: bool,
+    /// The thread's starter: a user's thread may take the pool's last slot.
+    started_by: StartedBy,
     team_follow_up: bool,
     log: ConversationLog,
     db: DatabaseConnection,
@@ -284,7 +284,7 @@ impl Session {
 impl Assistant {
     /// Opens the conversation of `thread`, stored in `db` under `topic`; the agent is started on
     /// the first message. [`Threads`](crate::threads::Threads) opens each thread once.
-    /// `started_by_user`: you started the thread. `parent`: the thread whose agent started this
+    /// `parent`: the thread whose agent started this
     /// one, which its results wake. `turn_timeout`: how long each of its turns may run, a
     /// sub-agent's.
     ///
@@ -300,7 +300,7 @@ impl Assistant {
         signer: Signer,
         shared: Shared,
         archived: bool,
-        started_by_user: bool,
+        started_by: StartedBy,
         parent: Option<ThreadId>,
         turn_timeout: Option<Duration>,
     ) -> anyhow::Result<(Arc<Self>, Option<String>)> {
@@ -324,7 +324,7 @@ impl Assistant {
             connector,
             tokens,
             pool,
-            started_by_user,
+            started_by,
             team_follow_up,
             log,
             db,
@@ -1289,7 +1289,7 @@ impl Assistant {
 
     /// Whether you started this thread: its agent may take the pool's last slot.
     pub(crate) fn started_by_user(&self) -> bool {
-        self.started_by_user
+        self.started_by == StartedBy::User
     }
 
     /// Stops the agent once it has been idle for the pool's `idle_stop`, unless a turn starts
@@ -1362,6 +1362,34 @@ impl Assistant {
         };
         self.cancel_requests(seq).await;
         true
+    }
+
+    /// Stop the turn only if the card still needs an answer and belongs to that turn.
+    pub(crate) async fn expire_scheduled_request(
+        &self,
+        requests: &Requests,
+        id: RequestId,
+        asked_in: Option<u64>,
+        notice: String,
+    ) -> anyhow::Result<()> {
+        let mut current = self.turn.lock().await;
+        if !requests.cancel(id).await? {
+            return Ok(());
+        }
+        let stopped = match current.as_mut() {
+            Some(turn) if asked_in.is_some() && running(Some(turn)) == asked_in => {
+                turn.quiet = true;
+                turn.cancel.cancel();
+                true
+            }
+            _ => false,
+        };
+        let shown = self.log.append(Event::Notice { text: notice }).await;
+        drop(current);
+        if stopped {
+            self.cancel_requests(asked_in).await;
+        }
+        shown.map(|_| ())
     }
 
     /// Cancels the pending requests of the turn whose user message is `seq`, at its end, but for
@@ -1667,10 +1695,24 @@ impl Assistant {
         let session = match running {
             Some(session) => session,
             None if proposal_review => return Ok(TurnOutcome::Done),
-            None => match self.start_signed_in(cancel, start.work.as_ref()).await? {
-                Some(session) => session,
-                None => return Ok(TurnOutcome::Cancelled),
-            },
+            None => {
+                // A scheduled thread does not start while the owner's reserve of the account is
+                // reached. Checked before the agent takes a place or signs in.
+                if start.seq == Some(1)
+                    && matches!(self.started_by, StartedBy::Schedule(_))
+                    && self.reserve_hold().is_some()
+                {
+                    self.append(Event::Notice {
+                        text: "Exécution ignorée : la réserve de l’abonnement est atteinte.".into(),
+                    })
+                    .await;
+                    return Ok(TurnOutcome::Limit);
+                }
+                match self.start_signed_in(cancel, start.work.as_ref()).await? {
+                    Some(session) => session,
+                    None => return Ok(TurnOutcome::Cancelled),
+                }
+            }
         };
         if let Some(wake) = wake {
             // Before the prompt goes out: from here on the result reached the agent, and a
@@ -2620,6 +2662,9 @@ impl Assistant {
                 carries,
             })
             .await?;
+        if let StartedBy::Schedule(schedule) = self.started_by {
+            threads::notify(schedule, self.thread, id);
+        }
         Ok(entry.seq)
     }
 

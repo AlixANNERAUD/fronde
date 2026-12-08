@@ -45,6 +45,8 @@ use crate::tokens::Tokens;
 
 mod children;
 pub(crate) use children::review_answer;
+mod schedules;
+pub(crate) use schedules::notify;
 pub(crate) mod team;
 pub(crate) mod wakes;
 
@@ -73,6 +75,8 @@ pub enum StartedBy {
     Thread(ThreadId),
     /// An outside MCP client, by its `clientInfo` name.
     Mcp(String),
+    /// A recurring task from the node's schedules table.
+    Schedule(i64),
 }
 
 impl StartedBy {
@@ -82,6 +86,7 @@ impl StartedBy {
             Self::User => "user".into(),
             Self::Thread(id) => format!("thread:{id}"),
             Self::Mcp(name) => format!("mcp:{name}"),
+            Self::Schedule(id) => format!("schedule:{id}"),
         }
     }
 
@@ -91,6 +96,9 @@ impl StartedBy {
         }
         if let Some(id) = stored.strip_prefix("thread:") {
             return id.parse().ok().map(|id| Self::Thread(ThreadId(id)));
+        }
+        if let Some(id) = stored.strip_prefix("schedule:") {
+            return id.parse().ok().map(Self::Schedule);
         }
         stored
             .strip_prefix("mcp:")
@@ -810,7 +818,7 @@ impl Threads {
             main_signer,
             shared,
             false,
-            true,
+            StartedBy::User,
             None,
             None,
         )
@@ -967,7 +975,7 @@ impl Threads {
             signer,
             shared,
             row.archived_at.is_some(),
-            row.started_by == StartedBy::User,
+            row.started_by,
             parent,
             turn_timeout,
         )
@@ -1082,7 +1090,7 @@ impl Threads {
     ) -> anyhow::Result<ThreadRow> {
         let transaction = fronde_db::begin_write(&self.db).await?;
         let row = self
-            .insert(&transaction, started_by, parent, None, title, None)
+            .insert(&transaction, started_by, parent, None, title, None, None)
             .await?;
         transaction.commit().await?;
         self.changes.notify();
@@ -1117,6 +1125,7 @@ impl Threads {
                 None,
                 &title,
                 Some(client_id),
+                None,
             )
             .await?;
         transaction.commit().await?;
@@ -1134,6 +1143,7 @@ impl Threads {
         provider: Option<&str>,
         title: &str,
         client_request_id: Option<&str>,
+        root_account: Option<&str>,
     ) -> anyhow::Result<ThreadRow> {
         let (depth, provider, account) = match parent {
             Some(parent) => {
@@ -1150,7 +1160,7 @@ impl Threads {
             None => (
                 0,
                 provider.unwrap_or(self.spec.provider.id).to_owned(),
-                None,
+                root_account.map(str::to_owned),
             ),
         };
         // The topic names the id, and must exist as a stream before the row. Threads are never

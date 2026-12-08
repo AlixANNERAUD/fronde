@@ -157,6 +157,14 @@ pub struct Ask {
     pub proposal: Option<serde_json::Value>,
 }
 
+/// A card still waiting for an answer when the database was read.
+pub struct PendingCard {
+    pub id: RequestId,
+    pub topic: String,
+    pub turn: Option<u64>,
+    pub card: Card,
+}
+
 /// How a request ended, for the one who asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Resolution {
@@ -1106,6 +1114,27 @@ impl Requests {
             .into_iter()
             .map(|(topic, count)| (topic, u32::try_from(count).unwrap_or(u32::MAX)))
             .collect())
+    }
+
+    /// Cards already shown that were still pending after the given time.
+    pub async fn pending_before(&self, before: DateTime<Utc>) -> anyhow::Result<Vec<PendingCard>> {
+        requests::Entity::find()
+            .filter(requests::Column::Status.eq(PENDING))
+            .filter(requests::Column::CreatedAt.lte(before))
+            .filter(requests::Column::StreamSeq.is_not_null())
+            .order_by_asc(requests::Column::Id)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|row| {
+                Ok(PendingCard {
+                    id: row_id(&row)?,
+                    topic: row.topic,
+                    turn: row.turn.map(u64::try_from).transpose()?,
+                    card: serde_json::from_value(row.card)?,
+                })
+            })
+            .collect()
     }
 
     /// Expires the pending requests whose time is up; returns how many.

@@ -27,6 +27,9 @@ pub struct Config {
     /// How many agents run at once, and how long an idle one is kept.
     #[serde(default)]
     pub threads: ThreadsConfig,
+    /// How long a scheduled run can wait on a card.
+    #[serde(default)]
+    pub schedules: SchedulesConfig,
     /// The `code_run_python` tool; without it there is none.
     pub python: Option<PythonConfig>,
     /// Where the master key of the stored secrets is kept.
@@ -634,6 +637,31 @@ impl<'de> Deserialize<'de> for Percent {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SchedulesConfig {
+    #[serde(deserialize_with = "schedule_wait_timeout")]
+    pub wait_timeout: std::time::Duration,
+}
+
+impl Default for SchedulesConfig {
+    fn default() -> Self {
+        Self {
+            wait_timeout: std::time::Duration::from_secs(24 * 60 * 60),
+        }
+    }
+}
+
+fn schedule_wait_timeout<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<std::time::Duration, D::Error> {
+    let timeout = duration(d, "wait_timeout")?;
+    chrono::TimeDelta::from_std(timeout).map_err(|_| {
+        serde::de::Error::custom("wait_timeout is too long; give a duration such as 24h")
+    })?;
+    Ok(timeout)
+}
+
 /// The longest `[threads] child_turn_timeout` allowed.
 pub const MAX_TURN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
@@ -1193,13 +1221,14 @@ fn default_user() -> String {
 }
 
 /// Prefixes of the hub's own tools (`search_tools`, `use_tool`, `memory_*`, `code_run_python`,
-/// `user_*`, `threads_*`, `integrations_*`, `services_*`, `skill_*`) and of its source name:
-/// no component may declare them.
-pub const RESERVED_TOOL_PREFIXES: [&str; 10] = [
+/// `user_*`, `threads_*`, `integrations_*`, `services_*`, `skill_*`, `schedules_*`) and of its
+/// source name. Components cannot use these prefixes.
+pub const RESERVED_TOOL_PREFIXES: [&str; 11] = [
     "code_",
     "hub_",
     "integrations_",
     "memory_",
+    "schedules_",
     "search_",
     "services_",
     "skill_",
