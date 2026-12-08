@@ -2,6 +2,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use clap::{Args, Subcommand, ValueEnum};
 use fronde_hub::mcp::COMMAND_LINE_CLIENT;
 use fronde_hub::origin::Origin;
+use fronde_hub::threads::AccountStatus;
 use fronde_protocol::request::MAX_LABEL;
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation, Tool,
@@ -78,6 +79,14 @@ pub enum Command {
         /// Print the result as JSON, including when it is a string.
         #[arg(long)]
         json_output: bool,
+    },
+    /// Show subscription usage and live agent counts.
+    Accounts {
+        #[command(flatten)]
+        options: CallOptions,
+        /// Print the accounts as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Ask one question in the chat and wait for the answer.
     Ask {
@@ -347,6 +356,7 @@ impl Command {
             Self::Search { options, .. }
             | Self::Ls { options, .. }
             | Self::Describe { options, .. }
+            | Self::Accounts { options, .. }
             | Self::Run { options, .. }
             | Self::Journal { options, .. }
             | Self::Service(
@@ -565,6 +575,19 @@ impl Command {
                 }
                 None
             }
+            Self::Accounts { json, .. } => {
+                let (result, next) = call_tool(client, "accounts_list", Map::new()).await?;
+                if *json {
+                    write_json(out, &result)?;
+                } else {
+                    let accounts: Vec<AccountStatus> = serde_json::from_value(result)
+                        .context("expected a list of accounts from accounts_list")?;
+                    for account in accounts {
+                        write_account(out, account)?;
+                    }
+                }
+                next
+            }
             Self::Run { json_output, .. }
             | Self::Ask {
                 json: json_output, ..
@@ -655,6 +678,29 @@ fn write_services(out: &mut impl Write, services: &[Value]) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn write_account(out: &mut impl Write, account: AccountStatus) -> io::Result<()> {
+    let default = if account.default { ", default" } else { "" };
+    write!(out, "{} ({}{default})", account.name, account.provider)?;
+    for window in account.windows {
+        let used = window
+            .used
+            .map_or_else(|| "unknown".to_owned(), |used| format!("{used}%"));
+        write!(out, ", {} {used}", window.kind)?;
+        if let Some(at) = window.resets_at {
+            write!(
+                out,
+                " (resets {})",
+                at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            )?;
+        }
+    }
+    writeln!(
+        out,
+        ", background {}, {} running, {} idle, {} queued",
+        account.background, account.running, account.idle, account.queued,
+    )
 }
 
 async fn publish_report(options: &CallOptions, file: &std::path::Path, title: &str) -> Result<()> {

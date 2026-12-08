@@ -170,6 +170,11 @@ async fn bench_with(script: FakeScript, child: Option<FakeScript>, budget: Budge
             token: Some(counted_reading(&reads, token)),
         });
     }
+    accounts.insert(fronde_agent::threads::Binding {
+        account: "other".into(),
+        provider: "codex".into(),
+        token: None,
+    });
     accounts.set_default("claude", "claude");
     let threads = Threads::open_accounts(db.clone(), &data, spec, connector, accounts, budget)
         .await
@@ -3070,6 +3075,18 @@ async fn reserve_refusal_is_server_side() {
     bench.gate.notify_waiters();
 }
 
+async fn wait_for_connected(threads: &Threads, thread: ThreadId) {
+    let assistant = threads.assistant(thread).await.unwrap().unwrap();
+    let mut changes = threads.changes();
+    timeout(WAIT, async {
+        while !assistant.agent_running() {
+            changes.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the agent never connected");
+}
+
 /// `threads_list` tells an agent whether background work may run on each provider before it
 /// tries: unknown without a reading, allowed below the line, paused until the reset past it.
 #[tokio::test]
@@ -3078,6 +3095,7 @@ async fn threads_list_says_whether_background_may_run() {
     let main = bench
         .client(&bench.start(ThreadId::MAIN).await, "claude-code", &[])
         .await;
+    wait_for_connected(&bench.threads, ThreadId::MAIN).await;
     let background = |listed: &Value| listed["result"]["providers"][0]["background"].clone();
     let listed = call(&main, "threads_list", json!({})).await;
     assert_eq!(background(&listed), "unknown", "{listed}");
@@ -3087,6 +3105,29 @@ async fn threads_list_says_whether_background_may_run() {
     bench.usage.record("claude", reading(0.1, 0.2, resets_at));
     let listed = call(&main, "threads_list", json!({})).await;
     assert_eq!(background(&listed), "allowed", "{listed}");
+    let accounts = listed["result"]["accounts"].as_array().unwrap();
+    assert_eq!(
+        accounts,
+        &[
+            json!({
+                "name": "claude", "provider": "claude", "default": true,
+                "background": "allowed (headroom 50%)", "running": 1, "idle": 0, "queued": 0,
+                "windows": [
+                    {"kind": "session", "used": 10, "resets_at": "2100-01-01T00:00:00Z"},
+                    {"kind": "weekly", "used": 20, "resets_at": "2100-01-01T00:00:00Z"}
+                ]
+            }),
+            json!({
+                "name": "other", "provider": "codex", "default": true,
+                "background": "unknown", "running": 0, "idle": 0, "queued": 0, "windows": []
+            }),
+            json!({
+                "name": "work", "provider": "claude", "default": false,
+                "background": "unknown", "running": 0, "idle": 0, "queued": 0, "windows": []
+            })
+        ]
+    );
+
     bench.usage.record(
         "claude",
         reading(0.1, 0.95, resets_at + chrono::TimeDelta::hours(1)),
@@ -3097,6 +3138,110 @@ async fn threads_list_says_whether_background_may_run() {
         "paused until 2100-01-01 01:00 UTC",
         "{listed}"
     );
+    bench.gate.notify_waiters();
+}
+
+#[tokio::test]
+async fn threads_start_checks_and_uses_the_account() {
+    let bench = held_bench().await;
+    let main = bench
+        .client(&bench.start(ThreadId::MAIN).await, "claude-code", &[])
+        .await;
+    for name in ["other", "missing"] {
+        let refused = call(
+            &main,
+            "threads_start",
+            json!({"arguments": {"task": TASK, "account": name, "provider": "claude"}}),
+        )
+        .await;
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("account {name:?} is not configured for claude")),
+            "{refused}"
+        );
+    }
+    assert!(children_of(&bench, ThreadId::MAIN).await.is_empty());
+
+    let arguments = json!({"arguments": {
+        "task": TASK, "account": "work", "client_request_id": "account-choice"
+    }});
+    let started = call(&main, "threads_start", arguments.clone()).await;
+    let child = ThreadId(started["result"]["thread"].as_i64().unwrap());
+    assert_eq!(
+        bench
+            .threads
+            .get(child)
+            .await
+            .unwrap()
+            .unwrap()
+            .account
+            .as_deref(),
+        Some("work")
+    );
+    wait_for_connected(&bench.threads, child).await;
+    assert_eq!(sign_ins_of(&bench, child), [on("work", WORK_TOKEN)]);
+    let repeated = call(&main, "threads_start", arguments).await;
+    assert_eq!(repeated["result"]["thread"], child.0);
+    let refused = call(
+        &main, "threads_start",
+        json!({"arguments": {"task": TASK, "account": "claude", "client_request_id": "account-choice"}}),
+    ).await;
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("already started")
+    );
+    bench.gate.notify_waiters();
+}
+
+#[tokio::test]
+async fn command_line_accounts_prints_live_usage() {
+    let bench = held_bench().await;
+    bench.start(ThreadId::MAIN).await;
+    wait_for_connected(&bench.threads, ThreadId::MAIN).await;
+    let resets_at = chrono::DateTime::from_timestamp(4_102_444_800, 0).unwrap();
+    bench.usage.record("claude", reading(0.42, 0.18, resets_at));
+    for json in [false, true] {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"));
+        command
+            .arg("accounts")
+            .env("FRONDE_URL", format!("http://{}", bench.addr))
+            .env("FRONDE_HUB_TOKEN", TOKEN)
+            .env_remove("FRONDE_LOG")
+            .kill_on_drop(true);
+        if json {
+            command.arg("--json");
+        }
+        let output = timeout(WAIT, command.output()).await.unwrap().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let output = String::from_utf8(output.stdout).unwrap();
+        if json {
+            let accounts: Value = serde_json::from_str(&output).unwrap();
+            assert_eq!(accounts[0]["name"], "claude");
+            assert_eq!(accounts[0]["windows"][0]["used"], 42);
+            assert_eq!(accounts[0]["running"], 1);
+            assert_eq!(accounts[2]["name"], "work");
+        } else {
+            assert_eq!(output.lines().count(), 3);
+            assert!(
+                output.contains(
+                    "claude (claude, default), session 42% (resets 2100-01-01T00:00:00Z)"
+                ),
+                "{output}"
+            );
+            assert!(
+                output.contains("background allowed (headroom 28%), 1 running, 0 idle, 0 queued"),
+                "{output}"
+            );
+        }
+    }
     bench.gate.notify_waiters();
 }
 

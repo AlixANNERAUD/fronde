@@ -2,11 +2,14 @@
 //! on `fronde-agent`, so the server hands it [`ThreadBridge`] over [`Threads`].
 
 use async_trait::async_trait;
+use chrono::Utc;
 use fronde_agent::assistant::{AdminFromSubAgent, LastingInWake, SecretInWake};
 use fronde_agent::threads::{Background, ChildEnd, ChildTask, Delegation, ThreadId, Threads};
 use fronde_hub::threads::{
-    Child, NewChild, ProviderModels, ReadThread, Started, ThreadControl, ThreadError, Waited,
+    AccountStatus, AccountWindow, Child, NewChild, ProviderModels, ReadThread, Started,
+    ThreadControl, ThreadError, Waited,
 };
+use fronde_protocol::usage::percent;
 use fronde_requests::{Ask, Waiter};
 use std::sync::Arc;
 use std::time::Duration;
@@ -83,6 +86,42 @@ impl ThreadControl for ThreadBridge {
         Ok(providers)
     }
 
+    fn accounts(&self) -> Vec<AccountStatus> {
+        let now = Utc::now();
+        self.0
+            .loads()
+            .into_iter()
+            .map(|load| {
+                let windows = load
+                    .usage
+                    .into_iter()
+                    .flat_map(|reading| reading.now(now).windows)
+                    .map(|window| AccountWindow {
+                        kind: window.kind,
+                        used: window.used.map(percent),
+                        resets_at: window.resets_at,
+                    })
+                    .collect();
+                let background = match load.background {
+                    Background::Allowed { headroom } => {
+                        format!("allowed (headroom {}%)", percent(headroom))
+                    }
+                    other => background_text(&other),
+                };
+                AccountStatus {
+                    name: load.account,
+                    provider: load.provider,
+                    default: load.default,
+                    windows,
+                    background,
+                    running: load.running,
+                    idle: load.idle,
+                    queued: load.queued,
+                }
+            })
+            .collect()
+    }
+
     async fn start(
         &self,
         parent: ThreadId,
@@ -94,6 +133,7 @@ impl ThreadControl for ThreadBridge {
             title,
             kind,
             provider,
+            account,
             model,
             client_request_id,
         } = child;
@@ -102,6 +142,7 @@ impl ThreadControl for ThreadBridge {
             title,
             kind,
             provider,
+            account,
             model,
             client_request_id,
         };

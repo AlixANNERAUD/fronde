@@ -16,6 +16,10 @@ pub struct Asks(pub Arc<Requests>);
 
 #[async_trait]
 impl ThreadControl for Asks {
+    fn accounts(&self) -> Vec<fronde_hub::threads::AccountStatus> {
+        Vec::new()
+    }
+
     async fn delegation(&self, _: ThreadId) -> Result<(), ThreadError> {
         Err(ThreadError::Refused("no sub-agents here".into()))
     }

@@ -468,6 +468,8 @@ pub struct ChildTask {
     pub kind: Option<TaskKind>,
     /// Its provider; by default its parent's.
     pub provider: Option<String>,
+    /// Its account; by default the parent's on the same provider.
+    pub account: Option<String>,
     /// Its model; by default the provider's.
     pub model: Option<String>,
     /// Names the call, so that a retry in the same turn joins the child it started.
@@ -566,6 +568,11 @@ pub enum Delegation {
     NoAccount {
         provider: String,
     },
+    /// The account is not configured for the selected provider.
+    UnknownAccount {
+        provider: String,
+        account: String,
+    },
     /// The owner's reserve of a subscription window is reached (`[threads] reserve`): `window`,
     /// its use in percent and status as read, the reserve in percent and when the window resets.
     Reserve {
@@ -605,7 +612,7 @@ impl Delegation {
 impl std::fmt::Display for Delegation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::MixedTeamRoute => write!(f, "Omit provider and model when you set kind."),
+            Self::MixedTeamRoute => write!(f, "Omit provider, account and model when you set kind."),
             Self::NoTeamRoute => write!(f, "No model and account can run this kind now. Ask the owner to check the team ladder and usage, or do the task in this thread."),
             Self::TeamFollowUpDelegation => f.write_str("Complete this team follow-up yourself. Give any remaining work to the parent in your result."),
             Self::TeamFollowUp => write!(f, "This thread records a team follow-up. Send the message to the original task thread."),
@@ -671,6 +678,10 @@ impl std::fmt::Display for Delegation {
                 f,
                 "no {provider} account is configured, so no sub-agent runs for this conversation; \
                  do the task yourself"
+            ),
+            Self::UnknownAccount { provider, account } => write!(
+                f,
+                "account {account:?} is not configured for {provider}; choose one of that provider's accounts in threads_list, or leave account out"
             ),
             Self::Reserve {
                 window,
@@ -1075,7 +1086,9 @@ impl Threads {
         };
         self.delegates(&parent_row).await?;
         let requested_provider = child.provider.as_deref().unwrap_or(&parent_row.provider);
-        if child.kind.is_some() && (child.provider.is_some() || child.model.is_some()) {
+        if child.kind.is_some()
+            && (child.provider.is_some() || child.account.is_some() || child.model.is_some())
+        {
             bail!(Delegation::MixedTeamRoute);
         }
         // A team route takes its provider from the team policy, and `team_route` skips every
@@ -1095,6 +1108,20 @@ impl Threads {
                 });
             }
         }
+        if let Some(account) = &child.account
+            && self.accounts().get(requested_provider, account).is_none()
+        {
+            bail!(Delegation::UnknownAccount {
+                provider: requested_provider.into(),
+                account: account.clone(),
+            });
+        }
+        let chosen = child.account.as_deref().or_else(|| {
+            parent_row
+                .account
+                .as_deref()
+                .filter(|_| requested_provider == parent_row.provider)
+        });
         let title = child
             .title
             .clone()
@@ -1110,7 +1137,15 @@ impl Threads {
         {
             let earlier = ThreadRow::from_model(earlier)?;
             if let Some(seq) = self
-                .retried(parent, turn, &child, &title, requested_provider, &earlier)
+                .retried(
+                    parent,
+                    turn,
+                    &child,
+                    &title,
+                    requested_provider,
+                    chosen,
+                    &earlier,
+                )
                 .await?
             {
                 return Ok(StartedChild {
@@ -1150,12 +1185,7 @@ impl Threads {
         let chosen = route
             .as_ref()
             .map(|route| route.account.as_str())
-            .or_else(|| {
-                parent_row
-                    .account
-                    .as_deref()
-                    .filter(|_| provider == parent_row.provider)
-            });
+            .or(chosen);
         let account = self.account_or_refuse(provider, chosen)?;
         let counts = self.check_reserve(&account)?;
         let limits = self.limits();
@@ -1186,7 +1216,7 @@ impl Threads {
                 Some(provider),
                 &title,
                 child.client_request_id.as_deref(),
-                None,
+                child.account.as_deref(),
             )
             .await?;
         let model = route
@@ -1284,7 +1314,8 @@ impl Threads {
     }
 
     /// The seq of `earlier`'s task message, if this call retries the one that started it: the
-    /// same parent's turn, and the same task, title, provider and model.
+    /// same parent's turn, and the same task and title; without a kind, the same provider,
+    /// account and model.
     async fn retried(
         &self,
         parent: ThreadId,
@@ -1292,6 +1323,7 @@ impl Threads {
         child: &ChildTask,
         title: &str,
         provider: &str,
+        account: Option<&str>,
         earlier: &ThreadRow,
     ) -> anyhow::Result<Option<u64>> {
         let Some(turn) = turn else {
@@ -1310,7 +1342,9 @@ impl Threads {
         if !same_turn
             || earlier.title != title
             || (child.kind.is_none()
-                && (earlier.provider != provider || earlier.model != child.model))
+                && (earlier.provider != provider
+                    || earlier.account.as_deref() != account
+                    || earlier.model != child.model))
         {
             return Ok(None);
         }

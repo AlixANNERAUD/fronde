@@ -559,6 +559,7 @@ mod tests {
             title: None,
             kind: None,
             provider: None,
+            account: None,
             model: None,
             client_request_id: None,
         };

@@ -391,6 +391,21 @@ Days between two dates:
 {"result": {"value": 38}}
 ```
 
+## Subscription accounts
+
+`accounts_list` takes no arguments. When `[web]` is enabled, any authenticated MCP client can
+read the list. Each entry has `name`, `provider`, `default`, `windows`, `background`,
+`running`, `idle` and `queued`.
+
+`windows` lists each quota window for which Fronde has a reading. Each window has its `kind`
+(`session`, `weekly`, `weekly_model:<m>`, `extra` or `other:<id>`), `used` in whole percent
+and `resets_at` in UTC. An unknown value is `null`. `background` is `allowed (headroom N%)`, `paused until <time>`, `paused` if the reset
+time is unknown, or `unknown` if no reading decides. Headroom is the smallest distance from
+current usage to the reserve limit across the guarded windows.
+
+`running` counts connected processes in a turn, `idle` counts connected processes between
+turns, and `queued` counts turns waiting for a pool slot.
+
 ## Threads
 
 Served only with `[web]`, and only to a thread's agent: an outside MCP client is not offered
@@ -399,10 +414,10 @@ start sub-agents and follow them; see [Threads and sub-agents](../explanation/th
 
 | Tool | Arguments | Does |
 | --- | --- | --- |
-| `threads_start` | `task`, `title` (optional, at most 80 characters), `kind` (optional), `provider` and `model` (optional legacy selection), `wait` (default `false`), `timeout_secs` (1 to 3600, default 600), `client_request_id` (optional, 1 to 128 characters) | Starts a sub-agent whose only context is `task`, and returns `{ thread, title, status }`; with `wait`, its answer. Without, its answer wakes you when it ends. |
+| `threads_start` | `task`, `title` (optional, at most 80 characters), `kind` (optional), `provider`, `account` and `model` (optional selection without `kind`), `wait` (default `false`), `timeout_secs` (1 to 3600, default 600), `client_request_id` (optional, 1 to 128 characters) | Starts a sub-agent whose only context is `task`, and returns `{ thread, title, status }`; with `wait`, its answer. Without, its answer wakes you when it ends. |
 | `threads_send` | `thread`, `text`, `wait`, `timeout_secs` | Sends a sub-agent a new message, as a new turn; refused while it is in a turn. |
 | `threads_read` | `thread`, `after` (default 0), `limit` (1 to 50, default 20), `max_chars` (100 to 8000, default 4000) | Reads a sub-agent's thread, oldest first: its messages (`user`), its answers (`assistant`, a turn's text together), Fronde's notices (`notice`), each turn's end (`turn_ended`, with its `outcome`) and, in a thread that has sub-agents of its own, each of their results that woke it (`child_ended`, with its `thread` and `outcome`, its answer as `text`). Each item has its `seq`; a text longer than `max_chars` is cut and marked `truncated`, and a page holds at most 32000 characters of text (one item at least). When there is more, `next_after` is the `after` of the next page. |
-| `threads_list` | none | The sub-agents you started, newest first (at most 50, `more` counting the rest), each with its `thread`, `title`, `status`, `provider` and `model`, `waiting_for_user` when cards wait in it, `archived` when it is; and `providers`: each provider a sub-agent may run on, with the models its agent offered when it last started, `account`: the account a sub-agent of yours would spend, your conversation's (absent when there is none), and `background` for that account: `allowed`, `paused until <time>` (past its reserve: `threads_start` and `threads_send` are refused), `unknown` (no usage reading decides; the daily counts apply) or `no account`. |
+| `threads_list` | none | The sub-agents you started, newest first (at most 50, `more` counting the rest), each with its `thread`, `title`, `status`, `provider` and `model`, `waiting_for_user` when cards wait in it, `archived` when it is; and `providers`: each provider a sub-agent may run on, with the models its agent offered when it last started, `account`: the account a sub-agent of yours would spend, your conversation's (absent when there is none), and `background` for that account: `allowed`, `paused until <time>` (past its reserve: `threads_start` and `threads_send` are refused), `unknown` (no usage reading decides; the daily counts apply) or `no account`. The `accounts` field has the same entries as `accounts_list`. |
 | `threads_cancel` | `thread`, `reason` (optional, one line, at most 200 characters) | Stops a sub-agent's running turn, its pending cards, the wakes waiting for it, and the same in every sub-agent under it, deepest first; `reason` is shown in its thread. The turns stopped wake nobody. A finished turn keeps its result. Returns whether it was in a turn. |
 
 - **Who.** A thread's agent is known by its token only; nothing in a call names the caller. It
@@ -432,16 +447,21 @@ start sub-agents and follow them; see [Threads and sub-agents](../explanation/th
   turns of sub-agents, each task and each `threads_send` (`child_turns_per_day`) (see
   [What background work may spend](../explanation/threads.md#what-background-work-may-spend)).
 - **Task kind.** Set `kind` to `lookup`, `mechanical`, `implement`, `hard` or `review`. Fronde
-  refuses other names. Omit `provider` and `model` when you set `kind`. Fronde selects the route
-  through [the team policy](configuration.md#threadsteam). A requested wait covers the review and
-  any retries. Use the original thread for follow-up messages.
+  refuses other names. Omit `provider`, `account` and `model` when you set `kind`. Fronde selects
+  the route, account included, through [the team policy](configuration.md#threadsteam). A
+  requested wait covers the review and any retries. Use the original thread for follow-up
+  messages.
 - **Provider and model.** A call without `kind` uses the parent's provider and account and the
-  provider's default model unless it specifies a provider or model. `provider` is `claude` or
-  `codex`, each when an account of it is configured; another is refused with the list.
-  Antigravity runs only on turns the owner starts: from an Antigravity thread, set `provider`
-  to `claude` or `codex`, or set `kind`. `model` is one of the models the provider's agent
-  offered, as `threads_list` shows them; another is refused with the list. These calls do not
-  use the team policy.
+  provider's default model unless it specifies a provider, account or model. `provider` is
+  `claude` or `codex`, each when an account of it is configured; another is refused with the
+  list. Antigravity runs only on turns the owner starts: from an Antigravity thread, set
+  `provider` to `claude` or `codex`, or set `kind`. `model` is one of the models the provider's
+  agent offered, as `threads_list` shows them; another is refused with the list. These calls do
+  not use the team policy.
+- **Account.** Without `kind`, use an `account` of the selected provider from `threads_list`. If
+  you omit it, the child inherits the parent's account on the same provider or uses the other
+  provider's default. The child's account applies to its later turns. A root account switch moves
+  the full thread tree, including children started with an explicit account.
 - **Waiting.** Without `wait`, the call returns at once and the sub-agent works on its own: its
   answer wakes you when its turn ends (see below), and `threads_read` reads it at any time. With
   `wait`, the call returns when its turn ends, with

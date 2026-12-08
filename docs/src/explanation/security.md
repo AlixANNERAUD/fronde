@@ -528,11 +528,10 @@ thread's first message, with its own directories, its own sandbox and its own hu
   `/mcp` answers 401 to it, even within an MCP session opened before. An MCP session is also tied
   to the token that opened it: another valid token, `server.token` included, gets 403 in it.
 - **Which token reaches which agent.** A thread runs on one account: the one picked for it,
-  stored in its row, else the default of the thread's provider, looked up at each start. Nothing
-  else chooses it: no tool argument (`threads_start` takes no account), agent, header, card or
-  `_meta`, and a pick never changes while a turn runs in its tree. A sub-agent copies its
-  parent's pick when it is made and a switch moves the whole tree, so a tree runs on its root
-  thread's account; a wake turn runs in its parent's own thread, on the parent's. The account is
+  stored in its row, or the default of the thread's provider. A sub-agent can specify a
+  configured account of its provider in `threads_start`. If it omits the account, it inherits
+  its parent's pick on the same provider. A root account switch moves the full tree and requires
+  all turns in the tree to finish first. A wake turn runs on its parent's account. The account is
   resolved again at each start, before anything starts: when there is no account for the
   provider, or the account's stored token is not stored yet, no
   hub token is made, no process starts, the thread says why and the turn fails. A legacy Claude

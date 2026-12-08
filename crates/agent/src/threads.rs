@@ -498,7 +498,7 @@ pub enum Refusal {
     Archived,
     /// The home conversation, thread 1, is never archived.
     Main,
-    /// A sub-agent runs on its conversation's account: only a root thread is switched.
+    /// Only a root thread can switch accounts.
     SubAgent,
     /// No account of the thread's provider has the name picked.
     UnknownAccount,
@@ -512,7 +512,7 @@ impl std::fmt::Display for Refusal {
             Self::NotFound => "Conversation introuvable.",
             Self::Archived => "Cette conversation est archivée : elle ne reçoit plus de message.",
             Self::Main => "La conversation principale ne s'archive pas.",
-            Self::SubAgent => "Un sous-agent suit l'abonnement de sa conversation.",
+            Self::SubAgent => "Seule une conversation sans parent peut changer d'abonnement.",
             Self::UnknownAccount => "Cet abonnement n'est pas configuré.",
             Self::Busy => {
                 "Une réponse est en cours dans cette conversation ou un de ses sous-agents : \
@@ -1181,7 +1181,7 @@ impl Threads {
         provider: Option<&str>,
         title: &str,
         client_request_id: Option<&str>,
-        root_account: Option<&str>,
+        chosen_account: Option<&str>,
     ) -> anyhow::Result<ThreadRow> {
         let (depth, provider, account) = match parent {
             Some(parent) => {
@@ -1190,15 +1190,14 @@ impl Threads {
                     .await?
                     .with_context(|| format!("no thread {parent}"))?;
                 let provider = provider.unwrap_or(&row.provider).to_owned();
-                // And it runs on its parent's account, read in this transaction: a whole tree
-                // runs on its root's. On another provider, the default there.
+                // Without a pick, inherit the parent's account on the same provider.
                 let account = row.account.filter(|_| row.provider == provider);
                 (row.depth + 1, provider, account)
             }
             None => (
                 0,
                 provider.unwrap_or(self.spec.provider.id).to_owned(),
-                root_account.map(str::to_owned),
+                None,
             ),
         };
         // The topic names the id, and must exist as a stream before the row. Threads are never
@@ -1232,7 +1231,7 @@ impl Threads {
             created_at: Set(now),
             updated_at: Set(now),
             archived_at: Set(None),
-            account: Set(account),
+            account: Set(chosen_account.map(str::to_owned).or(account)),
             team_workspace: Set(None),
         };
         let row = threads::Entity::insert(row)
@@ -1256,7 +1255,7 @@ impl Threads {
     /// Puts root thread `id` and every thread under it on `account`, one of its provider, or
     /// back on that provider's default with `None`: in one
     /// transaction, under the lock sub-agents start under, so that a sub-agent made meanwhile
-    /// copies the new pick. A sub-agent follows its conversation; refused while a turn runs or
+    /// copies the new pick unless it selects an account. Refused while a turn runs or
     /// waits for an agent anywhere in the tree. The tree's idle agents stop: the next message
     /// starts on the new account, resuming the same session in the same home. Each refusal is a
     /// [`Refusal`].

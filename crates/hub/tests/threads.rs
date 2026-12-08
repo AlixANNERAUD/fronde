@@ -30,6 +30,11 @@ impl Recording {
 
 #[async_trait]
 impl ThreadControl for Recording {
+    fn accounts(&self) -> Vec<fronde_hub::threads::AccountStatus> {
+        self.record("accounts");
+        Vec::new()
+    }
+
     async fn delegation(&self, _caller: ThreadId) -> Result<(), ThreadError> {
         self.record("delegation");
         Ok(())
