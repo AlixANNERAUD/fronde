@@ -34,6 +34,8 @@ export default defineConfig({
       workbox: {
         // The page's own files, so that it opens at once; the conversation comes over `/ws`.
         globPatterns: ["**/*.{js,css,html,svg,png}"],
+        // Drop the cached files of earlier builds.
+        cleanupOutdatedCaches: true,
         dontCacheBustURLsMatching: /^assets\//,
         navigateFallback: "index.html",
         // Only the pages the node serves with it: anything else goes to the node.
