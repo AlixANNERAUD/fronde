@@ -1,0 +1,46 @@
+// The addresses of the interface, followed with the browser's history: the node serves the same
+// page for each.
+
+import { useSyncExternalStore } from "react";
+import { MAIN_THREAD, type ThreadId } from "./protocol/generated";
+
+/** A page of a signed-in user. */
+export type Place =
+  | { view: "thread"; id: ThreadId }
+  /** The thread list, the whole screen on a phone. */
+  | { view: "list" }
+  /** A chat whose first message makes a thread. */
+  | { view: "new" };
+
+export type Page = Place | { view: "sign_in"; error: string };
+
+export function pageOf(path: string, search = ""): Page {
+  if (path === "/sign-in") {
+    return { view: "sign_in", error: new URLSearchParams(search).get("error") ?? "" };
+  }
+  if (path === "/threads") return { view: "list" };
+  if (path === "/new") return { view: "new" };
+  const thread = /^\/t\/(\d+)$/.exec(path);
+  return { view: "thread", id: thread ? Number(thread[1]) : MAIN_THREAD };
+}
+
+export function hrefOf(place: Place): string {
+  if (place.view === "list") return "/threads";
+  if (place.view === "new") return "/new";
+  return place.id === MAIN_THREAD ? "/" : `/t/${place.id}`;
+}
+
+export function navigate(place: Place): void {
+  history.pushState(null, "", hrefOf(place));
+  dispatchEvent(new PopStateEvent("popstate"));
+}
+
+function subscribe(listener: () => void) {
+  addEventListener("popstate", listener);
+  return () => removeEventListener("popstate", listener);
+}
+
+/** The path and query of the address, following the history. */
+export function useAddress(): string {
+  return useSyncExternalStore(subscribe, () => location.pathname + location.search);
+}

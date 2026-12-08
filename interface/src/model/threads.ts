@@ -1,0 +1,228 @@
+// The thread list and each thread's chat: which thread the page shows, which one the server
+// streams, and what to send to switch, start, rename or archive one.
+
+import { checkTitle } from "../protocol/check";
+import {
+  MAIN_THREAD,
+  type ClientMsg,
+  type ServerMsg,
+  type ThreadId,
+  type ThreadStatus,
+  type ThreadSummary,
+} from "../protocol/generated";
+import { Chat } from "./chat";
+import type { Usage } from "./usage";
+
+/** A thread as the list shows it: under its parent, one level further in per ancestor. */
+export type ListRow = {
+  summary: ThreadSummary;
+  /** 0 for a thread the user started, 1 for its sub-agent's thread, and so on. */
+  depth: number;
+  /** It has cards waiting for an answer: « attend ta réponse ». */
+  waiting: boolean;
+};
+
+/** A thread message the server refused, for the page to say why. */
+export type ThreadRefusal = { thread?: ThreadId; clientId?: string; reason: string };
+
+/** The threads the page knows, and the chat of each thread it showed. */
+export class Threads {
+  /** The threads as the server last listed them, oldest first. */
+  list: ThreadSummary[] = [];
+  /** The thread the page shows. */
+  current: ThreadId;
+  /** The last thread message the server refused, until dismissed. */
+  refusal: ThreadRefusal | undefined;
+  /** The default accounts' latest readings; none before a reading. */
+  usage: Usage | undefined;
+  /** The server asks for no password, as its last hello said. */
+  noSignIn = false;
+  /**
+   * The thread the server streams, as its last hello said: its entries go to its chat. It
+   * differs from `current` between a switch and the server's answer.
+   */
+  private streamed: ThreadId | undefined;
+  private readonly chats = new Map<ThreadId, Chat>();
+  /** The thread being made, until the server says which it is. */
+  private creating: { clientId: string; text: string } | undefined;
+
+  constructor(current: ThreadId = MAIN_THREAD) {
+    this.current = current;
+    this.chatFor(current);
+  }
+
+  /** The chat of the thread the page shows: the hello of a new socket names it. */
+  chat(): Chat {
+    return this.chatFor(this.current);
+  }
+
+  /** Thread `id`'s chat, if the page showed it. */
+  chatOf(id: ThreadId): Chat | undefined {
+    return this.chats.get(id);
+  }
+
+  summary(id: ThreadId): ThreadSummary | undefined {
+    return this.list.find((thread) => thread.id === id);
+  }
+
+  /** The first message of the thread being made, to show while the server makes it. */
+  creatingText(): string | undefined {
+    return this.creating?.text;
+  }
+
+  /**
+   * The `create` to send again on a new socket while the server has not said which thread it
+   * made: the same `client_id`, so that it is not made twice.
+   */
+  pendingCreate(): ClientMsg | undefined {
+    return (
+      this.creating && {
+        type: "create",
+        client_id: this.creating.clientId,
+        text: this.creating.text,
+      }
+    );
+  }
+
+  dismissRefusal(): void {
+    this.refusal = undefined;
+  }
+
+  /** The threads not archived, the most recently active first, each followed by its children. */
+  rows(): ListRow[] {
+    return this.ordered(false);
+  }
+
+  /** The archived threads, ordered as `rows`. */
+  archivedRows(): ListRow[] {
+    return this.ordered(true);
+  }
+
+  private ordered(archived: boolean): ListRow[] {
+    const threads = this.list.filter((thread) => (thread.archived ?? false) === archived);
+    const ids = new Set(threads.map((thread) => thread.id));
+    // A thread whose parent is not among these (archived apart) shows at the top level.
+    const children = (parent: ThreadId | undefined) =>
+      threads
+        .filter((thread) =>
+          parent === undefined
+            ? thread.parent === undefined || !ids.has(thread.parent)
+            : thread.parent === parent,
+        )
+        .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id);
+    const rows: ListRow[] = [];
+    const seen = new Set<ThreadId>();
+    const visit = (summary: ThreadSummary, depth: number) => {
+      if (seen.has(summary.id)) return;
+      seen.add(summary.id);
+      rows.push({ summary, depth, waiting: summary.open_requests > 0 });
+      for (const child of children(summary.id)) visit(child, depth + 1);
+    };
+    for (const thread of children(undefined)) visit(thread, 0);
+    return rows;
+  }
+
+  /** Shows thread `id`: the hello that streams it, from what its chat already has. */
+  open(id: ThreadId): ClientMsg {
+    this.current = id;
+    return hello(this.chatFor(id));
+  }
+
+  /**
+   * Starts a thread with its first message; `clientId` is the page's own, random, and the same
+   * if the page sends it again.
+   */
+  create(clientId: string, text: string): ClientMsg {
+    this.creating = { clientId, text };
+    return { type: "create", client_id: clientId, text };
+  }
+
+  /**
+   * Takes in what the server sent; returns what the page must send next, if anything: the hello
+   * of a thread just made.
+   */
+  apply(message: ServerMsg): ClientMsg | undefined {
+    switch (message.type) {
+      case "hello":
+        this.noSignIn = message.no_sign_in ?? false;
+        this.streamed = message.thread ?? MAIN_THREAD;
+        this.chatFor(this.streamed).apply(message);
+        break;
+      case "entry":
+        if (this.streamed !== undefined) this.chats.get(this.streamed)?.apply(message);
+        break;
+      // Request ids are global: only the chat that shows the request changes.
+      case "refused":
+        for (const chat of this.chats.values()) chat.apply(message);
+        break;
+      case "threads":
+        this.list = message.threads;
+        break;
+      case "usage":
+        this.usage = { reserve: message.reserve, readings: message.usage };
+        break;
+      case "created":
+        if (this.creating?.clientId === message.client_id) {
+          this.creating = undefined;
+          return this.open(message.thread);
+        }
+        break;
+      case "thread_refused":
+        if (message.client_id !== undefined && this.creating?.clientId === message.client_id) {
+          this.creating = undefined;
+        }
+        this.refusal = {
+          thread: message.thread,
+          clientId: message.client_id,
+          reason: message.reason,
+        };
+        break;
+    }
+    return undefined;
+  }
+
+  private chatFor(id: ThreadId): Chat {
+    let chat = this.chats.get(id);
+    if (!chat) {
+      chat = new Chat(id);
+      this.chats.set(id, chat);
+    }
+    return chat;
+  }
+}
+
+/** The hello that streams `chat`'s thread, naming what the chat already has. */
+export function hello(chat: Chat): ClientMsg {
+  return { type: "hello", last_seq: chat.lastSeq, log_id: chat.logId, thread: chat.thread };
+}
+
+/** The message that renames thread `id`, or why `title` is not one. */
+export function rename(id: ThreadId, title: string): { message: ClientMsg } | { error: string } {
+  const checked = checkTitle(title);
+  return "error" in checked
+    ? checked
+    : { message: { type: "rename", thread: id, title: checked.title } };
+}
+
+/** Archives thread `id`, or brings it back; nothing for the main thread, which never is. */
+export function archive(id: ThreadId, archived: boolean): ClientMsg | undefined {
+  return id === MAIN_THREAD ? undefined : { type: "archive", thread: id, archived };
+}
+
+export const STATUS_LABELS: Record<ThreadStatus, string> = {
+  idle: "Inactive",
+  queued: "En file d'attente",
+  running: "En cours",
+  done: "Terminée",
+  failed: "Échec",
+  cancelled: "Interrompue",
+};
+
+const two = (number: number) => String(number).padStart(2, "0");
+
+/** The last activity as the list shows it, in the page's time: the time today, else the day. */
+export function activity(at: Date, now: Date): string {
+  if (at.toDateString() === now.toDateString()) return `${two(at.getHours())}:${two(at.getMinutes())}`;
+  const day = `${two(at.getDate())}/${two(at.getMonth() + 1)}`;
+  return at.getFullYear() === now.getFullYear() ? day : `${day}/${at.getFullYear()}`;
+}

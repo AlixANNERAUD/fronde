@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import { hello as helloMessage, summary, user } from "../test-messages";
+import { activity, archive, hello, rename, Threads } from "./threads";
+
+const ids = (rows: ReturnType<Threads["rows"]>) => rows.map((row) => [row.summary.id, row.depth]);
+
+describe("threads", () => {
+  it("lists the most recent first, each sub-agent under its parent", () => {
+    const threads = new Threads();
+    threads.apply({
+      type: "threads",
+      threads: [
+        summary(1, "Fronde", "09:00"),
+        summary(2, "Garage", "11:00", { open_requests: 2 }),
+        summary(3, "c", "08:00", { parent: 2 }),
+        summary(4, "d", "10:00"),
+        summary(5, "e", "10:30", { parent: 2 }),
+        summary(6, "f", "12:00", { archived: true }),
+        // Its parent is archived: it shows at the top level.
+        summary(7, "g", "07:00", { parent: 6 }),
+        summary(8, "h", "07:30", { parent: 5 }),
+      ],
+    });
+    expect(ids(threads.rows())).toEqual([[2, 0], [5, 1], [8, 2], [3, 1], [4, 0], [1, 0], [7, 0]]);
+    expect(ids(threads.archivedRows())).toEqual([[6, 0]]);
+    expect(threads.rows().map((row) => row.waiting)).toContain(true);
+  });
+
+  it("keeps each thread's chat, and names the thread in its hello", () => {
+    const threads = new Threads();
+    expect(hello(threads.chat())).toEqual({ type: "hello", last_seq: 0, thread: 1 });
+    threads.apply(helloMessage(1, "main", 1));
+    threads.apply(user(1, "Salut"));
+    expect(threads.open(2)).toEqual({ type: "hello", last_seq: 0, thread: 2 });
+    // An entry of the main thread still on its way goes to the main thread's chat.
+    threads.apply(user(2, "Encore"));
+    expect(threads.chatOf(1)?.lastSeq).toBe(2);
+    expect(threads.chat().lastSeq).toBe(0);
+    threads.apply(helloMessage(2, "deux", 1));
+    threads.apply(user(1, "Range le garage"));
+    expect(threads.chat().rows).toHaveLength(1);
+    expect(threads.open(1)).toEqual({ type: "hello", last_seq: 2, log_id: "main", thread: 1 });
+  });
+
+  it("shows a created thread once the server names it", () => {
+    const threads = new Threads();
+    expect(threads.create("c1", "Range")).toEqual({ type: "create", client_id: "c1", text: "Range" });
+    expect(threads.creatingText()).toBe("Range");
+    expect(threads.pendingCreate()).toEqual({ type: "create", client_id: "c1", text: "Range" });
+    expect(threads.apply({ type: "created", client_id: "other", thread: 3 })).toBeUndefined();
+    expect(threads.apply({ type: "created", client_id: "c1", thread: 4 })).toEqual({
+      type: "hello",
+      last_seq: 0,
+      thread: 4,
+    });
+    expect(threads.current).toBe(4);
+    expect(threads.pendingCreate()).toBeUndefined();
+  });
+
+  it("keeps a refusal until dismissed", () => {
+    const threads = new Threads();
+    threads.create("c1", "x");
+    threads.apply({ type: "thread_refused", client_id: "c1", reason: "Non." });
+    expect(threads.creatingText()).toBeUndefined();
+    expect(threads.refusal?.reason).toBe("Non.");
+    threads.dismissRefusal();
+    expect(threads.refusal).toBeUndefined();
+  });
+
+  it("checks a new title and never archives the main thread", () => {
+    expect(rename(2, "  Garage ")).toEqual({
+      message: { type: "rename", thread: 2, title: "Garage" },
+    });
+    expect(rename(2, "a\u202eb")).toHaveProperty("error");
+    expect(archive(1, true)).toBeUndefined();
+    expect(archive(2, true)).toEqual({ type: "archive", thread: 2, archived: true });
+  });
+
+  it("shows the time of today's activity, else the day", () => {
+    const now = new Date(2026, 10, 17, 22, 30);
+    expect(activity(new Date(2026, 10, 17, 9, 5), now)).toBe("09:05");
+    expect(activity(new Date(2026, 10, 16, 23, 59), now)).toBe("16/11");
+    expect(activity(new Date(2025, 11, 31, 10, 0), now)).toBe("31/12/2025");
+  });
+});
