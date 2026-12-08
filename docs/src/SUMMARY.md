@@ -55,3 +55,6 @@
   - [0009. The command-line client speaks MCP](explanation/decisions/0009-cli-mcp-client.md)
   - [0010. Portability](explanation/decisions/0010-portability.md)
   - [0011. WebAssembly components are frozen](explanation/decisions/0011-wasm-frozen.md)
+  - [0012. Agents use their provider's native tools and home files](explanation/decisions/0012-native-tools-and-home-files.md)
+  - [0013. The agent pool keeps one slot for your threads](explanation/decisions/0013-kept-agent-slot.md)
+  - [0014. Live tests use the owner's subscriptions, by hand only](explanation/decisions/0014-live-tests.md)

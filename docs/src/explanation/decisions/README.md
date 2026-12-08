@@ -16,3 +16,6 @@ its own file instead of being rewritten.
 - [0009](0009-cli-mcp-client.md): The command-line client speaks MCP, Accepted (2026-12-08)
 - [0010](0010-portability.md): Portability, Accepted (2026-12-08)
 - [0011](0011-wasm-frozen.md): WebAssembly components are frozen, Accepted (2026-12-08)
+- [0012](0012-native-tools-and-home-files.md): Agents use their provider's native tools and home files, Accepted (2026-12-08)
+- [0013](0013-kept-agent-slot.md): The agent pool keeps one slot for your threads, Accepted (2026-12-08)
+- [0014](0014-live-tests.md): Live tests use the owner's subscriptions, by hand only, Accepted (2026-12-08)
