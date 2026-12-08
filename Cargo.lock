@@ -2621,6 +2621,7 @@ dependencies = [
  "croner",
  "etcetera",
  "fronde-db",
+ "fronde-entity",
  "fronde-fs",
  "fronde-hub",
  "fronde-protocol",

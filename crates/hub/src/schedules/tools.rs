@@ -1,0 +1,294 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::Utc;
+use chrono_tz::Tz;
+use fronde_db::DatabaseConnection;
+use fronde_entity::schedules;
+use fronde_protocol::request::{Card, Response};
+use fronde_requests::{Ask, Caller, Resolution};
+use schemars::JsonSchema;
+use sea_orm::{ActiveValue::Set, EntityTrait, QueryOrder};
+use serde::Deserialize;
+use serde_json::json;
+
+use super::Rule;
+use crate::config::{Config, PROVIDERS};
+use crate::source::Tool;
+use crate::tools::{CallContext, ToolOutput, typed_tool, typed_tool_with_context};
+use crate::user::{Asking, NotShown};
+
+const PROPOSE: &str = "schedules_propose";
+const REMOVE: &str = "schedules_remove";
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Proposal {
+    /// A one-line title of at most 100 characters.
+    title: String,
+    /// Five cron fields: minute, hour, day of month, month, day of week.
+    rule: String,
+    /// The task to send at each run, or "Use the skill <name>". Do not include secrets.
+    task: String,
+    /// Use the node's provider when absent.
+    provider: Option<String>,
+    /// Use the provider's default account when absent.
+    account: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct List {}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Removal {
+    /// The schedule ID from schedules_list.
+    id: i64,
+}
+
+struct Schedules {
+    db: DatabaseConnection,
+    timezone: Tz,
+    accounts: Vec<(String, String)>,
+    asking: Asking,
+}
+
+pub(crate) fn tools(db: DatabaseConnection, config: &Config, asking: Asking) -> Vec<Tool> {
+    let schedules = Arc::new(Schedules {
+        db,
+        timezone: config.data.timezone,
+        accounts: config
+            .accounts()
+            .into_iter()
+            .map(|account| (account.name, account.provider))
+            .collect(),
+        asking,
+    });
+    vec![
+        typed_tool_with_context(
+            PROPOSE,
+            "Propose a recurring task. Wait for the owner's approval before it is saved.",
+            false,
+            {
+                let schedules = schedules.clone();
+                move |context, proposal| {
+                    let schedules = schedules.clone();
+                    async move { schedules.propose(context, proposal).await }
+                }
+            },
+        ),
+        typed_tool(
+            "schedules_list",
+            "List recurring tasks and their next run times.",
+            false,
+            {
+                let schedules = schedules.clone();
+                move |_: List| {
+                    let schedules = schedules.clone();
+                    async move { schedules.list().await }
+                }
+            },
+        ),
+        typed_tool_with_context(
+            REMOVE,
+            "Ask the owner to approve removal of a recurring task by ID.",
+            false,
+            move |context, removal: Removal| {
+                let schedules = schedules.clone();
+                async move { schedules.remove(context, removal.id).await }
+            },
+        ),
+    ]
+}
+
+impl Schedules {
+    async fn propose(&self, context: CallContext, proposal: Proposal) -> ToolOutput {
+        let title = proposal.title.trim();
+        let task = proposal.task.trim();
+        if title.is_empty()
+            || title.chars().count() > 100
+            || fronde_protocol::text::first_hidden(title, false).is_some()
+        {
+            return ToolOutput::error("give a one-line title of 1 to 100 characters");
+        }
+        if task.is_empty()
+            || task.chars().count() > 1400
+            || fronde_protocol::text::first_hidden(task, true).is_some()
+        {
+            return ToolOutput::error(
+                "give a task of 1 to 1400 characters, with no hidden characters",
+            );
+        }
+        let provider = proposal.provider.as_deref().unwrap_or(PROVIDERS[0]);
+        if !PROVIDERS.contains(&provider) {
+            return ToolOutput::error("leave provider out to use the node's configured provider");
+        }
+        let account_label = match &proposal.account {
+            Some(account)
+                if self
+                    .accounts
+                    .iter()
+                    .any(|(name, on)| name == account && on == provider) =>
+            {
+                account.as_str()
+            }
+            Some(_) => {
+                return ToolOutput::error(
+                    "give a configured account for the provider, or omit account to use its default",
+                );
+            }
+            None => "compte par défaut",
+        };
+        let rule = match Rule::parse(&proposal.rule) {
+            Ok(rule) => rule,
+            Err(error) => return ToolOutput::error(error.to_string()),
+        };
+        let times = match rule.preview(Utc::now(), self.timezone) {
+            Ok(times) => times,
+            Err(error) => return ToolOutput::error(error.to_string()),
+        };
+        let times = times
+            .map(|time| time.format("%d/%m/%Y à %H h %M (%:z)").to_string())
+            .join("\n");
+        let message = format!(
+            "Créer le planning « {title} » ?\n\n{}\n{provider} / {account_label}\n\nProchaines exécutions ({})\n{times}\n\nTâche\n{task}",
+            rule.french(),
+            self.timezone,
+        );
+        if let Err(output) = self
+            .approve(&context, PROPOSE, message, "Créer le planning")
+            .await
+        {
+            return output;
+        }
+        let now = Utc::now();
+        let next = match rule.next(now, self.timezone) {
+            Ok(next) => next,
+            Err(error) => return ToolOutput::error(error.to_string()),
+        };
+        let row = schedules::ActiveModel {
+            title: Set(title.into()),
+            task: Set(task.into()),
+            rule: Set(rule.expression().into()),
+            provider: Set(provider.into()),
+            account: Set(proposal.account),
+            created_at: Set(now),
+            last_run: Set(None),
+            next_run: Set(next.to_utc()),
+            enabled: Set(true),
+            ..Default::default()
+        };
+        match schedules::Entity::insert(row)
+            .exec_with_returning(&self.db)
+            .await
+        {
+            Ok(row) => ToolOutput::ok(json!({"status": "created", "schedule": row})),
+            Err(error) => database_error(PROPOSE, error),
+        }
+    }
+
+    async fn list(&self) -> ToolOutput {
+        match schedules::Entity::find()
+            .order_by_asc(schedules::Column::Id)
+            .all(&self.db)
+            .await
+        {
+            Ok(rows) => ToolOutput::ok(json!(rows)),
+            Err(error) => database_error("schedules_list", error),
+        }
+    }
+
+    async fn remove(&self, context: CallContext, id: i64) -> ToolOutput {
+        let row = match schedules::Entity::find_by_id(id).one(&self.db).await {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                return ToolOutput::error("no such schedule; use schedules_list to find its ID");
+            }
+            Err(error) => return database_error(REMOVE, error),
+        };
+        let message = format!(
+            "Supprimer le planning n° {} « {} » ?\n\n{}\n\nLes exécutions déjà lancées continuent.",
+            row.id, row.title, row.rule
+        );
+        if let Err(output) = self
+            .approve(&context, REMOVE, message, "Supprimer le planning")
+            .await
+        {
+            return output;
+        }
+        match schedules::Entity::delete_by_id(id).exec(&self.db).await {
+            Ok(_) => ToolOutput::ok(json!({"status": "removed", "id": id})),
+            Err(error) => database_error(REMOVE, error),
+        }
+    }
+
+    async fn approve(
+        &self,
+        context: &CallContext,
+        tool: &str,
+        message: String,
+        submit: &str,
+    ) -> Result<(), ToolOutput> {
+        if matches!(context.caller, Caller::Thread(_)) && context.turn.is_none() {
+            return Err(ToolOutput::error("ask for approval during an active turn"));
+        }
+        let card = Card::Form {
+            message,
+            fields: Vec::new(),
+            submit: Some(submit.into()),
+            truncated: false,
+            replaced: false,
+            during: Vec::new(),
+        };
+        card.check().map_err(ToolOutput::error)?;
+        let ask = Ask {
+            topic: context.topic.clone(),
+            turn: context.turn,
+            caller: context.caller.clone(),
+            client_request_id: None,
+            card,
+            admin_only: true,
+            timeout: APPROVAL_TIMEOUT,
+            tied: true,
+            secret_fields: false,
+        };
+        let waiter = self
+            .asking
+            .open(tool, context, ask)
+            .await
+            .map_err(|error| {
+                ToolOutput::error(match error {
+                    NotShown::Refused(message) => message,
+                    NotShown::TurnOver => "ask again during an active turn".into(),
+                    NotShown::Reused(_) | NotShown::Failed => {
+                        "the approval card could not open; try again from the chat".into()
+                    }
+                })
+            })?;
+        let id = waiter.id();
+        let resolution = tokio::select! {
+            biased;
+            resolution = waiter.wait() => resolution,
+            () = context.cancelled.cancelled() => {
+                if let Err(error) = self.asking.requests.cancel(id).await {
+                    tracing::error!("cannot cancel schedule approval {id}: {error:#}");
+                }
+                Resolution::Cancelled
+            }
+        };
+        let status = match resolution {
+            Resolution::Answered(Response::Form { .. }) => return Ok(()),
+            Resolution::Declined => "declined",
+            Resolution::Expired => "expired",
+            _ => "cancelled",
+        };
+        Err(ToolOutput::ok(json!({"status": status})))
+    }
+}
+
+fn database_error(tool: &str, error: sea_orm::DbErr) -> ToolOutput {
+    tracing::error!("{tool} failed: {error:#}");
+    ToolOutput::error("cannot update or read schedules; check the node's database and try again")
+}

@@ -136,6 +136,13 @@ pub enum Command {
         #[command(subcommand)]
         action: MemoryCommand,
     },
+    /// Manage recurring tasks.
+    Schedule {
+        #[command(flatten)]
+        connection: Connection,
+        #[command(subcommand)]
+        action: ScheduleCommand,
+    },
     /// Print the bundled Python module.
     PythonModule,
 }
@@ -275,6 +282,47 @@ impl MemoryProposal {
     }
 }
 
+#[derive(Subcommand)]
+pub enum ScheduleCommand {
+    /// Ask the owner to approve a recurring task.
+    Propose {
+        #[arg(long)]
+        title: String,
+        /// Five fields: minute, hour, day of month, month, day of week.
+        #[arg(long, allow_hyphen_values = true)]
+        rule: String,
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        provider: Option<String>,
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// List recurring tasks.
+    Ls,
+    /// Ask the owner to approve removal of a recurring task.
+    Remove { id: i64 },
+}
+
+impl ScheduleCommand {
+    fn call(&self) -> (&'static str, Value) {
+        match self {
+            Self::Propose {
+                title,
+                rule,
+                task,
+                provider,
+                account,
+            } => (
+                "schedules_propose",
+                json!({"title": title, "rule": rule, "task": task, "provider": provider, "account": account}),
+            ),
+            Self::Ls => ("schedules_list", json!({})),
+            Self::Remove { id } => ("schedules_remove", json!({"id": id})),
+        }
+    }
+}
+
 type Client = RunningService<RoleClient, ClientConfig>;
 
 impl Command {
@@ -308,6 +356,7 @@ impl Command {
             | Self::Lease { connection, .. }
             | Self::Skill { connection, .. }
             | Self::Memory { connection, .. }
+            | Self::Schedule { connection, .. }
             | Self::Service(
                 ServiceCommand::Add { connection, .. } | ServiceCommand::Remove { connection, .. },
             ) => (connection, None),
@@ -395,6 +444,10 @@ impl Command {
                 action: MemoryCommand::Propose(proposal),
                 ..
             } => Some(("memory_propose", proposal.arguments()?)),
+            Self::Schedule { action, .. } => {
+                let (tool, arguments) = action.call();
+                Some((tool, object(arguments)?))
+            }
             _ => None,
         };
         let mut client = connect(connection.url.as_deref()).await?;
@@ -559,7 +612,11 @@ impl Command {
                 write_services(out, &service_entries(services)?)?;
                 next
             }
-            Self::Lease { .. } | Self::Service(_) | Self::Skill { .. } | Self::Memory { .. } => {
+            Self::Lease { .. }
+            | Self::Service(_)
+            | Self::Skill { .. }
+            | Self::Memory { .. }
+            | Self::Schedule { .. } => {
                 let (name, arguments) = call.expect("tool call prepared before connecting");
                 let (result, next) = call_tool(client, name, arguments).await?;
                 write_json(out, &result)?;

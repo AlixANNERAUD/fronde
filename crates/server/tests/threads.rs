@@ -3936,3 +3936,71 @@ async fn daily_counts_follow_the_row_account() {
     );
     bench.gate.notify_waiters();
 }
+
+#[tokio::test]
+async fn schedule_changes_require_approval() {
+    let bench = Bench::held().await;
+    let main = bench.assistant(ThreadId::MAIN).await;
+    let token = bench.start(ThreadId::MAIN).await;
+    let client = bench.client(&token, "thread", &[]).await;
+    let list = || call(&client, "schedules_list", json!({"arguments": {}}));
+    let proposal = json!({
+        "title": "Bilan",
+        "rule": "0 9 3 * *",
+        "task": "Use the skill bilan"
+    });
+
+    let declined = call_in_background(&client, "schedules_propose", proposal.clone());
+    let (id, shown) = next_request(&main, 0).await;
+    let card = main.log().since(shown - 1).remove(0).event;
+    let Event::Request {
+        card: Card::Form { message, .. },
+        ..
+    } = card
+    else {
+        panic!("expected an approval form");
+    };
+    assert!(message.contains("le 3 de chaque mois à 9 h 00"));
+    assert!(message.contains("Use the skill bilan"));
+    assert_eq!(
+        message
+            .lines()
+            .filter(|line| line.starts_with("03/"))
+            .count(),
+        3
+    );
+    assert_eq!(list().await["result"], json!([]));
+    bench
+        .requests
+        .answer(id, Response::Decline, "alix")
+        .await
+        .unwrap();
+    assert_eq!(
+        timeout(WAIT, declined).await.unwrap().unwrap()["result"]["status"],
+        "declined"
+    );
+    assert_eq!(list().await["result"], json!([]));
+
+    let proposal = call_in_background(&client, "schedules_propose", proposal);
+    let (id, shown) = next_request(&main, shown).await;
+    let approve = || Response::Form {
+        values: Default::default(),
+    };
+    bench.requests.answer(id, approve(), "alix").await.unwrap();
+    let proposal = timeout(WAIT, proposal).await.unwrap().unwrap();
+    let schedule = &proposal["result"]["schedule"];
+    assert_eq!(schedule["task"], "Use the skill bilan");
+    assert_eq!(schedule["provider"], "claude");
+    assert!(schedule["account"].is_null());
+    assert_eq!(list().await["result"], json!([schedule]));
+
+    let removal = call_in_background(&client, "schedules_remove", json!({"id": schedule["id"]}));
+    let (id, _) = next_request(&main, shown).await;
+    assert_eq!(list().await["result"], json!([schedule]));
+    bench.requests.answer(id, approve(), "alix").await.unwrap();
+    assert_eq!(
+        timeout(WAIT, removal).await.unwrap().unwrap()["result"]["status"],
+        "removed"
+    );
+    assert_eq!(list().await["result"], json!([]));
+}

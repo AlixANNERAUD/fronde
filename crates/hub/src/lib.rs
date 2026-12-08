@@ -138,6 +138,16 @@ impl Hub {
                     setting_up: integrations::SettingUp::default(),
                 }));
             }
+            if threads.is_some() {
+                own.extend(schedules::tools(
+                    db.clone(),
+                    &config,
+                    user::Asking {
+                        requests: requests.clone(),
+                        threads: threads.clone(),
+                    },
+                ));
+            }
             own.extend(user::user_tools(requests, threads.clone()));
         }
         if let Some(threads) = &threads {

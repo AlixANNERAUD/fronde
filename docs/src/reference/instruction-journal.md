@@ -547,6 +547,16 @@ the history gives no reason, the entry says so.
 | Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |
 
 | Turn start notices | `crates/agent/src/assistant.rs` `NO_ACCOUNT`, `NOT_CONNECTED` | 2026-12-08 |
+
+## The owner asks for recurring work
+
+- 2026-12-08, schedule approval change. Surface: `guide.rs` `tool_rules` and
+  `schedules/tools.rs`. Change: point recurring tasks to `fronde schedule propose`. Describe
+  the tools for proposing, listing and removing schedules. Ask the owner to approve changes.
+  Rationale: the owner checks the task and local run times before the node saves a schedule.
+  Expected: propose a schedule when the owner asks for recurring work. Observed: to observe.
+  Scope: general. Evaluation: `schedule_changes_require_approval` checks the card flow.
+
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-08 |
 | `fronde report` help and refusals | `crates/server/src/client.rs` `Command::Report`, `publish_report` | 2026-12-09 |
 | Report publish refusals | `crates/server/src/reports.rs` `publish` | 2026-12-09 |

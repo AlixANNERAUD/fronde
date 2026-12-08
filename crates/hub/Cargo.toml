@@ -15,6 +15,7 @@ testing = []
 [dependencies]
 anyhow.workspace = true
 fronde-db = { path = "../db" }
+fronde-entity = { path = "../entity" }
 fronde-fs = { path = "../fs" }
 fronde-protocol = { path = "../protocol" }
 fronde-requests = { path = "../requests" }
