@@ -43,6 +43,14 @@ async fn migrations_apply_on_a_fresh_file() {
 }
 
 #[tokio::test]
+async fn pool_acquisition_allows_time_for_a_busy_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = fronde_db::open(dir.path()).await.unwrap();
+    let options = db.get_sqlite_connection_pool().options();
+    assert!(options.get_acquire_timeout() > BUSY_TIMEOUT);
+}
+
+#[tokio::test]
 async fn reopen_is_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let db = fronde_db::open(dir.path()).await.unwrap();

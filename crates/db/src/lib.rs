@@ -28,10 +28,11 @@ pub use sea_orm::DatabaseConnection;
 /// The database's file name in the data directory.
 pub const FILE_NAME: &str = "fronde.db";
 
-/// How long a connection waits for the write lock, held by another connection, before failing
-/// with `SQLITE_BUSY` ("database is locked"). Writes are short, so a wait this long only happens
-/// if something is stuck.
-pub const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long SQLite can wait for a database lock.
+pub const BUSY_TIMEOUT: Duration = Duration::from_secs(20);
+
+// Leave time for pool checkout and connection setup in addition to SQLite's lock wait.
+const POOL_ACQUISITION_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// The database file in `data_dir`.
 pub fn path(data_dir: &Path) -> PathBuf {
@@ -74,7 +75,7 @@ pub async fn open(data_dir: &Path) -> anyhow::Result<DatabaseConnection> {
     options
         .max_connections(8)
         .min_connections(1)
-        .connect_timeout(BUSY_TIMEOUT)
+        .acquire_timeout(POOL_ACQUISITION_TIMEOUT)
         .sqlx_logging(false)
         .map_sqlx_sqlite_opts(move |options| {
             // The path itself, not a URL, so that no character in it is read as part of one
@@ -162,7 +163,7 @@ async fn connect_read_only(data_dir: &Path, immutable: bool) -> anyhow::Result<D
     options
         .max_connections(1)
         .min_connections(0)
-        .connect_timeout(BUSY_TIMEOUT)
+        .acquire_timeout(POOL_ACQUISITION_TIMEOUT)
         .sqlx_logging(false)
         .map_sqlx_sqlite_opts(move |options| {
             options
