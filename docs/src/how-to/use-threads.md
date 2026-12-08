@@ -82,10 +82,10 @@ Stop in a sub-agent's own thread stops that sub-agent; its parent is told it end
 
 ## See the review or retry of a task
 
-Open the original task's thread to see which model did the work and whether a second model reviewed
-it. A passed review shows *Vérifié par un second modèle*. A review or retry has its own thread
-under the same parent. The original task's notice gives
-its thread number. The parent receives the final result after the follow-up ends.
+Open the original task's thread to see its answer and review status. A passed review shows
+*Vérifié par un second modèle*. Other results show *Non vérifié par un second modèle*.
+A review or retry has its own thread under the same parent. Find closed follow-ups among
+the archived threads. The parent receives the final result and the review history.
 
 ## When the subscription's limit is reached
 

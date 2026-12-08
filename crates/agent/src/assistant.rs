@@ -981,6 +981,7 @@ impl Assistant {
                 _ => None,
             };
             let mut delivered = false;
+            let mut usage_limited = false;
             let mut outcome = match self.run_turn(&start, &cancel, &mut delivered).await {
                 Ok(outcome) => outcome,
                 Err(error) => {
@@ -990,7 +991,12 @@ impl Assistant {
                         text: notice_for(&error, self.spec.provider, account.as_deref()),
                     })
                     .await;
-                    TurnOutcome::Error
+                    usage_limited = error.is::<crate::usage::RateLimited>();
+                    if start.work.is_some() && usage_limited {
+                        TurnOutcome::Limit
+                    } else {
+                        TurnOutcome::Error
+                    }
                 }
             };
             let Start {
@@ -1028,7 +1034,7 @@ impl Assistant {
                             outcome,
                             answer: threads::final_answer(&self.log.since(after)),
                         };
-                        if let Some((result, reviewed)) = registry
+                        if let Some(result) = registry
                             .finish_team_task(
                                 &self,
                                 team::Task {
@@ -1038,19 +1044,24 @@ impl Assistant {
                                     before,
                                     cancel: &cancel,
                                 },
-                                result,
+                                team::Attempt {
+                                    result,
+                                    usage_limited,
+                                },
                             )
                             .await
                         {
-                            team_result = Some((result, reviewed));
+                            team_result = Some(result);
                         }
                     }
                 }
                 Some(TurnWork::FollowUp {
-                    completed: sender, ..
+                    completed: sender,
+                    review,
+                    ..
                 }) => {
                     self.release_team_agent();
-                    completed = Some(sender);
+                    completed = Some((sender, review));
                 }
                 _ => {}
             }
@@ -1061,11 +1072,12 @@ impl Assistant {
             let dropping = quiet || self.archived.load(Ordering::SeqCst);
             if cancel.is_cancelled() && started_team_work {
                 outcome = TurnOutcome::Cancelled;
-            } else if let Some((result, reviewed)) = team_result {
+            } else if let Some((result, reviewed, replacement)) = team_result {
                 outcome = result.outcome;
                 self.append(Event::TeamResult {
                     text: result.answer,
                     reviewed,
+                    replacement,
                 })
                 .await;
             }
@@ -1111,15 +1123,23 @@ impl Assistant {
             // turn and registered before gets its result here; one that registers later finds
             // the end in the log (see `Handoff`). A result nobody took wakes the parent.
             if let Some(seq) = seq {
-                let answer = threads::final_answer(&self.log.since(after));
+                let entries = self.log.since(after);
+                let answer = if completed.as_ref().is_some_and(|(_, review)| *review) {
+                    threads::review_answer(&entries)
+                } else {
+                    threads::final_answer(&entries)
+                };
                 let result = TurnResult {
                     outcome,
                     answer: answer.clone(),
                 };
                 // Stopped with its tree, the one who stopped it knows: no wake. A call that waits
                 // for the turn afterwards reads its end from the stream.
-                if let Some(completed) = completed.take() {
-                    let _ = completed.send(result);
+                if let Some((completed, _)) = completed.take() {
+                    let _ = completed.send(team::Attempt {
+                        result,
+                        usage_limited,
+                    });
                 } else if !self
                     .handoff
                     .turn_ended_with(self.thread, seq, result, quiet)
@@ -1593,7 +1613,7 @@ impl Assistant {
         let running = self.session_slot().clone();
         let session = match running {
             Some(session) => session,
-            None => match self.start_signed_in(cancel).await? {
+            None => match self.start_signed_in(cancel, start.work.as_ref()).await? {
                 Some(session) => session,
                 None => return Ok(TurnOutcome::Cancelled),
             },
@@ -1676,16 +1696,17 @@ impl Assistant {
     async fn start_signed_in(
         self: &Arc<Self>,
         cancel: &CancellationToken,
+        work: Option<&TurnWork>,
     ) -> anyhow::Result<Option<Session>> {
         if self.sign_in(cancel, false).await? == SignedIn::Stopped {
             return Ok(None);
         }
-        match self.start(cancel).await {
+        match self.start(cancel, work).await {
             Err(error) if Failure::of(&error) == Failure::SignedOut => {
                 match self.sign_in(cancel, true).await? {
                     SignedIn::Already => Err(error),
                     SignedIn::Stopped => Ok(None),
-                    SignedIn::Now => self.start(cancel).await,
+                    SignedIn::Now => self.start(cancel, work).await,
                 }
             }
             started => started,
@@ -1698,6 +1719,7 @@ impl Assistant {
     async fn start(
         self: &Arc<Self>,
         cancel: &CancellationToken,
+        work: Option<&TurnWork>,
     ) -> anyhow::Result<Option<Session>> {
         let slot = tokio::select! {
             biased;
@@ -1709,7 +1731,7 @@ impl Assistant {
         tokio::select! {
             biased;
             () = cancel.cancelled() => Ok(None),
-            connected = tokio::time::timeout(START_TIMEOUT, self.connect(slot)) => {
+            connected = tokio::time::timeout(START_TIMEOUT, self.connect(slot, work)) => {
                 connected.map_err(|_| anyhow!(StartTimeout))?.map(Some)
             }
         }
@@ -1866,7 +1888,11 @@ impl Assistant {
 
     /// Starts the agent in `slot` and resumes the saved session, or opens a new one. Each start
     /// of the agent gets a new hub token, which the session holds with the slot.
-    async fn connect(self: &Arc<Self>, slot: Slot) -> anyhow::Result<Session> {
+    async fn connect(
+        self: &Arc<Self>,
+        slot: Slot,
+        work: Option<&TurnWork>,
+    ) -> anyhow::Result<Session> {
         // The thread's account, resolved now and before anything starts: when its provider has
         // none, no hub token is made and no process starts.
         let binding = self.signer.binding()?;
@@ -1883,6 +1909,7 @@ impl Assistant {
         // starts nothing either.
         let mut spec = self.spec.clone();
         spec.account = Some(binding.account);
+        spec.read_only_workspace = matches!(work, Some(TurnWork::FollowUp { review: true, .. }));
         if let Some(read) = &binding.token {
             let token = read().await?;
             spec.oauth_token = Some(crate::acp::oauth_token(move || {
@@ -1913,7 +1940,7 @@ impl Assistant {
             }
         }
         // After each open or resume: a resumed session may come back on the agent's default.
-        self.choose_model(&client).await?;
+        self.choose_model(&client, work).await?;
         let client = Arc::new(client);
         let (flushes, flush_requests) = mpsc::unbounded_channel();
         let recorder = record_events(
@@ -1993,7 +2020,11 @@ impl Assistant {
     /// Applies the thread's model to the session just opened or resumed, and remembers the
     /// models the agent offered. A model the agent does not offer fails the start, saying which
     /// it does.
-    async fn choose_model(&self, client: &AgentClient) -> anyhow::Result<()> {
+    async fn choose_model(
+        &self,
+        client: &AgentClient,
+        work: Option<&TurnWork>,
+    ) -> anyhow::Result<()> {
         let provider = self.spec.provider.id;
         let models = client.models();
         if !models.is_empty()
@@ -2005,10 +2036,29 @@ impl Assistant {
             .await
             .context("cannot read the thread's model")?;
         if let Some(model) = model {
+            let route = work.and_then(|work| match work {
+                TurnWork::Task { route, .. }
+                | TurnWork::FollowUp {
+                    route,
+                    review: false,
+                    ..
+                } => Some(route),
+                TurnWork::FollowUp { review: true, .. } => None,
+            });
+            let selected = route
+                .and_then(|route| {
+                    team::select_model(provider, &model, route.model_prefix.as_deref(), &models)
+                })
+                .unwrap_or(&model);
             client
-                .set_model(&model)
+                .set_model(selected)
                 .await
-                .with_context(|| format!("cannot run thread {} on {model}", self.thread))?;
+                .with_context(|| format!("cannot run thread {} on {selected}", self.thread))?;
+            if selected != model
+                && let Some(registry) = self.registry.get().and_then(Weak::upgrade)
+            {
+                registry.set_model(self.thread, Some(selected)).await?;
+            }
         }
         Ok(())
     }

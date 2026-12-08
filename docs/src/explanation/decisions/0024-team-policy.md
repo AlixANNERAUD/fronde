@@ -9,26 +9,42 @@ A task that changes files can benefit from a review by another model.
 
 ## Decision
 
-Let the parent give the task kind. Use a ladder in the configuration to select a provider, model and
-account. Try each step in order. Within a step, prefer the account with the most measured headroom
-above the reserve. Use active turn counts to break ties. Use the daily limits when headroom is
-unknown.
+Let the parent give the task kind. Use a ladder in the configuration to select a provider, model
+and account. Try each step in order. Within a step, divide measured headroom above the reserve by
+the number of active turns on the account plus one. Prefer the largest share. When no reading
+decides, use the daily limits.
 
-For an implementation or mechanical task, check its workspace for changes. If a change occurs,
-request a review from a different model. Retry failed tasks on a later step. Two review rejections
-also cause a retry by default.
+Review changes to files in the original workspace of a successful implementation or mechanical
+task. Check when the first turn ends, even if the task is waiting for its own sub-agent. Wake
+turns and turns started by `threads_send` do not start a review. Select a reviewer that differs
+from every author of the task. For Claude Code, treat aliases and explicit identifiers of the
+same family as one model for this check.
 
-Run each review and retry in a separate child thread. Use the original workspace and a separate
-home and session. Count each child against the kept and daily limits. Keep one running place for
-the task while it waits for its follow-up. Release the original process before the follow-up
-starts. Limit the follow-up to one turn so it releases the workspace when it returns its result.
-The original turn delivers the final result through the existing wait or wake.
+After a rejection, give the findings to an author on the same step. When the rejection count
+reaches the configured threshold on a step, continue on a later step. The default threshold is
+two. After an account hits a usage limit, start routing at the same step and skip that account
+for the rest of the task. Other failed attempts start routing at the next step.
+
+Run each review and retry in a separate child thread with the original workspace and a separate
+home and session. The sandbox grants a review process read access to that workspace. Keep one
+running place for the task while it waits for a follow-up. Release the previous process before
+the follow-up starts. Archive the follow-up after its turn and keep its log. Exclude follow-ups
+from the kept limit. Count them against the daily limits when usage is unknown, because they
+spend the same account quota as any other delegation.
 
 ## Consequences
 
-The parent gets the result and the verdict together. Each review and retry has its own log.
-The same limits and reserved agent slot apply to follow-ups. A restart can interrupt a task with
-work still in its workspace. Fronde does not restart review or retry steps after a restart.
+The parent gets the final result with the review status first. The chat shows the result and a
+short review status. The reserved agent slot also applies to follow-ups. A restart can leave
+work in the workspace with its review or retry interrupted. Fronde does not resume those steps.
 
-The first version uses file changes in the task workspace. Review of service writes requires
-the service write journal.
+This scope differs from Annex A, question 6, which also asks for a review after Service writes
+and after changes outside the thread directory. Confined agents cannot edit a workspace outside
+their task directory. Fronde does not review delegated edits outside that workspace on
+unconfined nodes. Unconfined reviewers can edit the workspace even though the prompt tells them
+to leave it unchanged. Review of Service writes requires the Service write journal.
+
+The default ladders use the identifiers that the locked Claude Code adapter exposes from its
+session catalog. Family matching covers aliases, context variants and versioned identifiers.
+The generic `default` entry can point to different models and does not satisfy a family choice.
+The available families on live subscription accounts remain unverified.

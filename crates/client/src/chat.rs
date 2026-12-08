@@ -60,6 +60,10 @@ pub enum Item {
     Notice {
         text: String,
     },
+    TeamResult {
+        status: String,
+        replacement: Option<String>,
+    },
     Request {
         id: RequestId,
         /// Boxed: a card is far bigger than any other item.
@@ -360,16 +364,25 @@ impl Chat {
                     self.unwoken = true;
                 }
             }
-            Event::Notice { text } | Event::TeamFollowUp { text, .. } => {
-                self.push(seq, Item::Notice { text });
-            }
-            Event::TeamResult { text, reviewed } => {
-                let text = if reviewed {
-                    format!("Vérifié par un second modèle.\n\n{text}")
+            Event::Notice { text } => self.push(seq, Item::Notice { text }),
+            Event::TeamFollowUp { .. } => {}
+            Event::TeamResult {
+                reviewed,
+                replacement,
+                ..
+            } => {
+                let status = if reviewed {
+                    "Vérifié par un second modèle"
                 } else {
-                    text
+                    "Non vérifié par un second modèle"
                 };
-                self.push(seq, Item::Notice { text });
+                self.push(
+                    seq,
+                    Item::TeamResult {
+                        status: status.into(),
+                        replacement,
+                    },
+                );
             }
             Event::Request {
                 id,
@@ -618,6 +631,50 @@ mod tests {
             ],
         );
         assert_eq!(chat.rows().len(), 6);
+    }
+
+    #[test]
+    fn team_result_displays_only_the_review_line_and_a_new_answer() {
+        for (reviewed, status) in [
+            (true, "Vérifié par un second modèle"),
+            (false, "Non vérifié par un second modèle"),
+        ] {
+            let mut chat = Chat::default();
+            apply_all(
+                &mut chat,
+                [
+                    user(1, "Écrire le résultat"),
+                    assistant(2, "Première réponse"),
+                    entry(
+                        3,
+                        Event::TeamFollowUp {
+                            thread: ThreadId(3),
+                        },
+                    ),
+                    entry(
+                        4,
+                        Event::TeamResult {
+                            text: "Result from provider/model on account (Done).".into(),
+                            reviewed,
+                            replacement: Some("Réponse corrigée".into()),
+                        },
+                    ),
+                    ended(5, TurnOutcome::Done),
+                ],
+            );
+            assert_eq!(
+                items(&chat)[1..],
+                [
+                    Item::Assistant {
+                        text: "Première réponse".into()
+                    },
+                    Item::TeamResult {
+                        status: status.into(),
+                        replacement: Some("Réponse corrigée".into())
+                    },
+                ]
+            );
+        }
     }
 
     #[test]

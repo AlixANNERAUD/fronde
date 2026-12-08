@@ -263,21 +263,32 @@ stay off, so that every sub-agent is a Fronde thread you can see, confine and st
 
 ## Reviews and retries
 
-Fronde checks the original workspace before and after a successful implementation or mechanical
-task. It compares files and symbolic links. It skips Git metadata. If the scan cannot complete, it
-requests a review. The scan covers up to 4096 entries and 64 MiB of file contents. It does not
-track files outside the workspace or writes to outside services.
+Fronde checks the task workspace before and at the end of the first successful implementation
+or mechanical turn. It checks at that point even if the task is waiting for its own sub-agent.
+Wake turns and turns started by `threads_send` do not start a review. The scan compares files
+and symbolic links, skips Git metadata, and reads up to 4096 entries and 64 MiB of file contents.
+If the scan cannot complete, Fronde requests a review.
 
-The reviewer runs in the same workspace and has its own home and session. It receives the task
-and the author's result. Fronde asks it to inspect the files and return a verdict. If no different
-model can review within the configured limits, the result says the review could not finish.
+The review covers the task workspace. Confined agents cannot edit other workspaces. On an
+unconfined node, delegated edits outside the workspace are not reviewed. Service writes are
+also outside the review scope.
 
-A failed attempt or repeated rejection can start a retry on a later step. The retry sees the
-original task, the last result and the review history. It can continue from the files already
-present. A manual stop cancels the follow-up in progress. A restart interrupts the workflow.
+The reviewer has its own home and session. It receives the task and the last author's result.
+Fronde asks for a verdict and findings after the reviewer's last tool call. It selects a model
+that differs from every author of the task. The sandbox gives the reviewer read access to the
+workspace. On an unconfined node the reviewer can still write to it.
 
-A review or retry uses the original task's running place. It counts against the kept and daily
-limits. A wait for the task also reports a card or a slot wait in the review or retry.
-The original task returns the combined result once. Its log gives the thread number of each
-follow-up. A follow-up runs one turn and cannot delegate. Send additional messages to the
-original task.
+After a rejection, the next attempt receives the findings and starts on the same ladder step.
+Repeated rejections move the task to a later step. An account usage limit keeps the current
+step and excludes that account from the rest of the task. Another failure moves to the next
+step. The retry sees the original task, the last result and the review history. A manual stop
+cancels the follow-up in progress. A restart interrupts the workflow.
+
+A review or retry uses the original task's running place. It counts against the daily limits
+when usage is unknown. A wait for the task also reports a card or a slot wait in the review
+or retry. Fronde archives the follow-up after its turn and keeps its log. Follow-ups do not
+count against the kept limit.
+
+The task returns one result to its parent, with the review status on the first line. The chat
+shows the answer and a short review status. A follow-up runs one turn and cannot delegate.
+Send additional messages to the original task.

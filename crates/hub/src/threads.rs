@@ -589,9 +589,7 @@ fn page(entries: &[Entry], limit: usize, max_chars: usize) -> (Vec<Value>, Optio
                 outcome: None,
                 thread: None,
             },
-            Event::Notice { text }
-            | Event::TeamFollowUp { text, .. }
-            | Event::TeamResult { text, .. } => Item {
+            Event::Notice { text } | Event::TeamResult { text, .. } => Item {
                 seq: entry.seq,
                 kind: "notice",
                 text: text.clone(),

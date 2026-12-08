@@ -407,6 +407,13 @@ the history gives no reason, the entry says so.
   review or retry. Observed: pending. Evaluation:
   `team_escalates_after_two_rejections_and_delivers_one_result`.
 
+- 2026-12-08, team follow-ups. Surface: `threads/team.rs` and `threads/children.rs`. Change:
+  ask for the verdict after the last tool call. Give the rejection findings to an author before
+  another review. Put the review status at the start of the parent result and mark cut findings.
+  Tell a follow-up that tries to delegate to complete the work and give the rest to its parent.
+  Expected: a rejection results in a correction attempt before another verdict. Observed: pending.
+  Evaluation: `team_escalates_after_two_rejections_and_delivers_one_result`.
+
 ## Agent cannot use a service
 
 - 2026-12-08, `feat: serve the service gateway`. Surface: gateway refusals and credential hint.

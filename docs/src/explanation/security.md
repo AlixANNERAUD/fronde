@@ -594,7 +594,8 @@ The agent may:
 - read, write, create and remove files in its assigned working directory and home:
   `<data>/agent` and `<data>/home` for the main thread, and `<data>/threads/<id>/work`
   and `<data>/threads/<id>/home` for another thread. A team follow-up uses the original
-  task's working directory and its own home. On a Codex account, it can also use that
+  task's working directory and its own home. The sandbox grants a review process only read
+  and run access to that working directory. On a Codex account, it can also use that
   account's Codex home, `<data>/accounts/<name>/codex`, and no other account's;
 - connect over TCP to ports 443 (https: Claude's API, `chatgpt.com` and `auth.openai.com` for
   Codex, and `WebFetch`), 53 (DNS over TCP), the

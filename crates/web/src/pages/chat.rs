@@ -415,6 +415,21 @@ fn RowView(
         Item::Notice { text } => rsx! {
             p { class: "text-muted-foreground px-4 text-center text-xs", "{text}" }
         },
+        Item::TeamResult {
+            status,
+            replacement,
+        } => rsx! {
+            if let Some(text) = replacement {
+                Message {
+                    MessageContent {
+                        Bubble { variant: BubbleVariant::Muted,
+                            BubbleContent { class: "whitespace-pre-wrap", "{text}" }
+                        }
+                    }
+                }
+            }
+            p { class: "text-muted-foreground px-4 text-center text-xs", "{status}" }
+        },
         Item::ChildEnded {
             thread,
             title,

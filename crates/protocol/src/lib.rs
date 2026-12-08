@@ -106,12 +106,14 @@ pub enum Event {
     /// A review or retry that shares the current task's workspace.
     TeamFollowUp {
         thread: ThreadId,
-        text: String,
     },
     /// The final answer of a task with a review or a retry.
     TeamResult {
         text: String,
         reviewed: bool,
+        /// The last retry's answer, for the chat when it differs from the original answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replacement: Option<String>,
     },
     Notice {
         text: String,

@@ -104,7 +104,7 @@ async fn chat(mut socket: WebSocket, web: Arc<Web>, mut signed_out: watch::Recei
                 let sent = match entry {
                     Ok(entry) if entry.seq > talk.last_sent => {
                         talk.last_sent = entry.seq;
-                        send(&mut socket, &ServerMsg::Entry(entry)).await
+                        send(&mut socket, &chat_entry(entry)).await
                     }
                     Ok(_) => Ok(()),
                     Err(RecvError::Lagged(_)) => talk.replay(&mut socket).await,
@@ -389,7 +389,7 @@ impl Talk<'_> {
         };
         for entry in assistant.log().since(self.last_sent) {
             self.last_sent = entry.seq;
-            send(socket, &ServerMsg::Entry(entry)).await?;
+            send(socket, &chat_entry(entry)).await?;
         }
         Ok(())
     }
@@ -457,6 +457,15 @@ async fn next_change(list: &mut Option<watch::Receiver<u64>>) -> bool {
 }
 
 /// Waits for the next live entry; never resolves before the page said hello.
+fn chat_entry(mut entry: Entry) -> ServerMsg {
+    match &mut entry.event {
+        fronde_protocol::Event::TeamResult { text, .. } => text.clear(),
+        fronde_protocol::Event::ChildEnded { summary, .. } => summary.clear(),
+        _ => {}
+    }
+    ServerMsg::Entry(entry)
+}
+
 async fn next_live(live: &mut Option<broadcast::Receiver<Entry>>) -> Result<Entry, RecvError> {
     match live {
         Some(live) => live.recv().await,

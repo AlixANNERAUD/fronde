@@ -489,9 +489,10 @@ wakes_without_owner = 10
 ### `[threads.team]`
 
 Fronde uses this policy for a `threads_start` call with a `kind`. Each kind has a ladder.
-Each step is a list of model choices. Fronde tries the steps in order. Within a step it prefers
-known headroom, then the most headroom, then the fewest active or queued turns on the account.
-When usage is unknown, the daily limits apply. An empty ladder prevents starts of that kind.
+Each step is a list of model choices. Fronde tries the steps in order. Within a step it divides
+the known headroom of each account by one plus its number of running or queued turns. It
+prefers the largest share, then the account with fewer active turns. When usage is unknown,
+the daily limits apply. An empty ladder prevents starts of that kind.
 
 | Setting | Default |
 | --- | --- |
@@ -499,17 +500,19 @@ When usage is unknown, the daily limits apply. An empty ladder prevents starts o
 | `mechanical` | Haiku, then Sonnet |
 | `implement` | Sonnet, then Opus |
 | `hard` | Opus |
-| `review` | Sonnet, then Opus. An automatic review skips the author's model. |
+| `review` | Sonnet, then Opus. An automatic review skips every author's model. |
 | `cross_review` | `true`. Review workspace changes from implementation and mechanical tasks. |
-| `escalate` | `true`. Try a later step after failure or repeated rejection. |
-| `review_rejections` | `2`. Set a number from 1 to 255. |
+| `escalate` | `true`. Retry after a failure or rejection. |
+| `review_rejections` | `2`. Rejections on one step before moving to the next step. Set a number from 1 to 255. |
 
-Each choice has a `provider` and an exact model identifier in `model`. An optional
-`model_prefix` permits a model family. If the catalog has no exact match, Fronde takes its first
-identifier with that prefix. It skips a choice with no match. Before a catalog is available,
-it tries the exact identifier. The default
-choices use the Claude Code family alias and a versioned prefix, for example `sonnet` and
-`claude-sonnet-`.
+Each choice has a configured `provider` and a model identifier in `model`. An optional
+`model_prefix` makes Fronde try the first catalog entry with that prefix if there is no exact
+match. When a Claude Code choice uses a family alias and its standard prefix, such as `sonnet`
+and `claude-sonnet-`, Fronde also accepts catalog identifiers in that family, such as context
+variants and full identifiers with the version before the family. The `default` catalog
+entry does not identify a family. Fronde checks the session catalog when it starts the agent.
+The installed adapter was inspected for its catalog format. Availability on live subscription
+accounts remains unverified.
 
 ```toml
 [threads.team]

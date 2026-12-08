@@ -122,9 +122,12 @@ From the server:
 | `thread_refused` | optional `thread`, optional `client_id`, `reason` | A thread message was refused, for this page only, naming the thread as the message did (none for one that named none): « Conversation introuvable. » for a thread that does not exist, the thread is archived, the main thread cannot be archived (« La conversation principale ne s'archive pas. »), or the title or `client_id` is not valid (`reason` is French). |
 | `usage` | `reserve`, `usage` | How much of the default subscription accounts is used, for the meter: `usage` holds their readings, one per account read so far, each `{ account, known_since, windows }` (`account` the account's name), a window `{ kind, used?, status?, resets_at?, as_of }` (`kind` `session`, `weekly`, `weekly_model:<m>`, `extra` or `other:<id>`; `used` a fraction from 0 to 1; `status` `allowed`, `warning` or `rejected`); `reserve` is `[threads] reserve` in percent. Sent after each `hello`, once the log is replayed, and when a reading changes; only once there is one. |
 
-A `team_result` entry has `text` and `reviewed`. It records the final result of a task with
-a review or retry. `reviewed` is true when a second model passed the changes.
-A `team_follow_up` entry has the follow-up `thread` number and its notice `text`.
+A `team_result` entry records the final review status of a task with a kind. Its `reviewed`
+field is true when the changes passed review. The optional `replacement` field carries a
+different answer from a retry. The socket sends empty `text` in `team_result` and empty
+`summary` in `child_ended`. The parent receives the detailed result.
+
+A `team_follow_up` entry contains the follow-up `thread` number.
 
 When the socket drops, the page reconnects after 1 second, doubling the wait up to 30 seconds,
 and at once when the page becomes visible again. It sends its last `seq`, so nothing is shown

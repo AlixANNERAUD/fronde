@@ -25,7 +25,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::team::{FollowUp, TurnWork};
+use super::team::{FollowUp, Route, RouteFilters, TurnWork};
 use super::{StartedBy, ThreadId, ThreadRow, Threads, lock};
 use crate::assistant::{Assistant, Refused};
 use crate::log::{Entry, Event, TurnOutcome};
@@ -468,7 +468,7 @@ pub struct StartedChild {
     pub joined: bool,
     /// The seq of its task's message in its stream: its first turn's.
     pub seq: u64,
-    pub(crate) step: Option<usize>,
+    pub(super) route: Option<Route>,
 }
 
 /// How waiting for a sub-agent's turn ended.
@@ -500,6 +500,7 @@ pub enum Delegation {
     NoTeamRoute,
     /// The follow-up shares a workspace with the original task.
     TeamFollowUp,
+    TeamFollowUpDelegation,
     /// No such thread, or not one the caller started: the same refusal.
     NoSuchThread,
     /// The caller is a sub-agent as deep as sub-agents go.
@@ -577,6 +578,7 @@ impl std::fmt::Display for Delegation {
         match self {
             Self::MixedTeamRoute => write!(f, "Omit provider and model when you set kind."),
             Self::NoTeamRoute => write!(f, "No model and account can run this kind now. Ask the owner to check the team ladder and usage, or do the task in this thread."),
+            Self::TeamFollowUpDelegation => f.write_str("Complete this team follow-up yourself. Give any remaining work to the parent in your result."),
             Self::TeamFollowUp => write!(f, "This thread records a team follow-up. Send the message to the original task thread."),
             Self::NoSuchThread => f.write_str(
                 "no such thread among the sub-agents you started; threads_list shows them",
@@ -710,7 +712,19 @@ pub fn final_answer(entries: &[Entry]) -> String {
     {
         return answer.clone();
     }
-    entries[start..]
+    assistant_text(&entries[start..])
+}
+
+pub(crate) fn review_answer(entries: &[Entry]) -> String {
+    let start = entries
+        .iter()
+        .rposition(|entry| matches!(entry.event, Event::User { .. } | Event::Tool { .. }))
+        .map_or(0, |index| index + 1);
+    assistant_text(&entries[start..])
+}
+
+fn assistant_text(entries: &[Entry]) -> String {
+    entries
         .iter()
         .filter_map(|entry| match &entry.event {
             Event::Assistant { text } => Some(text.as_str()),
@@ -805,7 +819,7 @@ impl Threads {
             bail!(Delegation::CallerArchived);
         }
         if row.team_workspace.is_some() {
-            bail!(Delegation::TeamFollowUp);
+            bail!(Delegation::TeamFollowUpDelegation);
         }
         let max_depth = self.max_depth();
         if row.depth >= max_depth {
@@ -833,6 +847,7 @@ impl Threads {
         Ok(threads::Entity::find()
             .filter(threads::Column::ParentId.eq(parent.0))
             .filter(threads::Column::ArchivedAt.is_null())
+            .filter(threads::Column::TeamWorkspace.is_null())
             .all(&self.db)
             .await?
             .into_iter()
@@ -936,7 +951,6 @@ impl Threads {
         children
             .iter()
             .filter_map(|id| open.get(id))
-            .filter(|assistant| !assistant.is_team_follow_up())
             .filter(|assistant| {
                 matches!(
                     assistant.status(),
@@ -1016,7 +1030,7 @@ impl Threads {
         parent: ThreadId,
         turn: Option<u64>,
         child: ChildTask,
-        follow_up: Option<FollowUp>,
+        follow_up: Option<FollowUp<'_>>,
     ) -> anyhow::Result<StartedChild> {
         let starting = self.children.starting.lock().await;
         let Some(parent_row) = self.get(parent).await? else {
@@ -1060,7 +1074,7 @@ impl Threads {
                     row: earlier,
                     joined: true,
                     seq,
-                    step: None,
+                    route: None,
                 });
             }
             bail!(Delegation::Reused {
@@ -1081,14 +1095,10 @@ impl Threads {
         };
         let route = match (&follow_up, child.kind) {
             (Some(follow_up), _) => Some(
-                self.team_route(
-                    follow_up.kind,
-                    follow_up.first_step,
-                    follow_up.author.as_ref(),
-                )
-                .await?,
+                self.team_route(follow_up.kind, follow_up.first_step, follow_up.filters)
+                    .await?,
             ),
-            (None, Some(kind)) => Some(self.team_route(kind, 0, None).await?),
+            (None, Some(kind)) => Some(self.team_route(kind, 0, RouteFilters::default()).await?),
             (None, None) => None,
         };
         let provider = route
@@ -1106,17 +1116,19 @@ impl Threads {
         let account = self.account_or_refuse(provider, chosen)?;
         let counts = self.check_reserve(&account)?;
         let limits = self.limits();
-        let kept = self.kept_children(parent).await?;
         // The original turn still holds the running place for its follow-up.
-        if follow_up.is_none() && self.running_among(&kept).await >= limits.children_running {
-            bail!(Delegation::TooManyRunning {
-                limit: limits.children_running
-            });
-        }
-        if kept.len() >= limits.children_kept {
-            bail!(Delegation::TooManyKept {
-                limit: limits.children_kept
-            });
+        if follow_up.is_none() {
+            let kept = self.kept_children(parent).await?;
+            if self.running_among(&kept).await >= limits.children_running {
+                bail!(Delegation::TooManyRunning {
+                    limit: limits.children_running
+                });
+            }
+            if kept.len() >= limits.children_kept {
+                bail!(Delegation::TooManyKept {
+                    limit: limits.children_kept
+                });
+            }
         }
         if counts {
             self.check_start_today(&account).await?;
@@ -1169,17 +1181,21 @@ impl Threads {
                 child.kind,
             );
         }
-        let step = route.as_ref().map(|route| route.step);
         let work = match follow_up {
             Some(follow_up) => Some(TurnWork::FollowUp {
+                review: follow_up.is_review(),
+                route: route.clone().context("team follow-up has no route")?,
                 cancel: follow_up.cancel.child_token(),
                 completed: follow_up.completed,
             }),
-            None => child.kind.zip(route).map(|(kind, route)| TurnWork::Task {
-                kind,
-                route,
-                task: child.task.clone(),
-            }),
+            None => child
+                .kind
+                .zip(route.clone())
+                .map(|(kind, route)| TurnWork::Task {
+                    kind,
+                    route,
+                    task: child.task.clone(),
+                }),
         };
         let sent = match self.opened(row.id).await {
             Ok(assistant) => assistant
@@ -1219,7 +1235,7 @@ impl Threads {
             row,
             joined: false,
             seq,
-            step,
+            route,
         })
     }
 

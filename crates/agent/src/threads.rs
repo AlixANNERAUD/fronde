@@ -44,6 +44,7 @@ use crate::sign_in::SignIn;
 use crate::tokens::Tokens;
 
 mod children;
+pub(crate) use children::review_answer;
 pub(crate) mod team;
 pub(crate) mod wakes;
 
