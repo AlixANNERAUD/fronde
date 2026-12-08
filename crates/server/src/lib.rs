@@ -1,5 +1,6 @@
 //! HTTP front: /mcp behind a bearer token, /health, and the chat with Fronde when `[web]` is set.
 
+mod agent_home;
 pub mod check;
 pub mod config_edit;
 pub mod hardening;
@@ -1200,6 +1201,7 @@ async fn start_with_stdio(
                     );
                 }
             }
+            let connector = agent_home::connector(connector, data_dir.clone());
             let threads =
                 Threads::open_accounts(db.clone(), &data_dir, spec, connector, bindings, budget)
                     .await?;

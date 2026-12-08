@@ -44,8 +44,17 @@ pub struct Provider {
     pub permissions: PermissionRules,
     /// What the sandbox grants for the provider's program to run.
     pub install: Install,
+    /// Where Fronde writes files in the thread's home.
+    pub home_files: Option<HomeFiles>,
     /// Where its agent says how much of the subscription's windows is used.
     pub usage: UsageSource,
+}
+
+/// A provider's paths relative to the thread's home.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HomeFiles {
+    pub instructions: &'static str,
+    pub skills: &'static str,
 }
 
 /// How a spawned agent is told the hub's token in its session's MCP header. The token itself
@@ -175,6 +184,10 @@ impl Provider {
             lasting: Lasting::Claude,
         },
         install: Install::NodeModules,
+        home_files: Some(HomeFiles {
+            instructions: ".claude/CLAUDE.md",
+            skills: ".claude/skills",
+        }),
         usage: UsageSource::ClaudeRateLimitMeta,
     };
 
@@ -192,6 +205,7 @@ impl Provider {
             sign_in_prefixes: &[],
             permissions: PermissionRules::NONE,
             install: Install::Directory,
+            home_files: None,
             usage: UsageSource::None,
         }
     }
@@ -261,7 +275,7 @@ fn claude_session_meta() -> serde_json::Map<String, serde_json::Value> {
     let allowed: Vec<_> = ["mcp__fronde"].into_iter().chain(built_in_tools).collect();
     let tools: Vec<_> = built_in_tools
         .into_iter()
-        .chain([ASK_USER_QUESTION])
+        .chain(["Skill", ASK_USER_QUESTION])
         .collect();
     let serde_json::Value::Object(meta) = json!({
         "claudeCode": {"options": {
@@ -286,7 +300,7 @@ mod tests {
         let meta = Provider::CLAUDE.session_meta.build().unwrap();
         assert_eq!(
             serde_json::to_string(&meta).unwrap(),
-            r#"{"claudeCode":{"options":{"tools":["Bash","BashOutput","KillShell","Read","Write","Edit","MultiEdit","NotebookEdit","Glob","Grep","WebFetch","WebSearch","TodoWrite","AskUserQuestion"],"allowedTools":["mcp__fronde","Bash","BashOutput","KillShell","Read","Write","Edit","MultiEdit","NotebookEdit","Glob","Grep","WebFetch","WebSearch","TodoWrite"],"settingSources":["user"],"strictMcpConfig":true,"allowDangerouslySkipPermissions":false}}}"#
+            r#"{"claudeCode":{"options":{"tools":["Bash","BashOutput","KillShell","Read","Write","Edit","MultiEdit","NotebookEdit","Glob","Grep","WebFetch","WebSearch","TodoWrite","Skill","AskUserQuestion"],"allowedTools":["mcp__fronde","Bash","BashOutput","KillShell","Read","Write","Edit","MultiEdit","NotebookEdit","Glob","Grep","WebFetch","WebSearch","TodoWrite"],"settingSources":["user"],"strictMcpConfig":true,"allowDangerouslySkipPermissions":false}}}"#
         );
     }
 

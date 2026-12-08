@@ -422,5 +422,6 @@ the server's card closes once no other call to it is in flight.
 ## Agent built-in tools
 
 Fronde allows Claude Code's shell, file, search, web and task list tools without a permission
-card. `AskUserQuestion` opens a form card in the chat. Use `threads_start` to delegate work through
+card. `AskUserQuestion` opens a form card in the chat. The `Skill` tool can open a skill from the
+thread's home. Use `threads_start` to delegate work through
 Fronde's thread pool. See [Forms from the agent](../explanation/requests.md#forms-from-the-agent).

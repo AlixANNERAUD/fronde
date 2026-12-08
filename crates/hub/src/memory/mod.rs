@@ -75,6 +75,16 @@ pub struct Core {
     pub memory: String,
 }
 
+impl Core {
+    /// Read the core files without waiting for writers. Each file is replaced atomically.
+    pub fn read(dir: &Path) -> Self {
+        Self {
+            user: read(&dir.join("USER.md")).unwrap_or_default(),
+            memory: read(&dir.join("MEMORY.md")).unwrap_or_default(),
+        }
+    }
+}
+
 pub struct MemoryStore {
     dir: PathBuf,
     memory_limit: usize,
@@ -136,10 +146,7 @@ impl MemoryStore {
 
     /// Read the core without waiting for writers (files are replaced atomically).
     pub fn core_now(&self) -> Core {
-        Core {
-            user: read(&self.dir.join("USER.md")).unwrap_or_default(),
-            memory: read(&self.dir.join("MEMORY.md")).unwrap_or_default(),
-        }
+        Core::read(&self.dir)
     }
 
     pub async fn core(&self) -> Core {

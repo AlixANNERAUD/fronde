@@ -16,6 +16,7 @@ does. Text shown only to people (card labels, page text, French chat notices) is
 
 - The persona: `system_prompt` in `crates/server/src/lib.rs`, and a sub-agent's `SYSTEM_PROMPT` in
   `crates/agent/src/threads/children.rs`.
+- The thread home instructions: `prepare` in `crates/server/src/agent_home.rs`.
 - The hub's MCP `instructions`: `instructions` and `tool_rules` in
   `crates/hub/src/guide.rs`, sent by `crates/hub/src/mcp.rs`.
 - Tool descriptions: the hub's `search_tools` and `use_tool` (`crates/hub/src/tools.rs`),
@@ -321,3 +322,12 @@ the history gives no reason, the entry says so.
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
 | Turn start notices | `crates/agent/src/assistant.rs` `NO_ACCOUNT`, `NOT_CONNECTED` | 2026-12-08 |
+
+## Instructions in the thread's home
+
+- 2026-12-08, `feat(agent): write instructions and skills into the thread's home`.
+  Surface: `agent_home.rs` `prepare`. Change: write the thread's persona and current core memory
+  to `.claude/CLAUDE.md` before each process starts. Rationale: put the thread's instructions
+  alongside its skills. Expected: the provider reads the persona and core memory from the home.
+  Observed: to observe. Scope: Claude Code. Evaluation: `thread_home_refreshes_at_agent_start`
+  checks the files. A live check must confirm the provider loads the instructions.

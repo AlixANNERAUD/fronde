@@ -529,6 +529,97 @@ async fn ws_send_runs_a_turn() {
 }
 
 #[tokio::test]
+async fn thread_home_refreshes_at_agent_start() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut configuration = config(dir.path(), true);
+    configuration.threads.max_running = 1;
+    let data = configuration.data.dir.clone();
+    let memory = data.join("memory");
+    let skills = data.join("skills");
+    fs::create_dir_all(&memory).unwrap();
+    fs::create_dir_all(skills.join("travel/.git")).unwrap();
+    fs::write(memory.join("USER.md"), "Lives in Paris").unwrap();
+    fs::write(memory.join("MEMORY.md"), "Prefers trains").unwrap();
+    fs::write(skills.join("travel/SKILL.md"), "Find a route").unwrap();
+    fs::write(skills.join("travel/.git/HEAD"), "reference").unwrap();
+    let (connector, seen) = fake_connector();
+    let address = start_with(configuration, connector, &site(dir.path())).await;
+    let cookie = sign_in(address).await;
+    let mut socket = open_chat(address, &cookie).await;
+    let (main_log, _, _) = hello_thread(&mut socket, ThreadId::MAIN, 0, None).await;
+    say(
+        &mut socket,
+        ClientMsg::Send {
+            text: "Bonjour".into(),
+            thread: Some(ThreadId::MAIN),
+        },
+    )
+    .await;
+    let first = until_turn_ended(&mut socket).await;
+    let main = seen.lock().unwrap().clone().unwrap();
+    let instructions = main.home.join(".claude/CLAUDE.md");
+    let copied = main.home.join(".claude/skills/travel");
+    assert_eq!(
+        fs::read_to_string(&instructions).unwrap(),
+        format!(
+            "{}\n\n## USER.md\nLives in Paris\n\n## MEMORY.md\nPrefers trains\n",
+            main.system_prompt
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(copied.join("SKILL.md")).unwrap(),
+        "Find a route"
+    );
+    assert!(!copied.join(".git").exists());
+
+    fs::write(&instructions, "Changed by the thread").unwrap();
+    fs::write(copied.join("SKILL.md"), "Changed by the thread").unwrap();
+    fs::write(copied.join("extra"), "Created by the thread").unwrap();
+    fs::write(memory.join("MEMORY.md"), "Prefers direct trains").unwrap();
+    fs::write(skills.join("travel/SKILL.md"), "Find a direct route").unwrap();
+
+    let second = create(&mut socket, "second", "Bonjour").await;
+    hello_thread(&mut socket, second, 0, None).await;
+    until_turn_ended(&mut socket).await;
+    let other = seen.lock().unwrap().clone().unwrap();
+    assert_eq!(other.thread, second);
+    assert_ne!(other.home, main.home);
+
+    hello_thread(
+        &mut socket,
+        ThreadId::MAIN,
+        first.last().unwrap().seq,
+        Some(&main_log),
+    )
+    .await;
+    say(
+        &mut socket,
+        ClientMsg::Send {
+            text: "Encore".into(),
+            thread: Some(ThreadId::MAIN),
+        },
+    )
+    .await;
+    until_turn_ended(&mut socket).await;
+    assert_eq!(
+        seen.lock().unwrap().as_ref().unwrap().thread,
+        ThreadId::MAIN
+    );
+    assert!(
+        fs::read_to_string(&instructions)
+            .unwrap()
+            .ends_with("Prefers direct trains\n")
+    );
+    assert_eq!(
+        fs::read_to_string(copied.join("SKILL.md")).unwrap(),
+        "Find a direct route"
+    );
+    assert!(!copied.join("extra").exists());
+}
+
+#[tokio::test]
 async fn ws_hello_replays_then_streams() {
     let dir = tempfile::tempdir().unwrap();
     let (addr, _) = start(dir.path()).await;

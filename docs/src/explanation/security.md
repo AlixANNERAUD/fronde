@@ -350,6 +350,12 @@ as the browser sent it, port included.
 Fronde allows Claude Code's shell, file, search, web and task list tools and the hub's tools
 without a permission card. Use `threads_start` to delegate work through Fronde's thread pool.
 `AskUserQuestion` opens a form card. Claude Code loads user settings from the thread's home.
+At each start, Fronde writes the thread's persona, `USER.md` and `MEMORY.md` to
+`.claude/CLAUDE.md` in the thread's home. It also replaces `.claude/skills/` with a copy of
+`<data>/skills/` when present. To keep an edit to a skill, make it in `<data>/skills/`.
+Fronde discards changes to the home copies at the next start. Verify on a live thread that
+Claude Code loads `.claude/CLAUDE.md` through the adapter before you rely on it.
+
 Fronde sets the required permission mode when it opens or resumes a session. If the adapter
 cannot set the mode, Fronde reports the failure and sends no prompt. Tool calls that still ask
 for permission open a card in the chat (see [Requests and cards](requests.md#permission-cards)).
