@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod interface;
+pub mod node;
 pub mod request;
 pub mod team;
 pub mod text;

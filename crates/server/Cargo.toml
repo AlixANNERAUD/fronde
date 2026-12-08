@@ -11,10 +11,9 @@ anyhow.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
-futures.workspace = true
-http-body.workspace = true
-axum = { workspace = true, features = ["ws"] }
+axum = { workspace = true, features = ["ws", "http2"] }
 base64.workspace = true
+bytes.workspace = true
 clap.workspace = true
 fronde-agent = { path = "../agent" }
 fronde-db = { path = "../db" }
@@ -23,8 +22,13 @@ fronde-hub = { path = "../hub" }
 fronde-protocol = { path = "../protocol" }
 fronde-requests = { path = "../requests" }
 fronde-wasm = { path = "../wasm" }
+futures.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
+http-body.workspace = true
+# The node is the HTTP/2 server of its connection to the central (ADR 0023).
+hyper = { workspace = true, features = ["server", "http2"] }
+hyper-util = { workspace = true, features = ["tokio", "service", "http2"] }
 iana-time-zone.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 rmcp.workspace = true
@@ -34,13 +38,19 @@ serde_json.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 tokio.workspace = true
-tokio-util.workspace = true
+tokio-rustls.workspace = true
+# The node's WebSocket to the central; the TLS configuration is the node's own.
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+tokio-util = { workspace = true, features = ["io"] }
 tower-http.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 tempfile.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+url.workspace = true
+uuid.workspace = true
+webpki-roots.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
@@ -51,6 +61,7 @@ rustix = { version = "1", features = ["fs"] }
 rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
+fronde-central = { path = "../central" }
 # The `expose_secret_call_sites` architecture test parses the sources.
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
@@ -64,7 +75,6 @@ fronde-hub = { path = "../hub", features = ["testing"] }
 fronde-migration = { path = "../migration" }
 sea-orm.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-tokio-tungstenite.workspace = true
 # The log canary's page: a WebSocket client that logs nothing, so that a secret it sends can reach
 # the captured log only from the server's side.
 tokio-websockets = { version = "0.13", default-features = false, features = ["client", "ring", "getrandom"] }

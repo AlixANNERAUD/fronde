@@ -56,6 +56,9 @@ pub struct Web {
     pub database: fronde_db::DatabaseConnection,
     /// Signalled at each sign-out: every socket closes, and reconnects only with the cookie.
     pub signed_out: watch::Sender<()>,
+    /// Served to the central, which signed the owner in (ADR 0023): no sign-in here, and the
+    /// pages' host is the central's.
+    pub relayed: bool,
 }
 
 /// What signs a browser in. Its cookie holds the HMAC-SHA256 of the password under a key
@@ -184,7 +187,7 @@ pub fn router(web: Web, site_root: &Path) -> Router {
         .route("/auth/sign-in", post(sign_in))
         .route("/auth/sign-out", post(sign_out))
         .route("/auth/services", services)
-        .route("/ws", get(ws::upgrade))
+        .route("/ws", get(ws::upgrade).connect(ws::upgrade))
         .with_state(web.clone())
         .merge(reads.route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in)))
         .merge(assets)
@@ -278,13 +281,13 @@ async fn require_sign_in(State(web): State<Arc<Web>>, request: Request, next: Ne
 
 /// With `auth = "none"` no cookie tells the user's browser from a page of another site that
 /// resolves its own name to this machine (DNS rebinding): only requests for a loopback name are
-/// answered.
+/// answered. Requests relayed by the central come from it alone.
 async fn require_loopback_host(
     State(web): State<Arc<Web>>,
     request: Request,
     next: Next,
 ) -> Response {
-    if web.sign_in.is_none() && !for_loopback_host(request.headers()) {
+    if web.sign_in.is_none() && !web.relayed && !for_loopback_host(request.headers()) {
         return StatusCode::FORBIDDEN.into_response();
     }
     next.run(request).await

@@ -39,6 +39,8 @@ pub struct Config {
     /// one account: see [`Config::accounts`].
     #[serde(default)]
     pub accounts: BTreeMap<String, AccountConfig>,
+    /// The central this node connects to; `fronde link` writes it.
+    pub central: Option<CentralConfig>,
     /// The file this configuration was read from, absolute; [`load`] sets it.
     #[serde(skip)]
     path: Option<PathBuf>,
@@ -107,6 +109,7 @@ impl Config {
             .chain(self.web.as_ref().and_then(|web| web.password.as_ref()))
             .chain(self.secrets.master_key.as_ref())
             .chain(self.agent.oauth_token.as_ref())
+            .chain(self.central.as_ref().map(|central| &central.token))
             .chain(accounts)
             .chain(sources)
     }
@@ -516,6 +519,21 @@ pub enum WebMode {
     /// One conversation and its cards, for a person who does not develop software.
     Simple,
 }
+
+/// `[central]`: the central this node connects to (ADR 0023). The node opens a WebSocket to
+/// it and serves its chat to its owner through it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CentralConfig {
+    /// The central's address, such as `https://central.example`.
+    pub url: Url,
+    /// The node's token. `fronde link` stores it as `{ stored = "central" }`, for the central's
+    /// origin.
+    pub token: Secret,
+}
+
+/// The stored name `fronde link` gives the node's token.
+pub const CENTRAL_TOKEN: &str = "central";
 
 /// The coding agent Fronde talks to over ACP.
 #[derive(Debug, Clone, Deserialize)]
@@ -1402,6 +1420,23 @@ fn parse(text: &str, base: &Path, name: &str) -> anyhow::Result<Config> {
             token.anchor(base);
         }
     }
+    if let Some(central) = &mut config.central {
+        // The central's paths are absolute: it serves from the root of its host.
+        let origin = Origin::parse(central.url.as_str()).context(
+            "[central] url: use the central's address with no path, such as \
+             https://central.example",
+        )?;
+        if !origin.carries_credentials() {
+            bail!("[central] url: use HTTPS unless the central is on loopback");
+        }
+        if config.web.is_none() {
+            bail!("[central] needs [web]: the central shows this node's chat");
+        }
+        central.token.anchor(base);
+        if let Secret::Stored { stored } = &central.token {
+            fronde_db::secrets::check_name(stored).context("[central] token")?;
+        }
+    }
     check_shared_secrets(&config)?;
     check_accounts(&config)?;
     if !config.agent.sandbox {
@@ -1504,6 +1539,11 @@ fn check_shared_secrets(config: &Config) -> anyhow::Result<()> {
     }
     if let Some(token) = &config.agent.oauth_token {
         named.push(("[agent] oauth_token".to_owned(), token.clone(), true));
+    }
+    if let Some(central) = &config.central
+        && !matches!(central.token, Secret::Stored { .. })
+    {
+        named.push(("[central] token".to_owned(), central.token.clone(), true));
     }
     for (name, account) in &config.accounts {
         if let Some(token) = &account.oauth_token {

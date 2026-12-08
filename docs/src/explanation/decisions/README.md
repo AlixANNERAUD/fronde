@@ -27,4 +27,5 @@ its own file instead of being rewritten.
 - [0020](0020-antigravity-provider.md): Antigravity uses a Gemini directory per account, Accepted (2026-12-08)
 - [0021](0021-account-load.md): Load balancing between accounts, Accepted (2026-12-08)
 - [0022](0022-skill-and-memory-proposals.md): Skill and memory proposals, Accepted (2026-12-08)
+- [0023](0023-fronde-central.md): fronde-central, Accepted (2026-12-08)
 - [0024](0024-team-policy.md): Team policy for delegated tasks, Accepted (2026-12-08)

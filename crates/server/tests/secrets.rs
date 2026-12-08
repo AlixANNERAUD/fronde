@@ -156,6 +156,8 @@ const ALLOWED: &[(&str, usize)] = &[
     ("crates/hub/src/services/credentials.rs", 3),
     // The upstream MCP token handed to rmcp's transport.
     ("crates/hub/src/upstream.rs", 1),
+    // The node token in the `Authorization` header of the node's WebSocket to the central.
+    ("crates/server/src/central.rs", 1),
     // The command-line client gives the hub token to the MCP transport.
     ("crates/server/src/client.rs", 2),
     // `check_token`'s length, `check_password`'s length and compare with the token,

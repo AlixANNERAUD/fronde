@@ -1,0 +1,409 @@
+//! The central alone: sign-in, pairing, the node endpoint and the pages. The relay to a real
+//! node is tested in `crates/server/tests/central.rs`.
+
+use fronde_protocol::node::{NODE_PROTOCOL, NODE_PROTOCOL_HEADER};
+use reqwest::StatusCode;
+use reqwest::header::{CONTENT_TYPE, COOKIE, LOCATION, ORIGIN, SET_COOKIE};
+use std::net::SocketAddr;
+use std::path::Path;
+use std::time::Duration;
+use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest as _};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+struct Running {
+    address: SocketAddr,
+    db: fronde_central::DatabaseConnection,
+    _directory: tempfile::TempDir,
+}
+
+async fn start() -> Running {
+    let directory = tempfile::tempdir().unwrap();
+    let config = config(directory.path());
+    let (address, _) = fronde_central::start(config.clone()).await.unwrap();
+    let db = fronde_central::open(&config.data.dir).await.unwrap();
+    Running {
+        address,
+        db,
+        _directory: directory,
+    }
+}
+
+fn config(directory: &Path) -> fronde_central::config::Config {
+    toml::from_str(&format!(
+        "[server]\nlisten = \"127.0.0.1:0\"\n\n[data]\ndir = {:?}\n",
+        directory.join("data").display().to_string()
+    ))
+    .unwrap()
+}
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+}
+
+/// Posts the form `body` to `path`, as a page of the central does.
+async fn post(
+    address: SocketAddr,
+    path: &str,
+    body: &str,
+    cookie: Option<&str>,
+) -> reqwest::Response {
+    let mut request = client()
+        .post(format!("http://{address}{path}"))
+        .header(ORIGIN, format!("http://{address}"))
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(body.to_owned());
+    if let Some(cookie) = cookie {
+        request = request.header(COOKIE, cookie);
+    }
+    timeout(WAIT, request.send()).await.unwrap().unwrap()
+}
+
+async fn get(address: SocketAddr, path: &str, cookie: Option<&str>) -> reqwest::Response {
+    let mut request = client().get(format!("http://{address}{path}"));
+    if let Some(cookie) = cookie {
+        request = request.header(COOKIE, cookie);
+    }
+    timeout(WAIT, request.send()).await.unwrap().unwrap()
+}
+
+fn location(response: &reqwest::Response) -> &str {
+    response.headers()[LOCATION].to_str().unwrap()
+}
+
+/// The `name=value` of the sign-in cookie a response sets.
+fn sign_in_cookie(response: &reqwest::Response) -> String {
+    response
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().unwrap())
+        .find(|value| value.starts_with("fronde_central="))
+        .expect("a sign-in cookie")
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+async fn sign_in(address: SocketAddr, name: &str, password: &str) -> String {
+    let response = post(
+        address,
+        "/central/sign-in",
+        &format!("name={name}&password={password}"),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&response), "/");
+    sign_in_cookie(&response)
+}
+
+async fn pair(address: SocketAddr, code: &str, node_id: &str) -> reqwest::Response {
+    let body = serde_json::json!({
+        "code": code,
+        "node_id": node_id,
+        "name": "laptop",
+        "platform": "linux",
+    });
+    timeout(
+        WAIT,
+        client()
+            .post(format!("http://{address}/node/pair"))
+            .header(CONTENT_TYPE, "application/json")
+            .body(body.to_string())
+            .send(),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+}
+
+/// Opens `GET /node/ws` with `token` and `version`; the status of the answer.
+async fn connect(address: SocketAddr, token: &str, version: Option<u32>) -> (u16, String) {
+    let mut request = format!("ws://{address}/node/ws")
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    if let Some(version) = version {
+        request
+            .headers_mut()
+            .insert(NODE_PROTOCOL_HEADER, version.into());
+    }
+    match timeout(WAIT, tokio_tungstenite::connect_async(request))
+        .await
+        .unwrap()
+    {
+        Ok((_, response)) => (response.status().as_u16(), String::new()),
+        Err(tungstenite::Error::Http(response)) => (
+            response.status().as_u16(),
+            String::from_utf8_lossy(response.body().as_deref().unwrap_or_default()).into_owned(),
+        ),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[tokio::test]
+async fn a_person_signs_in_with_their_name_and_password() {
+    let central = start().await;
+    let password = fronde_central::people::add(&central.db, "maman")
+        .await
+        .unwrap();
+
+    let response = get(central.address, "/", None).await;
+    assert_eq!(location(&response), "/central/sign-in");
+    let response = get(central.address, "/central/", None).await;
+    assert_eq!(location(&response), "/central/sign-in");
+
+    let wrong = post(
+        central.address,
+        "/central/sign-in",
+        "name=maman&password=wrong",
+        None,
+    )
+    .await;
+    assert_eq!(location(&wrong), "/central/sign-in?error=1");
+    assert!(wrong.headers().get(SET_COOKIE).is_none());
+    let nobody = post(
+        central.address,
+        "/central/sign-in",
+        &format!("name=papa&password={}", *password),
+        None,
+    )
+    .await;
+    assert_eq!(location(&nobody), "/central/sign-in?error=1");
+
+    let cookie = sign_in(central.address, "maman", &password).await;
+    let home = get(central.address, "/central/", Some(&cookie)).await;
+    assert_eq!(home.status(), StatusCode::OK);
+    let page = home.text().await.unwrap();
+    assert!(page.contains("Bonjour maman"), "{page}");
+    assert!(page.contains("Aucune machine"), "{page}");
+    // No node yet: the person's page.
+    let response = get(central.address, "/", Some(&cookie)).await;
+    assert_eq!(location(&response), "/central/");
+
+    // A new password signs every browser out.
+    fronde_central::people::reset(&central.db, "maman")
+        .await
+        .unwrap();
+    let response = get(central.address, "/central/", Some(&cookie)).await;
+    assert_eq!(location(&response), "/central/sign-in");
+}
+
+#[tokio::test]
+async fn a_form_from_another_site_is_refused() {
+    let central = start().await;
+    let password = fronde_central::people::add(&central.db, "maman")
+        .await
+        .unwrap();
+    let response = timeout(
+        WAIT,
+        client()
+            .post(format!("http://{}/central/sign-in", central.address))
+            .header(ORIGIN, "http://evil.example")
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(format!("name=maman&password={}", *password))
+            .send(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_person_changes_their_password() {
+    let central = start().await;
+    let password = fronde_central::people::add(&central.db, "maman")
+        .await
+        .unwrap();
+    let cookie = sign_in(central.address, "maman", &password).await;
+
+    let short = post(
+        central.address,
+        "/central/password",
+        &format!("current={}&new=short&again=short", *password),
+        Some(&cookie),
+    )
+    .await;
+    assert!(short.text().await.unwrap().contains("au moins"));
+
+    let changed = post(
+        central.address,
+        "/central/password",
+        &format!(
+            "current={}&new=le+nouveau+secret&again=le+nouveau+secret",
+            *password
+        ),
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    let new_cookie = sign_in_cookie(&changed);
+    assert!(
+        changed
+            .text()
+            .await
+            .unwrap()
+            .contains("Mot de passe changé")
+    );
+    // The old cookie is signed out; the one the answer set works.
+    let response = get(central.address, "/central/", Some(&cookie)).await;
+    assert_eq!(location(&response), "/central/sign-in");
+    let response = get(central.address, "/central/", Some(&new_cookie)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    sign_in(central.address, "maman", "le+nouveau+secret").await;
+}
+
+#[tokio::test]
+async fn a_code_pairs_one_node_once() {
+    let central = start().await;
+    fronde_central::people::add(&central.db, "maman")
+        .await
+        .unwrap();
+    fronde_central::people::add(&central.db, "papa")
+        .await
+        .unwrap();
+    let node_id = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
+
+    let response = pair(central.address, "AAAA-BBBB-CCCC", node_id).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(
+        response
+            .text()
+            .await
+            .unwrap()
+            .contains("wrong, used or expired")
+    );
+
+    let code = fronde_central::nodes::new_code(&central.db, "maman")
+        .await
+        .unwrap();
+    // Typed in lowercase, as a person may.
+    let response = pair(central.address, &code.to_lowercase(), node_id).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer: serde_json::Value =
+        serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+    let token = answer["token"].as_str().unwrap().to_owned();
+    assert_eq!(token.len(), 64);
+    let again = pair(central.address, &code, node_id).await;
+    assert_eq!(again.status(), StatusCode::FORBIDDEN);
+
+    let nodes = fronde_central::nodes::of(&central.db, "maman")
+        .await
+        .unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0].name, "laptop");
+    assert_ne!(nodes[0].token_digest, token, "only the digest is kept");
+
+    // Another person cannot take the node.
+    let code = fronde_central::nodes::new_code(&central.db, "papa")
+        .await
+        .unwrap();
+    let response = pair(central.address, &code, node_id).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(response.text().await.unwrap().contains("another person"));
+
+    // Pairing again with the owner's code gives a new token; the old one stops working.
+    let code = fronde_central::nodes::new_code(&central.db, "maman")
+        .await
+        .unwrap();
+    let response = pair(central.address, &code, node_id).await;
+    let answer: serde_json::Value =
+        serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+    let new_token = answer["token"].as_str().unwrap();
+    assert_ne!(new_token, token);
+    assert_eq!(
+        connect(central.address, &token, Some(NODE_PROTOCOL))
+            .await
+            .0,
+        401
+    );
+}
+
+#[tokio::test]
+async fn a_node_connects_with_its_token_and_version() {
+    let central = start().await;
+    fronde_central::people::add(&central.db, "maman")
+        .await
+        .unwrap();
+    let code = fronde_central::nodes::new_code(&central.db, "maman")
+        .await
+        .unwrap();
+    let response = pair(
+        central.address,
+        &code,
+        "6f9619ff-8b86-4011-b42d-00c04fc964ff",
+    )
+    .await;
+    let answer: serde_json::Value =
+        serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+    let token = answer["token"].as_str().unwrap();
+
+    let (status, refusal) = connect(central.address, token, Some(NODE_PROTOCOL + 1)).await;
+    assert_eq!(status, 400);
+    assert!(
+        refusal.contains(&format!("protocol {NODE_PROTOCOL}"))
+            && refusal.contains(&(NODE_PROTOCOL + 1).to_string()),
+        "{refusal}"
+    );
+    let (status, refusal) = connect(central.address, token, None).await;
+    assert_eq!(status, 400);
+    assert!(refusal.contains("none"), "{refusal}");
+    let (status, refusal) = connect(central.address, "not a token", Some(NODE_PROTOCOL)).await;
+    assert_eq!(status, 401);
+    assert!(refusal.contains("fronde link"), "{refusal}");
+    assert_eq!(
+        connect(central.address, token, Some(NODE_PROTOCOL)).await.0,
+        101
+    );
+}
+
+#[tokio::test]
+async fn an_offline_node_is_refused_at_once() {
+    let central = start().await;
+    let password = fronde_central::people::add(&central.db, "maman")
+        .await
+        .unwrap();
+    let cookie = sign_in(central.address, "maman", &password).await;
+    let page = post(central.address, "/central/pair", "", Some(&cookie)).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let page = page.text().await.unwrap();
+    let code = page
+        .split_once("<p class=\"code\">")
+        .and_then(|(_, tail)| tail.split_once("</p>"))
+        .unwrap()
+        .0;
+    let node_id = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
+    assert_eq!(
+        pair(central.address, code, node_id).await.status(),
+        StatusCode::OK
+    );
+
+    let password = fronde_central::people::add(&central.db, "papa")
+        .await
+        .unwrap();
+    let other_cookie = sign_in(central.address, "papa", &password).await;
+    let other_cookie = format!("{other_cookie}; fronde_node={node_id}");
+    let other = get(central.address, "/t/2", Some(&other_cookie)).await;
+    assert_eq!(location(&other), "/central/");
+
+    let response = get(central.address, "/t/2", Some(&cookie)).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        response
+            .text()
+            .await
+            .unwrap()
+            .contains("laptop est hors ligne")
+    );
+    let home = get(central.address, "/central/", Some(&cookie)).await;
+    assert!(home.text().await.unwrap().contains("jamais connectée"));
+}

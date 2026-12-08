@@ -180,6 +180,16 @@ The types of the messages come from `crates/protocol`, so they cannot drift from
 The earlier Dioxus interface (`crates/web`, with its logic in `crates/client`) stays until its
 removal ([choose the web interface](../how-to/choose-the-web-interface.md)).
 
+## The central
+
+`fronde-central` (`crates/central`) is a second binary for a household. It signs people in with
+a name and a password, and it relays each person's browser to one of their nodes. A node opens
+a WebSocket to the central and keeps it open. The binary messages of that WebSocket carry one
+HTTP/2 connection, on which the central sends the browser's requests and the node answers with
+its usual chat routes. The central runs no agent and stores no conversation. See
+[Set up a central](../how-to/set-up-a-central.md) and
+[ADR 0023](decisions/0023-fronde-central.md).
+
 ## Wasm components
 
 `crates/wasm` runs WebAssembly components that bring tools, sandboxed and with a deny-by-default
@@ -214,7 +224,5 @@ component; moving to it means a component linker for this world, with no change 
 
 These are designed but **not built yet**:
 
-- **Federation.** Several Fronde instances linked together: a node, such as a laptop, opens an
-  outgoing WebSocket over TLS (`wss://`) to the main instance, which reaches the node's tools over
-  MCP inside that socket. TLS is mandatory between instances, with a self-signed certificate
-  generated at first start and trusted by pinning its SHA-256 fingerprint, exchanged when pairing.
+- **More of the central.** The central starts one node process for each person on the server,
+  sends push notifications for the nodes, and relays the browser extension.

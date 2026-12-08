@@ -44,6 +44,20 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
+    /// Pair a stopped node with a central, store its token and write [central] into the
+    /// configuration.
+    Link {
+        /// The central's address, such as https://central.example.
+        url: String,
+        /// The one-time code the central shows under "Ajouter une machine".
+        #[arg(long)]
+        code: String,
+        /// The name the central shows for this node; the machine's name by default.
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        config: PathBuf,
+    },
     /// Manage the systemd user service.
     Service {
         #[command(subcommand)]
@@ -386,6 +400,17 @@ async fn run(command: &Command) -> anyhow::Result<ExitCode> {
         } => {
             let config = fronde_hub::config::load(config)?;
             fronde::codex::login_in_terminal(&config, name, &mut std::io::stdout())
+                .await
+                .map(|()| ExitCode::SUCCESS)
+        }
+        Command::Link {
+            url,
+            code,
+            name,
+            config,
+        } => {
+            fronde::hardening::harden()?;
+            fronde::central::link(config, url, code, name.clone(), &mut std::io::stdout())
                 .await
                 .map(|()| ExitCode::SUCCESS)
         }

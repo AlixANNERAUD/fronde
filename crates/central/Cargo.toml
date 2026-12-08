@@ -1,0 +1,47 @@
+[package]
+name = "fronde-central"
+description = "The central of Fronde: signs people in and relays their traffic to their nodes."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+argon2 = "0.6"
+axum = { workspace = true, features = ["ws"] }
+bytes.workspace = true
+chrono.workspace = true
+clap.workspace = true
+fronde-db = { path = "../db" }
+fronde-entity = { path = "../entity" }
+fronde-fs = { path = "../fs" }
+fronde-migration = { path = "../migration" }
+fronde-protocol = { path = "../protocol" }
+futures.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
+# The central is the HTTP/2 client of each node's connection (ADR 0023).
+hyper = { workspace = true, features = ["client", "http1", "http2"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+sea-orm.workspace = true
+serde.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tokio-util = { workspace = true, features = ["io"] }
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+zeroize = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

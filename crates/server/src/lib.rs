@@ -2,6 +2,7 @@
 
 mod agent_home;
 mod antigravity;
+pub mod central;
 pub mod check;
 pub mod codex;
 pub mod config_edit;
@@ -1263,6 +1264,8 @@ async fn start_with_stdio(
     if let Some(key) = &key {
         fronde_db::secrets::upgrade_key_check(&db, key).await?;
     }
+    // Read once, here: a new token comes with `fronde link`, which asks for a restart.
+    let central = central::token(&config, &db, key.as_deref()).await?;
     let components = wasm_sources(&config, &db).await?;
     // Secrets given in a card "for this conversation": in memory only.
     let ephemeral = Arc::new(EphemeralSecrets::new());
@@ -1438,7 +1441,29 @@ async fn start_with_stdio(
         .map(|threads| reports::Reports::new(&data_dir, db.clone(), threads.clone()));
     let mut app = router_with_reports(hub, token, threads, reports.clone());
     let agent_router = agent_listener.map(|listener| (listener, app.clone()));
+    let mut central_link = None;
     if let Some((threads, requests, sign_in, secure_cookie, simple)) = chat {
+        let reports = reports.expect("the chat has a report catalogue");
+        // The chat as the central relays it: the central signed the owner in, and checks the
+        // scheme of its own pages.
+        if let Some((url, token)) = central {
+            let relayed = web::router(
+                web::Web {
+                    threads: threads.clone(),
+                    requests: requests.clone(),
+                    owner: user.clone(),
+                    sign_in: None,
+                    secure_cookie: false,
+                    simple,
+                    reports: reports.clone(),
+                    database: db.clone(),
+                    signed_out: Default::default(),
+                    relayed: true,
+                },
+                site_root,
+            );
+            central_link = Some(central::run(url, token, relayed));
+        }
         app = app.merge(web::router(
             web::Web {
                 threads,
@@ -1447,9 +1472,10 @@ async fn start_with_stdio(
                 sign_in,
                 secure_cookie,
                 simple,
-                reports: reports.expect("the chat has a report catalogue"),
+                reports,
                 database: db,
                 signed_out: Default::default(),
+                relayed: false,
             },
             site_root,
         ));
@@ -1463,6 +1489,9 @@ async fn start_with_stdio(
         background.spawn(purge);
         if let Some(scheduler) = scheduler {
             background.spawn(scheduler);
+        }
+        if let Some(link) = central_link {
+            background.spawn(link);
         }
         if let Some((listener, router)) = agent_router {
             background.spawn(async move {

@@ -302,6 +302,28 @@ password = { file = "fronde.password" }
 One Fronde serves one person. A `[users]` table, which an earlier version used for several people,
 is refused: remove it and set `[web] password`.
 
+## `[central]`
+
+Optional. With it, the node connects to a `fronde-central` and serves its chat to its owner
+through it (see [Set up a central](../how-to/set-up-a-central.md)). `fronde link` writes this
+section. It needs `[web]`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `url` | URL | required | The central's address, with no path, such as `https://central.example`. Use HTTPS for a central outside loopback. |
+| `token` | secret | required | The node token. `fronde link` stores it as `{ stored = "central" }`, for the central's origin. An operator can supply the token from a file or environment variable. |
+
+```toml
+[central]
+url = "https://fronde.example.org"
+token = { stored = "central" }
+```
+
+The node reads the token once, at start. A token that the central does not know (the node was
+removed) makes the node log the refusal and stop connecting; the rest of the node keeps
+running. Requests that come through the central skip `[web] password`: the central signed the
+owner in.
+
 ## `[accounts.<name>]`
 
 Optional. The provider subscriptions the agents sign in with, one section per account. Every

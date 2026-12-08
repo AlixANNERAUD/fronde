@@ -34,6 +34,7 @@
 - [Run behind a reverse proxy](how-to/reverse-proxy.md)
 - [Install the Fronde browser extension](how-to/install-the-browser-extension.md)
 - [Publish the browser extension](how-to/publish-the-browser-extension.md)
+- [Set up a central and link your machines](how-to/set-up-a-central.md)
 - [Develop and contribute](how-to/develop.md)
 
 # Reference
@@ -41,6 +42,7 @@
 - [Configuration](reference/configuration.md)
 - [Command line](reference/command-line.md)
 - [Pages and endpoints](reference/endpoints.md)
+- [Central](reference/central.md)
 - [Tools](reference/tools.md)
 - [Instruction journal](reference/instruction-journal.md)
 - [Data directory](reference/data-directory.md)
@@ -82,4 +84,5 @@
   - [0020. Antigravity uses a Gemini directory per account](explanation/decisions/0020-antigravity-provider.md)
   - [0021. Load balancing between accounts](explanation/decisions/0021-account-load.md)
   - [0022. Skill and memory proposals](explanation/decisions/0022-skill-and-memory-proposals.md)
+  - [0023. fronde-central](explanation/decisions/0023-fronde-central.md)
   - [0024. Team policy for delegated tasks](explanation/decisions/0024-team-policy.md)

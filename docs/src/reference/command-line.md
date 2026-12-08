@@ -214,6 +214,21 @@ code expires or is refused, or when another sign-in of the account holds
 `<data>/accounts/<name>/login.lock`. Fronde may run at the same time. Agents read the new
 sign-in at their next start.
 
+## `fronde link`
+
+```text
+fronde link <central address> --code <code> [--name <name>] --config <file>
+```
+
+Pairs this node with a `fronde-central` (see
+[Set up a central](../how-to/set-up-a-central.md)). The code comes from the central's page,
+*Ajouter une machine*, and works once within 10 minutes. The command sends the code, the node's
+identifier, its name (`--name`, the machine's host name by default) and its operating system to
+the central. It stores the token that the central returns as the stored secret `central`, for
+the central's origin, and writes `[central]` into the configuration file. It keeps the rest of
+the file as written. The configuration must have `[web]`. Stop the node before pairing. Start
+`fronde serve` after the command succeeds.
+
 ## `fronde healthcheck`
 
 Exits with 0 when the server configured in the file answers `GET /health` with a success within
