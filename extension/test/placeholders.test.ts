@@ -68,6 +68,18 @@ describe("bodies and addresses", () => {
     );
   });
 
+  test("replaces the short names of a password, a PIN and a one-time code", () => {
+    const vault = new Vault();
+    expect(redactText(origin, "user=ann&pass=a1&pwd=b2&PIN=c3&otp=d4", vault)).toBe(
+      "user=ann&pass={{fronde:pass}}&pwd={{fronde:pwd}}&PIN={{fronde:pin}}&otp={{fronde:otp}}",
+    );
+    expect(redactText(origin, '{"pin":"1234","otp":"567890"}', vault)).toBe(
+      '{"pin":"{{fronde:pin}}","otp":"{{fronde:otp}}"}',
+    );
+    const other = "shipping=slow&passenger=2&compass=north";
+    expect(redactText(origin, other, vault)).toBe(other);
+  });
+
   test("replaces web tokens under any name", () => {
     expect(redactText(origin, `{"data":"${token}"}`, new Vault())).toBe('{"data":"{{fronde:jwt}}"}');
   });

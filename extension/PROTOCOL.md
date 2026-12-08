@@ -332,10 +332,11 @@ Placeholders replace:
   such as `Bearer`, stays);
 - the values of headers, query parameters, form fields and JSON members whose name contains
   `token`, `secret`, `password`, `passwd`, `session`, `csrf`, `xsrf`, `apikey`, `api_key`,
-  `api-key`, `credential` or `authorization`;
+  `api-key`, `credential` or `authorization`, or is exactly `pass`, `pwd`, `pin` or `otp`;
 - JSON Web Tokens anywhere in a URL or a body.
 
-Replacement is by name and by shape. A secret under another name stays visible.
+Replacement is by name and by shape. A secret under another name stays visible. A JSON member
+whose value is a number, such as a PIN, stays visible too.
 
 Limits:
 

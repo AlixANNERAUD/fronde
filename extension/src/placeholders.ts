@@ -51,7 +51,8 @@ export class Vault {
   }
 }
 
-const SECRET_NAME = /token|secret|passw(or)?d|session|csrf|xsrf|api[-_]?key|credential|authorization/i;
+// The short names count only as a whole name: "pin" is also a part of "shipping".
+const SECRET_NAME = /token|secret|passw(or)?d|session|csrf|xsrf|api[-_]?key|credential|authorization|^(pass|pwd|pin|otp)$/i;
 const SECRET_HEADERS = new Set(["authorization", "proxy-authorization"]);
 const COOKIE_HEADERS = new Set(["cookie", "set-cookie"]);
 
