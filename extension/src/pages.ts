@@ -121,11 +121,12 @@ async function downloadStarted(tab: string, click: () => Promise<unknown>, timeo
   const started = new Promise<string>((resolve) => (found = resolve));
   const listener = (item: chrome.downloads.DownloadItem): void => {
     const url = item.finalUrl || item.url;
-    // Not a download that the person started on another site at the same time.
+    // Not a download that the person started on another site at the same time. A `data:` address
+    // names no origin, so only its referrer tells where it comes from.
     const ours = [url, item.url, item.referrer ?? ""].some(
       (address) => address.startsWith(`${origin}/`) || address.startsWith(`blob:${origin}/`),
     );
-    if (!ours && !url.startsWith("data:")) return;
+    if (!ours) return;
     void browser.downloads
       .cancel(item.id)
       .then(() => browser.downloads.erase({ id: item.id }))

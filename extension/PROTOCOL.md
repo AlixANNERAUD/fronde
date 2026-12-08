@@ -291,7 +291,7 @@ and the result is `failed`.
 - `download` with `url` reads that address with the browser's cookies. With `ref` or `selector`,
   it clicks the element, takes the address of the download that starts, cancels the browser's copy
   and reads the address again. This does not work for a download that answers a form post or that
-  can be read only once.
+  can be read only once, or for a `data:` download of a page that sends no referrer.
 - Page actions reach the top frame only. Frames and closed shadow roots are not visible.
 
 ## Network record

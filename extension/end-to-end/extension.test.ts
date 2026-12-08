@@ -28,6 +28,7 @@ const APPLICATION = `<!doctype html><title>Test bank</title>
 <label>Pin <input type="password" value="9999"></label>
 <button onclick="document.getElementById('name').textContent = 'clicked ' + search.value">Apply</button>
 <a href="/export.csv">Export</a>
+<a id="inline" download="note.txt" href="data:text/plain,inline">Note</a>
 <script>
   // Late enough for the recorder to be in place, as for a request that follows a click.
   setTimeout(async () => {
@@ -294,6 +295,8 @@ describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, ()
     const file = await node.value({ type: "page", action: "download", tab, selector: "a" });
     expect(file).toMatchObject({ filename: "export.csv", url: `${origin}/export.csv`, truncated: false });
     expect(decoded(file.body)).toContain("2026-12-08,12");
+    const inline = await node.value({ type: "page", action: "download", tab, selector: "#inline" });
+    expect(decoded(inline.body)).toBe("inline");
   });
 
   test("exports the service's cookies after a click", async () => {
