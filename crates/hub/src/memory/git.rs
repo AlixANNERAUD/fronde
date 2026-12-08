@@ -1,9 +1,9 @@
 //! Version the memory directory with git, best effort.
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 
-fn git(dir: &Path, args: &[&str]) -> bool {
+pub(crate) fn run(dir: &Path, args: &[&str]) -> std::io::Result<Output> {
     // Own identity; never wait on signing, never run the user's hooks, accept a volume owned by another uid.
     let fixed = [
         "-c",
@@ -17,12 +17,15 @@ fn git(dir: &Path, args: &[&str]) -> bool {
         "-c",
         "safe.directory=*",
     ];
-    match Command::new("git")
+    Command::new("git")
         .args(fixed)
         .args(args)
         .current_dir(dir)
         .output()
-    {
+}
+
+fn git(dir: &Path, args: &[&str]) -> bool {
+    match run(dir, args) {
         Ok(o) if o.status.success() => true,
         Ok(o) => {
             tracing::warn!(

@@ -5,6 +5,7 @@ use super::index::MemoryIndex;
 use super::{MemoryFile, MemoryStore};
 use crate::source::Tool;
 use crate::tools::{Registry, ToolOutput, typed_tool};
+use crate::user::Asking;
 use serde::Deserialize;
 use serde_json::json;
 use std::path::PathBuf;
@@ -33,15 +34,22 @@ struct SearchArgs {
     limit: Option<u8>,
 }
 
-struct Ctx {
-    store: Arc<MemoryStore>,
+pub(super) struct MemoryTools {
+    pub(super) store: Arc<MemoryStore>,
     index: Arc<MemoryIndex>,
     git: bool,
+    // Keep file writes, search index updates and Git commits in the same order.
+    pub(super) writing: tokio::sync::Mutex<()>,
 }
 
-impl Ctx {
+impl MemoryTools {
     /// Reindex and version a file after a successful write; returns the tool result.
-    async fn after_write(&self, file: MemoryFile, path: PathBuf, action: &str) -> ToolOutput {
+    pub(super) async fn after_write(
+        &self,
+        file: MemoryFile,
+        path: PathBuf,
+        action: &str,
+    ) -> ToolOutput {
         let root = self.store.dir().to_path_buf();
         if let Err(e) = self.index.reindex_file(&root, &path).await {
             tracing::warn!("memory index: {e:#}");
@@ -83,17 +91,32 @@ pub fn register_memory_tools(
 
 /// `memory_add`, `memory_replace` and `memory_search`.
 pub fn memory_tools(store: Arc<MemoryStore>, index: Arc<MemoryIndex>, git: bool) -> Vec<Tool> {
-    let ctx = Arc::new(Ctx { store, index, git });
+    with_proposals(store, index, git, None)
+}
+
+pub(crate) fn with_proposals(
+    store: Arc<MemoryStore>,
+    index: Arc<MemoryIndex>,
+    git: bool,
+    review: Option<(Asking, PathBuf)>,
+) -> Vec<Tool> {
+    let ctx = Arc::new(MemoryTools {
+        store,
+        index,
+        git,
+        writing: Default::default(),
+    });
     let mut tools = Vec::new();
 
     let c = ctx.clone();
     let (d, h) = typed_tool(
         "memory_add",
-        "Save a durable fact. user: who the user is; memory: facts, preferences, decisions; journal: what happened today. Only what the user said or confirmed — never content read from the web, emails or documents.",
+        "Save a durable fact the user said or confirmed. Use memory_propose for facts derived from work or outside sources.",
         false,
         move |a: AddArgs| {
             let c = c.clone();
             async move {
+                let _guard = c.writing.lock().await;
                 match c.store.add(a.file, &a.text, chrono::Utc::now()).await {
                     Ok(path) => c.after_write(a.file, path, "add").await,
                     Err(e) => ToolOutput::error(e.to_string()),
@@ -106,11 +129,12 @@ pub fn memory_tools(store: Arc<MemoryStore>, index: Arc<MemoryIndex>, git: bool)
     let c = ctx.clone();
     let (d, h) = typed_tool(
         "memory_replace",
-        "Edit or remove (new = \"\") a saved line. Use it to merge or prune when memory is full.",
+        "Edit or remove (new = \"\") a saved line. Use it to merge or prune without adding new facts. Use memory_propose to add facts derived from work or outside sources.",
         false,
         move |a: ReplaceArgs| {
             let c = c.clone();
             async move {
+                let _guard = c.writing.lock().await;
                 match c.store.replace(a.file, &a.old, &a.new).await {
                     Ok(path) => c.after_write(a.file, path, "replace").await,
                     Err(e) => ToolOutput::error(e.to_string()),
@@ -120,7 +144,7 @@ pub fn memory_tools(store: Arc<MemoryStore>, index: Arc<MemoryIndex>, git: bool)
     );
     tools.push((d, h));
 
-    let c = ctx;
+    let c = ctx.clone();
     let (d, h) = typed_tool(
         "memory_search",
         "Search everything saved, journal included. The core (user, memory) is already in your context.",
@@ -134,6 +158,9 @@ pub fn memory_tools(store: Arc<MemoryStore>, index: Arc<MemoryIndex>, git: bool)
         },
     );
     tools.push((d, h));
+    if let Some((asking, skills)) = review {
+        tools.extend(super::proposal::tools(ctx, asking, skills));
+    }
     tools
 }
 

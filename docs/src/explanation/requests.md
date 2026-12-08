@@ -59,8 +59,9 @@ in its own field. It never has to parse prose, and never gets a label it did not
 
 ## Who asks, who answers
 
-You answer every request, from any signed-in page. A card that grants something lasting is
-marked as such: a sub-agent, and a turn a sub-agent's result started, cannot ask for it.
+You answer every request, from any signed-in page. A card that grants a lasting permission, such as setting up an integration, is marked as such.
+A sub-agent and a turn that a sub-agent's result starts cannot ask for it. Sub-agents can propose
+skills and memory changes for you to review.
 
 The hub knows who asks. Each of Fronde's threads has its own agent, which reaches `/mcp` with a
 token of its own, made when its process starts and kept in memory: its questions are tied to its

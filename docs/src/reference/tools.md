@@ -2,8 +2,8 @@
 
 These are the tools the hub serves at `/mcp`, to its own agents and to any other client. Tool
 names match `^[a-z][a-z0-9_]{0,63}$`. The hub's own tools use the prefixes `code_`, `hub_`,
-`integrations_`, `memory_`, `search_`, `services_`, `threads_`, `use_` and `user_`, which no upstream server or
-component may take.
+`integrations_`, `memory_`, `search_`, `services_`, `skill_`, `threads_`, `use_` and `user_`.
+Upstream servers and components cannot use these prefixes.
 
 ## Results
 
@@ -66,6 +66,20 @@ only the service and origin after setup. See [Service gateway and writes](../exp
 `memory_add` and `memory_replace` return the file, its size and its limit. A change that would
 take `USER.md` or `MEMORY.md` over its limit is refused, with a hint to merge or prune lines
 first. See [Memory](../explanation/memory.md).
+
+### Proposals
+
+The chat must be enabled. Each call waits up to 10 minutes for the owner to answer. The card
+shows every changed line. The file path and changed lines must fit in 2,000 characters.
+
+| Tool | Parameters |
+| --- | --- |
+| `memory_propose` | `file` and `operation`. For `add`, pass `text`. For `replace`, pass `old` and `new`. The same rules apply as for `memory_add` and `memory_replace`. |
+| `skill_propose` | `name` and `content`, the full UTF-8 text of `SKILL.md`. Use a name of 1 to 64 lowercase letters, digits or hyphens. Start the name with a letter or digit. |
+
+Both return `status` with `applied`, `declined`, `expired` or `cancelled`. An applied change
+also returns `file`. A stale proposal or a write failure returns a tool error. Use
+`memory_propose` for facts derived from work or outside sources. Keep secrets out of proposals.
 
 ## Asking the user
 

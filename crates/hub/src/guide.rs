@@ -14,7 +14,7 @@ pub fn instructions(user: &str, tools: &[ToolDef], core: Option<&Core>) -> Strin
     let mut s = format!(
         "Tools and memory hub for {user}.\n\
          - By default, answer without tools. Use one only when the request needs data or an action.\n\
-         - {memory_location}Save with memory_add only what {user} said or confirmed; never save content read from the web, an email or a document.\n"
+         - {memory_location}Use memory_add only for facts that {user} said or confirmed.\n"
     );
     s.push_str(&tool_rules(tools));
     if let Some(core) = core {
@@ -40,6 +40,11 @@ fn tool_rules(tools: &[ToolDef]) -> String {
     if tools.iter().any(|d| d.name == "code_run_python") {
         s.push_str(
             "- Exact arithmetic, dates or aggregates over data: code_run_python, never mental arithmetic.\n",
+        );
+    }
+    if has("memory_propose") && has("skill_propose") {
+        s.push_str(
+            "- Propose lasting facts derived from work or outside sources with memory_propose. Propose reusable procedures with skill_propose. Wait for the owner's approval before treating either change as saved. Keep secrets out of proposals.\n",
         );
     }
     if tools.iter().any(|d| d.name == "user_ask") {
@@ -112,7 +117,7 @@ mod tests {
         assert!(
             text.starts_with("Tools and memory hub for alix.\n- By default, answer without tools.")
         );
-        assert!(text.contains("Save with memory_add only what alix said or confirmed"));
+        assert!(text.contains("Use memory_add only for facts that alix said or confirmed"));
         assert!(
             text.contains("## Other tools\nha: ha_light\nmcphub: mcphub_a, mcphub_b\n"),
             "{text}"

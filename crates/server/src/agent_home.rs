@@ -138,6 +138,7 @@ fn prepare_provider_files(spec: &mut AgentSpec, data: &Path) -> anyhow::Result<(
         Instructions::SystemPrompt => spec.system_prompt = text,
     }
 
+    let _skills = fronde_hub::skills::lock();
     let source = data.join("skills");
     let skills = spec.home.join(files.skills);
     private_directory(skills.parent().expect("skills are in the home"))?;

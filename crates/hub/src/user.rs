@@ -525,7 +525,7 @@ async fn user_ask(asking: &Asking, context: CallContext, args: AskArgs) -> ToolO
 
 /// An outside client asks under the name it chose: one the card can show without passing for
 /// Fronde, or what to fix.
-fn check_asker(caller: &Caller) -> Result<(), String> {
+pub(crate) fn check_asker(caller: &Caller) -> Result<(), String> {
     let Caller::Mcp(name) = caller else {
         return Ok(());
     };

@@ -471,6 +471,14 @@ the history gives no reason, the entry says so.
   sends a value in range. Observed: to observe. Scope: general. Evaluation:
   `extension/test/runner.test.ts`.
 
+## Agent saves a skill or memory without review
+
+- 2026-12-08, `feat: review skill and memory proposals`. Surfaces: the MCP instructions,
+  memory tool descriptions, and proposal tool schemas and results. Change: ask the
+  owner to review procedures and facts derived from work or outside sources. Keep direct memory
+  writes for facts the owner states or confirms and edits that add no new facts. Expected:
+  durable changes derived from work go through a card. Observed: to observe.
+
 ## Publish a report
 
 - 2026-12-09. Surface: `crates/server/src/client.rs` `publish_report` and
@@ -501,7 +509,8 @@ the history gives no reason, the entry says so.
 | Service tools | `crates/hub/src/services/tools.rs` | 2026-12-08 |
 | Gateway refusals and hints | `crates/server/src/gateway.rs` | 2026-12-08 |
 | Unknown tool answer | `crates/hub/src/tools.rs` `unknown_tool` | 2026-11-18 |
-| `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-11-16 |
+| `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-12-08 |
+| `memory_propose`, `skill_propose` | `crates/hub/src/memory/proposal.rs` | 2026-12-08 |
 | `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-08 |
 | `user_ask` | `crates/hub/src/user.rs` `DESCRIPTION` | 2026-11-17 |
 | `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-11-17 |

@@ -10,6 +10,7 @@ use tokio::sync::Mutex;
 
 pub mod git;
 pub mod index;
+mod proposal;
 pub mod tools;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
@@ -31,6 +32,7 @@ pub enum MemoryError {
     Ambiguous(usize),
     Empty,
     AppendOnly,
+    Changed,
     Io(std::io::Error),
 }
 
@@ -56,6 +58,10 @@ impl fmt::Display for MemoryError {
             MemoryError::AppendOnly => write!(
                 f,
                 "the journal is append-only; use memory_add with file = journal"
+            ),
+            MemoryError::Changed => write!(
+                f,
+                "memory changed during review. Check it and propose again"
             ),
             MemoryError::Io(e) => write!(f, "memory storage error: {e}"),
         }
@@ -104,6 +110,12 @@ fn read(path: &Path) -> std::io::Result<String> {
 
 fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     crate::private::write_atomic(path, content)
+}
+
+struct Change {
+    path: PathBuf,
+    before: String,
+    after: String,
 }
 
 impl MemoryStore {
@@ -160,44 +172,47 @@ impl MemoryStore {
         text: &str,
         now: DateTime<Utc>,
     ) -> Result<PathBuf, MemoryError> {
+        let _guard = self.lock.lock().await;
+        let change = self.plan_add(file, text, now)?;
+        write_atomic(&change.path, &change.after)?;
+        Ok(change.path)
+    }
+
+    fn plan_add(
+        &self,
+        file: MemoryFile,
+        text: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Change, MemoryError> {
         let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
         if line.is_empty() {
             return Err(MemoryError::Empty);
         }
-        let _g = self.lock.lock().await;
-        match self.capped(file) {
-            Some((path, name, limit)) => {
-                let mut content = read(&path)?;
-                if !content.is_empty() && !content.ends_with('\n') {
-                    content.push('\n');
-                }
-                content.push_str(&format!("- {line}\n"));
-                let would_be = content.chars().count();
-                if would_be > limit {
-                    return Err(MemoryError::Full {
-                        file: name,
-                        would_be,
-                        limit,
-                    });
-                }
-                write_atomic(&path, &content)?;
-                Ok(path)
-            }
+        let (path, line, cap) = match self.capped(file) {
+            Some((path, name, limit)) => (path, format!("- {line}\n"), Some((name, limit))),
             None => {
                 let local = now.with_timezone(&self.tz);
                 let path = self
                     .dir
                     .join("journal")
                     .join(format!("{}.md", local.format("%Y-%m-%d")));
-                let mut content = read(&path)?;
-                if !content.is_empty() && !content.ends_with('\n') {
-                    content.push('\n');
-                }
-                content.push_str(&format!("- {} {line}\n", local.format("%H:%M")));
-                write_atomic(&path, &content)?;
-                Ok(path)
+                (path, format!("- {} {line}\n", local.format("%H:%M")), None)
             }
+        };
+        let before = read(&path)?;
+        let mut after = before.clone();
+        if !after.is_empty() && !after.ends_with('\n') {
+            after.push('\n');
         }
+        after.push_str(&line);
+        if let Some((name, limit)) = cap {
+            check_limit(name, limit, &before, &after)?;
+        }
+        Ok(Change {
+            path,
+            before,
+            after,
+        })
     }
 
     pub async fn replace(
@@ -206,13 +221,19 @@ impl MemoryStore {
         old: &str,
         new: &str,
     ) -> Result<PathBuf, MemoryError> {
+        let _guard = self.lock.lock().await;
+        let change = self.plan_replace(file, old, new)?;
+        write_atomic(&change.path, &change.after)?;
+        Ok(change.path)
+    }
+
+    fn plan_replace(&self, file: MemoryFile, old: &str, new: &str) -> Result<Change, MemoryError> {
         let Some((path, name, limit)) = self.capped(file) else {
             return Err(MemoryError::AppendOnly);
         };
         if old.is_empty() {
             return Err(MemoryError::Empty);
         }
-        let _g = self.lock.lock().await;
         let content = read(&path)?;
         let count = content.matches(old).count();
         let start = match count {
@@ -230,18 +251,40 @@ impl MemoryStore {
         } else {
             content.replacen(old, new, 1)
         };
-        let would_be = updated.chars().count();
-        // A file already over its cap (edited by hand) may always shrink.
-        if would_be > limit && would_be > content.chars().count() {
-            return Err(MemoryError::Full {
-                file: name,
-                would_be,
-                limit,
-            });
-        }
-        write_atomic(&path, &updated)?;
-        Ok(path)
+        check_limit(name, limit, &content, &updated)?;
+        Ok(Change {
+            path,
+            before: content,
+            after: updated,
+        })
     }
+
+    async fn apply(&self, change: Change) -> Result<PathBuf, MemoryError> {
+        let _guard = self.lock.lock().await;
+        if read(&change.path)? != change.before {
+            return Err(MemoryError::Changed);
+        }
+        write_atomic(&change.path, &change.after)?;
+        Ok(change.path)
+    }
+}
+
+fn check_limit(
+    name: &'static str,
+    limit: usize,
+    before: &str,
+    after: &str,
+) -> Result<(), MemoryError> {
+    let would_be = after.chars().count();
+    // A file already over its cap (edited by hand) may always shrink.
+    if would_be > limit && would_be > before.chars().count() {
+        return Err(MemoryError::Full {
+            file: name,
+            would_be,
+            limit,
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]

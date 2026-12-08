@@ -357,7 +357,7 @@ Claude Code loads this file and `.claude/skills/` from the thread's home. Outsid
 still receive the core memory in the hub's instructions.
 
 Fronde replaces the home copy of `.claude/skills/` with a copy of `<data>/skills/` when present.
-To keep an edit to a skill, make it in `<data>/skills/`. Fronde also deletes
+To keep an edit to a skill, propose it and approve it on a card. Fronde also deletes
 `.claude/settings.json` and `.claude/settings.local.json` at each start so settings the agent
 writes do not persist across restarts.
 
@@ -805,8 +805,8 @@ secret has its own card, `user_secret`, whose value never reaches the agent.
 Text from the web, an email or a document can carry instructions written by someone else. Nothing
 read from an external source is saved to memory automatically: the hub's instructions and
 `memory_add`'s own description say to save only what you said or confirmed, and the system prompt
-says web results are untrusted. A poisoned page can still mislead one answer; it should not
-become a lasting memory.
+says web results are untrusted. To save a fact derived from an external source, use
+`memory_propose` and review the change in the chat.
 
 ## Wasm components
 

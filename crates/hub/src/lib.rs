@@ -13,6 +13,7 @@ pub mod origin;
 pub mod private;
 pub mod search;
 pub mod services;
+pub mod skills;
 pub mod source;
 pub mod stored;
 pub mod threads;
@@ -24,8 +25,8 @@ use config::{Config, SourceConfig};
 use fronde_db::DatabaseConnection;
 use fronde_requests::Requests;
 use integrations::Integrations;
+use memory::MemoryStore;
 use memory::index::MemoryIndex;
-use memory::{MemoryStore, tools::memory_tools};
 use source::{Native, Supervisor, ToolSource};
 use std::sync::Arc;
 use threads::ThreadControl;
@@ -105,15 +106,22 @@ impl Hub {
             threads.clone(),
             Some(db.clone()),
         );
+        let asking = requests.as_ref().map(|requests| user::Asking {
+            requests: requests.clone(),
+            threads: threads.clone(),
+        });
         own.extend(services::service_tools(
             &db,
-            requests.as_ref().map(|requests| user::Asking {
-                requests: requests.clone(),
-                threads: threads.clone(),
-            }),
+            asking.clone(),
             config.master_key_backends().ok(),
         ));
-        own.extend(memory_tools(memory.clone(), index, config.memory.git));
+        let review = asking.map(|asking| (asking, dir.join("skills")));
+        own.extend(memory::tools::with_proposals(
+            memory.clone(),
+            index,
+            config.memory.git,
+            review,
+        ));
         // Upstream servers' forms go to the user.
         let asking = requests
             .as_ref()

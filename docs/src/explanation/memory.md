@@ -7,8 +7,7 @@ full-text index. It is meant to be read and fixed by a person as easily as by th
 
 - **The core**: `USER.md`, who you are, and `MEMORY.md`, facts, preferences and decisions. Each
   line is one fact. The core is small and capped (2,000 and 4,000 characters by default), and the
-  hub hands it whole to every agent that connects, in its instructions. The agent never has to
-  search for who you are.
+  hub supplies it in the thread's home files or in the instructions for outside clients.
 - **The journal**: one file a day under `journal/`, one timed line per entry, never capped and
   append-only. It is not loaded up front: the agent finds old entries with `memory_search`.
 
@@ -42,8 +41,12 @@ matching on each word. It finds "train" in "trains" and "été" from "ete", need
 network, and is rebuilt from the files at each start. The index lives in the database,
 `fronde.db`, but it is only a cache: the files are the truth.
 
-## What is never saved
+## Review changes
 
-Nothing read from an external source, a web page, an email or a document, is saved to memory
-automatically. The agent saves only what you said or confirmed. See
-[Security model](security.md#untrusted-content).
+The agent can directly save facts you state or confirm. A fact derived from work, a web page, an
+email or a document needs your approval on a card. You can also review a reusable procedure as
+a skill. The card shows the file and marks the removed and added lines with `-` and `+`.
+
+Approving a memory change uses the same limits, search index and Git setting as a direct edit.
+Approving a skill change always makes a Git commit. The next agent start copies the shared skills
+and reads the updated core memory. See [Review proposals](../how-to/review-proposals.md).
