@@ -40,7 +40,6 @@ fn spec() -> AgentSpec {
         hub_token: "hub-token".into(),
         oauth_token: None,
         system_prompt: "You are Fronde.".into(),
-        builtin_tools: vec!["WebSearch".into(), "WebFetch".into()],
         usage: None,
         account: Some("claude".into()),
     }

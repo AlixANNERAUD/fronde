@@ -333,7 +333,6 @@ fn no_secret_in_debug() {
         hub_token: agent_canary.into(),
         oauth_token: None,
         system_prompt: "You are Fronde.".into(),
-        builtin_tools: Vec::new(),
         usage: None,
         account: Some("claude".into()),
     };

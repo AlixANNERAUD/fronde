@@ -96,7 +96,6 @@ secure_cookie = false
 [agent]
 command = [{command}]
 env = {{}}
-builtin_tools = ["WebSearch", "WebFetch"]
 
 # Optional: where tools come from besides Fronde's own, 0..n. A calendar component (CalDAV
 # events and reminders): the one shipped with Fronde needs no hashes (`fronde check` says

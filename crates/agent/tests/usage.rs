@@ -32,7 +32,6 @@ fn spec(usage: Option<Arc<UsageBook>>) -> AgentSpec {
         hub_token: "hub-token".into(),
         oauth_token: None,
         system_prompt: "You are Fronde.".into(),
-        builtin_tools: Vec::new(),
         usage,
         account: Some("claude".into()),
     }

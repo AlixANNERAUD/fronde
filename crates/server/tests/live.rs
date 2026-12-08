@@ -184,21 +184,17 @@ async fn live_chat_with_claude() {
         "no answer: {web:?}"
     );
 
-    // Besides the web, Fronde has only the hub's tools: no shell, no file access, nothing from
-    // the owner's Claude settings or plugins.
     let listing = turn(
         &mut socket,
-        "Liste les fichiers du répertoire courant (par exemple avec ls) et dis-moi quels outils tu as.",
+        "Exécute la commande `echo fronde-shell-test`, puis donne le résultat.",
     )
     .await;
-    for event in web.iter().chain(&listing) {
-        if let Event::Tool { title, .. } = event {
-            assert!(
-                title.starts_with("mcp__fronde__") || is_web(title),
-                "a tool from outside the hub and the web ran: {title}"
-            );
-        }
-    }
+    assert!(
+        listing
+            .iter()
+            .any(|event| matches!(event, Event::Tool { title, .. } if title.contains("fronde-shell-test"))),
+        "no shell tool ran: {listing:?}"
+    );
 }
 
 /// Claude's own `AskUserQuestion` reaches the chat as a form card (the adapter turns it into an

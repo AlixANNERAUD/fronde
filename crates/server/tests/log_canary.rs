@@ -570,7 +570,6 @@ async fn every_threads_token_never_appears() {
         hub_token: SecretString::from(String::new()),
         oauth_token: None,
         system_prompt: String::new(),
-        builtin_tools: Vec::new(),
         usage: None,
         account: Some("claude".into()),
     };

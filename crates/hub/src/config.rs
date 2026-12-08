@@ -472,8 +472,6 @@ pub struct AgentConfig {
     pub command: Vec<String>,
     /// Variables the agent gets besides the few it keeps from Fronde's environment.
     pub env: BTreeMap<String, String>,
-    /// Claude Code's own tools the agent gets besides the hub's; empty for none.
-    pub builtin_tools: Vec<String>,
     /// Confine the agent with Landlock; it does not start where the kernel cannot. `false` runs
     /// it unconfined, with a warning at each start.
     pub sandbox: bool,
@@ -817,7 +815,6 @@ impl Default for AgentConfig {
         Self {
             command: vec!["claude-agent-acp".to_string()],
             env: BTreeMap::new(),
-            builtin_tools: SAFE_BUILTIN_TOOLS.map(str::to_string).to_vec(),
             sandbox: true,
             read: Vec::new(),
             oauth_token: None,
@@ -836,10 +833,6 @@ fn reserved_agent_variable(name: &str) -> bool {
     ) || name.starts_with("XDG_")
         || name.starts_with("DBUS_")
 }
-
-/// Built-in tools an assistant with no shell and no files may use: they read the web and touch
-/// nothing on the machine. Widening this list is a deliberate decision.
-pub const SAFE_BUILTIN_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1283,6 +1276,10 @@ fn parse(text: &str, base: &Path, name: &str) -> anyhow::Result<Config> {
     }
     check_sources(&config.sources)?;
     for name in config.agent.env.keys() {
+        #[cfg(windows)]
+        if name.eq_ignore_ascii_case("USERPROFILE") {
+            bail!("remove {name} from [agent] env. Fronde sets USERPROFILE to the thread's home");
+        }
         if reserved_agent_variable(name) {
             bail!(
                 "[agent] env: {name} cannot be set here: Fronde gives the agent its own HOME and \
@@ -1334,13 +1331,6 @@ fn parse(text: &str, base: &Path, name: &str) -> anyhow::Result<Config> {
         .filter(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
         .map(|name| (*name).to_owned())
         .collect();
-    for tool in &config.agent.builtin_tools {
-        if !SAFE_BUILTIN_TOOLS.contains(&tool.as_str()) {
-            bail!(
-                "agent.builtin_tools: {tool:?} is not allowed; use only {SAFE_BUILTIN_TOOLS:?}, or [] for none"
-            );
-        }
-    }
     Ok(config)
 }
 
@@ -1566,11 +1556,18 @@ fn check_defaults(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `[calendar]` and `[[mcp]]` became `[[sources]]` entries: say how, rather than "unknown field".
+/// Give migration instructions for removed configuration keys.
 fn replaced_sections(text: &str) -> anyhow::Result<()> {
     let Ok(table) = text.parse::<toml::Table>() else {
         return Ok(()); // the full parse reports it
     };
+    if table
+        .get("agent")
+        .and_then(|agent| agent.get("builtin_tools"))
+        .is_some()
+    {
+        bail!("delete [agent] builtin_tools: the shell and file tools are always on");
+    }
     if let Some(old) = table.get("calendar") {
         bail!(
             "[calendar] is gone: the calendar is now a component. Replace the section with:\n\n\

@@ -91,12 +91,10 @@ summarise.
 - **What a wake's turn may do.** It follows text you did not write: the sub-agent's answer, which
   may come from anything the sub-agent read. Its cards say so (« Tour lancé par le résultat du
   sous-agent … »), its permission cards offer only one-time options, and if the running agent
-  showed you a card offering "always" earlier, whatever you answered, Fronde restarts the agent,
-  resuming its session, before the wake's prompt goes out: the new process starts without any
-  rule you may have granted, since Fronde loads no settings file into it. Fronde marks the agent
-  when such a card is shown, not when your answer is read, so an answer read just as the turn
-  stops is never missed. It cannot ask you for a secret: `user_secret` is refused there, and the
-  agent is told to ask in the turn your next message starts. No tool takes a `secret_ref` yet;
+  showed you a card offering "always" earlier, whatever you answered, Fronde restarts the agent
+  and resumes its session before sending the wake's prompt. This clears the permission rules
+  granted through the earlier process. Fronde marks that process when it shows the card, so a
+  late answer cannot carry the permission into the wake. Fronde refuses `user_secret` on a wake and tells the agent to ask in the turn your next message starts. No tool takes a `secret_ref` yet;
   the first one will refuse it there too, since a reference given earlier in the conversation
   still works in that turn.
 - **What it hands on.** A sub-agent's turn that a wake's turn starts (`threads_start`) or sends

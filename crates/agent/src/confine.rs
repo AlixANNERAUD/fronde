@@ -213,6 +213,8 @@ impl Confine {
             .cloned()
             .chain([
                 ("HOME".to_owned(), path_string(&spec.home)?),
+                #[cfg(windows)]
+                ("USERPROFILE".to_owned(), path_string(&spec.home)?),
                 ("TMPDIR".to_owned(), path_string(&spec.home.join("tmp"))?),
             ])
             .chain(secrets)
@@ -1018,7 +1020,6 @@ mod tests {
             hub_token: SecretString::from("token-value-never-on-the-command-line"),
             oauth_token: None,
             system_prompt: String::new(),
-            builtin_tools: Vec::new(),
             usage: None,
             account: Some("claude".into()),
         }

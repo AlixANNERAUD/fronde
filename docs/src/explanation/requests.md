@@ -152,10 +152,8 @@ recorded as granted. A permission still pending when Fronde stops expires at the
 since the agent's call that waited on it is gone with the agent's process.
 
 *Toujours autoriser* is the agent's own option, and Fronde passes it on without keeping anything.
-With Claude Code, it adds an allow rule to the running agent process: it lasts until that process
-stops (Fronde restarts, or a turn the agent never ended stops it), and is never loaded again,
-since Fronde's sessions load no Claude Code settings. Fronde itself never remembers a grant: the
-next agent process asks again.
+With Claude Code, it adds an allow rule for the running session. That rule expires when the
+agent process stops.
 
 ## Forms from the agent
 

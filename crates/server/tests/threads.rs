@@ -154,7 +154,6 @@ async fn bench_with(script: FakeScript, child: Option<FakeScript>, budget: Budge
         hub_token: SecretString::from(String::new()),
         oauth_token: None,
         system_prompt: String::new(),
-        builtin_tools: Vec::new(),
         usage: Some(usage.clone()),
         account: Some("claude".into()),
     };

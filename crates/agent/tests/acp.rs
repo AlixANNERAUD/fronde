@@ -34,7 +34,6 @@ fn spec() -> AgentSpec {
         hub_token: "hub-token".into(),
         oauth_token: None,
         system_prompt: "You are Fronde.".into(),
-        builtin_tools: vec!["WebSearch".into(), "WebFetch".into()],
         usage: None,
         account: Some("claude".into()),
     }
@@ -97,20 +96,13 @@ fn selected(option_id: &str) -> RequestPermissionOutcome {
     RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option_id.to_owned()))
 }
 
-/// The hub and the web tools, allowed up front, `AskUserQuestion` enabled but never allowed up
-/// front, and nothing from the owner's Claude settings: no plugins, MCP servers, hooks or allow
-/// rules, and no bypass mode.
 fn expected_meta() -> serde_json::Value {
-    json!({
-        "disableBuiltInTools": true,
-        "claudeCode": {"options": {
-            "tools": ["WebSearch", "WebFetch", "AskUserQuestion"],
-            "allowedTools": ["mcp__fronde", "WebSearch", "WebFetch"],
-            "settingSources": [],
-            "strictMcpConfig": true,
-            "allowDangerouslySkipPermissions": false,
-        }},
-    })
+    serde_json::Value::Object(
+        fronde_agent::provider::Provider::CLAUDE
+            .session_meta
+            .build()
+            .unwrap(),
+    )
 }
 
 #[tokio::test]
@@ -140,32 +132,6 @@ async fn new_session_sends_hub_and_meta() {
     );
     assert_eq!(record.modes, vec!["default"]);
     assert!(record.resumes.is_empty());
-}
-
-#[tokio::test]
-async fn no_builtin_tools_leaves_the_hub_and_ask_user_question() {
-    let spec = AgentSpec {
-        builtin_tools: Vec::new(),
-        ..spec()
-    };
-    let (_client, handle, _rx) = connect_with(&spec, FakeScript::default(), None).await;
-
-    let record = handle.record();
-    let meta = serde_json::Value::Object(record.new_sessions[0].meta.clone().expect("no _meta"));
-    assert_eq!(
-        meta,
-        // Only AskUserQuestion besides the hub, never allowed up front.
-        json!({
-            "disableBuiltInTools": true,
-            "claudeCode": {"options": {
-                "tools": ["AskUserQuestion"],
-                "allowedTools": ["mcp__fronde"],
-                "settingSources": [],
-                "strictMcpConfig": true,
-                "allowDangerouslySkipPermissions": false,
-            }},
-        })
-    );
 }
 
 #[tokio::test]
@@ -605,20 +571,6 @@ async fn cancel_between_turns_does_not_reach_the_next_turn() {
         handle.record().permission_outcomes,
         vec![selected("allow-once")]
     );
-}
-
-#[tokio::test]
-async fn ask_user_question_is_never_allowed_up_front() {
-    let spec = AgentSpec {
-        builtin_tools: vec!["AskUserQuestion".into(), "WebSearch".into()],
-        ..spec()
-    };
-    let (_client, handle, _rx) = connect_with(&spec, FakeScript::default(), None).await;
-    let record = handle.record();
-    let meta = record.new_sessions[0].meta.clone().expect("no _meta");
-    let options = &meta["claudeCode"]["options"];
-    assert_eq!(options["tools"], json!(["WebSearch", "AskUserQuestion"]));
-    assert_eq!(options["allowedTools"], json!(["mcp__fronde", "WebSearch"]));
 }
 
 #[tokio::test]

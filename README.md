@@ -129,7 +129,6 @@ command = ["claude-agent-acp"]
 # Extra environment for the agent, written in plain text: never put a secret here.
 env = {}
 # Claude Code's own tools Fronde may use besides the hub's; only these two are allowed, [] for none.
-builtin_tools = ["WebSearch", "WebFetch"]
 ```
 
 [`fronde.example.toml`](fronde.example.toml) also shows the memory caps and the `[[sources]]` of

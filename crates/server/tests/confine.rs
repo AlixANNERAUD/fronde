@@ -99,7 +99,6 @@ impl Setup {
             hub_token: SecretString::from("unused"),
             oauth_token: None,
             system_prompt: String::new(),
-            builtin_tools: Vec::new(),
             usage: None,
             account: Some("claude".into()),
         }

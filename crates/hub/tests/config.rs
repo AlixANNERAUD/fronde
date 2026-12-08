@@ -61,23 +61,18 @@ fn defaults_apply() {
     assert!(c.web.is_none());
     assert_eq!(c.agent.command, ["claude-agent-acp"]);
     assert!(c.agent.env.is_empty());
-    assert_eq!(c.agent.builtin_tools, ["WebSearch", "WebFetch"]);
 }
 
 #[test]
-fn builtin_tools_can_be_narrowed_or_emptied() {
-    let c = load_str(&format!("{MIN}\n[agent]\nbuiltin_tools = [\"WebFetch\"]\n")).unwrap();
-    assert_eq!(c.agent.builtin_tools, ["WebFetch"]);
-    let c = load_str(&format!("{MIN}\n[agent]\nbuiltin_tools = []\n")).unwrap();
-    assert!(c.agent.builtin_tools.is_empty());
-}
-
-#[test]
-fn rejects_unsafe_builtin_tool() {
-    let s = format!("{MIN}\n[agent]\nbuiltin_tools = [\"WebSearch\", \"Bash\"]\n");
-    let e = format!("{:#}", load_str(&s).unwrap_err());
-    assert!(e.contains("\"Bash\" is not allowed"), "{e}");
-    assert!(e.contains("WebSearch"), "{e}");
+fn rejects_the_removed_builtin_tools_setting() {
+    for value in ["[]", "false", r#"["WebFetch"]"#] {
+        let text = format!("{MIN}\n[agent]\nbuiltin_tools = {value}\n");
+        let error = format!("{:#}", load_str(&text).unwrap_err());
+        assert!(
+            error.contains("delete [agent] builtin_tools: the shell and file tools are always on"),
+            "{error}"
+        );
+    }
 }
 
 #[test]

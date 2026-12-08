@@ -347,27 +347,21 @@ as the browser sent it, port included.
 
 ## The agent
 
-Fronde's agent has no shell and no files. Its session turns off Claude Code's built-in tools
-except `WebSearch` and `WebFetch`, which only read the web, and `AskUserQuestion`, which only asks
-you, and allows up front only the two web tools and the hub's (`AskUserQuestion` asks through the
-adapter's permission check, which shows it as a form card). It loads none of Claude Code's settings, so your plugins, MCP servers, hooks and permission
-rules on the same machine do not reach it. Fronde sets the required permission mode when it opens
-or resumes a session. If the adapter cannot set the mode, Fronde reports the failure in the
-conversation and sends no prompt. In this mode, the agent asks before acting, and any request
-it makes is a permission card in the chat (see
-[Requests and cards](requests.md#permission-cards)): only a turn your message started offers an
-option that lasts, and only one whose effect Fronde knows (an allow rule
-for the tool at hand; never Claude Code's *always* on an edit, which may switch the session to
-accepting every edit), and nobody one that switches the agent's mode (out of plan mode into a mode
-that asks less); a card left unanswered refuses after 30 minutes, and *Stop* or the end of the
-turn cancels it, as does a request coming after its turn. The card's texts come from the agent,
-so every hidden character (controls, format and zero-width characters, separators, tag
-characters, variation selectors) is replaced and the card says so, they are shown left to right
-character by character, so that right-to-left letters cannot reorder a command's arguments, and a
-text too long keeps both its head and its tail, so that padding cannot hide the end of a
-command. *Toujours autoriser* lasts only as long as the agent's process: Fronde keeps no grant,
-and the agent loads no settings where one could persist. Adding a built-in tool beyond the two
-web ones is refused by the configuration check: widening it is a deliberate code change.
+Fronde allows Claude Code's shell, file, search, web and task list tools and the hub's tools
+without a permission card. Use `threads_start` to delegate work through Fronde's thread pool.
+`AskUserQuestion` opens a form card. Claude Code loads user settings from the thread's home.
+Fronde sets the required permission mode when it opens or resumes a session. If the adapter
+cannot set the mode, Fronde reports the failure and sends no prompt. Tool calls that still ask
+for permission open a card in the chat (see [Requests and cards](requests.md#permission-cards)).
+Only a turn your message started can offer a lasting permission. Fronde offers it only for an
+allow rule limited to the tool at hand. A permission card can keep the current mode or refuse a
+mode change. A card left unanswered refuses after 30 minutes. **Stop** and the end of the turn
+cancel the card. Fronde rejects requests that arrive after their turn.
+
+Fronde replaces hidden characters in card text, such as control or zero-width characters, and
+shows a notice. Cards display characters from left to right to preserve the order of command
+arguments. When text exceeds the card limit, the card keeps its beginning and end.
+**Toujours autoriser** lasts for the current agent process.
 
 ### The agent's environment
 
@@ -499,8 +493,8 @@ thread's first message, with its own directories, its own sandbox and its own hu
   the sub-agent. Such a turn names its sub-agent on every card it shows, offers no lasting
   ("always") permission option, runs on an agent process that holds none (Fronde restarts the
   agent first if the running process showed a card offering one, whatever the answer, marked
-  when the card is shown so that an answer read late is never missed; it loads no settings
-  file), and may not ask for a secret. The sub-agent turns it starts or sends get the same
+  when the card is shown so that an answer read late is never missed), and may not ask for a
+  secret. The sub-agent turns it starts or sends get the same
   limits, their agents restarted the same way. It may start and resend sub-agents, whose results
   wake the thread again; `wakes_without_owner` ends such a chain, holding the next results for
   the owner's message, and the owner's Stop holds those waiting too. Past the owner's reserve of
@@ -618,7 +612,10 @@ kernel since Linux 3.17 has. The rest is applied when the kernel has it, and mis
 sockets); seccomp: no Unix sockets but connected pairs, only IPv4, IPv6 and netlink route sockets,
 no io_uring`.
 
-With `[agent] sandbox = true`, the default, the agent does not start on a kernel without Landlock,
+The sandbox runs on Linux. On other systems, the agent runs with your user's file and network
+access.
+
+On Linux, with `[agent] sandbox = true`, the default, the agent does not start without Landlock,
 with ABI 1 or 2, or where the seccomp filter cannot be installed: the chat answers *L'agent a
 rencontré une erreur*, and the log says why and how to fix it. Debian 12's kernel (6.1) has ABI 2,
 so there the agent needs a newer kernel, such as the one from `bookworm-backports`, or

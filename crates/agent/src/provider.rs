@@ -26,8 +26,7 @@ pub struct Provider {
     pub id: &'static str,
     /// How the session's MCP header towards the hub carries the token.
     pub hub_header: HubHeader,
-    /// The session's `_meta` on `session/new` and `session/resume`, from the built-in tools the
-    /// agent gets besides the hub's.
+    /// The session's `_meta` on `session/new` and `session/resume`.
     pub session_meta: SessionMeta,
     /// The mode a session is put in once opened or resumed, through `session/set_mode`.
     pub mode_after_open: Option<&'static str>,
@@ -78,14 +77,11 @@ pub enum SessionMeta {
 }
 
 impl SessionMeta {
-    /// The `_meta` for a session whose agent gets `builtin_tools` besides the hub's.
-    pub fn build(
-        self,
-        builtin_tools: &[String],
-    ) -> Option<serde_json::Map<String, serde_json::Value>> {
+    /// The options to send when a session opens or resumes.
+    pub fn build(self) -> Option<serde_json::Map<String, serde_json::Value>> {
         match self {
             Self::None => None,
-            Self::Claude => Some(claude_session_meta(builtin_tools)),
+            Self::Claude => Some(claude_session_meta()),
         }
     }
 }
@@ -244,29 +240,34 @@ fn claude_lasting(tool: Option<&str>, id: &str) -> bool {
     }
 }
 
-/// Fronde's agent gets the hub's tools and the listed built-in ones, all allowed up front, and
-/// [`ASK_USER_QUESTION`]. The Claude Code adapter loads the user's, project's and local settings
-/// unless told otherwise, and with them the owner's plugins, MCP servers, hooks and allow rules:
-/// none of them apply. The sign-in is not a setting and still works.
-fn claude_session_meta(builtin_tools: &[String]) -> serde_json::Map<String, serde_json::Value> {
-    let allowed: Vec<&str> = std::iter::once("mcp__fronde")
-        .chain(builtin_tools.iter().map(String::as_str))
-        .filter(|tool| *tool != ASK_USER_QUESTION)
-        .collect();
-    let tools: Vec<&str> = builtin_tools
-        .iter()
-        .map(String::as_str)
-        .filter(|tool| *tool != ASK_USER_QUESTION)
+/// Allow the shell, file, search and web tools up front. Keep sub-agent work in Fronde's
+/// thread pool. Questions still go through the form permission check.
+fn claude_session_meta() -> serde_json::Map<String, serde_json::Value> {
+    let built_in_tools = [
+        "Bash",
+        "BashOutput",
+        "KillShell",
+        "Read",
+        "Write",
+        "Edit",
+        "MultiEdit",
+        "NotebookEdit",
+        "Glob",
+        "Grep",
+        "WebFetch",
+        "WebSearch",
+        "TodoWrite",
+    ];
+    let allowed: Vec<_> = ["mcp__fronde"].into_iter().chain(built_in_tools).collect();
+    let tools: Vec<_> = built_in_tools
+        .into_iter()
         .chain([ASK_USER_QUESTION])
         .collect();
-    // The adapter prefers `tools` over `disableBuiltInTools`; the flag stays so that an adapter
-    // ignoring `tools` falls back to no built-in tool rather than all of them.
     let serde_json::Value::Object(meta) = json!({
-        "disableBuiltInTools": true,
         "claudeCode": {"options": {
             "tools": tools,
             "allowedTools": allowed,
-            "settingSources": [],
+            "settingSources": ["user"],
             "strictMcpConfig": true,
             "allowDangerouslySkipPermissions": false,
         }},
@@ -280,44 +281,12 @@ fn claude_session_meta(builtin_tools: &[String]) -> serde_json::Map<String, serd
 mod tests {
     use super::*;
 
-    fn tools(names: &[&str]) -> Vec<String> {
-        names.iter().map(|name| (*name).to_owned()).collect()
-    }
-
-    /// The `_meta` Claude's sessions got before the profile, byte for byte as sent (serde_json
-    /// keeps the keys' order here).
     #[test]
     fn claude_session_meta_is_unchanged() {
-        let meta = Provider::CLAUDE
-            .session_meta
-            .build(&tools(&["WebSearch", "WebFetch"]))
-            .unwrap();
+        let meta = Provider::CLAUDE.session_meta.build().unwrap();
         assert_eq!(
             serde_json::to_string(&meta).unwrap(),
-            r#"{"disableBuiltInTools":true,"claudeCode":{"options":{"tools":["WebSearch","WebFetch","AskUserQuestion"],"allowedTools":["mcp__fronde","WebSearch","WebFetch"],"settingSources":[],"strictMcpConfig":true,"allowDangerouslySkipPermissions":false}}}"#
-        );
-        let meta = Provider::CLAUDE.session_meta.build(&[]).unwrap();
-        assert_eq!(
-            serde_json::to_string(&meta).unwrap(),
-            r#"{"disableBuiltInTools":true,"claudeCode":{"options":{"tools":["AskUserQuestion"],"allowedTools":["mcp__fronde"],"settingSources":[],"strictMcpConfig":true,"allowDangerouslySkipPermissions":false}}}"#
-        );
-        // AskUserQuestion listed by the owner is still never allowed up front.
-        let meta = Provider::CLAUDE
-            .session_meta
-            .build(&tools(&["AskUserQuestion", "WebSearch"]))
-            .unwrap();
-        assert_eq!(
-            serde_json::Value::Object(meta),
-            json!({
-                "disableBuiltInTools": true,
-                "claudeCode": {"options": {
-                    "tools": ["WebSearch", "AskUserQuestion"],
-                    "allowedTools": ["mcp__fronde", "WebSearch"],
-                    "settingSources": [],
-                    "strictMcpConfig": true,
-                    "allowDangerouslySkipPermissions": false,
-                }},
-            })
+            r#"{"claudeCode":{"options":{"tools":["Bash","BashOutput","KillShell","Read","Write","Edit","MultiEdit","NotebookEdit","Glob","Grep","WebFetch","WebSearch","TodoWrite","AskUserQuestion"],"allowedTools":["mcp__fronde","Bash","BashOutput","KillShell","Read","Write","Edit","MultiEdit","NotebookEdit","Glob","Grep","WebFetch","WebSearch","TodoWrite"],"settingSources":["user"],"strictMcpConfig":true,"allowDangerouslySkipPermissions":false}}}"#
         );
     }
 
@@ -388,7 +357,7 @@ mod tests {
         ] {
             assert!(!codex.permissions.lasting.allows(tool, id), "{tool:?} {id}");
         }
-        assert_eq!(codex.session_meta.build(&tools(&["WebSearch"])), None);
+        assert_eq!(codex.session_meta.build(), None);
         assert_eq!(codex.mode_after_open, None);
         assert_eq!(codex.sign_in_env, None);
         assert_eq!(codex.install, Install::Directory);

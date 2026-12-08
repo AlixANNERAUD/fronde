@@ -124,8 +124,6 @@ pub struct AgentSpec {
     /// set.
     pub oauth_token: Option<OauthToken>,
     pub system_prompt: String,
-    /// Claude Code's own tools the session gets besides the hub's, such as `WebSearch`.
-    pub builtin_tools: Vec<String>,
     /// Where the usage readings the agent sends go, read with its provider's
     /// [`UsageSource`](crate::usage::UsageSource): the server's one book. `None` drops them.
     pub usage: Option<Arc<UsageBook>>,
@@ -151,7 +149,6 @@ impl fmt::Debug for AgentSpec {
                 &self.oauth_token.as_ref().map(|_| "[REDACTED]"),
             )
             .field("system_prompt", &self.system_prompt)
-            .field("builtin_tools", &self.builtin_tools)
             .field("usage", &self.usage)
             .field("account", &self.account)
             .finish()
@@ -905,7 +902,7 @@ impl Connection {
                     .mode(SystemPromptMode::Append)
             });
 
-        let meta = spec.provider.session_meta.build(&spec.builtin_tools);
+        let meta = spec.provider.session_meta.build();
         let mut resumed = None;
         if let Some(id) = resume.filter(|_| capabilities.resume.is_some()) {
             let request = ResumeSessionRequest::new(id.clone(), spec.cwd.clone())

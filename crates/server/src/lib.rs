@@ -509,7 +509,9 @@ pub fn agent_confine(config: &Config, helper: &Path) -> anyhow::Result<Confine> 
             .with_context(|| format!("cannot create the agent's directory {}", dir.display()))?;
     }
     let protected = canonical_paths(&protected_paths(config));
-    let sandbox = if config.agent.sandbox {
+    let sandbox = if !cfg!(target_os = "linux") {
+        None
+    } else if config.agent.sandbox {
         // Each agent's own directories are added, and checked as every grant is, when it
         // starts; the main thread's are checked here too, so that a bad data directory stops
         // Fronde at start.
@@ -543,6 +545,9 @@ pub fn agent_confine(config: &Config, helper: &Path) -> anyhow::Result<Confine> 
 /// there is none (a container) or `[agent.limits]` turns every limit off. Whether the user
 /// manager answers is checked at each start of the agent.
 pub fn agent_scope(config: &Config, path: Option<&std::ffi::OsStr>) -> Option<Scope> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
     let limits = agent_limits(config);
     if limits.is_none() {
         return None;
@@ -1021,6 +1026,12 @@ pub fn refuse_this_testing_build() -> anyhow::Result<()> {
 /// What the agent's sandbox covers on this kernel, for the start log and `fronde check`: the
 /// line, and whether the agent can start at all.
 pub fn sandbox_line(confine: &Confine, hub_port: u16) -> (String, bool) {
+    if !cfg!(target_os = "linux") {
+        return (
+            "off (Linux only): the agent runs unconfined".to_owned(),
+            true,
+        );
+    }
     let Some(sandbox) = &confine.policy.sandbox else {
         return (
             "off ([agent] sandbox = false): the agent runs unconfined, which only a \
@@ -1171,7 +1182,6 @@ async fn start_with_stdio(
                 // Each thread's is its account's: see `Threads::open_accounts`.
                 oauth_token: None,
                 system_prompt: system_prompt(&user),
-                builtin_tools: agent.builtin_tools,
                 // The latest usage reading per account, from every agent process.
                 usage: Some(fronde_agent::usage::UsageBook::load(db.clone(), &accounts).await),
                 account: None,
