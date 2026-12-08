@@ -69,12 +69,12 @@ export class Session {
   }
 
   /** False when the message did not go out: nothing is sent while the socket is not open. */
-  send(message: ClientMsg): boolean {
+  readonly send = (message: ClientMsg): boolean => {
     // Browsers drop, without an error, what is sent to a closing socket.
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
     this.socket.send(JSON.stringify(message));
     return true;
-  }
+  };
 
   /** Shows thread `id`, asking only for what its chat does not have yet. */
   show(id: ThreadId): void {
@@ -84,17 +84,17 @@ export class Session {
   }
 
   /** Starts a thread with its first message; false when it did not go out. */
-  create(text: string): boolean {
+  readonly create = (text: string): boolean => {
     const message = this.threads.create(clientId(), text);
     const sent = this.send(message);
     this.draw();
     return sent;
-  }
+  };
 
-  dismissRefusal(): void {
+  readonly dismissRefusal = (): void => {
     this.threads.dismissRefusal();
     this.draw();
-  }
+  };
 
   private connect(): void {
     const socket = new WebSocket(this.options.url);

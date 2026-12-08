@@ -1,0 +1,100 @@
+// The pages of the signed-in user: `/`, `/t/<id>`, `/threads` (the thread list, the whole screen
+// on a phone) and `/new`. From `md` up the list sits beside the chat once there is more than one
+// thread.
+
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { ArrowLeft } from "../components/icons";
+import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
+import { Refusal } from "../components/Refusal";
+import { ThreadList } from "../components/ThreadList";
+import { Chat } from "../model/chat";
+import { tabTitle, trayCount, trayOf } from "../model/tray";
+import { MAIN_THREAD } from "../protocol/generated";
+import { navigate, type Place } from "../router";
+import { Session, socketUrl } from "../session";
+import { ChatView, type Kept } from "./ChatView";
+
+/** The signed-in pages share one session, which moving between them keeps. */
+export function SignedIn({ place }: { place: Place }) {
+  const [session] = useState(
+    () =>
+      new Session({
+        // The thread the address names is streamed from the first hello.
+        thread: place.view === "thread" ? place.id : MAIN_THREAD,
+        url: socketUrl(location),
+        onCreated: (id) => navigate({ view: "thread", id }),
+        onSignedOut: () => location.assign("/sign-in"),
+      }),
+  );
+  useEffect(() => session.start(), [session]);
+  return <Workspace place={place} session={session} />;
+}
+
+export function Workspace({ place, session }: { place: Place; session: Session }) {
+  useSyncExternalStore(session.subscribe, session.snapshot);
+  const [kept] = useState<Kept>(() => ({ drafts: new Map(), scrolls: new Map() }));
+  const id = place.view === "thread" ? place.id : undefined;
+  useEffect(() => {
+    if (id !== undefined) session.show(id);
+  }, [session, id]);
+
+  const { threads, status, send } = session;
+  const rows = threads.rows();
+  const archived = threads.archivedRows();
+  // The shown thread's open cards from its chat, the others' from the list.
+  const tray = trayOf(threads, id);
+  const title = tabTitle(trayCount(tray));
+  // « (N) Fronde » while cards wait for an answer, in any thread.
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
+
+  const list = <ThreadList rows={rows} archived={archived} current={id} open={status === "open"} send={send} />;
+  const refusal = threads.refusal?.reason;
+
+  if (place.view === "list") {
+    return (
+      <div className="flex h-dvh flex-col">
+        <header className="shrink-0 border-b pt-[env(safe-area-inset-top)]">
+          <div className="mx-auto flex h-12 w-full max-w-3xl items-center gap-1 px-4">
+            <PlaceLink
+              place={{ view: "thread", id: threads.current }}
+              aria-label="Retour à la conversation"
+              className={ICON_LINK}
+            >
+              <ArrowLeft />
+            </PlaceLink>
+            <h1 className="font-semibold">Conversations</h1>
+          </div>
+        </header>
+        {refusal && <Refusal reason={refusal} onDismiss={session.dismissRefusal} />}
+        <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">{list}</div>
+      </div>
+    );
+  }
+
+  const sidebar = rows.length + archived.length > 1;
+  return (
+    <div className="flex h-dvh">
+      {sidebar && <aside className="hidden w-72 shrink-0 flex-col border-r md:flex">{list}</aside>}
+      {/* One per thread: its draft, scroll and menus are its own. */}
+      <ChatView
+        key={id ?? "new"}
+        id={id}
+        chat={id === undefined ? new Chat() : (threads.chatOf(id) ?? new Chat(id))}
+        status={status}
+        send={send}
+        create={session.create}
+        creatingText={threads.creatingText()}
+        summary={id === undefined ? undefined : threads.summary(id)}
+        kept={kept}
+        sidebar={sidebar}
+        refusal={refusal}
+        onDismiss={session.dismissRefusal}
+        tray={tray}
+        usage={threads.usage}
+        noSignIn={threads.noSignIn}
+      />
+    </div>
+  );
+}

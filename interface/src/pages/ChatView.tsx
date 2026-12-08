@@ -1,0 +1,214 @@
+// `/` and `/t/<id>`: a thread's chat; `/new`: a chat whose first message makes a thread.
+
+import { useLayoutEffect, useRef, useState } from "react";
+import { LogOut, Menu, Plus } from "../components/icons";
+import { Composer } from "../components/Composer";
+import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
+import { Button, cn, Spinner } from "../components/primitives";
+import { Refusal } from "../components/Refusal";
+import { RowView, UserBubble } from "../components/Rows";
+import { Renamer, ThreadMenu } from "../components/ThreadList";
+import { UsageMeter } from "../components/UsageMeter";
+import type { Chat } from "../model/chat";
+import { trayCount, trayHeading, type Tray } from "../model/tray";
+import type { Usage } from "../model/usage";
+import type { Send } from "../page";
+import type { ThreadId, ThreadSummary } from "../protocol/generated";
+import type { Status } from "../session";
+
+/** What the page keeps of each chat while it shows another; `undefined` is a new thread's. */
+export type Kept = {
+  drafts: Map<ThreadId | undefined, string>;
+  scrolls: Map<ThreadId, number>;
+};
+
+type Props = {
+  /** The thread shown; `undefined` for a thread not made yet. */
+  id: ThreadId | undefined;
+  chat: Chat;
+  status: Status;
+  send: Send;
+  /** Starts a thread with its first message. */
+  create: (text: string) => boolean;
+  /** The first message of the thread being made. */
+  creatingText: string | undefined;
+  /** The thread as the list has it: its title and menu; read-only if archived. */
+  summary: ThreadSummary | undefined;
+  kept: Kept;
+  /** The list sits beside the chat from `md` up: its link hides there. */
+  sidebar: boolean;
+  refusal: string | undefined;
+  onDismiss: () => void;
+  tray: Tray;
+  usage: Usage | undefined;
+  /** The server asks for no password: no sign-out button. */
+  noSignIn: boolean;
+};
+
+export function ChatView(props: Props) {
+  const { id, chat, status, send, summary, kept, tray } = props;
+  const [renaming, setRenaming] = useState(false);
+  const open = status === "open";
+  const fresh = id === undefined;
+  const archived = summary?.archived ?? false;
+  const pending = fresh ? props.creatingText : undefined;
+  const view = useRef<HTMLDivElement>(null);
+  // A thread opens where it was left.
+  useLayoutEffect(() => {
+    const top = id === undefined ? 0 : (kept.scrolls.get(id) ?? 0);
+    if (view.current && top !== 0) view.current.scrollTop = top;
+  }, [id, kept]);
+
+  return (
+    <div className="flex h-dvh min-w-0 flex-1 flex-col">
+      <header className="shrink-0 border-b pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto flex h-12 max-w-3xl items-center gap-1 px-4">
+          <PlaceLink
+            place={{ view: "list" }}
+            aria-label="Conversations"
+            className={cn(ICON_LINK, props.sidebar && "md:hidden")}
+          >
+            <Menu />
+          </PlaceLink>
+          {fresh ? (
+            <h1 className="min-w-0 truncate font-semibold">Nouvelle conversation</h1>
+          ) : !summary ? (
+            <span className="font-semibold">Fronde</span>
+          ) : renaming ? (
+            <Renamer
+              fieldId={`th-${summary.id}-title`}
+              id={summary.id}
+              title={summary.title}
+              open={open}
+              send={send}
+              onDone={() => setRenaming(false)}
+            />
+          ) : (
+            <>
+              <h1 className="min-w-0 truncate font-semibold">{summary.title}</h1>
+              <ThreadMenu
+                prefix={`th-${summary.id}`}
+                id={summary.id}
+                title={summary.title}
+                archived={archived}
+                open={open}
+                send={send}
+                onRename={() => setRenaming(true)}
+              />
+            </>
+          )}
+          <div className="ml-auto flex items-center gap-1">
+            {props.usage && <UsageMeter usage={props.usage} />}
+            {!fresh && (
+              <PlaceLink place={{ view: "new" }} aria-label="Nouvelle conversation" className={ICON_LINK}>
+                <Plus />
+              </PlaceLink>
+            )}
+            {!props.noSignIn && (
+              <form method="post" action="/auth/sign-out">
+                <Button variant="ghost" size="small" type="submit" aria-label="Se déconnecter">
+                  <LogOut />
+                  <span className="max-sm:hidden">Se déconnecter</span>
+                </Button>
+              </form>
+            )}
+          </div>
+        </div>
+      </header>
+      {props.refusal && <Refusal reason={props.refusal} onDismiss={props.onDismiss} />}
+      {/* Reversed, so the view starts at the end and stays there as the chat grows. */}
+      <div
+        ref={view}
+        className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto"
+        onScroll={(event) => {
+          if (id !== undefined) kept.scrolls.set(id, event.currentTarget.scrollTop);
+        }}
+      >
+        <ol aria-label="Conversation" className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4">
+          {chat.rows.map(({ key, item }) => (
+            // The id is where the tray scrolls to.
+            <li key={key} id={item.kind === "request" ? `request-${item.id}` : undefined} className="scroll-mt-4">
+              <RowView item={item} open={open} send={send} />
+            </li>
+          ))}
+          {pending !== undefined && (
+            <li key="pending" className="flex flex-col gap-1">
+              <UserBubble text={pending} by={undefined} />
+              <p role="status" className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
+                <Spinner className="size-3" />
+                Création de la conversation…
+              </p>
+            </li>
+          )}
+        </ol>
+      </div>
+      <div className="shrink-0 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        {trayCount(tray) > 0 && <RequestTray tray={tray} />}
+        {archived ? (
+          <p role="status" className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
+            Conversation archivée : désarchive-la pour lui écrire.
+          </p>
+        ) : (
+          <Composer
+            running={chat.running}
+            status={status}
+            creating={pending !== undefined}
+            placeholder={fresh ? "Écris le premier message…" : "Écris à Fronde…"}
+            draft={kept.drafts.get(id) ?? ""}
+            onDraft={(text) => kept.drafts.set(id, text)}
+            onSubmit={(text) =>
+              fresh ? props.create(text) : send({ type: "send", text, thread: id })
+            }
+            onStop={() => send({ type: "cancel", thread: id })}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Above the message box: each open card of this thread by its title (a tap scrolls to it), then
+ * the other threads that wait for an answer.
+ */
+function RequestTray({ tray }: { tray: Tray }) {
+  return (
+    <nav aria-label="Demandes en attente" className="mx-auto mb-2 flex max-w-3xl flex-col gap-1">
+      <p role="status" className="text-xs font-medium text-muted-foreground">
+        {trayHeading(tray)}
+      </p>
+      {tray.here.length > 0 && (
+        <ul className="flex flex-wrap gap-1">
+          {tray.here.map((card) => (
+            <li key={card.id} className="max-w-full min-w-0">
+              <Button
+                variant="outline"
+                size="small"
+                className="max-w-full"
+                onClick={() => document.getElementById(`request-${card.id}`)?.scrollIntoView()}
+              >
+                <span className="min-w-0 truncate">{card.title}</span>
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {tray.elsewhere.length > 0 && (
+        <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+          <span className="shrink-0">Ailleurs :</span>
+          {tray.elsewhere.map((thread) => (
+            <PlaceLink
+              key={thread.thread}
+              place={{ view: "thread", id: thread.thread }}
+              className="inline-flex min-h-11 max-w-full items-center rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-8"
+            >
+              <span className="truncate">
+                {thread.title} ({thread.count})
+              </span>
+            </PlaceLink>
+          ))}
+        </p>
+      )}
+    </nav>
+  );
+}

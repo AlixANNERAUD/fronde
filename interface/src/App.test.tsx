@@ -1,0 +1,210 @@
+// The whole interface over a socket the test plays the server on.
+
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
+import type { ServerMsg } from "./protocol/generated";
+import { entry, hello, summary, user } from "./test-messages";
+import { FakeSocket } from "./test-socket";
+
+/** The server sends these, and the page draws them. */
+async function receive(...messages: ServerMsg[]) {
+  await act(async () => {
+    for (const message of messages) FakeSocket.last().receive(message);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+}
+
+/** Opens the interface at `path`, with its socket open. */
+async function open(path = "/") {
+  history.pushState(null, "", path);
+  render(<App />);
+  await act(async () => FakeSocket.last().open());
+}
+
+const sent = () => FakeSocket.last().sent;
+
+const SEVERAL: ServerMsg = {
+  type: "threads",
+  threads: [
+    summary(1, "Fronde", "09:00"),
+    summary(2, "Garage", "11:00", { status: "running", open_requests: 1 }),
+    summary(3, "Mesurer la porte", "10:30", { parent: 2, status: "queued" }),
+    summary(4, "Impôts", "10:00", { status: "failed" }),
+    summary(5, "Vacances", "08:00", { archived: true, status: "done" }),
+  ],
+};
+
+describe("the interface", () => {
+  beforeEach(() => FakeSocket.install());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks the password only, under a user name for password managers", () => {
+    history.pushState(null, "", "/sign-in?error=1");
+    const { container } = render(<App />);
+    const form = container.querySelector("form");
+    expect(form?.getAttribute("action")).toBe("/auth/sign-in");
+    expect(form?.getAttribute("method")).toBe("post");
+    expect(screen.getByLabelText("Mot de passe").getAttribute("autocomplete")).toBe("current-password");
+    expect(container.querySelector('[autocomplete="username"]')?.hasAttribute("hidden")).toBe(true);
+    expect(screen.getByRole("alert").textContent).toBe("Mot de passe incorrect.");
+    expect(document.title).toBe("Connexion · Fronde");
+    // No socket before signing in.
+    expect(FakeSocket.all).toHaveLength(0);
+  });
+
+  it("chats on the home thread, streaming the answer", async () => {
+    await open();
+    expect(sent()).toEqual([{ type: "hello", last_seq: 0, thread: 1 }]);
+    await receive(
+      hello(1, "main", 0),
+      user(1, "Salut", "Vacances"),
+      entry(2, { type: "tool", id: "t", title: "Consulte l'agenda", state: "running" }),
+      entry(3, { type: "assistant", text: "Rien " }),
+      entry(4, { type: "assistant", text: "demain." }),
+    );
+    const chat = screen.getByRole("list", { name: "Conversation" });
+    expect(within(chat).getByText("Écrit par Vacances")).toBeTruthy();
+    expect(within(chat).getByText("Consulte l'agenda…")).toBeTruthy();
+    expect(within(chat).getByText("Rien demain.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(sent().at(-1)).toEqual({ type: "cancel", thread: 1 });
+    await receive(entry(5, { type: "turn_ended", outcome: "done" }));
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await userEvent.type(box, "Merci{Shift>}{Enter}{/Shift}beaucoup{Enter}");
+    expect(sent().at(-1)).toEqual({ type: "send", text: "Merci\nbeaucoup", thread: 1 });
+    expect((box as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("lists the threads, sub-agents indented, archived folded", async () => {
+    await open("/threads");
+    await receive(hello(1, "main", 0), SEVERAL);
+    const list = screen.getByRole("navigation", { name: "Conversations" });
+    const links = within(list).getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/new",
+      "/t/2",
+      "/t/3",
+      "/t/4",
+      "/",
+      "/t/5",
+    ]);
+    expect(links[1]?.textContent).toContain("attend ta réponse");
+    expect(links[2]?.style.paddingInlineStart).toBe("2rem");
+    expect(links[2]?.textContent).toContain("sous-agent");
+    expect(links[3]?.textContent).toContain("Échec");
+    expect(within(list).getByText("Archivées (1)")).toBeTruthy();
+    expect(document.title).toBe("(1) Fronde");
+  });
+
+  it("opens a thread from the list, and keeps each thread's draft", async () => {
+    await open();
+    await receive(hello(1, "main", 0), SEVERAL);
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "brouillon");
+    const list = screen.getByRole("navigation", { name: "Conversations" });
+    await userEvent.click(within(list).getByRole("link", { name: /Impôts/ }));
+    expect(location.pathname).toBe("/t/4");
+    expect(sent().at(-1)).toEqual({ type: "hello", last_seq: 0, thread: 4 });
+    await receive(hello(4, "quatre", 0));
+    expect(screen.getByRole("heading", { name: "Impôts" })).toBeTruthy();
+    const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    expect(box().value).toBe("");
+    await userEvent.click(screen.getByRole("link", { name: /Ailleurs|Garage \(1\)/ }));
+    expect(location.pathname).toBe("/t/2");
+    await act(async () => {
+      history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await act(async () => {
+      history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(box().value).toBe("brouillon");
+  });
+
+  it("renames and archives a thread from its menu", async () => {
+    await open("/t/4");
+    await receive(hello(4, "quatre", 0), SEVERAL);
+    const header = screen.getByRole("banner");
+    await userEvent.click(within(header).getByRole("button", { name: "Actions : Impôts" }));
+    await userEvent.click(within(header).getByRole("button", { name: "Renommer" }));
+    const title = within(header).getByRole("textbox", { name: "Nouveau titre" });
+    await userEvent.clear(title);
+    await userEvent.type(title, "{Enter}");
+    expect(within(header).getByRole("alert").textContent).toBe("Le titre est vide.");
+    await userEvent.type(title, "Taxes{Enter}");
+    expect(sent().at(-1)).toEqual({ type: "rename", thread: 4, title: "Taxes" });
+    await userEvent.click(within(header).getByRole("button", { name: "Actions : Impôts" }));
+    await userEvent.click(within(header).getByRole("button", { name: "Archiver" }));
+    expect(sent().at(-1)).toEqual({ type: "archive", thread: 4, archived: true });
+  });
+
+  it("makes the main thread impossible to archive, and an archived one read-only", async () => {
+    await open("/t/5");
+    await receive(hello(5, "cinq", 0), SEVERAL);
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.getByText("Conversation archivée : désarchive-la pour lui écrire.")).toBeTruthy();
+    const list = screen.getByRole("navigation", { name: "Conversations" });
+    fireEvent.click(within(list).getByRole("button", { name: "Actions : Fronde" }));
+    expect(within(list).getByRole("button", { name: "Renommer" })).toBeTruthy();
+    expect(within(list).queryByRole("button", { name: "Archiver" })).toBeNull();
+  });
+
+  it("makes a thread with its first message, then shows it", async () => {
+    await open("/new");
+    await receive(hello(1, "main", 0));
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Range le garage{Enter}");
+    const create = sent().at(-1);
+    if (create?.type !== "create") throw new Error("no create");
+    expect(create.text).toBe("Range le garage");
+    expect(screen.getByText("Création de la conversation…")).toBeTruthy();
+    await receive({ type: "created", client_id: create.client_id, thread: 9 });
+    expect(location.pathname).toBe("/t/9");
+    expect(sent().at(-1)).toEqual({ type: "hello", last_seq: 0, thread: 9 });
+  });
+
+  it("links a sub-agent's result to its thread, and shows a refused message", async () => {
+    await open();
+    await receive(
+      hello(1, "main", 0),
+      entry(1, { type: "child_ended", thread: 3, title: "Mesurer", outcome: "done", summary: "x" }),
+      { type: "thread_refused", thread: 9, reason: "Conversation introuvable." },
+    );
+    expect(screen.getByRole("link", { name: "Mesurer" }).getAttribute("href")).toBe("/t/3");
+    expect(screen.getByRole("alert").textContent).toContain("Conversation introuvable.");
+    await userEvent.click(screen.getByRole("button", { name: "Fermer" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("offers no sign-out when the node asks for no password", async () => {
+    await open();
+    await receive(hello(1, "main", 0));
+    expect(screen.getByRole("button", { name: "Se déconnecter" })).toBeTruthy();
+    await receive({ type: "hello", log_id: "main", last_seq: 0, thread: 1, no_sign_in: true });
+    expect(screen.queryByRole("button", { name: "Se déconnecter" })).toBeNull();
+  });
+
+  it("shows the subscription meter and its panel", async () => {
+    await open();
+    await receive(hello(1, "main", 0), {
+      type: "usage",
+      reserve: 30,
+      usage: [
+        {
+          account: "claude",
+          known_since: new Date().toISOString(),
+          windows: [{ kind: "session", used: 0.72, as_of: new Date().toISOString() }],
+        },
+      ],
+    });
+    const pill = screen.getByRole("button", { name: "Abonnement : 5 h : 72 % utilisé" });
+    expect(pill.textContent).toBe("5 h 72 %");
+    expect(pill.dataset.level).toBe("paused");
+    await userEvent.click(pill);
+    const panel = screen.getByRole("group", { name: "Utilisation de l'abonnement" });
+    expect(panel.textContent).toContain("réserve atteinte");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: "Utilisation de l'abonnement" })).toBeNull();
+  });
+});
