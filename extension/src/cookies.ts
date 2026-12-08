@@ -13,12 +13,25 @@ export interface ExportedCookie {
   expires?: number;
 }
 
-/** The cookies of the default store that these origins receive, and those of their hosts' paths. */
+/**
+ * True when the browser sends the cookie to the origin, on some path. A query by domain also gives
+ * the cookies of subdomains, which the origin never receives.
+ */
+function receives(origin: URL, cookie: chrome.cookies.Cookie): boolean {
+  if (cookie.secure && origin.protocol !== "https:") return false;
+  const domain = cookie.domain.replace(/^\./, "");
+  return origin.hostname === domain || (!cookie.hostOnly && origin.hostname.endsWith(`.${domain}`));
+}
+
+/** The cookies of the default store that these origins receive, on any path. */
 export async function exportCookies(origins: string[]): Promise<ExportedCookie[]> {
   const found = new Map<string, ExportedCookie>();
   for (const origin of origins) {
-    const queries = [{ url: `${origin}/` }, { domain: new URL(origin).hostname }];
-    for (const cookie of (await Promise.all(queries.map((query) => browser.cookies.getAll(query)))).flat()) {
+    const parsed = new URL(origin);
+    // The address gives the cookies of parent domains, the domain those of the other paths.
+    const queries = [{ url: `${origin}/` }, { domain: parsed.hostname }];
+    const cookies = (await Promise.all(queries.map((query) => browser.cookies.getAll(query)))).flat();
+    for (const cookie of cookies.filter((cookie) => receives(parsed, cookie))) {
       const exported: ExportedCookie = {
         name: cookie.name,
         value: cookie.value,

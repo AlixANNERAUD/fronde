@@ -234,7 +234,9 @@ takes the confirmation itself (on its own card), it sends `cancel`.
 ```
 
 This is a fallback for work while the browser is closed. One click in the popup asks for the
-missing permissions and sends the cookies of these origins:
+missing permissions and sends the cookies that these origins receive: those of the host and of its
+parent domains, on any path. It sends no cookie of a subdomain, and no `secure` cookie for an
+`http` origin.
 
 ```json
 {"cookies": [{"name": "session", "value": "...", "domain": ".bank.example", "path": "/",
