@@ -124,6 +124,8 @@ export class Tabs {
     }
     this.set(id, { recorded: options.recorded, url: "" });
     await this.group(id);
+    // The browser can lose a navigation that is asked before the empty page has loaded.
+    for (let tries = 0; tries < 100 && (await browser.tabs.get(id)).status !== "complete"; tries++) await delay(50);
     await browser.tabs.update(id, { url });
     return id;
   }
