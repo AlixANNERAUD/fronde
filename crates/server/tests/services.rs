@@ -135,6 +135,22 @@ master_key = { file = "master.key" }
         format!("http://{}{route}", self.address)
     }
 
+    async fn command(&self, arguments: &[&str]) -> Vec<u8> {
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"))
+            .args(arguments)
+            .env("FRONDE_URL", self.url(""))
+            .env("FRONDE_HUB_TOKEN", HUB_TOKEN)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{arguments:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    }
+
     fn outside() -> Caller {
         Caller::Mcp("test client".to_owned())
     }
@@ -148,6 +164,7 @@ master_key = { file = "master.key" }
                 service: name.into(),
                 origin: origin.to_string(),
                 authority: origin.authority(),
+                operations: None,
             },
             Some(policy),
             Some(via),
@@ -409,10 +426,21 @@ async fn service_gateway_refuses_unlisted_origins_metadata_and_writes_without_pe
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let response = client
+        .request(
+            reqwest::Method::OPTIONS,
+            bench.url(&format!("/s/catalogue/{host}/list")),
+        )
+        .bearer_auth(HUB_TOKEN)
+        .body("request refused before forwarding")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let entries = journal::page(&bench.hub.db, "catalogue", None, 0)
         .await
         .unwrap();
-    assert_eq!(entries.len(), 2);
+    assert_eq!(entries.len(), 3);
     assert!(entries.iter().all(|entry| entry.status == Some(403)));
     assert!(
         entries
@@ -529,7 +557,7 @@ async fn service_setup_refuses_cross_origin_curl_and_accepts_a_named_token() {
         Bench::outside(),
         "services_add",
         json!({
-            "name": "catalogue", "origin": upstream.uri(), "header": "X-API-Key"
+            "name": "catalogue", "origin": upstream.uri(), "header": "X-API-Key", "bank": true
         }),
     );
     let (id, _, _) = bench.card().await;
@@ -543,7 +571,7 @@ async fn service_setup_refuses_cross_origin_curl_and_accepts_a_named_token() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(service.policy, "lease");
+    assert_eq!(service.policy, "read_only");
     assert_eq!(service.via, "direct");
     Mock::given(method("GET"))
         .and(header("x-api-key", CREDENTIAL))
@@ -563,4 +591,85 @@ async fn service_setup_refuses_cross_origin_curl_and_accepts_a_named_token() {
     assert_eq!(response.status(), StatusCode::OK);
     let requested = upstream.received_requests().await.unwrap();
     assert!(!requested[0].headers.contains_key("authorization"));
+}
+
+#[tokio::test]
+async fn service_schema_operations_are_searchable_and_describable_from_the_cli() {
+    let bench = Bench::new().await;
+    bench
+        .add("inventory", "https://api.example.org", "lease", "direct")
+        .await;
+    bench
+        .add("inventory", "https://graph.example.org", "lease", "direct")
+        .await;
+    let rest = json!({
+        "openapi": "3.1.0",
+        "paths": {
+            "/items/{id}": {
+                "parameters": [{"name": "id", "in": "path", "required": true}],
+                "get": {"operationId": "getItem", "summary": "Read an inventory item"}
+            }
+        }
+    });
+    let graph = json!({
+        "data": {"__schema": {
+            "queryType": {"name": "Query"},
+            "mutationType": {"name": "Mutation"},
+            "types": [
+                {"name": "Query", "fields": [{"name": "shipment", "description": "Read a shipment"}]},
+                {"name": "Mutation", "fields": [
+                    {"name": "cancelShipment", "description": "Cancel a shipment", "args": [{"name": "id"}]}
+                ]}
+            ]
+        }}
+    });
+    let schema = bench._directory.path().join("schema.json");
+    for (authority, document, path) in [
+        ("api.example.org", rest, "/api"),
+        ("graph.example.org", graph, "/graph"),
+    ] {
+        std::fs::write(&schema, serde_json::to_vec(&document).unwrap()).unwrap();
+        let reply = bench
+            .command(&[
+                "service",
+                "schema",
+                "inventory",
+                authority,
+                schema.to_str().unwrap(),
+                "--path",
+                path,
+            ])
+            .await;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&reply).unwrap()["authority"],
+            authority
+        );
+    }
+
+    let results = bench.command(&["search", "item shipment", "--json"]).await;
+    let results: Vec<Value> = serde_json::from_slice(&results).unwrap();
+    let rest = "services/inventory/api.example.org/GET/api/items/{id}";
+    let query = "services/inventory/graph.example.org/query/shipment";
+    let mutation = "services/inventory/graph.example.org/mutation/cancelShipment";
+    for name in [rest, query, mutation] {
+        assert!(
+            results.iter().any(|result| result["operation"] == name),
+            "{results:?}"
+        );
+    }
+    let rest = bench.command(&["describe", rest, "--json"]).await;
+    let rest: Value = serde_json::from_slice(&rest).unwrap();
+    assert_eq!(
+        rest["gateway_path"],
+        "/s/inventory/api.example.org/api/items/{id}"
+    );
+    assert_eq!(rest["details"]["path_parameters"][0]["name"], "id");
+    let mutation = bench.command(&["describe", mutation, "--json"]).await;
+    let mutation: Value = serde_json::from_slice(&mutation).unwrap();
+    assert_eq!(mutation["method"], "POST");
+    assert_eq!(mutation["details"]["arguments"][0]["name"], "id");
+    assert_eq!(
+        mutation["gateway_path"],
+        "/s/inventory/graph.example.org/graph"
+    );
 }

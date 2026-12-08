@@ -493,24 +493,14 @@ impl SearchTools {
             }));
         }
         if let Some(database) = &self.database {
-            match crate::services::list(database).await {
-                Ok(services) => {
-                    let need = a.need.to_lowercase();
-                    for service in services
-                        .into_iter()
-                        .filter(|service| service.matches(&need))
-                    {
-                        found.push(
-                            json!({"service": service.name, "description": service.description}),
-                        );
-                    }
-                }
+            match crate::services::search(database, &a.need, limit).await {
+                Ok(services) => found.extend(services),
                 Err(error) => tracing::error!("Cannot list services for search: {error:#}"),
             }
         }
         if found.len() > tools + listed.len() {
             return ToolOutput::ok(found).with_next(
-                "Use a service through its gateway route, or call use_tool with a tool name.",
+                "Use fronde describe with an operation name, the gateway with a service name, or use_tool with a tool name.",
             );
         }
         match (tools, listed.len()) {

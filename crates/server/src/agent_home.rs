@@ -54,10 +54,15 @@ fn prepare(spec: &mut AgentSpec, data: &Path, path: String) -> anyhow::Result<()
         .into_iter()
         .flat_map(|(_, value)| std::env::split_paths(OsStr::new(value)));
     let python_path = join_paths("PYTHONPATH", [python].into_iter().chain(python_path))?;
-    spec.env
-        .retain(|(name, _)| !matches!(name.as_str(), "FRONDE_URL" | "PATH" | "PYTHONPATH"));
+    spec.env.retain(|(name, _)| {
+        !matches!(
+            name.as_str(),
+            "FRONDE_URL" | "FRONDE_SERVICES" | "PATH" | "PYTHONPATH"
+        )
+    });
     spec.env.extend([
         ("FRONDE_URL".to_owned(), hub.to_owned()),
+        ("FRONDE_SERVICES".to_owned(), format!("{hub}/s")),
         ("PATH".to_owned(), path),
         ("PYTHONPATH".to_owned(), python_path),
     ]);
@@ -102,7 +107,7 @@ fn prepare_provider_files(spec: &AgentSpec, data: &Path) -> anyhow::Result<()> {
     )?;
     writeln!(
         text,
-        "For an outside service, use its official MCP server first, then its official API with a token Service. For a private web API, use the browser extension when connected or ask for Copy as cURL. Drive pages only when no API works. Use `fronde service ls` or `fronde.run(\"services_list\")` to find origins. Call a Service with `curl -H \"Authorization: Bearer $FRONDE_HUB_TOKEN\" \"$FRONDE_URL/s/<service>/<host>/<path>\"`. Fronde adds the origin's credentials. For writes under the lease policy, dry-run the batch, then use `fronde lease <service> --plan plan.md --max N`. Choose read_only for banks."
+        "For an outside service, try its official MCP server first. Next, use its official API with a token. If it publishes an API schema, register it with `fronde service schema` and use `fronde search` and `fronde describe` to find operations. For a private API, ask for Copy as cURL. Drive pages only when no API works. Use `fronde service ls` to find origins. Call a service with `curl -H \"Authorization: Bearer $FRONDE_HUB_TOKEN\" \"$FRONDE_SERVICES/<service>/<host>/<path>\"`. Fronde adds the origin credentials. Dry-run writes, then use `fronde lease <service> --plan plan.md --max N` to request approval. Use `fronde service add --bank` for banks."
     )?;
     fronde_fs::write_atomic(&instructions, text)
         .with_context(|| format!("cannot write {}", instructions.display()))?;

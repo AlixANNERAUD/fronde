@@ -6,6 +6,7 @@ use crate::master_key::Backends;
 use crate::{DatabaseConnection, begin_write, secrets};
 use anyhow::{Context as _, ensure};
 use fronde_entity::{service_leases, service_origins, services};
+use sea_orm::sea_query::Expr;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 use secrecy::SecretString;
@@ -41,6 +42,21 @@ pub async fn origin(
             .one(db)
             .await?,
     )
+}
+
+pub async fn save_operations(
+    db: &DatabaseConnection,
+    service: &str,
+    authority: &str,
+    operations: String,
+) -> anyhow::Result<bool> {
+    let updated = service_origins::Entity::update_many()
+        .col_expr(service_origins::Column::Operations, Expr::value(operations))
+        .filter(service_origins::Column::Service.eq(service))
+        .filter(service_origins::Column::Authority.eq(authority))
+        .exec(db)
+        .await?;
+    Ok(updated.rows_affected == 1)
 }
 
 pub async fn credential(
@@ -115,6 +131,7 @@ pub async fn save(
             service: Set(allowed.service.clone()),
             authority: Set(allowed.authority.clone()),
             origin: Set(allowed.origin.clone()),
+            ..Default::default()
         })
         .exec(&transaction)
         .await?;

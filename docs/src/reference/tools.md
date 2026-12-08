@@ -39,17 +39,20 @@ A client named `fronde-cli` gets its deferred tools in `tools/list` with the sam
 
 `search_tools` includes configured services that match a word from their name or origin.
 Service matches have `service` and `description` fields. The description gives the gateway route.
+API operation matches have `operation` and `description` fields. Pass the operation name to
+`services_describe` or `fronde describe`.
 
 | Tool | Arguments | Does |
 | --- | --- | --- |
 | `services_list` | None | List names, origins, policies and connection methods. |
-| `services_add` | `name`, `origin`, optional `credential` (`token`, `curl`, or `none`), `header`, `policy` (`read_only`, `lease`, or `allow`), and `via` (`direct` or `browser`) | Open a setup card. The default credential method is `token`. New services default to `lease` and `direct`. An omitted policy or connection method keeps the current setting. |
+| `services_add` | `name`, `origin`, optional `credential` (`token`, `curl`, or `none`), `header`, `policy` (`read_only`, `lease`, or `allow`), and `bank` (boolean) | Open a setup card. The default credential method is `token`. If policy is absent, `bank: true` selects `read_only`. Otherwise the policy stays the same or defaults to `lease` for a new service. |
 | `services_lease` | `service`, `plan` (text), `max` (positive integer) | Ask for a 30-minute lease for the calling thread. Approval replaces that thread's previous lease for the service. |
 | `services_journal` | `service`, optional `since` (RFC 3339), optional `after` (entry number) | Return up to 25 `entries` in entry order and an `after` cursor. Continue while `after` is a number. |
-| `services_connect` | `service`, `start` (URL) | Report the browser extension requirement. |
+| `services_schema` | `service`, `authority` (host and optional port), `document` (JSON object), optional `path` | Index published API operations for the origin. |
+| `services_describe` | `name` (operation name) | Return the gateway path, HTTP method and operation details. |
 
 Setup and lease cards require the chat. Setup credentials stay on the node. Results include
-only the service and origin. See [Service gateway and writes](../explanation/services.md).
+only the service and origin after setup. See [Service gateway and writes](../explanation/services.md).
 
 ## Memory
 

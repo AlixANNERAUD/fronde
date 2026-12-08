@@ -1,15 +1,16 @@
 # Service gateway and writes
 
 A service groups one or more HTTP origins under one name. An origin is a scheme, host and
-optional port. The owner approves each origin in a setup card. Each host and optional port in a service must identify one
-origin. Fronde sends the saved
+optional port. The owner approves each origin in a setup card. Each host and optional port in a service identifies one origin. Fronde sends the saved
 credentials only to that origin. Each setup card replaces the credentials for one origin.
 An API token and a copied browser request are two ways to fill that card.
 
-Use the most stable interface available. Start with an official MCP server, then try the
-official API with a token. For a private web API, use a browser connection when available or
-copy an authenticated request as cURL. Page driving is the last option. The node currently
-supports direct connections. Browser connections require the browser extension.
+Use the most stable interface available. Add an official MCP server as an upstream source
+when one is available. The next option is the official API with a token. For a private web API, copy an authenticated request as cURL.
+Page driving is the last option.
+
+Register a published schema with `fronde service schema` to make its operations available
+in `fronde search` and `fronde describe`. See [Index service operations](../how-to/index-service-operations.md).
 
 ## Call an origin
 
@@ -19,9 +20,10 @@ query go to the origin. For example, for the `inventory` service with origin
 
 ```sh
 curl -H "Authorization: Bearer $FRONDE_HUB_TOKEN" \
-  "$FRONDE_URL/s/inventory/api.example.org/items?limit=10"
+  "$FRONDE_SERVICES/inventory/api.example.org/items?limit=10"
 ```
 
+Thread processes get `FRONDE_SERVICES` from the node. It contains the base URL with `/s` appended.
 The bearer token authenticates the gateway call. Fronde sends the saved service credentials
 to the origin. Prefer a bearer header because tools such as access logs can record the path.
 A service can use plain HTTP for a local origin. Credentials over plain HTTP require
@@ -30,7 +32,7 @@ cloud metadata addresses.
 
 ## Approve a batch
 
-A service with `read_only` allows `GET`, `HEAD` and `OPTIONS`. Use this policy for banks.
+A service with `read_only` allows `GET` and `HEAD`. Set this policy with `--bank` for a bank.
 The default policy, `lease`, requires the thread to dry-run its batch, write a plan and ask
 the owner to approve the maximum number of writes. A lease lasts 30 minutes from approval.
 Fronde spends one write before it forwards each request, including requests that fail after

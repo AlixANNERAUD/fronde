@@ -12,6 +12,8 @@ pub struct Model {
     pub authority: String,
     #[sea_orm(column_type = "Text")]
     pub origin: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub operations: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

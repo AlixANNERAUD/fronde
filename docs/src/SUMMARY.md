@@ -22,6 +22,7 @@
 - [Set up an integration from the chat](how-to/set-up-an-integration-from-the-chat.md)
 - [Connect a service with an API token](how-to/connect-a-service-with-a-token.md)
 - [Connect a service with Copy as cURL](how-to/connect-a-service-with-copy-as-curl.md)
+- [Index service operations](how-to/index-service-operations.md)
 - [Run behind a reverse proxy](how-to/reverse-proxy.md)
 - [Install the Fronde browser extension](how-to/install-the-browser-extension.md)
 - [Publish the browser extension](how-to/publish-the-browser-extension.md)

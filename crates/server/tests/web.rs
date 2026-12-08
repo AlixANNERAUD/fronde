@@ -512,6 +512,7 @@ async fn ws_send_runs_a_turn() {
         .collect();
     assert_eq!(environment["FRONDE_TEST"], "1");
     assert_eq!(environment["FRONDE_URL"], format!("http://{addr}"));
+    assert_eq!(environment["FRONDE_SERVICES"], format!("http://{addr}/s"));
     assert_eq!(
         std::env::split_paths(environment["PATH"]).last().as_deref(),
         std::env::current_exe().unwrap().parent()
@@ -605,9 +606,10 @@ async fn thread_home_refreshes_at_agent_start() {
         "## USER.md\nLives in Paris\n\n## MEMORY.md\nPrefers trains\n\nFrom the shell, `fronde search`, `fronde run <tool> --json '…'` and the Python module `fronde` call the hub's tools as this thread.\n"
     ));
     for service_instruction in [
-        "use its official MCP server first",
+        "try its official MCP server first",
+        "fronde service schema",
         "ask for Copy as cURL",
-        "$FRONDE_URL/s/<service>/<host>/<path>",
+        "$FRONDE_SERVICES/<service>/<host>/<path>",
         "fronde lease <service> --plan plan.md --max N",
     ] {
         assert!(installed.contains(service_instruction), "{installed}");

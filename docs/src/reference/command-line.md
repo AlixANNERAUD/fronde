@@ -224,9 +224,9 @@ requires HTTPS for remote hubs.
 
 | Command | Output |
 | --- | --- |
-| `fronde search "<need>" [--limit N] [--json]` | Tool or service name and one-line description per match. The tool limit is 1 to 10 and defaults to 5. JSON output is an array of matches. |
+| `fronde search "<need>" [--limit N] [--json]` | Tool, service or operation name and a one-line description per match. The tool and operation limits are each 1 to 10 and default to 5. JSON output is an array of matches. |
 | `fronde ls [prefix] [--json]` | A tree of tools grouped by the part of the name before the first underscore. For example, `fronde ls memory` shows the `memory` group. JSON output is an array of tool definitions and matching service entries with a `service` field. |
-| `fronde describe <tool> [--json]` | The tool description, its typed signature and its parameter descriptions. A question mark marks an optional parameter. JSON output is the tool definition with its input schema. |
+| `fronde describe <name> [--json]` | Tool signature and parameters, or a service operation with its gateway path and inputs. A question mark marks an optional tool parameter. JSON output gives the definition. |
 | `fronde run <tool> [--json '<object>'] [--json-output]` | The tool result. Pass `--json -` to read arguments from standard input. Omit `--json` to pass an empty object. The client prints strings as text and other values as JSON. With `--json-output`, it also encodes strings as JSON. |
 | `fronde ask "<question>" [--choice A --choice B …] [--json]` | The answer and any note, or the status when there is no answer. Supply two to four distinct choices of 1 to 60 characters each after trimming spaces, or omit them to invite a typed answer. The person can type an answer in either case. JSON output gives the status and, when answered, the answer fields. This command requires the chat. |
 | `fronde python-module` | The bundled Python module. Redirect standard output to a file named `fronde.py`. |
@@ -250,8 +250,8 @@ These commands use `FRONDE_URL` and `FRONDE_HUB_TOKEN` like the tool commands ab
 ```text
 fronde service ls
 fronde service add <name> --origin <origin> [--credential token|curl|none]
-                    [--header <name>] [--policy read_only|lease|allow] [--via direct|browser]
-fronde service connect <service> --start <url>
+                    [--header <name>] [--policy read_only|lease|allow] [--bank]
+fronde service schema <service> <host[:port]> <file> [--path <path>]
 fronde lease <service> --plan <file> --max <writes>
 fronde journal <service> [--since <timestamp>]
 ```
@@ -263,12 +263,16 @@ fronde journal <service> [--since <timestamp>]
   token as the selected header's value. With `--credential curl`, the card asks for the
   browser's Copy as cURL (bash) command. With `--credential none`, the card confirms the
   settings without collecting or removing a credential.
-- `service connect` returns the browser extension requirement.
+- `--bank` selects `read_only` unless you give an explicit policy. With neither option,
+  a new service uses `lease` and an existing service keeps its policy.
+- `service schema` reads an OpenAPI 3 document or a GraphQL introspection result in JSON.
+  It replaces the searchable operations for the selected origin. See
+  [Index service operations](../how-to/index-service-operations.md).
 - `lease` shows the plan file in the chat. Use UTF-8 text with at most 4000 characters
   and at most 300 characters per line. Only the calling thread can use the approved lease.
 - `journal` prints one JSON record per line in journal entry order. `--since` uses an
   inclusive RFC 3339 timestamp with a time zone. `journal`, `service ls` and
-  `service connect` also accept `--timeout`.
+  `service schema` also accept `--timeout`.
 
 ## Other options
 

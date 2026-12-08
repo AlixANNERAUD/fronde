@@ -38,7 +38,7 @@ pub struct CallOptions {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Find tools that match a need.
+    /// Find tools and service operations that match a need.
     Search {
         #[command(flatten)]
         options: CallOptions,
@@ -58,7 +58,7 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Show a tool's input parameters.
+    /// Show the inputs for a tool or service operation.
     Describe {
         #[command(flatten)]
         options: CallOptions,
@@ -141,17 +141,20 @@ pub enum ServiceCommand {
         /// Write policy. A new service defaults to lease.
         #[arg(long, value_enum)]
         policy: Option<Policy>,
-        /// Connection method. A new service defaults to direct.
-        #[arg(long, value_enum)]
-        via: Option<Via>,
+        /// Use the read-only policy for a bank unless an explicit policy is supplied.
+        #[arg(long)]
+        bank: bool,
     },
-    /// Connect a service in the browser.
-    Connect {
+    /// Index a published API schema for a service origin.
+    Schema {
         #[command(flatten)]
         options: CallOptions,
         service: String,
+        authority: String,
+        document: PathBuf,
+        /// OpenAPI base path or GraphQL endpoint path.
         #[arg(long)]
-        start: String,
+        path: Option<String>,
     },
 }
 
@@ -170,13 +173,6 @@ pub enum Policy {
     ReadOnly,
     Lease,
     Allow,
-}
-
-#[derive(Clone, Copy, ValueEnum, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Via {
-    Direct,
-    Browser,
 }
 
 type Client = RunningService<RoleClient, ClientConfig>;
@@ -206,7 +202,7 @@ impl Command {
             | Self::Run { options, .. }
             | Self::Journal { options, .. }
             | Self::Service(
-                ServiceCommand::Ls { options } | ServiceCommand::Connect { options, .. },
+                ServiceCommand::Ls { options } | ServiceCommand::Schema { options, .. },
             ) => (&options.connection, Some(options.timeout)),
             Self::Ask { connection, .. }
             | Self::Lease { connection, .. }
@@ -239,7 +235,7 @@ impl Command {
                 credential,
                 header,
                 policy,
-                via,
+                bank,
                 ..
             }) => {
                 let credential = credential.unwrap_or(Credential::Token);
@@ -247,14 +243,36 @@ impl Command {
                     "services_add",
                     object(json!({
                         "name": name, "origin": origin, "credential": credential,
-                        "header": header, "policy": policy, "via": via
+                        "header": header, "policy": policy, "bank": bank
                     }))?,
                 ))
             }
-            Self::Service(ServiceCommand::Connect { service, start, .. }) => Some((
-                "services_connect",
-                object(json!({"service": service, "start": start}))?,
-            )),
+            Self::Service(ServiceCommand::Schema {
+                service,
+                authority,
+                document,
+                path,
+                ..
+            }) => {
+                let mut bytes = Vec::new();
+                std::fs::File::open(document)
+                    .with_context(|| format!("Cannot open the schema {}", document.display()))?
+                    .take(fronde_hub::services::SCHEMA_LIMIT as u64 + 1)
+                    .read_to_end(&mut bytes)?;
+                ensure!(
+                    bytes.len() <= fronde_hub::services::SCHEMA_LIMIT,
+                    "Use a JSON schema up to 1 MiB."
+                );
+                let document: Value = serde_json::from_slice(&bytes).context(
+                    "Use an OpenAPI 3 document or a GraphQL introspection result in JSON.",
+                )?;
+                Some((
+                    "services_schema",
+                    object(json!({
+                        "service": service, "authority": authority, "document": document, "path": path
+                    }))?,
+                ))
+            }
             _ => None,
         };
         let mut client = connect(connection.url.as_deref()).await?;
@@ -298,7 +316,8 @@ impl Command {
                     let name = item["name"]
                         .as_str()
                         .or_else(|| item["integration"].as_str())
-                        .or_else(|| item["service"].as_str());
+                        .or_else(|| item["service"].as_str())
+                        .or_else(|| item["operation"].as_str());
                     if let Some(name) = name {
                         let description = item["description"].as_str().unwrap_or_default();
                         let description =
@@ -337,6 +356,24 @@ impl Command {
                     write_services(out, &services)?;
                 }
                 None
+            }
+            Self::Describe { tool, json, .. } if tool.starts_with("services/") => {
+                let (operation, next) = call_tool(
+                    client,
+                    "services_describe",
+                    object(serde_json::json!({"name": tool}))?,
+                )
+                .await?;
+                if !*json {
+                    let method = operation["method"].as_str().unwrap_or_default();
+                    let path = operation["gateway_path"].as_str().unwrap_or_default();
+                    let description = operation["description"].as_str().unwrap_or_default();
+                    writeln!(out, "{method} {path}\n{description}")?;
+                    write_json(out, &operation["details"])?;
+                } else {
+                    write_json(out, &operation)?;
+                }
+                next
             }
             Self::Describe { tool, json, .. } => {
                 let definition = client

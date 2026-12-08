@@ -19,7 +19,7 @@ The gateway forwards the method, path, query and body. It adds credentials for t
 and removes connection-specific headers. It does not follow redirects or pass their
 `Location` headers to the client.
 
-`GET`, `HEAD` and `OPTIONS` bypass the write policy. A write refused by the policy returns
+`GET` and `HEAD` bypass the write policy. A write refused by the policy returns
 `403`. Writes under `lease` require a thread token and an approved lease with capacity.
 A missing service returns `404`. An unlisted host returns `403`. A browser service returns
 `503` until the browser extension is available. If the origin responds with `401` or `403`,

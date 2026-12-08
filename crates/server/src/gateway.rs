@@ -93,10 +93,7 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
         path: format!("/{}", parts.next().unwrap_or_default()),
     };
     let capture =
-        if matches!(
-            *request.method(),
-            Method::GET | Method::HEAD | Method::OPTIONS
-        ) {
+        if matches!(*request.method(), Method::GET | Method::HEAD) {
             None
         } else {
             let id = journal::start(
@@ -206,7 +203,7 @@ impl Gateway {
         if write && settings.policy == "read_only" {
             return Err((
                 StatusCode::FORBIDDEN,
-                "This service permits GET, HEAD and OPTIONS. Use a read method.",
+                "This service permits GET and HEAD. Use a read method.",
             ));
         }
 
@@ -227,7 +224,7 @@ impl Gateway {
                 WriteAccess::ReadOnly => {
                     return Err((
                         StatusCode::FORBIDDEN,
-                        "This service permits GET, HEAD and OPTIONS. Use a read method.",
+                        "This service permits GET and HEAD. Use a read method.",
                     ));
                 }
                 WriteAccess::Browser => {

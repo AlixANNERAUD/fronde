@@ -325,7 +325,6 @@ the history gives no reason, the entry says so.
   tools as this thread." Rationale: make the shell client and its identity explicit. Expected:
   the agent can use the shell client for tool calls. Observed: to observe. Scope: Claude Code.
   Evaluation: `thread_home_refreshes_at_agent_start` checks the sentence.
-
 - 2026-12-08, `feat: serve the service gateway`. Surface: gateway refusals and credential hint.
   Change: name the gateway fix for denied hosts, write policy and upstream authentication.
   Expected: a thread can resolve a refusal from the response. Observed: to observe.
@@ -335,6 +334,12 @@ the history gives no reason, the entry says so.
   access ladder, show the gateway command and write lease workflow, and list configured
   services in search. Expected: a thread starts with the official interface and asks for
   access through cards. Observed: to observe. Evaluation: `crates/server/tests/services.rs`.
+- 2026-12-08, `feat: expose service operations and enforce phase write policy`. Surfaces:
+  thread home instructions, service tool descriptions and answers, search hints and gateway
+  refusals. Change: explain schema discovery and the service gateway URL. Use a read-only
+  policy for banks. Permit only `GET` and `HEAD` under that policy.
+  Expected: a thread can find and describe published operations before constructing requests.
+  Observed: to observe. Evaluation: `crates/server/tests/services.rs` and the thread home test.
 
 ## Agent cannot recover from a failed browser request
 

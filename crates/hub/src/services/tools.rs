@@ -1,4 +1,4 @@
-use super::{BROWSER_REQUIRED, credentials, list};
+use super::{credentials, list, operations};
 use crate::config::is_valid_name;
 use crate::origin::{Locality, Origin, is_never_allowed};
 use crate::source::Tool;
@@ -14,7 +14,7 @@ use fronde_requests::{Ask, Caller, Resolution};
 use schemars::JsonSchema;
 use secrecy::SecretString;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 #[derive(Deserialize, JsonSchema)]
@@ -28,8 +28,9 @@ struct Add {
     origin: String,
     /// Keep the current policy when omitted. A new service defaults to lease.
     policy: Option<Policy>,
-    /// Keep the current connection when omitted. A new service defaults to direct.
-    via: Option<Via>,
+    /// Use the read-only policy for a bank unless an explicit policy is supplied.
+    #[serde(default)]
+    bank: bool,
     /// Ask for an API token or a browser command. Use none for a service without credentials.
     #[serde(default)]
     credential: Credential,
@@ -59,29 +60,6 @@ impl Policy {
             Self::ReadOnly => "lecture seule",
             Self::Lease => "autorisation par lot",
             Self::Allow => "écritures sans autorisation",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-enum Via {
-    Direct,
-    Browser,
-}
-
-impl Via {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Direct => "direct",
-            Self::Browser => "browser",
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Direct => "connexion directe",
-            Self::Browser => "extension de navigateur",
         }
     }
 }
@@ -117,11 +95,20 @@ struct Journal {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Connect {
-    #[serde(rename = "service")]
-    _service: String,
-    #[serde(rename = "start")]
-    _start: String,
+struct Schema {
+    service: String,
+    /// Host and optional port as listed by services_list.
+    authority: String,
+    /// OpenAPI 3 document or GraphQL introspection result in JSON.
+    document: Value,
+    /// OpenAPI base path or GraphQL endpoint path.
+    path: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Describe {
+    name: String,
 }
 
 pub(crate) fn service_tools(
@@ -160,10 +147,36 @@ pub(crate) fn service_tools(
             },
         ),
         typed_tool(
-            "services_connect",
-            "Connect a service in the browser.",
+            "services_schema",
+            "Index published API operations for a service origin.",
+            true,
+            {
+                let db = db.clone();
+                move |args| {
+                    let db = db.clone();
+                    async move { save_schema(&db, args).await }
+                }
+            },
+        ),
+        typed_tool(
+            "services_describe",
+            "Describe a published API operation found by search.",
             false,
-            |_: Connect| async { ToolOutput::error(BROWSER_REQUIRED) },
+            {
+                let db = db.clone();
+                move |args: Describe| {
+                    let db = db.clone();
+                    async move {
+                        match operations::describe(&db, &args.name).await {
+                            Ok(Some(operation)) => ToolOutput::ok(operation),
+                            Ok(None) => {
+                                ToolOutput::error("Use an operation name from fronde search.")
+                            }
+                            Err(error) => failed(error),
+                        }
+                    }
+                }
+            },
         ),
     ];
     if let Some(asking) = asking {
@@ -202,6 +215,25 @@ pub(crate) fn service_tools(
 fn failed(error: anyhow::Error) -> ToolOutput {
     tracing::error!("The service operation failed: {error:#}");
     ToolOutput::error("The service operation failed. Check the node log, then retry.")
+}
+
+async fn save_schema(db: &DatabaseConnection, args: Schema) -> ToolOutput {
+    let catalogue = match operations::catalogue(&args.document, args.path.as_deref()) {
+        Ok(catalogue) => catalogue,
+        Err(error) => return ToolOutput::error(error.to_string()),
+    };
+    match services::save_operations(
+        db,
+        &args.service,
+        &args.authority.to_ascii_lowercase(),
+        catalogue,
+    )
+    .await
+    {
+        Ok(true) => ToolOutput::ok(json!({"service": args.service, "authority": args.authority})),
+        Ok(false) => ToolOutput::error("Choose a service and host from fronde service ls."),
+        Err(error) => failed(error),
+    }
 }
 
 async fn read_journal(db: &DatabaseConnection, args: Journal) -> ToolOutput {
@@ -405,16 +437,9 @@ async fn add(
     if let Err(error) = credentials::check_token_header(header) {
         return ToolOutput::error(error.to_string());
     }
-    let policy = args
-        .policy
-        .map_or("réglage actuel, ou autorisation par lot", Policy::label);
-    let via = args
-        .via
-        .map_or("réglage actuel, ou connexion directe", Via::label);
-    let message = format!(
-        "Service {} pour {origin}.\nÉcritures : {policy}.\nAccès : {via}.",
-        args.name
-    );
+    let policy = args.policy.or(args.bank.then_some(Policy::ReadOnly));
+    let label = policy.map_or("réglage actuel, ou autorisation par lot", Policy::label);
+    let message = format!("Service {} pour {origin}.\nÉcritures : {label}.", args.name);
     let field = match args.credential {
         Credential::Token => Some((
             "Jeton d'accès",
@@ -475,13 +500,14 @@ async fn add(
         service: args.name.clone(),
         authority: origin.authority(),
         origin: origin.to_string(),
+        operations: None,
     };
     if let Err(error) = services::save(
         db,
         backends,
         allowed,
-        args.policy.map(Policy::name),
-        args.via.map(Via::name),
+        policy.map(Policy::name),
+        None,
         credential.as_ref(),
     )
     .await

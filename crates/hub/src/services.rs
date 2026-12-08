@@ -1,7 +1,10 @@
 //! Services and their credentials, setup cards and discovery.
 
 mod credentials;
+mod operations;
 mod tools;
+
+pub use operations::SCHEMA_LIMIT;
 
 pub use credentials::{credential_headers, is_hop_header};
 pub(crate) use tools::service_tools;
@@ -11,6 +14,7 @@ use anyhow::{Context as _, ensure};
 use fronde_db::DatabaseConnection;
 use fronde_db::services;
 use serde::Serialize;
+use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -45,24 +49,48 @@ pub(crate) async fn list(db: &DatabaseConnection) -> anyhow::Result<Vec<Listing>
     Ok(services::list(db)
         .await?
         .into_iter()
-        .map(|(service, origins)| {
-            let origins: Vec<_> = origins.into_iter().map(|origin| origin.origin).collect();
-            let description = format!(
-                "Service for {}. Policy: {}. Connection: {}. Use {}.",
-                origins.join(", "),
-                service.policy,
-                service.via,
-                GATEWAY_FORM
-            );
-            Listing {
-                name: service.name,
-                origins,
-                policy: service.policy,
-                via: service.via,
-                description,
-            }
-        })
+        .map(|(service, origins)| listing(service, &origins))
         .collect())
+}
+
+fn listing(service: services::Service, origins: &[services::AllowedOrigin]) -> Listing {
+    let origins: Vec<_> = origins.iter().map(|origin| origin.origin.clone()).collect();
+    let description = format!(
+        "Service for {}. Policy: {}. Connection: {}. Use {}.",
+        origins.join(", "),
+        service.policy,
+        service.via,
+        GATEWAY_FORM
+    );
+    Listing {
+        name: service.name,
+        origins,
+        policy: service.policy,
+        via: service.via,
+        description,
+    }
+}
+
+pub(crate) async fn search(
+    db: &DatabaseConnection,
+    need: &str,
+    limit: usize,
+) -> anyhow::Result<Vec<Value>> {
+    let need = need.to_lowercase();
+    let (listings, origins): (Vec<_>, Vec<_>) = services::list(db)
+        .await?
+        .into_iter()
+        .map(|(service, origins)| (listing(service, &origins), origins))
+        .unzip();
+    let origins: Vec<_> = origins.into_iter().flatten().collect();
+    let mut matches = operations::search(&origins, &need, limit)?;
+    matches.extend(
+        listings
+            .into_iter()
+            .filter(|service| service.matches(&need))
+            .map(|service| json!({"service": service.name, "description": service.description})),
+    );
+    Ok(matches)
 }
 
 /// Resolve once and give the HTTP client only addresses that this origin may reach.
