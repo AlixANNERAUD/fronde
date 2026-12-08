@@ -74,3 +74,7 @@ Bad:
 - A restart of the node expires a permission card, as for any thread. The run then does not name
   the missing answer.
 - A reserve with an unknown reset time adds one notice each hour.
+- If several cards of one run wait, the notice names only the oldest one. The stop of the run
+  closes the others.
+- A run that the reserve stops while it waits for a slot keeps its empty thread, and
+  `schedules_list` shows it as the last run.
