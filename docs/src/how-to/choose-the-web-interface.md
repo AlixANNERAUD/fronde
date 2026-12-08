@@ -24,8 +24,8 @@ The container image holds the Dioxus interface only.
 ## Install it on a phone
 
 The React interface is a progressive web app. A browser can add it to the home screen. Browsers
-allow this, and the service worker, over https and on `localhost` only
-([run behind a reverse proxy](reverse-proxy.md)).
+allow this, and the service worker, in a secure context only: https, `localhost`, `127.0.0.1` and
+`[::1]` ([run behind a reverse proxy](reverse-proxy.md)).
 
 The service worker keeps the files of the page, not the conversations: the chat needs the node.
 This has two effects:

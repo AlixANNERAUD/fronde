@@ -21,3 +21,4 @@ its own file instead of being rewritten.
 - [0014](0014-live-tests.md): Live tests use the owner's subscriptions, by hand only, Accepted (2026-12-08)
 - [0016](0016-services-and-gateway.md): Services and gateway, Accepted (2026-12-08)
 - [0017](0017-browser-extension.md): The browser extension, Accepted (2026-12-08)
+- [0018](0018-react-interface.md): The React interface, Accepted (2026-12-08)

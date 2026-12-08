@@ -68,3 +68,4 @@
   - [0014. Live tests use the owner's subscriptions, by hand only](explanation/decisions/0014-live-tests.md)
   - [0016. Services and gateway](explanation/decisions/0016-services-and-gateway.md)
   - [0017. The browser extension](explanation/decisions/0017-browser-extension.md)
+  - [0018. The React interface](explanation/decisions/0018-react-interface.md)
