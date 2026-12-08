@@ -277,16 +277,6 @@ the history gives no reason, the entry says so.
   Rationale: one person's accounts need no permission rules. Expected: none beyond the removal.
   Observed: to observe. Scope: general (only Claude Code has read it). Evaluation: threads tests.
 
-- 2026-12-08, commit `feat: expose subscription accounts through tools and the command line`.
-  Surface: `threads_list`, `threads_start` and `accounts_list`. Change: list quota headroom and
-  live agent counts by account. Tell the caller to choose the eligible account with the most
-  headroom, then the fewest running agents. Accept an optional `account` in `threads_start`.
-  If the account name is invalid, tell the caller to use a name from `threads_list` or omit
-  the argument. If the account does not belong to the selected provider, tell the caller to choose
-  an account from that provider or omit the argument. Expected: callers use available subscription
-  capacity.
-  Observed: pending. Evaluation: thread tool and command-line tests.
-
 - 2026-12-08, commit `fix: follow up on the single-owner node`. Surface: `assistant.rs`
   `NO_ACCOUNT` and `NOT_CONNECTED`, the French notices of a turn that could not start, which a
   parent agent reads through `threads_read`. Change, made by `refactor: keep one person's accounts
@@ -356,6 +346,17 @@ the history gives no reason, the entry says so.
   pointed to `[agent] command`, which does not choose the Codex adapter. Expected: a parent agent
   tells the user how to install the adapter. Observed: to observe. Scope: general (only Claude
   Code has read it). Evaluation: `start_notices_name_the_thread_provider` checks the text.
+
+- 2026-12-08, `760f9da` and commit `fix: clarify sub-agent account selection`.
+  Surfaces: `threads_list`, `threads_start`, `accounts_list` and `Delegation::Reserve`.
+  Change: list quota headroom and live counts by account. Tell the caller to consider accounts
+  of the selected provider whose background status is not paused. Prefer numeric headroom to
+  unknown, then rank by highest headroom and fewest running agent processes. Accept an optional
+  account name in `threads_start` and trim it. Treat blank input as an omitted name. If the name
+  is invalid or belongs to another provider, tell the caller where to find valid names.
+  When the reserve blocks a request, suggest starting the task on another account of the provider.
+  Expected: callers use available subscription capacity. Observed: pending.
+  Evaluation: thread tool and command-line tests.
 
 - 2026-12-09, commit `feat(agent): add the Antigravity provider`. Surface: `children.rs`
   `Delegation::OwnerOnly` (`threads_start`, `threads_send`) and `Delegation::Provider` with an

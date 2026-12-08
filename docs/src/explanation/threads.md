@@ -225,15 +225,16 @@ Readings, the reserve and the daily counts belong to the account that runs the t
 task kind can use an explicit account of its provider. If it has no explicit account, it inherits
 its parent's pick on the same provider. A start with `kind` uses the
 [team policy](../reference/configuration.md#threadsteam) to select an account. A switch of a root
-thread moves the full tree. All turns in the tree must end before the switch. Idle processes stop
-and resume the same sessions on the new account at the next message.
+thread moves the full tree. All turns in the tree must end before the switch. Idle agent
+processes stop. At the next message, Fronde resumes each session on the new account.
 
-`threads_list` and `fronde accounts` report quota headroom and live load by account. To balance
-new work, choose an eligible account with the most headroom. If two accounts have the same
-headroom, choose the one with fewer running agents. Queued turns and idle processes are
-separate counts because they do not have a connected agent running a turn. Fronde applies the
-reserve and daily limits to the account that will run the work. Background work on an account
-stops at that account's line, never at another's.
+`threads_list` and `fronde accounts` report quota headroom and live load by account. Choose an
+account of the sub-agent's provider whose background status is not paused. Prefer the largest
+numeric headroom. If headroom is equal or unknown for all available accounts, choose the account
+with fewer running agent processes. The running count includes turns during connection startup.
+An idle agent process stays connected between turns. A queued turn waits for a slot. Fronde
+applies the reserve and daily limits to the account that will run the work. Background work on
+an account stops at that account's line, never at another's.
 
 ## Stopping
 

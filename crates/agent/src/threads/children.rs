@@ -714,7 +714,7 @@ impl std::fmt::Display for Delegation {
                 };
                 write!(
                     f,
-                    "{what} ({used}{reserve} % kept for the owner, the setting [threads] reserve); {reset}; sub-agents can neither start nor get messages until then: do the task yourself or tell the user"
+                    "{what} ({used}{reserve} % kept for the owner, the setting [threads] reserve); {reset}; sub-agents cannot start or get messages on this account until then: do the task yourself, tell the user, or start it on another account of the provider (see `accounts` in threads_list)"
                 )
             }
         }
@@ -1049,8 +1049,8 @@ impl Threads {
     /// Starts a sub-agent of thread `parent`, whose running turn is `turn`: a new thread whose
     /// first message is the task, written by the parent, in a new session of its own. A call
     /// whose `client_request_id` already started a sub-agent in the same turn, for the same task,
-    /// title, provider and model, joins that one instead ([`StartedChild::joined`]); one that
-    /// started another is [`Delegation::Reused`].
+    /// title, provider, account and model, joins that one instead ([`StartedChild::joined`]).
+    /// Reusing the identifier for a different start returns [`Delegation::Reused`].
     pub async fn start_child(
         &self,
         parent: ThreadId,
