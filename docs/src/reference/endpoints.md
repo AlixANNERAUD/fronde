@@ -4,6 +4,7 @@
 
 | Method and path | Answer |
 | --- | --- |
+| `GET /ws/browser` | Extension WebSocket. Accepts JSON messages up to 16 MiB. Requires a pairing code or device token. Rejects HTTP and HTTPS page origins. |
 | `GET /health` | `200 ok`. No authentication. |
 | `/mcp` | The hub's MCP server, over Streamable HTTP. Requires `Authorization: Bearer <token>`, else `401`: `server.token`, or the token Fronde gives one of its agent processes, which names that agent's thread and is refused once the process is gone. |
 
@@ -24,8 +25,8 @@ response bodies with their original encoding.
 `GET` and `HEAD` bypass the write policy. A write refused by the policy returns
 `403`. Writes under `lease` require a thread token and an approved lease with capacity.
 A missing service returns `404`. An unlisted host returns `403`. A browser service returns
-`503` until the browser extension is available. If the origin responds with `401` or `403`,
-`Fronde-Service-Hint` suggests updating the credentials.
+`503` when the extension is offline and the node has no matching exported cookies.
+If the origin returns `401` or `403`, follow the `Fronde-Service-Hint` header to renew access.
 
 For URL examples and journal details, see [Service gateway and writes](../explanation/services.md).
 
@@ -44,6 +45,9 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `GET /auth/reports/<id>` | One JSON document with `report` metadata and `markdown` text, or `404` for an unknown identifier. Requires the same sign-in as the chat. |
 | `POST /auth/reports/publish` | Publishes a JSON object with `title` and `markdown`. Requires the bearer token of a thread with an active turn. Returns `201` and the path of the new document. |
 | `GET /sign-in` | The sign-in page. |
+| `GET /auth/browser` | List paired browser devices. Requires web sign-in. |
+| `POST /auth/browser/pair` | Issue a pairing code. Requires web sign-in and the same origin. |
+| `POST /auth/browser/<id>/revoke` | Revoke the device. Requires web sign-in and the same origin. |
 | `POST /auth/sign-in` | Form field `password`. The password of `[web] password`: sets the sign-in cookie and redirects to `/`. Anything else: a redirect to `/sign-in?error=1`, after one second. One attempt is checked at a time, that second included: another one meanwhile is redirected to `/sign-in?error=2` at once, unchecked. Only from Fronde's own pages: an `Origin` header naming another host than `Host` (or not https while `secure_cookie = true`), or none, gets `403`. |
 | `POST /auth/sign-out` | Clears the cookie, closes the chat's sockets and redirects to `/sign-in`. `403`, the cookie kept, unless `Origin` names the same host as `Host` (over https while `secure_cookie = true`). |
 | `GET /ws` | The chat's WebSocket, described below. |

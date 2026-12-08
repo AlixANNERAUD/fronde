@@ -386,7 +386,7 @@ async fn service_setup_seals_copied_credentials_and_the_gateway_streams_writes()
 #[tokio::test]
 async fn service_gateway_refuses_unlisted_origins_metadata_and_writes_without_permission() {
     let upstream = MockServer::start().await;
-    let bench = Bench::new().await;
+    let mut bench = Bench::new().await;
     let host = Origin::parse(&upstream.uri()).unwrap().authority();
     for (name, policy, via) in [
         ("catalogue", "read_only", "direct"),
@@ -422,12 +422,7 @@ async fn service_gateway_refuses_unlisted_origins_metadata_and_writes_without_pe
     for (service, host, status, hint) in [
         ("catalogue", &host[..], StatusCode::FORBIDDEN, "read method"),
         ("sales", &host[..], StatusCode::FORBIDDEN, "fronde lease"),
-        (
-            "bank",
-            &host[..],
-            StatusCode::SERVICE_UNAVAILABLE,
-            "browser extension",
-        ),
+        ("bank", &host[..], StatusCode::FORBIDDEN, "read method"),
         (
             "catalogue",
             "example.org",
@@ -447,6 +442,18 @@ async fn service_gateway_refuses_unlisted_origins_metadata_and_writes_without_pe
         assert!(body.contains(hint), "{body}");
         assert!(!body.contains(HUB_TOKEN));
     }
+    let response = client
+        .get(bench.url(&format!("/s/bank/{host}/list")))
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(response.text().await.unwrap().contains("paired browser"));
+    let (_, card, _) = bench.card().await;
+    assert!(matches!(card, Card::Form { message, .. }
+        if message.starts_with("Ouvre ton navigateur pour que Fronde accède à bank")));
+
     let response = client
         .get(bench.url("/s/local/169.254.169.254/"))
         .bearer_auth(HUB_TOKEN)

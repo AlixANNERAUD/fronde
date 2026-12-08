@@ -9,7 +9,7 @@ To use Fronde from a phone or from outside your home, serve it over https behind
   `Host` the server receives, and, with `secure_cookie = true`, when the page is https. A proxy
   that rewrites `Host` to `127.0.0.1:8484`, or drops a port other than 443, gets
   `403 Forbidden` on `/ws` and on signing in.
-- **Pass WebSocket upgrades through** on `/ws`, and keep them open: a turn can stream for minutes.
+- **Pass WebSocket upgrades through** on `/ws` and `/ws/browser`. Keep the connections open.
 - **Serve https**, then set `secure_cookie = true` under `[web]` so the sign-in cookie is only
   sent over https.
 

@@ -1252,9 +1252,10 @@ fn default_user() -> String {
 
 /// Prefixes of the hub's own tools (`search_tools`, `use_tool`, `accounts_*`, `memory_*`,
 /// `code_run_python`, `user_*`, `threads_*`, `integrations_*`, `services_*`, `skill_*`,
-/// `schedules_*`) and of its source name. Components cannot use these prefixes.
-pub const RESERVED_TOOL_PREFIXES: [&str; 12] = [
+/// `schedules_*`, `browser_*`) and of its source name. Components cannot use these prefixes.
+pub const RESERVED_TOOL_PREFIXES: [&str; 13] = [
     "accounts_",
+    "browser_",
     "code_",
     "hub_",
     "integrations_",
@@ -1890,8 +1891,8 @@ fn check_sources(sources: &[SourceConfig]) -> anyhow::Result<()> {
     let mut seen = std::collections::HashSet::new();
     for source in sources {
         let name = source.name();
-        if name == "hub" {
-            bail!("source name \"hub\" is reserved for the hub's own tools; pick another name");
+        if matches!(name, "hub" | "browser") {
+            bail!("source name {name:?} is reserved for the hub's own tools; pick another name");
         }
         // Whether [python] is on or not.
         if name == PYTHON_SOURCE {

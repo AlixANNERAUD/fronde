@@ -44,6 +44,7 @@ pub struct Hub {
     pub db: DatabaseConnection,
     /// The threads the `threads_*` tools drive, when the chat runs.
     pub threads: Option<Arc<dyn ThreadControl>>,
+    pub requests: Option<Arc<Requests>>,
 }
 
 impl Hub {
@@ -127,7 +128,7 @@ impl Hub {
         let asking = requests
             .as_ref()
             .map(|requests| upstream::Asking::new(requests.clone(), mcp::TOPIC.to_owned()));
-        if let Some(requests) = requests {
+        if let Some(requests) = &requests {
             if let Some(integrations) = integrations {
                 own.extend(integrations::integration_tools(integrations::Setup {
                     requests: requests.clone(),
@@ -148,12 +149,12 @@ impl Hub {
                     },
                 ));
             }
-            own.extend(user::user_tools(requests, threads.clone()));
+            own.extend(user::user_tools(requests.clone(), threads.clone()));
         }
         if let Some(threads) = &threads {
             own.extend(threads::thread_tools(threads.clone()));
         }
-        sources.start(Arc::new(Native::new("hub", own))).await?;
+        sources.start_native(Native::new("hub", own));
         for component in components {
             let name = component.name().to_string();
             match sources.start(component).await {
@@ -194,6 +195,7 @@ impl Hub {
             config,
             db,
             threads,
+            requests,
         })
     }
 }

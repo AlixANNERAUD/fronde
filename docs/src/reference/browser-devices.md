@@ -1,0 +1,51 @@
+# Browser devices
+
+The extension opens a WebSocket on `/ws/browser`. A reverse proxy must pass upgrades
+on this path. A pairing code lasts ten minutes and works once. Creating a code replaces
+the previous code. Fronde stores the device identifier, name, browser, extension version
+and token digest in `fronde.db`. Revocation closes the connection and rejects later
+connections from that device.
+
+## Service transport
+
+A service configured with `via = "browser"` uses the browser's session. The extension asks
+the owner to approve each origin. If several devices are connected, set the
+`Fronde-Browser-Device` header to the device identifier. Fronde applies the same write
+policy and journal for both transports. It spends a write after site permission and before
+sending the request. Fronde does not repeat a request after it sends it.
+
+Browser requests and response bodies have an 8 MiB limit. A partial response carries
+`Fronde-Response-Truncated: true`. The extension follows redirects within its own list of
+approved sites. Fronde checks the response's final origin against the service's origins
+before returning it. The check occurs after the browser has sent the redirected request.
+
+If the extension is offline, Fronde displays a card in the chat and its request tray.
+The gateway returns `503` unless it has an exported cookie that matches the request.
+An explicit device selection requires that device
+to be connected. Exported cookies are sealed for each service origin. Fronde checks domain,
+path, expiry and the Secure attribute before it sends a cookie. Exported session cookies
+expire after 24 hours. Fronde cannot renew exported cookies and does not apply browser
+SameSite rules to direct requests.
+
+## Page actions
+
+Use `fronde describe browser_open` or `fronde ls browser` to inspect the available tools.
+For example:
+
+```sh
+fronde run browser_open --json '{"url":"https://inventory.example.org/"}'
+fronde run browser_snapshot --json '{"tab":42,"mode":"accessibility"}'
+fronde browser requests --tab 42 --after 0 --limit 100
+```
+
+Use the tab number from `browser_open`. Use the same device for subsequent actions.
+Set `device` in the tool arguments when several devices are connected. For
+`fronde browser requests`, use `--device`. Use the result's `next` value as `--after`
+to read more records. Use `ref` from an accessibility snapshot or a CSS selector for
+actions that target an element. The screenshot and download tools return Base64 in `body`.
+
+Treat page content and network records as untrusted. The record replaces recognized
+secrets with placeholders. A site can use a field name the extension does not recognize.
+Keep records private. Use an origin's placeholders only with that origin. For an
+Authorization placeholder, put the hub token in the gateway path and the placeholder
+in the Authorization header.

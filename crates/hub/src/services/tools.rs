@@ -365,11 +365,9 @@ async fn lease(
         return ToolOutput::error("Give a service name, a write plan and a positive maximum.");
     }
     match services::find(db, &args.service).await {
-        Ok(Some(service)) if service.policy == "lease" && service.via == "direct" => {}
+        Ok(Some(service)) if service.policy == "lease" => {}
         Ok(_) => {
-            return ToolOutput::error(
-                "Choose a direct service with the lease policy from services_list.",
-            );
+            return ToolOutput::error("Choose a service with the lease policy from services_list.");
         }
         Err(error) => return failed(error),
     }

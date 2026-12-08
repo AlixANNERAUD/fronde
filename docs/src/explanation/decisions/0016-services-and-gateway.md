@@ -19,9 +19,8 @@ Route requests through the node. Authenticate calls with the hub token in
 `/s/<token>/…` or in the `Authorization: Bearer <token>` header on `/s/…`.
 Forward each request to an allowed origin. Send credentials only to that origin. Use the existing
 origin rules to select permitted network addresses. Use HTTPS for credentials except on
-loopback. Keep `via = "browser"` available for a later browser transport to use the same
-service record and gateway route. Return redirects to the caller and rewrite same-origin
-destinations to gateway paths.
+loopback. Use `via = "browser"` for services that use the extension. Return redirects from
+direct requests to the caller. Rewrite same-origin destinations to gateway paths.
 
 Use an explicit import for published OpenAPI documents and GraphQL introspection results.
 Keep the operation catalogue with its origin. Search returns operation names. Describe
@@ -46,3 +45,24 @@ An interrupted response can leave the journal with only part of its body.
 The gateway passes response bodies through, including their encoding. A service that echoes a
 credential in a response gives it to the caller, and the write journal can retain that echo.
 The gateway discards `Set-Cookie` headers. The node does not persist refreshed cookies yet.
+
+## Browser transport
+
+The extension opens a WebSocket to the node. Use the signed-in web interface to issue
+a single-use pairing code and revoke devices. Store only token digests. Match concurrent
+replies to requests on the same connection. Fail outstanding requests on disconnect.
+Use an explicit device identifier when several browsers are connected.
+
+Show sign-in confirmation in the chat and in the extension. Close the other request
+when the owner confirms. Show an offline card in the chat when the gateway cannot
+use a connected device or an exported cookie.
+
+Use the same gateway and write policy for browser requests. Ask the extension for site
+permission before sending a request. Spend the write immediately before dispatch.
+The extension controls redirects with its list of approved sites. The gateway checks
+the final response origin against the service after the request.
+
+Use the existing sealed credential store for optional cookie export. Keep the cookie's
+domain, path, expiry and Secure attribute. A session cookie expires after 24 hours
+on the node. Use an export only when the browser is offline and the cookie matches
+the target. This lets a service work offline if it accepts the node's session.

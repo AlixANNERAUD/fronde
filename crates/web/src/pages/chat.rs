@@ -191,6 +191,11 @@ pub fn ChatView(
                                 Plus {}
                             }
                         }
+                        a {
+                            href: "/auth/browser",
+                            class: "rounded-md px-2 py-1 text-sm hover:bg-accent focus-visible:ring-2",
+                            "Navigateurs"
+                        }
                         if !no_sign_in {
                             form { method: "post", action: "/auth/sign-out",
                                 Button {

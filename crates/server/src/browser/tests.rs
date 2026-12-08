@@ -1,0 +1,351 @@
+use super::*;
+use fronde_hub::tools::CallContext;
+use fronde_protocol::{Card, Outcome, RequestId, Response as CardResponse};
+use fronde_requests::{Caller, Journal, Requests};
+use futures::{SinkExt, StreamExt};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+#[tokio::test]
+async fn browser_protocol_pairs_once_routes_results_and_revokes() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = fronde_db::open(directory.path()).await.unwrap();
+    let browser = Arc::new(Browser::new(database));
+    let code = browser.pairing_code().await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("ws://{}/ws/browser", listener.local_addr().unwrap());
+    let router = browser.clone().router();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let mut page = address.as_str().into_client_request().unwrap();
+    page.headers_mut()
+        .insert("origin", "https://example.com".parse().unwrap());
+    let refused = connect_async(page).await.unwrap_err();
+    assert!(
+        matches!(refused, tokio_tungstenite::tungstenite::Error::Http(response)
+        if response.status() == StatusCode::FORBIDDEN)
+    );
+
+    let (mut socket, _) = connect_async(&address).await.unwrap();
+    let pair = json!({
+        "type": "pair", "protocol": 1, "code": code,
+        "device": {"name": "Fake browser", "browser": "firefox", "extension_version": "0.1.0"}
+    });
+    write_frame(&mut socket, pair.clone()).await;
+    let paired = read_frame(&mut socket).await;
+    assert_eq!(paired["type"], "paired");
+    let id = paired["device_id"].as_str().unwrap();
+    let token = paired["device_token"].as_str().unwrap();
+
+    let (mut duplicate, _) = connect_async(&address).await.unwrap();
+    write_frame(&mut duplicate, pair.clone()).await;
+    let refusal = read_frame(&mut duplicate).await;
+    assert_eq!(refusal["reason"], "bad_code");
+
+    let connection = browser.connection(Some(id)).await.unwrap();
+    let request = tokio::spawn(async move {
+        connection
+            .call(
+                json!({"type": "page", "action": "open", "url": "https://example.com/"}),
+                Duration::from_secs(2),
+            )
+            .await
+    });
+    let wire = read_frame(&mut socket).await;
+    assert_eq!(wire["action"], "open");
+    let result = json!({"type": "result", "id": wire["id"], "ok": true, "value": {"tab": 42}});
+    write_frame(&mut socket, result).await;
+    assert_eq!(request.await.unwrap().unwrap()["tab"], 42);
+
+    let connection = browser.connection(Some(id)).await.unwrap();
+    let pending = tokio::spawn(async move {
+        connection
+            .call(
+                json!({"type": "page", "action": "screenshot", "tab": 42}),
+                Duration::from_secs(5),
+            )
+            .await
+    });
+    let screenshot = read_frame(&mut socket).await;
+    assert_eq!(screenshot["action"], "screenshot");
+    pending.abort();
+    assert!(pending.await.unwrap_err().is_cancelled());
+    assert_eq!(
+        read_frame(&mut socket).await,
+        json!({"type": "cancel", "id": screenshot["id"]})
+    );
+
+    let hello = json!({"type": "hello", "protocol": 1, "device_id": id, "device_token": token, "device": pair["device"]});
+    let (mut reconnect, _) = connect_async(&address).await.unwrap();
+    write_frame(&mut reconnect, hello.clone()).await;
+    assert_eq!(read_frame(&mut reconnect).await["type"], "welcome");
+    browser.revoke(id).await.unwrap();
+    assert_eq!(read_frame(&mut reconnect).await["type"], "revoked");
+    let (mut revoked, _) = connect_async(&address).await.unwrap();
+    write_frame(&mut revoked, hello).await;
+    assert_eq!(read_frame(&mut revoked).await["reason"], "unknown_device");
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}
+
+#[test]
+fn browser_cookie_scope_matches_parent_domains_and_full_path_segments() {
+    use super::cookies::cookie_header_for_test;
+    let payload = json!([
+        {"name": "parent", "value": "yes", "domain": ".example.com", "path": "/api", "secure": true, "host_only": false, "expires": 4_000_000_000.0},
+        {"name": "host", "value": "no", "domain": "example.com", "path": "/", "secure": true, "host_only": true, "expires": 4_000_000_000.0},
+        {"name": "expired", "value": "no", "domain": "api.example.com", "path": "/", "secure": true, "host_only": true, "expires": 1.0}
+    ]);
+    assert_eq!(
+        cookie_header_for_test(&payload, "https://api.example.com/api/items").unwrap(),
+        "parent=yes",
+    );
+    assert!(cookie_header_for_test(&payload, "https://api.example.com/apix").is_none());
+    assert!(cookie_header_for_test(&payload, "https://notexample.com/api/items").is_none());
+}
+
+#[tokio::test]
+async fn browser_service_connects_imports_cookies_and_journals_writes() {
+    use base64::engine::general_purpose::STANDARD;
+    use fronde_db::services::{self, journal};
+
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("fronde.toml");
+    std::fs::write(
+        &file,
+        r#"
+[server]
+token = { env = "UNUSED" }
+[data]
+dir = "data"
+timezone = "UTC"
+user = "Test"
+[memory]
+git = false
+[secrets]
+backend = "file"
+master_key = { file = "master.key" }
+"#,
+    )
+    .unwrap();
+    let configuration = fronde_hub::config::load(&file).unwrap();
+    fronde_hub::private::prepare_data_dir(&configuration.data.dir).unwrap();
+    let database = fronde_db::open(&configuration.data.dir).await.unwrap();
+    let origin = "https://shop.example";
+    let backends = configuration.master_key_backends().unwrap();
+    let (send, mut cards) = mpsc::unbounded_channel();
+    let requests = Requests::open(database.clone(), Arc::new(TestJournal(send)))
+        .await
+        .unwrap();
+    let hub = Arc::new(
+        fronde_hub::Hub::start(
+            configuration,
+            database.clone(),
+            vec![],
+            Some(requests.clone()),
+            None,
+            None,
+        )
+        .await
+        .unwrap(),
+    );
+    let browser = Arc::new(Browser::new(database.clone()));
+    let code = browser.pairing_code().await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let token = "test-gateway-token";
+    let app = crate::router_with_browser(hub.clone(), token.into(), None, None, browser.clone())
+        .merge(browser.router());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let (mut socket, _) = connect_async(format!("ws://{address}/ws/browser"))
+        .await
+        .unwrap();
+    write_frame(
+        &mut socket,
+        json!({
+            "type": "pair", "protocol": 1, "code": code,
+            "device": {"name": "Fake browser", "browser": "chrome", "extension_version": "0.1.0"}
+        }),
+    )
+    .await;
+    assert_eq!(read_frame(&mut socket).await["type"], "paired");
+
+    let call = |tool, arguments| {
+        let hub = hub.clone();
+        let context = CallContext {
+            caller: Caller::Mcp("test client".into()),
+            topic: fronde_hub::mcp::TOPIC.into(),
+            turn: None,
+            cancelled: tokio_util::sync::CancellationToken::new(),
+        };
+        tokio::spawn(async move { hub.registry.call_as(&context, tool, arguments).await })
+    };
+    let connect = call(
+        "services_connect",
+        json!({
+            "service": "shop", "start": format!("{origin}/sign-in")
+        }),
+    );
+    let (card, message) = timeout(Duration::from_secs(5), cards.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(message, Card::Form { message, .. } if message.starts_with("Connecter shop")));
+    let sign_in = read_frame(&mut socket).await;
+    assert_eq!(sign_in["type"], "sign_in");
+    assert_eq!(sign_in["url"], "https://shop.example/sign-in");
+    requests
+        .answer(
+            card,
+            CardResponse::Form {
+                values: Default::default(),
+            },
+            "owner",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read_frame(&mut socket).await,
+        json!({"type": "cancel", "id": sign_in["id"]})
+    );
+    assert!(!connect.await.unwrap().is_error);
+    let service = services::find(&database, "shop").await.unwrap().unwrap();
+    assert_eq!(service.via, "browser");
+    assert_eq!(service.policy, "lease");
+    let allowed = services::origin(&database, "shop", "shop.example")
+        .await
+        .unwrap()
+        .unwrap();
+
+    let export = call("services_export_cookies", json!({"service":"shop"}));
+    let export_cookies = read_frame(&mut socket).await;
+    assert_eq!(export_cookies["type"], "export_cookies");
+    assert_eq!(export_cookies["origins"], json!([origin]));
+    write_frame(
+        &mut socket,
+        json!({
+            "type":"result", "id":export_cookies["id"], "ok":true, "value": {
+                "cookies": [{"name":"session", "value":"test-cookie", "domain":"shop.example",
+                             "path":"/orders", "secure":true, "host_only":true,
+                             "http_only":true, "same_site":"lax"}]
+            },
+        }),
+    )
+    .await;
+    assert!(!export.await.unwrap().is_error);
+    let address_url = reqwest::Url::parse("https://shop.example/orders").unwrap();
+    let cookie = imported_header(&database, Some(&backends), &allowed, &address_url)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cookie, "session=test-cookie");
+
+    services::save(&database, &backends, allowed, Some("allow"), None, None)
+        .await
+        .unwrap();
+    let write = tokio::spawn(async move {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap()
+            .post(format!(
+                "http://{address}/s/shop/shop.example/orders?page=2"
+            ))
+            .bearer_auth(token)
+            .body("update order")
+            .send()
+            .await
+            .unwrap()
+    });
+    let permission = read_frame(&mut socket).await;
+    assert_eq!(permission["type"], "permission");
+    assert_eq!(permission["origin"], origin);
+    write_frame(
+        &mut socket,
+        json!({
+            "type": "result", "id": permission["id"], "ok": true, "value": {"granted": true}
+        }),
+    )
+    .await;
+    let fetch = read_frame(&mut socket).await;
+    assert_eq!(fetch["type"], "fetch");
+    assert_eq!(fetch["service"], "shop");
+    assert_eq!(fetch["method"], "POST");
+    assert_eq!(fetch["url"], "https://shop.example/orders?page=2");
+    assert_eq!(fetch["body"], STANDARD.encode("update order"));
+    assert!(
+        !fetch["headers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|header| header[0] == "authorization")
+    );
+    write_frame(
+        &mut socket,
+        json!({
+            "type": "result", "id": fetch["id"], "ok": true, "value": {
+                "status": 201, "url": fetch["url"],
+                "headers": [["content-type", "text/plain"], ["set-cookie", "hidden=true"]],
+                "body": STANDARD.encode("order updated"), "truncated": false,
+            },
+        }),
+    )
+    .await;
+    let response = write.await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert!(!response.headers().contains_key(header::SET_COOKIE));
+    assert_eq!(response.text().await.unwrap(), "order updated");
+    let entries = journal::page(&database, "shop", None, 0).await.unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].status, Some(201));
+    assert_eq!(entries[0].request_body, "update order");
+    assert_eq!(entries[0].response_body, "order updated");
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}
+
+struct TestJournal(mpsc::UnboundedSender<(RequestId, Card)>);
+
+#[async_trait::async_trait]
+impl Journal for TestJournal {
+    async fn announce(
+        &self,
+        _: &str,
+        id: RequestId,
+        card: &Card,
+        _: &Caller,
+    ) -> anyhow::Result<u64> {
+        self.0.send((id, card.clone())).unwrap();
+        Ok(id)
+    }
+
+    async fn close(
+        &self,
+        _: &str,
+        _: RequestId,
+        _: &Outcome,
+        _: Option<&str>,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+type FakeBrowser =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn read_frame(socket: &mut FakeBrowser) -> Value {
+    let message = timeout(Duration::from_secs(5), socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(message.to_text().unwrap()).unwrap()
+}
+
+async fn write_frame(socket: &mut FakeBrowser, value: Value) {
+    socket
+        .send(Message::Text(value.to_string().into()))
+        .await
+        .unwrap();
+}

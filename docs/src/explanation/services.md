@@ -7,7 +7,8 @@ API token or a copied browser request to replace the credentials for one origin.
 
 Use the most stable interface available. Add an official MCP server as an upstream source
 when one is available. The next option is the official API with a token. For a private web API, copy an authenticated request as cURL.
-Page driving is the last option.
+You can also [connect the service in the browser](../how-to/connect-a-service-in-the-browser.md).
+The browser uses its own session for gateway requests. Page driving is the last option.
 
 Register a published schema with `fronde services schema` to make its operations available
 in `fronde search` and `fronde describe`. See [Index service operations](../how-to/index-service-operations.md).

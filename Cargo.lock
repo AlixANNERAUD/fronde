@@ -2530,6 +2530,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rmcp",
  "rustix",
+ "schemars 1.2.3",
  "sea-orm",
  "secrecy",
  "serde",

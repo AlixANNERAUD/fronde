@@ -17,7 +17,6 @@ pub enum WriteAccess {
     LeaseRequired,
     LeaseExpired,
     LeaseSpent,
-    Browser,
     Missing,
 }
 
@@ -33,8 +32,8 @@ pub async fn open_lease(
         services::Entity::find_by_id(service)
             .one(&transaction)
             .await?
-            .is_some_and(|row| row.policy == "lease" && row.via == "direct"),
-        "Choose a direct service with the lease policy."
+            .is_some_and(|row| row.policy == "lease"),
+        "Choose a service with the lease policy."
     );
     let expires_at = now + LEASE_DURATION;
     service_leases::Entity::insert(service_leases::ActiveModel {
@@ -75,9 +74,6 @@ pub async fn authorize_write(
     else {
         return Ok(WriteAccess::Missing);
     };
-    if settings.via == "browser" {
-        return Ok(WriteAccess::Browser);
-    }
     let access = match (settings.policy.as_str(), thread) {
         ("allow", _) => WriteAccess::Allowed,
         ("lease", Some(thread)) => {

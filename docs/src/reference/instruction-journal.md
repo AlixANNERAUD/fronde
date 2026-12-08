@@ -494,6 +494,13 @@ the history gives no reason, the entry says so.
   a service and handle a failure without access to the node log. Observed: to observe.
   Evaluation: `crates/server/tests/services.rs`.
 
+- 2026-12-08, `feat: connect browser devices to the node`. Surfaces: browser tool
+  descriptions, thread home instructions, service setup and cookie export answers, and
+  gateway refusals. Change: add page actions and a network record. Direct callers to the
+  extension for site permission and show how to recover when the browser is offline.
+  Expected effect: callers use the approved browser session and follow the service write
+  policy. Observed: to observe. Evaluation: `crates/server/src/browser/tests.rs`.
+
 ## Agent cannot recover from a failed browser request
 
 - 2026-12-08, commit `feat: run gateway requests, drive pages and record the network in the
@@ -606,6 +613,7 @@ the history gives no reason, the entry says so.
 | MCP instructions | `crates/hub/src/guide.rs` `instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-12-08 |
 | `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools` | 2026-12-08 |
 | Service tools | `crates/hub/src/services/tools.rs` | 2026-12-08 |
+| Browser tools | `crates/server/src/browser/tools.rs` | 2026-12-08 |
 | Gateway refusals and hints | `crates/server/src/gateway.rs` | 2026-12-08 |
 | Unknown tool answer | `crates/hub/src/tools.rs` `unknown_tool` | 2026-11-18 |
 | `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-12-08 |

@@ -1,5 +1,8 @@
 //! The HTTP gateway for a service's approved origins.
 
+mod browser;
+
+use crate::browser::{Browser, Cards, Failure, imported_header};
 use crate::{Gate, bearer};
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -10,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use browser::BrowserRequest;
 use chrono::Utc;
 use fronde_db::DatabaseConnection;
 use fronde_db::master_key::Backends;
@@ -18,7 +22,8 @@ use fronde_hub::Hub;
 use fronde_hub::config::is_valid_name;
 use fronde_hub::mcp::McpCaller;
 use fronde_hub::origin::Origin;
-use fronde_hub::services::{BROWSER_REQUIRED, credential_headers, direct_client, is_hop_header};
+use fronde_hub::services::{credential_headers, direct_client, is_hop_header};
+use fronde_protocol::ThreadId;
 use futures::{StreamExt as _, stream};
 use http_body::Body as _;
 use reqwest::Url;
@@ -30,15 +35,19 @@ struct Gateway {
     database: DatabaseConnection,
     backends: Option<Backends>,
     gate: Arc<Gate>,
+    browser: Arc<Browser>,
+    cards: Cards,
 }
 
-pub(super) fn router(hub: &Hub, gate: Arc<Gate>) -> Router {
+pub(super) fn router(hub: &Hub, gate: Arc<Gate>, browser: Arc<Browser>) -> Router {
     Router::new()
         .route("/s/{*target}", any(handle))
         .with_state(Arc::new(Gateway {
             database: hub.db.clone(),
             backends: hub.config.master_key_backends().ok(),
             gate,
+            browser,
+            cards: Cards::new(hub),
         }))
 }
 
@@ -58,6 +67,11 @@ const UNAVAILABLE: &str =
 
 type Refusal = (StatusCode, &'static str);
 
+enum Outbound {
+    Direct(reqwest::RequestBuilder),
+    Browser(BrowserRequest),
+}
+
 struct Target<'a> {
     service: &'a str,
     authority: &'a str,
@@ -67,12 +81,21 @@ struct Target<'a> {
 async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Response {
     let path = request.uri().path().to_owned();
     let path = path.strip_prefix("/s/").unwrap_or_default();
-    let bearer = bearer(request.headers());
-    let (token, target) = match bearer {
-        Some(token) => (token, path),
-        None => path.split_once('/').unwrap_or((path, "")),
+    let mut bearer_caller = None;
+    if let Some(token) = bearer(request.headers()) {
+        bearer_caller = gateway.gate.caller(token.as_bytes()).await;
+    }
+    let bearer_authenticated = bearer_caller.is_some();
+    let (path_token, target) = if bearer_authenticated {
+        ("", path)
+    } else {
+        path.split_once('/').unwrap_or((path, ""))
     };
-    let Some(caller) = gateway.gate.caller(token.as_bytes()).await else {
+    let caller = match bearer_caller {
+        Some(caller) => Some(caller),
+        None => gateway.gate.caller(path_token.as_bytes()).await,
+    };
+    let Some(caller) = caller else {
         return (
             StatusCode::UNAUTHORIZED,
             "Supply the hub token in the route or as a Bearer token.",
@@ -93,10 +116,10 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
         )
             .into_response();
     }
-    let route = if bearer.is_some() {
+    let route = if bearer_authenticated {
         format!("/s/{service}/{authority}")
     } else {
-        format!("/s/{token}/{service}/{authority}")
+        format!("/s/{path_token}/{service}/{authority}")
     };
     let mut path = format!("/{}", parts.next().unwrap_or_default());
     if let Some(query) = request.uri().query() {
@@ -136,10 +159,16 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
         };
     let (parts, body) = request.into_parts();
     match gateway
-        .prepare(target, &parts, thread, capture.is_some())
+        .prepare(
+            target,
+            &parts,
+            thread,
+            capture.is_some(),
+            bearer_authenticated,
+        )
         .await
     {
-        Ok(outbound) => {
+        Ok(Outbound::Direct(outbound)) => {
             let outbound = stream_request(outbound, body, capture.as_ref());
             match outbound.send().await {
                 Ok(response) if response.status() == StatusCode::SWITCHING_PROTOCOLS => {
@@ -152,6 +181,41 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
                 }
                 Ok(response) => relay(response, &route, capture),
                 Err(_) => refusal(capture, StatusCode::BAD_GATEWAY, UNAVAILABLE).await,
+            }
+        }
+        Ok(Outbound::Browser(outbound)) => {
+            let bytes = match BrowserRequest::upload(body, capture.as_ref()).await {
+                Ok(bytes) => bytes,
+                Err((status, message)) => return refusal(capture, status, message).await,
+            };
+            let origin = outbound.url.origin().ascii_serialization();
+            if let Err(error) = outbound.connection.permission(service, &origin).await {
+                if matches!(error, Failure::Disconnected) {
+                    gateway
+                        .cards
+                        .disconnected(thread.map(ThreadId), service)
+                        .await;
+                }
+                return refusal(capture, browser::refusal_status(&error), error.hint()).await;
+            }
+            if capture.is_some()
+                && let Err((status, message)) = gateway.authorize(service, thread).await
+            {
+                return refusal(capture, status, message).await;
+            }
+            match outbound.fetch(bytes).await {
+                Ok((status, headers, bytes)) => {
+                    browser::reply(status, headers, bytes, capture).await
+                }
+                Err(error) => {
+                    if matches!(error, Failure::Disconnected) {
+                        gateway
+                            .cards
+                            .disconnected(thread.map(ThreadId), service)
+                            .await;
+                    }
+                    refusal(capture, browser::refusal_status(&error), error.hint()).await
+                }
             }
         }
         Err((status, message)) => {
@@ -187,7 +251,8 @@ impl Gateway {
         request: &axum::http::request::Parts,
         thread: Option<i64>,
         write: bool,
-    ) -> Result<reqwest::RequestBuilder, Refusal> {
+        bearer_authenticated: bool,
+    ) -> Result<Outbound, Refusal> {
         let database_error = (
             StatusCode::SERVICE_UNAVAILABLE,
             "Check the node database before retrying.",
@@ -210,9 +275,6 @@ impl Gateway {
             StatusCode::FORBIDDEN,
             "Use a host listed for this service in fronde services ls.",
         ))?;
-        if settings.via == "browser" {
-            return Err((StatusCode::SERVICE_UNAVAILABLE, BROWSER_REQUIRED));
-        }
         if write && settings.policy == "read_only" {
             return Err((
                 StatusCode::FORBIDDEN,
@@ -225,67 +287,123 @@ impl Gateway {
         let url = Url::parse(&format!("{origin}{}", target.path))
             .map_err(|_| (StatusCode::BAD_REQUEST, "Use a valid path for the service."))?;
 
-        if write {
-            use journal::WriteAccess;
-            match journal::authorize_write(&self.database, target.service, thread, Utc::now())
-                .await
-                .map_err(|_| database_error)?
-            {
-                WriteAccess::Allowed => {}
-                WriteAccess::LeaseRequired => return Err((StatusCode::FORBIDDEN, LEASE_HINT)),
-                WriteAccess::LeaseExpired => {
-                    return Err((StatusCode::FORBIDDEN, EXPIRED_LEASE_HINT));
+        let mut headers = request.headers.clone();
+        strip_hop_headers(&mut headers);
+        let device = headers.remove("fronde-browser-device");
+        retain_headers(&mut headers, |name, _| {
+            name.as_str() != "mcp-session-id"
+                && name.as_str() != "forwarded"
+                && !name.as_str().starts_with("x-forwarded-")
+        });
+        let mut fallback = None;
+        if settings.via == "browser" {
+            let device = device
+                .as_ref()
+                .map(HeaderValue::to_str)
+                .transpose()
+                .map_err(|_| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        "Use a device identifier from the browser settings page.",
+                    )
+                })?;
+            match self.browser.connection(device).await {
+                Ok(connection) => {
+                    // A route token leaves Authorization available for a browser placeholder.
+                    if bearer_authenticated {
+                        headers.remove(header::AUTHORIZATION);
+                    }
+                    headers.remove(header::COOKIE);
+                    return Ok(Outbound::Browser(BrowserRequest {
+                        connection,
+                        database: self.database.clone(),
+                        service: target.service.to_owned(),
+                        method: request.method.clone(),
+                        url,
+                        headers,
+                    }));
                 }
-                WriteAccess::LeaseSpent => return Err((StatusCode::FORBIDDEN, USED_LEASE_HINT)),
-                WriteAccess::ReadOnly => {
-                    return Err((
-                        StatusCode::FORBIDDEN,
-                        "This service permits GET and HEAD. Use a read method.",
-                    ));
+                Err(Failure::Disconnected) => {
+                    // An explicit choice of device must not silently change transport.
+                    if device.is_none() {
+                        fallback =
+                            imported_header(&self.database, self.backends.as_ref(), &allowed, &url)
+                                .await
+                                .map_err(|_| {
+                                    (StatusCode::BAD_GATEWAY, "Export the service cookies again.")
+                                })?;
+                    }
+                    if fallback.is_none() {
+                        self.cards
+                            .disconnected(thread.map(ThreadId), target.service)
+                            .await;
+                        return Err((
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            crate::browser::DISCONNECTED,
+                        ));
+                    }
                 }
-                WriteAccess::Browser => {
-                    return Err((StatusCode::SERVICE_UNAVAILABLE, BROWSER_REQUIRED));
-                }
-                WriteAccess::Missing => {
-                    return Err((
-                        StatusCode::NOT_FOUND,
-                        "Choose a service from fronde services ls.",
-                    ));
-                }
+                Err(error) => return Err((browser::refusal_status(&error), error.hint())),
             }
+        }
+        if write {
+            self.authorize(target.service, thread).await?;
         }
 
         let credential_error = (StatusCode::BAD_GATEWAY, UPSTREAM_HINT);
-        let credentials = services::credential(&self.database, self.backends.as_ref(), &allowed)
-            .await
-            .map_err(|_| credential_error)?;
-        let credentials = credentials
-            .as_ref()
-            .map(credential_headers)
-            .transpose()
-            .map_err(|_| credential_error)?
-            .unwrap_or_default();
+        let credentials = if let Some(cookie) = fallback {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::COOKIE, cookie);
+            headers
+        } else {
+            services::credential(&self.database, self.backends.as_ref(), &allowed)
+                .await
+                .map_err(|_| credential_error)?
+                .as_ref()
+                .map(credential_headers)
+                .transpose()
+                .map_err(|_| credential_error)?
+                .unwrap_or_default()
+        };
         let client = direct_client(&origin, !credentials.is_empty())
             .await
             .map_err(|_| (StatusCode::BAD_GATEWAY, UNAVAILABLE))?;
 
-        let mut headers = request.headers.clone();
-        strip_hop_headers(&mut headers);
         retain_headers(&mut headers, |name, _| {
             !matches!(
                 name.as_str(),
-                "host"
-                    | "authorization"
-                    | "cookie"
-                    | "expect"
-                    | "forwarded"
-                    | "referer"
-                    | "origin"
-                    | "mcp-session-id"
-            ) && !name.as_str().starts_with("x-forwarded-")
+                "host" | "authorization" | "cookie" | "expect" | "referer" | "origin"
+            )
         });
         headers.extend(credentials);
-        Ok(client.request(request.method.clone(), url).headers(headers))
+        Ok(Outbound::Direct(
+            client.request(request.method.clone(), url).headers(headers),
+        ))
+    }
+
+    async fn authorize(&self, service: &str, thread: Option<i64>) -> Result<(), Refusal> {
+        use journal::WriteAccess;
+        match journal::authorize_write(&self.database, service, thread, Utc::now())
+            .await
+            .map_err(|_| {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Check the node database before retrying.",
+                )
+            })? {
+            WriteAccess::Allowed => Ok(()),
+            WriteAccess::LeaseRequired => Err((StatusCode::FORBIDDEN, LEASE_HINT)),
+            WriteAccess::LeaseExpired => Err((StatusCode::FORBIDDEN, EXPIRED_LEASE_HINT)),
+            WriteAccess::LeaseSpent => Err((StatusCode::FORBIDDEN, USED_LEASE_HINT)),
+            WriteAccess::ReadOnly => Err((
+                StatusCode::FORBIDDEN,
+                "This service permits GET and HEAD. Use a read method.",
+            )),
+            WriteAccess::Missing => Err((
+                StatusCode::NOT_FOUND,
+                "Choose a service from fronde services ls.",
+            )),
+        }
     }
 }
 
@@ -412,13 +530,17 @@ fn gateway_location(url: &Url, route: &str, location: &HeaderValue) -> Option<He
     HeaderValue::from_str(&rewritten).ok()
 }
 
-fn relay(upstream: reqwest::Response, route: &str, journal: Option<WriteJournal>) -> Response {
-    let status = upstream.status();
-    let mut headers = upstream.headers().clone();
+fn response_headers(
+    status: StatusCode,
+    mut headers: HeaderMap,
+    gateway_route: Option<(&Url, &str)>,
+) -> HeaderMap {
     strip_hop_headers(&mut headers);
-    let location = headers
-        .get(header::LOCATION)
-        .and_then(|location| gateway_location(upstream.url(), route, location));
+    let location = gateway_route.and_then(|(url, route)| {
+        headers
+            .get(header::LOCATION)
+            .and_then(|location| gateway_location(url, route, location))
+    });
     retain_headers(&mut headers, |name, _| {
         !matches!(
             name.as_str(),
@@ -458,6 +580,16 @@ fn relay(upstream: reqwest::Response, route: &str, journal: Option<WriteJournal>
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
 
+    headers
+}
+
+fn relay(upstream: reqwest::Response, route: &str, journal: Option<WriteJournal>) -> Response {
+    let status = upstream.status();
+    let headers = response_headers(
+        status,
+        upstream.headers().clone(),
+        Some((upstream.url(), route)),
+    );
     let (send, receive) = mpsc::channel::<Result<Bytes, io::Error>>(1);
     tokio::spawn(async move {
         let mut upstream = upstream.bytes_stream();

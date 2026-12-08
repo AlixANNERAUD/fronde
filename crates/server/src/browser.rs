@@ -1,0 +1,537 @@
+//! Connections initiated by paired browser extensions.
+
+mod admin;
+mod cookies;
+mod tools;
+
+#[cfg(test)]
+mod tests;
+
+use axum::Router;
+use axum::extract::State;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use fronde_db::{DatabaseConnection, browser_devices};
+use secrecy::{ExposeSecret as _, SecretString};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use subtle::ConstantTimeEq as _;
+use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
+use tokio::time::{Instant, timeout};
+
+pub(super) use admin::routes as admin_routes;
+pub(super) use cookies::imported_header;
+pub(super) use tools::Cards;
+
+pub(super) const BODY_LIMIT: usize = 8 * 1024 * 1024;
+const FRAME_LIMIT: usize = 16 * 1024 * 1024;
+const CODE_LIFETIME: Duration = Duration::from_secs(600);
+const KEEPALIVE: Duration = Duration::from_secs(60);
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(super) const DISCONNECTED: &str =
+    "Open the paired browser and check the Fronde extension, then retry.";
+
+pub(super) struct Browser {
+    database: DatabaseConnection,
+    state: AsyncMutex<StateData>,
+}
+
+#[derive(Default)]
+struct StateData {
+    pairing: Option<(String, Instant)>,
+    connected: BTreeMap<String, Arc<Connection>>,
+}
+
+impl StateData {
+    fn is_current(&self, id: &str, connection: &Arc<Connection>) -> bool {
+        self.connected
+            .get(id)
+            .is_some_and(|current| Arc::ptr_eq(current, connection))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shutdown {
+    Running,
+    Replaced,
+    Revoked,
+    Disconnected,
+}
+
+pub(super) struct Connection {
+    send: mpsc::Sender<Value>,
+    cancel: mpsc::UnboundedSender<String>,
+    shutdown: watch::Sender<Shutdown>,
+    next: AtomicU64,
+    pending: Mutex<HashMap<String, PendingRequest>>,
+}
+
+#[derive(Debug)]
+pub(super) enum Failure {
+    Disconnected,
+    Ambiguous,
+    Timeout,
+    TooLarge,
+    Invalid,
+    Rejected { code: String },
+}
+
+impl Failure {
+    pub(super) fn hint(&self) -> &'static str {
+        match self {
+            Self::Disconnected => DISCONNECTED,
+            Self::Ambiguous => {
+                "Use a device identifier from the browser settings page, or close the other browsers."
+            }
+            Self::Timeout => "The browser did not answer in time. Check its popup and the site.",
+            Self::TooLarge => "The browser request is too large. Send less data.",
+            Self::Invalid => {
+                "The browser returned an invalid answer. Update the extension and retry."
+            }
+            Self::Rejected { code } => match code.as_str() {
+                "origin_not_permitted" => "Approve the site in the Fronde extension and retry.",
+                "declined" => "The user declined in the browser. Continue without this action.",
+                "no_such_tab" => "Open a tab with browser_open and use its tab number.",
+                "no_such_element" => "Read a fresh browser snapshot and choose a visible element.",
+                "timeout" => "The browser action timed out. Check the site and retry.",
+                "unknown_placeholder" => {
+                    "Open the site and let it make its requests, then try again."
+                }
+                "too_large" => "The browser action exceeded its size limit. Use a smaller request.",
+                "invalid_request" => "Check the browser tool arguments and try again.",
+                "redirect_outside_service" => {
+                    "Use a service origin that stays within the configured origin list."
+                }
+                "unsupported" => "Update the Fronde browser extension and try again.",
+                _ => "The browser action failed. Check the site in the browser before retrying.",
+            },
+        }
+    }
+}
+
+struct PendingRequest {
+    reply: oneshot::Sender<Result<Value, Failure>>,
+    dispatched: bool,
+}
+
+struct Pending<'a> {
+    connection: &'a Connection,
+    id: String,
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        if self
+            .connection
+            .pending
+            .lock()
+            .unwrap()
+            .remove(&self.id)
+            .is_some_and(|request| request.dispatched)
+        {
+            let _ = self.connection.cancel.send(self.id.clone());
+        }
+    }
+}
+
+impl Connection {
+    pub(super) async fn call(&self, mut request: Value, wait: Duration) -> Result<Value, Failure> {
+        let mut shutdown = self.shutdown.subscribe();
+        if *shutdown.borrow() != Shutdown::Running {
+            return Err(Failure::Disconnected);
+        }
+        let id = self.next.fetch_add(1, Ordering::Relaxed).to_string();
+        request["id"] = json!(id);
+        let (send, receive) = oneshot::channel();
+        self.pending.lock().unwrap().insert(
+            id.clone(),
+            PendingRequest {
+                reply: send,
+                dispatched: false,
+            },
+        );
+        let _pending = Pending {
+            connection: self,
+            id,
+        };
+        tokio::select! {
+            result = timeout(wait, async {
+                self.send.send(request).await.map_err(|_| Failure::Disconnected)?;
+                receive.await.map_err(|_| Failure::Disconnected)?
+            }) => result.map_err(|_| Failure::Timeout)?,
+            _ = shutdown.changed() => Err(Failure::Disconnected),
+        }
+    }
+
+    fn result(&self, result: Incoming) -> Result<(), Failure> {
+        let Incoming::Result {
+            id,
+            ok,
+            value,
+            error,
+        } = result
+        else {
+            return Err(Failure::Invalid);
+        };
+        let answer = match (ok, value, error) {
+            (true, Some(value), _) => Ok(value),
+            (false, _, Some(error)) => Err(Failure::Rejected { code: error.code }),
+            _ => Err(Failure::Invalid),
+        };
+        let mut pending = self.pending.lock().unwrap();
+        if pending.get(&id).is_some_and(|request| request.dispatched)
+            && let Some(request) = pending.remove(&id)
+        {
+            let _ = request.reply.send(answer);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct Identity {
+    name: String,
+    browser: String,
+    extension_version: String,
+}
+
+#[derive(Deserialize)]
+struct BrowserError {
+    code: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Incoming {
+    Pair {
+        protocol: u32,
+        code: String,
+        device: Identity,
+    },
+    Hello {
+        protocol: u32,
+        device_id: String,
+        device_token: String,
+    },
+    Unpair,
+    Ping,
+    Result {
+        id: String,
+        ok: bool,
+        value: Option<Value>,
+        error: Option<BrowserError>,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+impl Browser {
+    pub(super) fn new(database: DatabaseConnection) -> Self {
+        Self {
+            database,
+            state: AsyncMutex::default(),
+        }
+    }
+
+    pub(super) fn router(self: Arc<Self>) -> Router {
+        Router::new()
+            .route("/ws/browser", get(upgrade))
+            .with_state(self)
+    }
+
+    pub(super) async fn connection(
+        &self,
+        device: Option<&str>,
+    ) -> Result<Arc<Connection>, Failure> {
+        let state = self.state.lock().await;
+        match device {
+            Some(id) => state.connected.get(id),
+            None if state.connected.len() > 1 => return Err(Failure::Ambiguous),
+            None => state.connected.values().next(),
+        }
+        .filter(|connection| *connection.shutdown.borrow() == Shutdown::Running)
+        .cloned()
+        .ok_or(Failure::Disconnected)
+    }
+
+    async fn pairing_code(&self) -> anyhow::Result<String> {
+        let random = random_text::<12>()?;
+        let code = format!("{}-{}-{}", &random[..4], &random[4..8], &random[8..]);
+        self.state.lock().await.pairing = Some((code.clone(), Instant::now() + CODE_LIFETIME));
+        Ok(code)
+    }
+
+    async fn revoke(&self, id: &str) -> anyhow::Result<()> {
+        let mut state = self.state.lock().await;
+        browser_devices::remove(&self.database, id).await?;
+        if let Some(connection) = state.connected.remove(id) {
+            connection.shutdown.send_replace(Shutdown::Revoked);
+        }
+        Ok(())
+    }
+
+    async fn unpair(&self, id: &str, connection: &Arc<Connection>) -> anyhow::Result<()> {
+        let mut state = self.state.lock().await;
+        if state.is_current(id, connection) {
+            browser_devices::remove(&self.database, id).await?;
+            state.connected.remove(id);
+            connection.shutdown.send_replace(Shutdown::Disconnected);
+        }
+        Ok(())
+    }
+
+    async fn authenticate(
+        &self,
+        incoming: Incoming,
+        connection: Arc<Connection>,
+    ) -> anyhow::Result<Auth> {
+        let mut state = self.state.lock().await;
+        let (id, reply) = match incoming {
+            Incoming::Pair {
+                protocol: 1,
+                code,
+                device,
+            } => {
+                let code = code.replace(char::is_whitespace, "");
+                let valid = state.pairing.as_ref().is_some_and(|(issued, expires)| {
+                    *expires > Instant::now()
+                        && bool::from(issued.as_bytes().ct_eq(code.as_bytes()))
+                });
+                if !valid
+                    || !matches!(device.browser.as_str(), "chrome" | "edge" | "firefox")
+                    || !valid_label(&device.name)
+                    || !valid_label(&device.extension_version)
+                {
+                    return Ok(Auth::Refused(
+                        "bad_code",
+                        "Create a new code on the node and check the device name.",
+                    ));
+                }
+                let id = random_text::<16>()?;
+                let token: SecretString = random_text::<32>()?.into();
+                let hash = Sha256::digest(token.expose_secret().as_bytes());
+                browser_devices::add(
+                    &self.database,
+                    browser_devices::Device {
+                        id: id.clone(),
+                        name: device.name,
+                        browser: device.browser,
+                        extension_version: device.extension_version,
+                        token_hash: hash.to_vec(),
+                    },
+                )
+                .await?;
+                state.pairing = None;
+                (
+                    id.clone(),
+                    json!({"type": "paired", "device_id": id, "device_token": token.expose_secret()}),
+                )
+            }
+            Incoming::Hello {
+                protocol: 1,
+                device_id,
+                device_token,
+            } => {
+                let token: SecretString = device_token.into();
+                let hash = Sha256::digest(token.expose_secret().as_bytes());
+                let valid = browser_devices::find(&self.database, &device_id)
+                    .await?
+                    .is_some_and(|device| bool::from(device.token_hash.ct_eq(hash.as_slice())));
+                if !valid {
+                    return Ok(Auth::Refused(
+                        "unknown_device",
+                        "Pair this browser with a new code.",
+                    ));
+                }
+                (device_id, json!({"type": "welcome"}))
+            }
+            Incoming::Pair { .. } | Incoming::Hello { .. } => {
+                return Ok(Auth::Refused(
+                    "unsupported_protocol",
+                    "Use a node and extension that support the same protocol version.",
+                ));
+            }
+            _ => {
+                return Ok(Auth::Refused(
+                    "unknown_device",
+                    "Pair the extension or connect with its device token.",
+                ));
+            }
+        };
+        if let Some(older) = state.connected.insert(id.clone(), connection) {
+            older.shutdown.send_replace(Shutdown::Replaced);
+        }
+        Ok(Auth::Accepted { id, reply })
+    }
+}
+
+fn valid_label(label: &str) -> bool {
+    !label.trim().is_empty() && label.len() <= 120 && !label.chars().any(char::is_control)
+}
+
+fn random_text<const N: usize>() -> anyhow::Result<String> {
+    let mut bytes = zeroize::Zeroizing::new([0; N]);
+    getrandom::fill(bytes.as_mut())
+        .map_err(|_| anyhow::anyhow!("Cannot generate a browser pairing credential."))?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes.as_slice()))
+}
+
+enum Auth {
+    Accepted { id: String, reply: Value },
+    Refused(&'static str, &'static str),
+}
+
+async fn upgrade(
+    State(browser): State<Arc<Browser>>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    if headers.get_all(header::ORIGIN).iter().any(|origin| {
+        let bytes = origin.as_bytes();
+        [b"http:".as_slice(), b"https:".as_slice()]
+            .iter()
+            .any(|prefix| {
+                bytes
+                    .get(..prefix.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+            })
+    }) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    upgrade
+        .max_frame_size(FRAME_LIMIT)
+        .max_message_size(FRAME_LIMIT)
+        .on_upgrade(move |socket| session(browser, socket))
+}
+
+async fn send(socket: &mut WebSocket, value: Value) -> Result<(), Failure> {
+    let text = value.to_string();
+    if text.len() > FRAME_LIMIT {
+        return Err(Failure::TooLarge);
+    }
+    timeout(SEND_TIMEOUT, socket.send(Message::Text(text.into())))
+        .await
+        .map_err(|_| Failure::Timeout)?
+        .map_err(|_| Failure::Disconnected)
+}
+
+async fn session(browser: Arc<Browser>, mut socket: WebSocket) {
+    let (send_queue, mut queued) = mpsc::channel(16);
+    let (shutdown, mut closing) = watch::channel(Shutdown::Running);
+    let (cancel, mut cancelled) = mpsc::unbounded_channel();
+    let connection = Arc::new(Connection {
+        send: send_queue,
+        cancel,
+        shutdown,
+        next: AtomicU64::new(1),
+        pending: Mutex::default(),
+    });
+    let incoming = match timeout(SEND_TIMEOUT, async {
+        while let Some(Ok(message)) = socket.recv().await {
+            if let Message::Text(text) = message {
+                match serde_json::from_str(&text) {
+                    Ok(Incoming::Unknown) => continue,
+                    result => return result.ok(),
+                }
+            }
+        }
+        None
+    })
+    .await
+    {
+        Ok(Some(incoming)) => incoming,
+        _ => return,
+    };
+    let (id, reply) = match browser.authenticate(incoming, connection.clone()).await {
+        Ok(Auth::Accepted { id, reply }) => (id, reply),
+        Ok(Auth::Refused(reason, message)) => {
+            let _ = send(
+                &mut socket,
+                json!({"type":"refused", "reason":reason, "message":message}),
+            )
+            .await;
+            return;
+        }
+        Err(_) => {
+            tracing::error!("Cannot authenticate the browser device. Check the node database.");
+            return;
+        }
+    };
+    if send(&mut socket, reply).await.is_ok() {
+        let idle = tokio::time::sleep(KEEPALIVE);
+        tokio::pin!(idle);
+        loop {
+            tokio::select! {
+                biased;
+                _ = closing.changed() => {
+                    let revoked = *closing.borrow() == Shutdown::Revoked;
+                    if revoked {
+                        let _ = send(&mut socket, json!({"type":"revoked"})).await;
+                    }
+                    break;
+                }
+                () = &mut idle => break,
+                message = socket.recv() => {
+                    match message {
+                        Some(Ok(Message::Text(text))) => {
+                            idle.as_mut().reset(Instant::now() + KEEPALIVE);
+                            match serde_json::from_str(&text) {
+                                Ok(Incoming::Ping) => {
+                                    if send(&mut socket, json!({"type":"pong"})).await.is_err() { break; }
+                                }
+                                Ok(Incoming::Unpair) => {
+                                    if browser.unpair(&id, &connection).await.is_err() {
+                                        tracing::error!("Cannot remove a browser device. Check the node database.");
+                                    }
+                                    break;
+                                }
+                                Ok(result @ Incoming::Result { .. }) => { let _ = connection.result(result); }
+                                _ => {}
+                            }
+                        }
+                        Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
+                            idle.as_mut().reset(Instant::now() + KEEPALIVE);
+                        }
+                        Some(Ok(Message::Binary(_))) => continue,
+                        _ => break,
+                    }
+                }
+                Some(id) = cancelled.recv() => {
+                    if send(&mut socket, json!({"type":"cancel", "id": id})).await.is_err() { break; }
+                }
+                Some(request) = queued.recv() => {
+                    let id = request["id"].as_str().unwrap_or_default().to_owned();
+                    {
+                        let mut pending = connection.pending.lock().unwrap();
+                        let Some(request) = pending.get_mut(&id) else {
+                            continue;
+                        };
+                        request.dispatched = true;
+                    }
+                    if let Err(failure) = send(&mut socket, request).await {
+                        if !matches!(failure, Failure::TooLarge) { break; }
+                        if let Some(request) = connection.pending.lock().unwrap().remove(&id) {
+                            let _ = request.reply.send(Err(failure));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut state = browser.state.lock().await;
+    if state.is_current(&id, &connection) {
+        state.connected.remove(&id);
+    }
+    connection.shutdown.send_replace(Shutdown::Disconnected);
+    connection.pending.lock().unwrap().clear();
+}

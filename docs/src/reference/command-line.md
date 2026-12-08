@@ -358,3 +358,13 @@ See [Set up a recurring task](../how-to/set-up-a-recurring-task.md).
 ## Other options
 
 `fronde --help` lists the commands, `fronde --version` prints the version.
+
+## Browser
+
+- `fronde service connect <service> --start <url>` opens a sign-in card. You can also use
+  `fronde services connect`. Add `--bank` for the read-only policy.
+- `fronde services export-cookies <service>` asks the owner to approve offline access.
+- `fronde browser requests [--tab <number>] [--after <sequence>] [--limit <count>]` reads
+  the browser network record. Use `next` as the next `--after` value.
+- Use `--device <identifier>` when several browsers are connected. Find the identifier
+  on `/auth/browser`. See [Browser devices](browser-devices.md) for page tool examples.

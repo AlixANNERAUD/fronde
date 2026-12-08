@@ -156,6 +156,10 @@ const ALLOWED: &[(&str, usize)] = &[
     ("crates/hub/src/services/credentials.rs", 3),
     // The upstream MCP token handed to rmcp's transport.
     ("crates/hub/src/upstream.rs", 1),
+    // Hash the device token and give it to the paired extension once.
+    ("crates/server/src/browser.rs", 3),
+    // Open the sealed cookie export to select cookies for the request.
+    ("crates/server/src/browser/cookies.rs", 1),
     // The node token in the `Authorization` header of the node's WebSocket to the central.
     ("crates/server/src/central.rs", 1),
     // The command-line client gives the hub token to the MCP transport.

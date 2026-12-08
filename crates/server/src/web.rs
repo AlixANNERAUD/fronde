@@ -150,7 +150,7 @@ impl Web {
 
 /// `site_root` holds a built interface: `index.html`, its single page, `assets/`, and beside
 /// them the files a progressive web app needs (service worker, manifest, icons).
-pub fn router(web: Web, site_root: &Path) -> Router {
+pub(crate) fn router(web: Web, site_root: &Path, browser: Arc<crate::browser::Browser>) -> Router {
     let site = Arc::new(site_root.to_path_buf());
     let index = site.join("index.html");
     if !index.is_file() {
@@ -173,7 +173,7 @@ pub fn router(web: Web, site_root: &Path) -> Router {
         get(page.clone()).route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in));
     let services = get(list_services)
         .route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in));
-    Router::new()
+    crate::browser::admin_routes(browser)
         .route("/", signed_in.clone())
         .route("/t/{id}", signed_in.clone())
         .route("/threads", signed_in.clone())

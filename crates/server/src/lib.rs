@@ -2,6 +2,7 @@
 
 mod agent_home;
 mod antigravity;
+mod browser;
 pub mod central;
 pub mod check;
 pub mod codex;
@@ -272,15 +273,18 @@ async fn require_token(
 /// `/health` and `/mcp`. `threads`: the threads whose agents' tokens `/mcp` accepts, when the
 /// chat runs.
 pub fn router(hub: Arc<Hub>, token: SecretString, threads: Option<Arc<Threads>>) -> Router {
-    router_with_reports(hub, token, threads, None)
+    let browser = Arc::new(browser::Browser::new(hub.db.clone()));
+    router_with_browser(hub, token, threads, None, browser.clone()).merge(browser.router())
 }
 
-fn router_with_reports(
+fn router_with_browser(
     hub: Arc<Hub>,
     token: SecretString,
     threads: Option<Arc<Threads>>,
     reports: Option<reports::Reports>,
+    browser: Arc<browser::Browser>,
 ) -> Router {
+    browser.register(&hub);
     // Host checks are off: every /mcp request must carry the token, which a rebinding page cannot know.
     let config = StreamableHttpServerConfig::default().disable_allowed_hosts();
     let gate = Arc::new(Gate {
@@ -288,7 +292,7 @@ fn router_with_reports(
         threads,
         sessions: Default::default(),
     });
-    let services = gateway::router(&hub, gate.clone());
+    let services = gateway::router(&hub, gate.clone(), browser);
     let mcp = StreamableHttpService::new(
         move || Ok(HubServer::new(hub.clone())),
         Arc::new(LocalSessionManager::default()),
@@ -1439,8 +1443,10 @@ async fn start_with_stdio(
     let reports = threads
         .as_ref()
         .map(|threads| reports::Reports::new(&data_dir, db.clone(), threads.clone()));
-    let mut app = router_with_reports(hub, token, threads, reports.clone());
-    let agent_router = agent_listener.map(|listener| (listener, app.clone()));
+    let browser = Arc::new(browser::Browser::new(db.clone()));
+    let api = router_with_browser(hub, token, threads, reports.clone(), browser.clone());
+    let agent_router = agent_listener.map(|listener| (listener, api.clone()));
+    let mut app = api.merge(browser.clone().router());
     let mut central_link = None;
     if let Some((threads, requests, sign_in, secure_cookie, simple)) = chat {
         let reports = reports.expect("the chat has a report catalogue");
@@ -1461,6 +1467,7 @@ async fn start_with_stdio(
                     relayed: true,
                 },
                 site_root,
+                browser.clone(),
             );
             let token = Arc::new(token);
             central_link = Some(restart_on_panic(
@@ -1483,6 +1490,7 @@ async fn start_with_stdio(
                 relayed: false,
             },
             site_root,
+            browser,
         ));
     }
     let handle = tokio::spawn(async move {

@@ -1,9 +1,10 @@
 # Tools
 
 These are the tools the hub serves at `/mcp`, to its own agents and to any other client. Tool
-names match `^[a-z][a-z0-9_]{0,63}$`. The hub's own tools use the prefixes `accounts_`, `code_`,
-`hub_`, `integrations_`, `memory_`, `schedules_`, `search_`, `services_`, `skill_`, `threads_`,
-`use_` and `user_`. Upstream servers and components cannot use these prefixes.
+names match `^[a-z][a-z0-9_]{0,63}$`. The hub's own tools use the prefixes `accounts_`,
+`browser_`, `code_`, `hub_`, `integrations_`, `memory_`, `schedules_`, `search_`, `services_`,
+`skill_`, `threads_`, `use_` and `user_`. Upstream servers and components cannot use these
+prefixes.
 
 ## Results
 
@@ -513,3 +514,13 @@ Fronde allows Claude Code's shell, file, search, web and task list tools without
 card. `AskUserQuestion` opens a form card in the chat. The `Skill` tool can open a skill from the
 thread's home without a card. Claude Code's `Agent` tool is off. The agent delegates through
 `threads_start`. See [Forms from the agent](../explanation/requests.md#forms-from-the-agent).
+
+## Browser
+
+Use `browser_tabs`, `browser_open`, `browser_navigate` and `browser_close` to work with tabs.
+Use `browser_snapshot`, `browser_click`, `browser_type` and `browser_wait` to act on a page.
+Use `browser_screenshot` and `browser_download` to receive Base64 data, and
+`browser_requests` to read the network record. Use `services_connect` to show a sign-in
+card and `services_export_cookies` to request an offline cookie export.
+
+See [Browser devices](browser-devices.md) for device selection and request limits.

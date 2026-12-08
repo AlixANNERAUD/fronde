@@ -121,6 +121,11 @@ pub enum Command {
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         max: u32,
     },
+    /// Read data from the paired browser.
+    Browser {
+        #[command(subcommand)]
+        action: BrowserCommand,
+    },
     #[command(skip)]
     Service(ServiceCommand),
     /// Publish a Markdown document in the current conversation.
@@ -192,6 +197,17 @@ pub enum ServiceCommand {
         #[arg(long, conflicts_with = "url")]
         config: Option<PathBuf>,
     },
+    /// Ask the owner to sign in to a service in the paired browser.
+    Connect(BrowserConnect),
+    /// Import cookies for use when the paired browser is closed.
+    ExportCookies {
+        #[command(flatten)]
+        connection: Connection,
+        service: String,
+        /// Paired device identifier, required if several devices are connected.
+        #[arg(long)]
+        device: Option<String>,
+    },
     /// Index a published API schema for a service origin.
     Schema {
         #[command(flatten)]
@@ -202,6 +218,40 @@ pub enum ServiceCommand {
         /// OpenAPI base path or GraphQL endpoint path.
         #[arg(long)]
         path: Option<String>,
+    },
+}
+
+#[derive(Clone, Args)]
+pub struct BrowserConnect {
+    #[command(flatten)]
+    connection: Connection,
+    service: String,
+    /// Sign-in page.
+    #[arg(long)]
+    start: String,
+    /// Use the read-only policy.
+    #[arg(long)]
+    bank: bool,
+    /// Paired device identifier, required if several devices are connected.
+    #[arg(long)]
+    device: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum BrowserCommand {
+    /// Read the network record for tabs opened by Fronde.
+    Requests {
+        #[command(flatten)]
+        options: CallOptions,
+        #[arg(long)]
+        tab: Option<u64>,
+        #[arg(long)]
+        after: Option<u64>,
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Paired device identifier, required if several devices are connected.
+        #[arg(long)]
+        device: Option<String>,
     },
 }
 
@@ -359,6 +409,9 @@ impl Command {
             | Self::Accounts { options, .. }
             | Self::Run { options, .. }
             | Self::Journal { options, .. }
+            | Self::Browser {
+                action: BrowserCommand::Requests { options, .. },
+            }
             | Self::Service(
                 ServiceCommand::Ls { options } | ServiceCommand::Schema { options, .. },
             ) => (&options.connection, Some(options.timeout)),
@@ -368,7 +421,10 @@ impl Command {
             | Self::Memory { connection, .. }
             | Self::Schedule { connection, .. }
             | Self::Service(
-                ServiceCommand::Add { connection, .. } | ServiceCommand::Remove { connection, .. },
+                ServiceCommand::Add { connection, .. }
+                | ServiceCommand::Remove { connection, .. }
+                | ServiceCommand::Connect(BrowserConnect { connection, .. })
+                | ServiceCommand::ExportCookies { connection, .. },
             ) => (connection, None),
             Self::Report {
                 options,
@@ -420,6 +476,37 @@ impl Command {
             Self::Service(ServiceCommand::Remove { name, .. }) => {
                 Some(("services_remove", object(json!({"name": name}))?))
             }
+            Self::Service(ServiceCommand::Connect(BrowserConnect {
+                service,
+                start,
+                bank,
+                device,
+                ..
+            })) => Some((
+                "services_connect",
+                object(
+                    json!({"service": service, "start": start, "bank": bank, "device": device}),
+                )?,
+            )),
+            Self::Service(ServiceCommand::ExportCookies {
+                service, device, ..
+            }) => Some((
+                "services_export_cookies",
+                object(json!({"service": service, "device": device}))?,
+            )),
+            Self::Browser {
+                action:
+                    BrowserCommand::Requests {
+                        tab,
+                        after,
+                        limit,
+                        device,
+                        ..
+                    },
+            } => Some((
+                "browser_requests",
+                object(json!({"tab": tab, "after": after, "limit": limit, "device": device}))?,
+            )),
             Self::Service(ServiceCommand::Schema {
                 service,
                 authority,
@@ -637,6 +724,7 @@ impl Command {
             }
             Self::Lease { .. }
             | Self::Service(_)
+            | Self::Browser { .. }
             | Self::Skill { .. }
             | Self::Memory { .. }
             | Self::Schedule { .. } => {

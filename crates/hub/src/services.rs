@@ -19,7 +19,6 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 const GATEWAY_FORM: &str = r#"`curl -H "Authorization: Bearer $FRONDE_HUB_TOKEN" "$FRONDE_SERVICES/<service>/<host>/<path>"`"#;
-pub const BROWSER_REQUIRED: &str = "The browser extension is not connected. Use a direct service or connect the extension when it is available.";
 
 #[derive(Serialize)]
 pub struct Listing {

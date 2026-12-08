@@ -177,6 +177,11 @@ impl Supervisor {
             .insert(name.to_string(), health);
     }
 
+    /// Register a native source which requires no startup work.
+    pub fn start_native(&self, source: Native) {
+        let _ = self.up(&source.name, Session::lasting(source.tools));
+    }
+
     /// Start `source` now and return its error if it fails, without retrying: for sources that
     /// cannot fix themselves (the hub's own tools, a component). A source [`Waiting`] for
     /// something outside the configuration is the exception: it is tried again with backoff
