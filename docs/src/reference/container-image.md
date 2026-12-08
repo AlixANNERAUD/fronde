@@ -46,7 +46,6 @@ the toolchain pinned in `mise.toml`, and runs `mise run build`, which builds the
 before the binary, so that the hashes of the shipped components it carries are those of the
 files copied to `/app/components`. It also runs `mise run python`, which downloads the pinned
 CPython WASI build and the tzdata wheel over https and checks them against their pinned sha256
-before anything is unpacked. Cargo's registry, the Dioxus CLI's
-downloads and the target directories, the components' included, are cache mounts, per
-architecture. The image builds for
-`amd64` and `arm64`.
+before anything is unpacked. The build also builds the web interface with npm. Cargo's registry,
+npm's downloads and the target directories, the components' included, are cache mounts, per
+architecture. The image builds for `amd64` and `arm64`.

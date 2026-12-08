@@ -353,13 +353,11 @@ fn system_prompt(user: &str) -> String {
     )
 }
 
-/// Where the web interface's files are: `FRONDE_SITE_ROOT`, else where `mise run web-build`
-/// writes them.
+/// Where the web interface's files are: `FRONDE_SITE_ROOT`, else where `mise run
+/// interface-build` writes them.
 fn site_root() -> PathBuf {
-    std::env::var_os("FRONDE_SITE_ROOT").map_or_else(
-        || PathBuf::from("target/dx/fronde-web/release/web/public"),
-        PathBuf::from,
-    )
+    std::env::var_os("FRONDE_SITE_ROOT")
+        .map_or_else(|| PathBuf::from("interface/dist"), PathBuf::from)
 }
 
 /// The configured components and `[python]`, sharing one engine; each is checked and loaded by

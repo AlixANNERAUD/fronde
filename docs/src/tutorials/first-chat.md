@@ -7,8 +7,8 @@ spent compiling.
 ## What you need
 
 - Linux or macOS with `git`.
-- [mise](https://mise.jdx.dev), which installs everything else at pinned versions: Rust, Node.js,
-  the Dioxus CLI and Tailwind.
+- [mise](https://mise.jdx.dev), which installs everything else at pinned versions, Rust and
+  Node.js among them.
 - A Claude subscription and [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
   installed: `claude` must work in your terminal. Fronde's agent signs in once with it, in a home
   of its own (step 5).
@@ -25,8 +25,8 @@ mise install
 mise run build
 ```
 
-`mise run build` builds the web interface into `target/dx/fronde-web/release/web/public`, then
-the server into `target/release/fronde`.
+`mise run build` builds the web interface into `interface/dist`, then the server into
+`target/release/fronde`.
 
 ## 2. Install the Claude adapter
 

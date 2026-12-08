@@ -45,10 +45,9 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | Other paths | Files of the built interface, else `404`. |
 
 These pages and `/sign-in` serve the same page, the [web interface](../how-to/choose-the-web-interface.md), which shows the right screen. When the
-interface is not built, they answer `503` and say to build the web interface that
-`FRONDE_SITE_ROOT` names (`mise run web-build` for the default interface, `mise run interface-build`
-for `interface/dist`). Files are sent
-compressed with Brotli or gzip when the browser accepts it.
+interface is not built, they answer `503` and say to run `mise run interface-build`. Files are
+sent compressed with Brotli or gzip when the browser accepts it and the build wrote a compressed
+copy beside the file.
 
 ### The sign-in cookie
 

@@ -24,13 +24,13 @@ mise run agent   # the Claude adapter, to chat with a real agent
 | `mise run check` | What CI runs: lint, tests, cargo-deny, `interface-test` |
 | `mise run cross-check` | Checks the server packages for Windows GNU and Apple Silicon macOS from Linux |
 | `mise run dev` | The server on <http://127.0.0.1:8484>, password `fronde` |
-| `mise run web-dev` | The web interface with hot reload on <http://127.0.0.1:8080> |
-| `mise run web-build` | Release build of the web interface |
-| `mise run interface-dev` | The React interface with hot reload on <http://127.0.0.1:5173> |
-| `mise run interface-build` | Release build of the React interface into `interface/dist` |
-| `mise run interface-test` | Type check and tests of the React interface |
-| `mise run interface-types` | Writes the React interface's types and test vectors from `crates/protocol` |
-| `mise run build` | Release build: `web-build`, `components` and `python`, then `target/release/fronde`, which approves the components of `components/dist` it was built with |
+| `mise run interface-dev` | The web interface with hot reload on <http://127.0.0.1:5173> |
+| `mise run interface-build` | Release build of the web interface into `interface/dist` |
+| `mise run interface-test` | Type check and tests of the web interface |
+| `mise run interface-types` | Writes the web interface's types and test vectors from `crates/protocol` |
+| `mise run web-dev` | The Dioxus interface with hot reload on <http://127.0.0.1:8080> |
+| `mise run web-build` | Release build of the Dioxus interface |
+| `mise run build` | Release build: `interface-build`, `components` and `python`, then `target/release/fronde`, which approves the components of `components/dist` it was built with |
 | `mise run docs` | Builds this guide into `docs/book` |
 | `mise run extension-build` | Builds the [browser extension](install-the-browser-extension.md) into `extension/dist` |
 | `mise run extension-test` | Type check and tests of the browser extension. `test` and `check` leave it out, and no continuous integration job runs it: run it by hand after a change in `extension/` |
@@ -56,18 +56,20 @@ shorter than SUN_LEN`, set `TMPDIR` to a shorter directory.
 
 ## Work on the web interface
 
-The interface is a [Dioxus](https://dioxuslabs.com) app in `crates/web`. Run the backend and the
-interface side by side, in two terminals:
+The interface is a React and TypeScript app in `interface/`, with its own `package.json` and lock
+file. Node.js comes from mise. Run the backend and the interface in two terminals:
 
 ```sh
-mise run dev       # the server on 127.0.0.1:8484, password `fronde`
-mise run web-dev   # the interface with hot reload on 127.0.0.1:8080
+mise run dev             # the server on 127.0.0.1:8484, password `fronde`
+mise run interface-dev   # the interface with hot reload on 127.0.0.1:5173
 ```
 
-Open <http://127.0.0.1:8080>. dx serves the pages and passes the chat's WebSocket (`/ws`) and the
-sign-in forms (`/auth/…`) to the server, so any route only the backend answers must stay under one
-of those. `mise run dev` writes its configuration, a random token and its data under `target/dev`,
-and needs the Claude adapter on the `PATH` to chat.
+Open <http://127.0.0.1:5173>. Vite serves the pages and passes the chat's WebSocket (`/ws`) and
+the sign-in forms (`/auth/…`) to the server, so any route only the backend answers must stay under
+one of those. The service worker runs in a built interface only
+([choose the web interface](choose-the-web-interface.md)). `mise run dev` writes its
+configuration, a random token and its data under `target/dev`, and needs the Claude adapter on the
+`PATH` to chat.
 
 For the agent to answer, sign it in once: run `claude setup-token` in your own terminal, then keep
 the token where `mise run dev` looks for it, readable by you alone:
@@ -76,25 +78,14 @@ the token where `mise run dev` looks for it, readable by you alone:
 (umask 077; cat > target/dev/claude-token)   # paste the token, press Enter, then Ctrl-D
 ```
 
-## Work on the React interface
-
-The React interface is in `interface/`, with its own `package.json` and lock file. Node.js comes
-from mise. Run the backend and the interface in two terminals:
-
-```sh
-mise run dev             # the server on 127.0.0.1:8484, password `fronde`
-mise run interface-dev   # the interface with hot reload on 127.0.0.1:5173
-```
-
-Open <http://127.0.0.1:5173>. Vite serves the pages and passes `/ws` and `/auth/…` to the server.
-The service worker runs in a built interface only
-([choose the web interface](choose-the-web-interface.md)).
-
 The TypeScript types of the messages come from `crates/protocol`. After a change there, run
 `mise run interface-types` and commit the files it writes in `interface/src/protocol/`. A test of
 `fronde-protocol` fails when they are stale. The page checks an answer with a TypeScript port of
 the server's rules (`interface/src/protocol/check.ts`), tested against vectors that the same task
 writes. The server stays the authority.
+
+The earlier Dioxus interface is in `crates/web` until its removal. `mise run web-dev` serves it
+with hot reload on <http://127.0.0.1:8080>, with the same proxy.
 
 ## The Python runtime
 

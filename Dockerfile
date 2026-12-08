@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-# The build uses the toolchain pinned in mise.toml (Rust, the Dioxus CLI, Tailwind), like CI.
+# The build uses the toolchain pinned in mise.toml (Rust, Node.js), like CI.
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS builder
 
 # Updating mise means updating the checksums below (SHASUMS256.txt of its release).
@@ -31,8 +31,7 @@ ENV MISE_ENV=ci \
     PATH=/opt/mise/shims:$PATH \
     CARGO_HOME=/opt/cargo \
     CARGO_TERM_COLOR=never \
-    CARGO_INCREMENTAL=0 \
-    DX_HOME=/opt/dx
+    CARGO_INCREMENTAL=0
 
 WORKDIR /src
 
@@ -40,21 +39,21 @@ WORKDIR /src
 COPY mise.toml mise.ci.toml ./
 RUN mise trust --all && mise install
 
-# dx downloads the tools it builds the web interface with (wasm-bindgen, wasm-opt, esbuild) into
-# DX_HOME, cached like Cargo's downloads. `mise run build` builds the components before the
-# binary, which carries their hashes and approves the files copied to /app/components. It also
-# fetches the pinned CPython WASI runtime into python/, checked against its hashes.
+# `mise run build` builds the web interface with npm, whose downloads are cached like Cargo's.
+# It builds the components before the binary, which carries their hashes and approves the files
+# copied to /app/components. It also fetches the pinned CPython WASI runtime into python/,
+# checked against its hashes.
 COPY . .
 RUN --mount=type=cache,target=/opt/cargo/registry \
     --mount=type=cache,target=/opt/cargo/git \
-    --mount=type=cache,target=/opt/dx,id=fronde-dx-${TARGETARCH} \
+    --mount=type=cache,target=/root/.npm,id=fronde-npm-${TARGETARCH} \
     --mount=type=cache,target=/src/target,id=fronde-target-${TARGETARCH} \
     --mount=type=cache,target=/src/components/echo/target,id=fronde-echo-${TARGETARCH} \
     --mount=type=cache,target=/src/components/calendar/target,id=fronde-calendar-${TARGETARCH} \
     mise run build \
     && mkdir -p /out/components \
     && cp target/release/fronde /out/fronde \
-    && cp -r target/dx/fronde-web/release/web/public /out/site \
+    && cp -r interface/dist /out/site \
     && cp components/dist/calendar.wasm components/dist/calendar.toml /out/components/ \
     && cp -r python /out/python
 

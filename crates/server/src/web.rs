@@ -33,8 +33,7 @@ const COOKIE_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const FAILURE_DELAY: Duration = Duration::from_secs(1);
 /// Asset names carry a hash of their content: a changed asset gets a new name.
 const CACHE_FOREVER: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
-const NOT_BUILT: &str = "Interface non construite : lance `mise run web-build` (interface par \
-    défaut) ou `mise run interface-build` (servie quand `FRONDE_SITE_ROOT` nomme `interface/dist`).";
+const NOT_BUILT: &str = "Interface non construite : lance `mise run interface-build`.";
 
 pub struct Web {
     pub threads: Arc<Threads>,
@@ -136,15 +135,13 @@ impl Web {
     }
 }
 
-/// `site_root` holds the built web interface: `index.html`, the single page, and `assets/`. That
-/// is what `mise run web-build` writes for the default Dioxus interface (`dx build`), or
-/// `interface/dist` from `mise run interface-build` when `FRONDE_SITE_ROOT` names it.
+/// `site_root` holds a built interface: `index.html`, its single page, `assets/`, and beside
+/// them the files a progressive web app needs (service worker, manifest, icons).
 pub fn router(web: Web, site_root: &Path) -> Router {
     let index = Arc::new(site_root.join("index.html"));
     if !index.is_file() {
         tracing::warn!(
-            "{} is missing: build the web interface that FRONDE_SITE_ROOT names \
-            (`mise run web-build` for the default interface, `mise run interface-build` for interface/dist)",
+            "{} is missing: the web interface is not built (mise run interface-build)",
             index.display()
         );
     }
@@ -165,8 +162,8 @@ pub fn router(web: Web, site_root: &Path) -> Router {
         .route("/threads", signed_in.clone())
         .route("/new", signed_in)
         .route("/sign-in", get(page))
-        // The forms post under `/auth`, apart from the pages, so that in development dx serves the
-        // pages and passes only these to the server (crates/web/Dioxus.toml).
+        // The forms post under `/auth`, apart from the pages, so that in development Vite serves
+        // the pages and passes only these to the server (interface/vite.config.ts).
         .route("/auth/sign-in", post(sign_in))
         .route("/auth/sign-out", post(sign_out))
         .route("/ws", get(ws::upgrade))

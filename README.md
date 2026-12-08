@@ -70,8 +70,8 @@ mise exec -- target/release/fronde serve --config fronde.toml
 http://127.0.0.1:8484 and sign in with it. `mise exec` puts the adapter installed by
 `mise run agent` on the `PATH`; `init` also writes its path into the configuration when it runs
 from the checkout. The server reads the chat's files
-from `target/dx/fronde-web/release/web/public`, where `mise run build` puts them; run it from the
-checkout, or set `FRONDE_SITE_ROOT`.
+from `interface/dist`, where `mise run build` puts them; run it from the checkout, or set
+`FRONDE_SITE_ROOT`.
 
 ### Docker
 
@@ -236,20 +236,18 @@ mise run check   # what CI runs: rustfmt, clippy, tests, cargo-deny
 mise run build   # target/release/fronde and the web interface
 ```
 
-The web interface is a [Dioxus](https://dioxuslabs.com) app in `crates/web`. The Dioxus CLI
-(`dx`, pinned by mise) builds it into static files that the server serves. To work on it, run
-the server and the interface side by side:
+The web interface is a React and TypeScript app in `interface/`. Vite builds it into static files
+that the server serves. To work on it, run the server and the interface side by side:
 
 ```sh
-mise run dev       # the server on http://127.0.0.1:8484, password `fronde`
-mise run web-dev   # the interface with hot reload on http://127.0.0.1:8080
+mise run dev             # the server on http://127.0.0.1:8484, password `fronde`
+mise run interface-dev   # the interface with hot reload on http://127.0.0.1:5173
 ```
 
-Open http://127.0.0.1:8080. dx serves the pages and passes the chat's WebSocket (`/ws`) and the
+Open http://127.0.0.1:5173. Vite serves the pages and passes the chat's WebSocket (`/ws`) and the
 sign-in forms (`/auth/…`) to the server. `mise run dev` keeps its configuration and data in
-`target/dev`, and needs the Claude adapter on the `PATH` to chat. `mise run web-build` builds the
-interface alone, into `target/dx/fronde-web/release/web/public`. On its first build dx downloads
-the tools it needs (wasm-bindgen, wasm-opt, esbuild) into `~/.local/share/.dx`.
+`target/dev`, and needs the Claude adapter on the `PATH` to chat. `mise run interface-build`
+builds the interface alone, into `interface/dist`.
 
 See [`AGENTS.md`](AGENTS.md) for the layout and the rules.
 

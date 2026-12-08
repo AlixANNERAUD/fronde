@@ -25,7 +25,7 @@ and offers a web chat. One node serves one person. The architecture decisions ar
 | `components/` | The tool components, each a standalone Cargo project for `wasm32-wasip2` with its manifest `fronde-component.toml`: `echo` (the host's test bench) and `calendar` (CalDAV). |
 | `crates/server` (`fronde`) | The `fronde` binary and library serve `/mcp` and the service gateway (`gateway.rs`), handle sign-in and the chat WebSocket (`lib.rs`, `web.rs`, `ws.rs`), provide the commands `serve`, `init`, `check`, `healthcheck`, `service` and `secret`, and install each thread's home files (`agent_home.rs`). This crate also provides what the hub needs from the process (`stdio.rs`, `thread_control.rs`, `integrations.rs`, `config_edit.rs`), and on Linux no core dumps and no tracing (`hardening.rs`, `FRONDE_ALLOW_CORE_DUMPS`). The commands `search`, `ls`, `describe`, `run`, `ask`, `python-module`, `services`, `lease` and `journal` are an MCP client of a running hub (`client.rs`), and `python-module` prints the Python module `fronde.py`. |
 | `extension/` | The browser extension (TypeScript, Manifest V3), a standalone npm project with its own tests; `PROTOCOL.md` defines its WebSocket messages with the node. It depends on no Fronde crate. |
-| `interface/` (not a crate) | The React and TypeScript web app that will replace `crates/web` and `crates/client`: the same screens and cards, with its types generated from `fronde-protocol`. |
+| `interface/` (not a crate) | The React and TypeScript web app that the node serves: sign-in, chat, threads and request cards (`src/pages/`, `src/components/`), with its framework-free model (`src/model/`) and its types generated from `fronde-protocol` (`src/protocol/`). |
 
 Components are built by `mise run components`, which builds each project listed in
 `$FRONDE_COMPONENTS` and copies the `.wasm` files to `components/dist`, each with its manifest
@@ -35,12 +35,11 @@ first. Likewise `mise run python` fetches the Python runtime into `python/`, whi
 `/app/python` and the tests load (`FRONDE_PYTHON_DIR` overrides it). `mise run build` builds them before the binary, which approves exactly those files. A component may not import `wasi:filesystem` or `wasi:sockets`. The SDK's `bindings` module
 is the only place allowed `unsafe` code (the generated glue needs it); components forbid it.
 
-The server has no Dioxus dependency: it serves the built interface as static files from
-`FRONDE_SITE_ROOT` (default `target/dx/fronde-web/release/web/public`, written by
-`mise run web-build`). In development, `mise run web-dev` serves the pages itself and proxies
-`/ws` and `/auth` to `mise run dev` (`crates/web/Dioxus.toml`). Keep backend routes for the
-web interface under one of those prefixes. The command-line client and service gateway use
-the node address.
+The server has no dependency on an interface: it serves the built one as static files from
+`FRONDE_SITE_ROOT` (default `interface/dist`, written by `mise run interface-build`). In
+development, `mise run interface-dev` serves the pages itself and proxies `/ws` and `/auth` to
+`mise run dev` (`interface/vite.config.ts`). Keep backend routes for the web interface under one
+of those prefixes. The command-line client and service gateway use the node address.
 
 Server-side Cargo commands leave out `fronde-web` (`$FRONDE_SERVER_PACKAGES`), whose
 dependencies are wasm-only. Lint and tests run it on its own, natively and for wasm32. It embeds
@@ -65,12 +64,12 @@ through mr-boxington.
 | `mise run deny` | cargo-deny: advisories, licences, bans, sources, for the root workspace and the components |
 | `mise run check` | What CI runs: lint, tests, cargo-deny, `interface-test` |
 | `mise run cross-check` | Checks the server packages for Windows GNU and Apple Silicon macOS from Linux |
-| `mise run dev` | The server on http://127.0.0.1:8484 for `web-dev` (password `fronde`; config and data in `target/dev`) |
+| `mise run dev` | The server on http://127.0.0.1:8484 for `interface-dev` (password `fronde`; config and data in `target/dev`) |
 | `mise run web-dev` | The Dioxus interface with hot reload on http://127.0.0.1:8080 (dx serve); `/ws` and `/auth` go to `mise run dev` |
 | `mise run web-build` | Release build of the Dioxus interface into `target/dx/fronde-web/release/web/public` |
-| `mise run build` | Release build: `web-build`, `components` and `python`, then `target/release/fronde` |
+| `mise run build` | Release build: `interface-build`, `components` and `python`, then `target/release/fronde` |
 | `mise run interface-dev` | The React interface with hot reload on http://127.0.0.1:5173; `/ws` and `/auth` go to `mise run dev` |
-| `mise run interface-build` | Release build of the React interface into `interface/dist` |
+| `mise run interface-build` | Release build of the React interface into `interface/dist`, with `.br` and `.gz` copies |
 | `mise run interface-test` | Type check and Vitest tests of the React interface |
 | `mise run interface-types` | Writes `interface/src/protocol/` (types and check vectors) from `fronde-protocol` |
 | `mise run docs` | Builds the user guide (mdBook, `docs/`) into `docs/book` |
@@ -103,15 +102,15 @@ Pinned in `Cargo.toml`; `crates/web` is the app, `crates/client` its framework-f
 
 ## React interface
 
-`interface/` replaces the Dioxus interface once parity is confirmed; until then both exist, and a
-change of behaviour goes to both.
+`interface/` replaces the Dioxus interface, which stays until its removal. A fix of an existing
+behaviour goes to both; a new feature goes to `interface/` only.
 
 - `src/model/` is the port of `crates/client` and `src/protocol/check.ts` of
   `fronde_protocol::request::check`: no React, tested with Vitest.
 - `src/protocol/generated.ts` and `vectors.json` are written by `mise run interface-types`: never
   edit them by hand.
 - npm versions are exact, with `package-lock.json`.
-- The node serves `interface/dist` with `FRONDE_SITE_ROOT=interface/dist`.
+- The node serves `interface/dist` by default.
 
 ## Rules
 

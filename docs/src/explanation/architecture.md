@@ -163,15 +163,14 @@ cards. See [Requests and cards](requests.md).
 
 ## The web interface
 
-The interface (`crates/web`) is a Dioxus single-page app compiled to WebAssembly. The server has
-no Dioxus dependency: it serves the built files from `FRONDE_SITE_ROOT`. The chat's logic, what
-to show for each event and when to reconnect, lives in `crates/client`, which has no framework
-and is tested natively.
+The interface (`interface/`) is a React and TypeScript progressive web app
+([decision 0018](decisions/0018-react-interface.md)). The server has no dependency on it: it
+serves the built files from `FRONDE_SITE_ROOT`. The chat's logic, what to show for each event and
+when to reconnect, lives in `interface/src/model/`, which does not use React and is tested alone.
+The types of the messages come from `crates/protocol`, so they cannot drift from the server's.
 
-A React and TypeScript progressive web app in `interface/` will replace it once it reaches
-parity ([decision 0007](decisions/0007-react-pwa.md)); the node serves it when `FRONDE_SITE_ROOT`
-names its build ([choose the web interface](../how-to/choose-the-web-interface.md)). Its types come
-from `crates/protocol`, so the messages cannot drift from the server's.
+The earlier Dioxus interface (`crates/web`, with its logic in `crates/client`) stays until its
+removal ([choose the web interface](../how-to/choose-the-web-interface.md)).
 
 ## Wasm components
 

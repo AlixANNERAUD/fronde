@@ -5,8 +5,7 @@ Status: Accepted (2026-12-08)
 ## Context
 
 Decision 0007 makes the web interface a React and TypeScript progressive web app in `interface/`.
-The Dioxus interface in `crates/web` stays served until the new one reaches parity. The node
-serves one built interface, from the directory that `FRONDE_SITE_ROOT` names. The interface needs
+The node serves one built interface, from the directory that `FRONDE_SITE_ROOT` names. The interface needs
 the message types and the request-card checks of `crates/protocol`, and it should need few
 libraries of its own.
 
@@ -25,15 +24,18 @@ libraries of its own.
   routing library.
 - The shadcn primitives are vendored as source in `interface/src/components/primitives`, with
   their licence beside them (`LICENSE-shadcn`, MIT).
-- The node serves the interface that `FRONDE_SITE_ROOT` names. There is no flag for it. The
-  default stays the Dioxus build that `mise run web-build` writes, until the React interface
-  reaches parity.
+- The node serves `interface/dist` by default. `FRONDE_SITE_ROOT` selects another build.
+- `mise run build` and the container image build the React interface. The build writes Brotli
+  and gzip copies of its text files so the node can serve them directly.
+- The framework-free model stays in `interface/src/model/`.
 
 ## Consequences
 
 Good: the types cannot drift from the server's, and the page says what is wrong with a card before
 it sends it, with the same answers as the server.
 
-Bad: two interfaces coexist until parity. The parity work, and then the removal of `crates/web` and
-`crates/client`, come later. `npm audit` reports 4 moderate advisories, all in build-time packages
+Until a review confirms parity, fixes to existing behaviour apply to both interfaces. Clear
+the site data to remove the React service worker before switching back to Dioxus.
+
+`npm audit` reports 4 moderate advisories, all in build-time packages
 (workbox-build); `npm audit --omit=dev` reports none, so none reach a browser.

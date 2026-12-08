@@ -11,7 +11,7 @@ fronde init
 fronde check --config fronde.toml
 ```
 
-When run in a checkout where `mise run agent` installed the Claude adapter, `fronde init` writes the adapter's absolute path into `[agent] command`, so the service finds it without extra `PATH` entries. If you run the web interface built in a checkout, set `FRONDE_SITE_ROOT` to its `public` directory (for example through a systemd drop-in file) or place the binary where it can find the files.
+When run in a checkout where `mise run agent` installed the Claude adapter, `fronde init` writes the adapter's absolute path into `[agent] command`, so the service finds it without extra `PATH` entries. If you run the web interface built in a checkout, set `FRONDE_SITE_ROOT` to its `interface/dist` directory (for example through a systemd drop-in file) or run the service from the checkout.
 
 ## 2. Install and start the service
 
