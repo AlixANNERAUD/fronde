@@ -31,17 +31,23 @@ the container image, so an update of an adapter is a reviewed change.
 
 What is one provider's alone is gathered in a provider profile (see
 [How Fronde works](architecture.md#providers-and-models)). `[agent]` holds the settings every
-provider shares, and Claude's command.
+provider shares, and Claude's command. Each provider also needs a sign-in design of its own. These
+CLIs keep their sign-in in a home that they write during an interactive login, and Fronde never
+runs a CLI in a home its agent can write: the login runs outside the agent's sandbox, so a file
+that an agent planted there would act outside the sandbox too (see
+[Sign Fronde in to Claude](../how-to/sign-in-to-claude.md)).
 
 - **Codex**, through `@agentclientprotocol/codex-acp` 2.13.0 and the Codex CLI 0.172.0 it drives
   (Apache-2.0, npm packages like Claude's adapter, so its sandbox grant is its `node_modules`).
   It signs in to a ChatGPT subscription by device code, never with an API key: see
-  [Connect a Codex account](../how-to/connect-a-codex-account.md). Each account has its own Codex
-  home, where Fronde writes `config.toml`: the sign-in kept in a file, hooks, plugins, analytics
-  and feedback off, and the hub as an MCP server whose token Codex reads from `FRONDE_HUB_TOKEN`,
-  so that the token never travels in an ACP message. The session runs in the adapter's
-  `agent-full-access` mode: Codex's own sandbox is off and it asks no approval, as Fronde's
-  confinement wraps the process (see [Security model](security.md#where-the-agent-runs)). Its
+  [Connect a Codex account](../how-to/connect-a-codex-account.md). The login runs in a fresh
+  staging home that no agent can write, then Fronde moves the new `auth.json` into the account's
+  Codex home. Each account has its own Codex home, where Fronde writes `config.toml`: the sign-in
+  kept in a file, hooks, plugins, connectors, native sub-agents, analytics and feedback off, and
+  the hub as an MCP server whose token Codex reads from `FRONDE_HUB_TOKEN`, so that the token
+  never travels in an ACP message. The session runs in the adapter's `agent-full-access` mode:
+  Codex's own sandbox is off and it asks no approval, as Fronde's confinement wraps the process
+  on Linux (see [Security model](security.md#where-the-agent-runs)). Its
   permission options are not read yet, so a card offers none of the lasting ones. The thread's
   instructions reach it as the session's system prompt, which the adapter turns into the
   session's developer instructions: Codex reads its global `AGENTS.md` from the Codex home, which

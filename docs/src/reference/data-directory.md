@@ -23,7 +23,8 @@ and, separately, a key file.
 | `threads/<id>/work/` | Thread `<id>`'s agent's working directory, for every thread but the main one. Created private (0700) when that thread's agent first starts. |
 | `threads/<id>/home/` | Thread `<id>`'s agent's home, with its `tmp/`: its own Claude settings and transcripts, never another thread's. Fronde installs the thread's instructions and skills here at each agent start. |
 | `accounts/<name>/codex/` | The Codex account `<name>`'s Codex home (`CODEX_HOME`), private (0700): its sign-in, `auth.json`, which Codex writes and refreshes, its sessions, and `config.toml`, which Fronde writes again at each agent start. Every thread on the account shares it. Fronde never reads `auth.json`. See [Connect a Codex account](../how-to/connect-a-codex-account.md). |
-| `accounts/<name>/login/` | The home of the Codex CLI while it signs the account in (`fronde account login`, or the card in the chat). |
+| `accounts/<name>/login/` | The staging home of the Codex CLI while it signs the account in (`fronde account login`, or the card in the chat), with its `CODEX_HOME` in `codex/`. Fronde makes it again, empty, for each sign-in, moves the new `auth.json` to `accounts/<name>/codex/` and removes it. No agent can write it. |
+| `accounts/<name>/login.lock` | Locked while the Codex account `<name>` signs in: a second sign-in of the account, in any process, is refused. It stays after the sign-in. |
 | `threads/<id>.old-<time>/` | A thread directory a new thread found already there (from a database restored from a backup, or made anew), moved aside so that the new thread starts clean. Fronde never reads it: keep it or delete it. |
 | `reports/<id>.md` | Published Markdown reports. The list of reports is in `fronde.db` (`reports` in the key-value table); Fronde does not serve a file that has no entry there. |
 

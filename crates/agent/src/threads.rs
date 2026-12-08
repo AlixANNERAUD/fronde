@@ -39,7 +39,7 @@ use crate::acp::{AgentSpec, Model, OauthToken};
 use crate::assistant::{self, Assistant, Connector, Shared, TOPIC};
 use crate::log::{Event, TurnOutcome, new_log_id, new_stream};
 use crate::provider::Provider;
-use crate::sign_in::{DeviceLogin, SignIn};
+use crate::sign_in::SignIn;
 use crate::tokens::Tokens;
 
 mod children;
@@ -435,14 +435,42 @@ impl Signer {
         *lock(&self.chosen) = chosen;
     }
 
-    /// The login the agent of `provider` on `account` needs before it starts, if any.
-    pub(crate) fn login(
-        &self,
-        provider: &'static Provider,
-        account: &str,
-        again: bool,
-    ) -> anyhow::Result<Option<DeviceLogin>> {
-        self.accounts.login(provider, account, again)
+    /// How the thread's accounts sign in by device code, if any do.
+    pub(crate) fn sign_in(&self) -> Option<&Arc<dyn SignIn>> {
+        self.accounts.sign_in.as_ref()
+    }
+
+    /// The login lock of `account`, which every thread on it shares.
+    pub(crate) fn login_lock(&self, account: &str) -> Arc<LoginLock> {
+        lock(&self.accounts.logins)
+            .entry(account.to_owned())
+            .or_default()
+            .clone()
+    }
+}
+
+/// One account's device code logins, one at a time: a second thread on the account waits for
+/// the first one's login instead of showing a card of its own.
+#[derive(Debug, Default)]
+pub(crate) struct LoginLock {
+    lock: tokio::sync::Mutex<()>,
+    /// How many logins signed the account in: a thread that waited for the lock and sees a
+    /// greater count needs no login of its own.
+    signed_in: std::sync::atomic::AtomicU64,
+}
+
+impl LoginLock {
+    pub(crate) async fn acquire(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.lock.lock().await
+    }
+
+    pub(crate) fn signed_in(&self) -> u64 {
+        self.signed_in.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub(crate) fn count_sign_in(&self) {
+        self.signed_in
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -527,6 +555,8 @@ pub struct Accounts {
     /// another provider and command.
     providers: Vec<(&'static Provider, Vec<String>)>,
     sign_in: Option<Arc<dyn SignIn>>,
+    /// Each account's login lock, made at its first login.
+    logins: Arc<Mutex<HashMap<String, Arc<LoginLock>>>>,
 }
 
 impl std::fmt::Debug for Accounts {
@@ -555,20 +585,6 @@ impl Accounts {
     /// How accounts sign in by device code.
     pub fn set_sign_in(&mut self, sign_in: Arc<dyn SignIn>) {
         self.sign_in = Some(sign_in);
-    }
-
-    /// The login an agent of `provider` on `account` needs before it starts, if any: see
-    /// [`SignIn::login`].
-    pub(crate) fn login(
-        &self,
-        provider: &'static Provider,
-        account: &str,
-        again: bool,
-    ) -> anyhow::Result<Option<DeviceLogin>> {
-        match &self.sign_in {
-            Some(sign_in) => sign_in.login(provider, account, again),
-            None => Ok(None),
-        }
     }
 
     /// Adds `binding`. An empty name is no account, never one that every account-less thread

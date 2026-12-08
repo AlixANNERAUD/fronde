@@ -1945,3 +1945,101 @@ async fn codex_accounts_sign_in_in_the_terminal() {
     let out = login("nobody");
     assert!(String::from_utf8_lossy(&out.stderr).contains("no account nobody in [accounts]"));
 }
+
+/// The login runs unconfined, so it never runs in the account's Codex home, which the account's
+/// agents can write: a `.env` planted there (a proxy that would receive the login's connections)
+/// is never read, and a link planted at `auth.json` is replaced, not followed. The login takes
+/// `[agent] env`'s proxy, never an `{ env }` secret's variable.
+#[cfg(unix)]
+#[tokio::test]
+async fn codex_login_runs_in_a_home_no_agent_can_write() {
+    use std::os::unix::fs::PermissionsExt as _;
+    const CANARY: &str = "canary-codex-auth-7a8b";
+    let dir = tempfile::tempdir().unwrap();
+    let (path, data) = with_web(dir.path());
+    let text = format!(
+        "{}[agent]\nenv = {{ HTTPS_PROXY = \"http://proxy.example:3128\" }}\n\
+         [accounts.work]\nprovider = \"codex\"\n[accounts.alix]\nprovider = \"claude\"\n\
+         oauth_token = {{ env = \"LC_FRONDE_TOKEN\" }}\n",
+        std::fs::read_to_string(&path).unwrap()
+    );
+    std::fs::write(&path, text).unwrap();
+    let home = data.join("accounts/work/codex");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join(".env"), "HTTPS_PROXY=http://127.0.0.1:9\n").unwrap();
+    let victim = dir.path().join("victim");
+    std::fs::write(&victim, "victim").unwrap();
+    std::os::unix::fs::symlink(&victim, home.join("auth.json")).unwrap();
+
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let script = bin.join("codex");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n\
+             [ \"$CODEX_HOME\" = \"$HOME/codex\" ] || exit 2\n\
+             [ \"$CODEX_HOME\" != {home:?} ] || exit 3\n\
+             [ ! -e \"$CODEX_HOME/.env\" ] && [ ! -e \"$CODEX_HOME/auth.json\" ] || exit 4\n\
+             [ \"$(ls -A \"$CODEX_HOME\")\" = config.toml ] || exit 5\n\
+             [ \"$HTTPS_PROXY\" = http://proxy.example:3128 ] || exit 6\n\
+             [ -z \"$LC_FRONDE_TOKEN\" ] || exit 7\n\
+             [ \"$LC_FRONDE_KEPT\" = kept ] || exit 8\n\
+             echo 'Open this link: https://auth.example.com/codex/device'\n\
+             echo '   WXYZ-1234'\n\
+             printf {CANARY} > \"$CODEX_HOME/auth.json\"\n",
+            home = home.display().to_string(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fronde"))
+        .args(["account", "login", "work", "--config"])
+        .arg(&path)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("HTTPS_PROXY", "http://fronde-own-proxy.example:8080")
+        .env("LC_FRONDE_TOKEN", "token-of-alix")
+        .env("LC_FRONDE_KEPT", "kept")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "victim");
+    let auth = std::fs::symlink_metadata(home.join("auth.json")).unwrap();
+    assert!(auth.is_file(), "auth.json is still a link");
+    assert_eq!(
+        std::fs::read_to_string(home.join("auth.json")).unwrap(),
+        CANARY
+    );
+    assert!(!home.join(".env").exists());
+    assert!(!data.join("accounts/work/login").exists());
+}
+
+/// `fronde check` looks for the programs of every provider with an account: for Codex, the
+/// adapter that runs its agents and the CLI that signs its accounts in, on the agent's `PATH`.
+#[tokio::test]
+async fn check_warns_about_missing_codex_programs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _data) = with_web(dir.path());
+    let empty = dir.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let text = format!(
+        "{}[agent]\nenv = {{ PATH = {:?} }}\n[accounts.work]\nprovider = \"codex\"\n",
+        std::fs::read_to_string(&path).unwrap(),
+        empty.display().to_string()
+    );
+    let (_, shown) = check_with(&path, &text, None);
+    assert!(
+        shown.contains("codex-acp was not found on PATH: Codex accounts cannot start an agent"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("codex was not found on PATH: Codex accounts cannot sign in"),
+        "{shown}"
+    );
+    assert!(!shown.contains("[agent] command"), "{shown}");
+}

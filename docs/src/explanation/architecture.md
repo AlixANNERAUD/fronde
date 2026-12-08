@@ -80,8 +80,10 @@ and Claude's command. Codex's differs in each point: no `_meta`, the mode `agent
 sign-in variable (its sign-in is a file in the account's Codex home, made by device code), no MCP
 server in the session (the account's `config.toml` declares the hub), no lasting permission
 option, no usage reading, and the instructions sent as the session's system prompt. Each thread
-keeps its provider in its row: the main conversation and the threads you start run on Claude
-when it has an account, else on Codex, and a sub-agent on the provider `threads_start` names.
+keeps its provider in its row. The threads you start run on the default provider: Claude when it
+has an account, else Codex. The main conversation keeps its provider while that provider has an
+account; otherwise it moves to the default provider at the next start of Fronde, in a new session.
+A sub-agent runs on its parent's provider, or on the one `threads_start` names.
 Antigravity is planned (see [Why subscriptions and ACP](subscriptions.md#other-providers)).
 
 A thread may run on a chosen **model**, kept in its row; without one, the agent's default. Fronde

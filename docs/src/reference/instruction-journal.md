@@ -316,6 +316,36 @@ the history gives no reason, the entry says so.
   observe. Scope: general (only Claude Code has read it). Evaluation:
   `start_notices_name_the_thread_provider` checks the texts.
 
+- 2026-12-08, commit `fix(agent): run the Codex sign-in in a home no agent can write`. Surface:
+  `assistant.rs` `SignInFailed::notice`. Change: a sign-in that fails now ends the turn with a
+  notice for each cause instead of one for all. « Impossible de lancer la connexion du compte
+  Codex « `<name>` » : le programme de connexion est absent, le réseau ne répond pas, ou aucune
+  page de connexion n'a été affichée. Le journal du serveur donne la cause ; renvoie un message
+  pour réessayer. » when the login did not start or showed no code. « Code refusé ou expiré pour
+  le compte Codex « `<name>` » : renvoie un message pour obtenir un nouveau code, ou lance
+  « fronde account login `<name>` ». » when it showed a code and then failed or ran past its time
+  limit. « Une autre connexion du compte Codex « `<name>` » est en cours, sans doute « fronde
+  account login `<name>` » dans un terminal : termine-la ou arrête-la, puis renvoie un message. »
+  when another process holds the account's login lock. « Le code du compte Codex « `<name>` » a
+  été accepté, mais Fronde n'a pas pu enregistrer la connexion. Le journal du serveur donne la
+  cause ; renvoie un message pour réessayer. » when the new `auth.json` could not be moved into
+  the account's Codex home. The refusal notice does not change. Rationale: « code expiré ou
+  refusé » was wrong when the `codex` command was missing, the network failed or another sign-in
+  ran. Expected: a parent agent tells the user whether to fix the installation, to wait for the
+  other sign-in or to ask for a new code. Observed: to observe. Scope: general (only Claude Code
+  has read it). Evaluation: `a_login_that_cannot_start_says_so`,
+  `a_login_running_elsewhere_says_so`, `a_sign_in_that_cannot_be_kept_says_so` and
+  `a_failed_or_refused_sign_in_says_how_to_retry` check the notices.
+
+- 2026-12-08, commit `fix(agent): run the Codex sign-in in a home no agent can write`. Surface:
+  `assistant.rs` `not_installed`, which replaces the constant `NOT_INSTALLED`. Change: on a Codex
+  thread, a missing adapter ends the turn with « Impossible de démarrer l'agent Codex :
+  l'adaptateur `codex-acp` est absent. Lance `mise run agent` ou installe
+  `@agentclientprotocol/codex-acp`. ». The Claude text does not change. Rationale: the Claude text
+  pointed to `[agent] command`, which does not choose the Codex adapter. Expected: a parent agent
+  tells the user how to install the adapter. Observed: to observe. Scope: general (only Claude
+  Code has read it). Evaluation: `start_notices_name_the_thread_provider` checks the text.
+
 ## Agent's identity and tone
 
 - 2026-11-16, `ed1d969`. Surface: `server/src/lib.rs` `system_prompt`. Change: "You are Jarvis,
@@ -460,7 +490,7 @@ the history gives no reason, the entry says so.
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
-| Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `SignInFailed::notice` | 2026-12-08 |
+| Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `not_installed`, `SignInFailed::notice` | 2026-12-08 |
 | Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |
 
 | Turn start notices | `crates/agent/src/assistant.rs` `NO_ACCOUNT`, `NOT_CONNECTED` | 2026-12-08 |

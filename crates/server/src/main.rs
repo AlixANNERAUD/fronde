@@ -156,19 +156,8 @@ enum ServiceCommand {
 
 /// A warning, not an error: the agent only starts at the first chat message.
 fn warn_if_agent_missing(config: &fronde_hub::config::Config) {
-    if config.web.is_none() {
-        return;
-    }
-    let Some(program) = config.agent.command.first() else {
-        return;
-    };
-    let env: Vec<(String, String)> = config.agent.env.clone().into_iter().collect();
-    if !fronde_agent::acp::installed(program, &env) {
-        eprintln!(
-            "warning: {program} was not found on PATH; run `mise run agent` in the Fronde checkout \
-             and start Fronde with `mise exec -- fronde serve …`, or set [agent] command to the \
-             adapter's full path"
-        );
+    for missing in fronde::missing_agent_programs(config) {
+        eprintln!("warning: {missing}");
     }
 }
 
@@ -279,6 +268,9 @@ async fn serve(path: &std::path::Path) -> anyhow::Result<()> {
     fronde::refuse_this_testing_build()?;
     fronde::hardening::harden()?;
     let config = fronde_hub::config::load(path)?;
+    for missing in fronde::missing_agent_programs(&config) {
+        tracing::warn!("{missing}");
+    }
     let (addr, server) = fronde::start(config).await?;
     tracing::info!("listening on http://{addr} (MCP at /mcp)");
     tokio::select! {

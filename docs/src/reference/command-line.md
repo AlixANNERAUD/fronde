@@ -194,11 +194,17 @@ Signs the Codex account `<name>` in by device code (see
 [Connect a Codex account](../how-to/connect-a-codex-account.md)). It makes the account's Codex
 home, `<data>/accounts/<name>/codex` (mode 0700), writes its `config.toml`, and runs the Codex
 CLI, `codex login --device-auth`, found on the agent's `PATH` (`[agent] env` `PATH`, else
-Fronde's). The CLI gets only that `CODEX_HOME`, a home of its own (`<data>/accounts/<name>/login`),
-`NO_BROWSER=1`, the `PATH`, and the locale, proxy and certificate variables. The command prints
+Fronde's). The CLI never runs in the account's Codex home, which the account's agents can write.
+It runs in a fresh staging home, `<data>/accounts/<name>/login`, with `CODEX_HOME` at
+`<data>/accounts/<name>/login/codex`, which holds only Fronde's `config.toml`. It gets
+`NO_BROWSER=1`, the `PATH`, and the locale, time zone, proxy and certificate variables, each from
+`[agent] env`, else from Fronde's environment, never the variable of an `{ env = "…" }` secret.
+When the sign-in completes, Fronde moves the new `auth.json` into the account's Codex home and
+removes the staging home. The login stops after 16 minutes. The command prints
 `Open <page> and enter the code <code>: it expires in 15 minutes.`, waits until the sign-in
 completes, then prints `The Codex account <name> is signed in.`. It fails for an account that is
-not in `[accounts]` or not on Codex, and when the code expires or is refused. Fronde may run at
+not in `[accounts]` or not on Codex, when the code expires or is refused, and while another
+sign-in of the account runs (the lock file `<data>/accounts/<name>/login.lock`). Fronde may run at
 the same time: the agents read the new sign-in at their next start.
 
 ## `fronde healthcheck`

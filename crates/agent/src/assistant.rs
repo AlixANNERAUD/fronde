@@ -38,7 +38,6 @@ const BUSY: &str = "Fronde répond encore ; attends la fin ou arrête-la.";
 const NEW_CONVERSATION: &str =
     "Nouvelle conversation avec l'agent : l'ancienne n'a pas pu être reprise.";
 const NO_START: &str = "L'agent ne répond pas au démarrage.";
-const NOT_INSTALLED: &str = "Impossible de démarrer l'agent : lance `mise run agent` ou indique son chemin dans [agent] command.";
 const FAILED: &str = "L'agent a rencontré une erreur.";
 const INTERRUPTED: &str = "La réponse précédente a été interrompue.";
 const ARCHIVED: &str = "Cette conversation est archivée : elle ne reçoit plus de message.";
@@ -1618,18 +1617,45 @@ impl Assistant {
     /// Signs the thread's account in by device code when it needs to, `again` when its agent
     /// said it is signed out: the login program's page and code go on a card of the running
     /// turn, and the login runs until it ends. The person may refuse the card, which stops the
-    /// login, or answer it once the code is typed, which only closes it.
+    /// login, or answer it once the code is typed, which only closes it. One login of an account
+    /// runs at a time: another thread on it waits, then starts signed in when that login
+    /// succeeded. Stop gives up the wait too.
     async fn sign_in(&self, cancel: &CancellationToken, again: bool) -> anyhow::Result<SignedIn> {
-        let account = self.signer.binding()?.account;
-        let provider = self.spec.provider;
-        let Some(login) = self.signer.login(provider, &account, again)? else {
+        let Some(sign_in) = self.signer.sign_in().cloned() else {
             return Ok(SignedIn::Already);
         };
-        let failed = |declined| SignInFailed {
+        let account = self.signer.binding()?.account;
+        let provider = self.spec.provider;
+        let failed = |kind| SignInFailed {
             provider: provider.name,
             account: account.clone(),
-            declined,
+            kind,
         };
+        if !sign_in.needs_login(provider, &account, again)? {
+            return Ok(SignedIn::Already);
+        }
+        let gate = self.signer.login_lock(&account);
+        let seen = gate.signed_in();
+        let _held = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Ok(SignedIn::Stopped),
+            held = gate.acquire() => held,
+        };
+        // Another thread's login signed the account in while this one waited.
+        if gate.signed_in() != seen {
+            return Ok(SignedIn::Now);
+        }
+        if !sign_in.needs_login(provider, &account, again)? {
+            return Ok(SignedIn::Already);
+        }
+        let login = sign_in.login(provider, &account).map_err(|error| {
+            let kind = if error.is::<sign_in::LoginBusy>() {
+                SignInKind::Busy
+            } else {
+                SignInKind::NotStarted
+            };
+            error.context(failed(kind))
+        })?;
         let (codes, mut code) = mpsc::unbounded_channel();
         let login = sign_in::run(&login, move |shown| {
             let _ = codes.send(shown);
@@ -1646,7 +1672,7 @@ impl Assistant {
                     let waiter = self
                         .ask_sign_in(provider, &account, shown)
                         .await
-                        .context(failed(false))?;
+                        .context(failed(SignInKind::NotStarted))?;
                     card = Some(waiter.id());
                     answer = Some(Box::pin(waiter.wait()));
                 }
@@ -1667,6 +1693,10 @@ impl Assistant {
         match ended {
             None => Ok(SignedIn::Stopped),
             Some(Ok(())) => {
+                sign_in
+                    .keep(provider, &account)
+                    .context(failed(SignInKind::NotKept))?;
+                gate.count_sign_in();
                 tracing::info!("the {} account {account} is signed in", provider.name);
                 self.append(Event::Notice {
                     text: format!("Compte {} « {account} » connecté.", provider.name),
@@ -1675,8 +1705,16 @@ impl Assistant {
                 Ok(SignedIn::Now)
             }
             Some(Err(error)) => {
-                let declined = error.is::<CardRefused>();
-                Err(error.context(failed(declined)))
+                let kind = if error.is::<CardRefused>() {
+                    SignInKind::Declined
+                } else if error.downcast_ref::<sign_in::LoginFailure>()
+                    == Some(&sign_in::LoginFailure::NotCompleted)
+                {
+                    SignInKind::NotCompleted
+                } else {
+                    SignInKind::NotStarted
+                };
+                Err(error.context(failed(kind)))
             }
         }
     }
@@ -2103,8 +2141,23 @@ impl std::error::Error for CardRefused {}
 struct SignInFailed {
     provider: &'static str,
     account: String,
+    kind: SignInKind,
+}
+
+/// Why a sign-in by device code did not complete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SignInKind {
+    /// The login did not start or showed no code: its program is missing, the network failed,
+    /// or no card could be shown.
+    NotStarted,
+    /// The code was refused or expired.
+    NotCompleted,
     /// The person refused the card.
-    declined: bool,
+    Declined,
+    /// Another process signs the account in: `fronde account login` in a terminal.
+    Busy,
+    /// The login completed, but Fronde could not move its sign-in to the account's home.
+    NotKept,
 }
 
 impl std::fmt::Display for SignInFailed {
@@ -2128,19 +2181,34 @@ impl SignInFailed {
         let Self {
             provider,
             account,
-            declined,
+            kind,
         } = self;
-        if *declined {
-            format!(
+        match kind {
+            SignInKind::Declined => format!(
                 "Connexion du compte {provider} « {account} » refusée : renvoie un message pour \
                  recommencer."
-            )
-        } else {
-            format!(
-                "La connexion du compte {provider} « {account} » n'a pas abouti (code expiré ou \
-                 refusé) : renvoie un message pour obtenir un nouveau code, ou lance « fronde \
-                 account login {account} »."
-            )
+            ),
+            SignInKind::NotStarted => format!(
+                "Impossible de lancer la connexion du compte {provider} « {account} » : le \
+                 programme de connexion est absent, le réseau ne répond pas, ou aucune page de \
+                 connexion n'a été affichée. Le journal du serveur donne la cause ; renvoie un \
+                 message pour réessayer."
+            ),
+            SignInKind::NotCompleted => format!(
+                "Code refusé ou expiré pour le compte {provider} « {account} » : renvoie un \
+                 message pour obtenir un nouveau code, ou lance « fronde account login \
+                 {account} »."
+            ),
+            SignInKind::Busy => format!(
+                "Une autre connexion du compte {provider} « {account} » est en cours, sans \
+                 doute « fronde account login {account} » dans un terminal : termine-la ou \
+                 arrête-la, puis renvoie un message."
+            ),
+            SignInKind::NotKept => format!(
+                "Le code du compte {provider} « {account} » a été accepté, mais Fronde n'a pas \
+                 pu enregistrer la connexion. Le journal du serveur donne la cause ; renvoie un \
+                 message pour réessayer."
+            ),
         }
     }
 }
@@ -2226,6 +2294,20 @@ pub fn not_connected(provider: &Provider, account: &str) -> String {
     }
 }
 
+/// The agent's program is missing.
+pub fn not_installed(provider: &Provider) -> String {
+    if provider.id == Provider::CODEX.id {
+        return format!(
+            "Impossible de démarrer l'agent Codex : l'adaptateur `{}` est absent. Lance `mise run \
+             agent` ou installe `@agentclientprotocol/codex-acp`.",
+            crate::provider::CODEX_COMMAND
+        );
+    }
+    "Impossible de démarrer l'agent : lance `mise run agent` ou indique son chemin dans [agent] \
+     command."
+        .into()
+}
+
 /// The agent started and says that it is signed out.
 pub fn signed_out(provider: &Provider, account: &str) -> String {
     if provider.id == Provider::CLAUDE.id {
@@ -2269,7 +2351,7 @@ fn notice_for(error: &anyhow::Error, provider: &Provider, account: Option<&str>)
         return limited.notice();
     }
     match Failure::of(error) {
-        Failure::NotInstalled => NOT_INSTALLED.into(),
+        Failure::NotInstalled => not_installed(provider),
         Failure::SignedOut => signed_out(provider, account),
         Failure::Other => FAILED.into(),
     }

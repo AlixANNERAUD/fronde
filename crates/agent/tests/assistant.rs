@@ -1878,7 +1878,7 @@ async fn turn_end_closes_the_agents_form() {
 
 #[test]
 fn start_notices_name_the_thread_provider() {
-    use fronde_agent::assistant::{no_account, not_connected, signed_out};
+    use fronde_agent::assistant::{no_account, not_connected, not_installed, signed_out};
     use fronde_agent::provider::Provider;
 
     assert_eq!(
@@ -1902,4 +1902,12 @@ fn start_notices_name_the_thread_provider() {
     for text in &codex[1..] {
         assert!(text.contains("« fronde account login travail »"), "{text}");
     }
+    assert_eq!(not_installed(&Provider::CLAUDE), NOT_INSTALLED);
+    let missing = not_installed(&Provider::CODEX);
+    assert!(
+        missing.starts_with("Impossible de démarrer l'agent Codex")
+            && missing.contains("@agentclientprotocol/codex-acp")
+            && !missing.contains("[agent] command"),
+        "{missing}"
+    );
 }

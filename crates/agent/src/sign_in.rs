@@ -5,7 +5,7 @@
 //! whoever types it first.
 
 use crate::provider::Provider;
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -23,14 +23,33 @@ const MAX_CODE: usize = 32;
 const MAX_URL: usize = fronde_protocol::request::MAX_URL;
 
 /// A login program to run, with all it gets.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct DeviceLogin {
     pub program: PathBuf,
     pub args: Vec<String>,
     /// Its whole environment: it inherits nothing from Fronde's.
     pub env: Vec<(String, String)>,
     pub cwd: PathBuf,
+    /// A locked file that keeps every other process from signing the account in while this
+    /// login runs. Dropping the login unlocks it.
+    pub lock: Option<std::fs::File>,
 }
+
+/// Another login of the account runs: in this process, or in another one, such as `fronde
+/// account login` in a terminal while `fronde serve` runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoginBusy;
+
+impl std::fmt::Display for LoginBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "another sign-in of this account is running, in `fronde serve` or `fronde account \
+             login`: complete it or stop it, then try again",
+        )
+    }
+}
+
+impl std::error::Error for LoginBusy {}
 
 /// What the person opens and types to sign the account in.
 #[derive(Clone, PartialEq, Eq)]
@@ -53,21 +72,63 @@ impl std::fmt::Debug for DeviceCode {
 /// Which accounts sign in by device code, and how: the server's, which knows where each
 /// account keeps its sign-in.
 pub trait SignIn: Send + Sync {
-    /// The login to run before an agent of `provider` starts on `account`: `None` when the
-    /// account is signed in, or does not sign in by device code. With `again`, the agent said it
-    /// is signed out: a login runs even if the account looks signed in.
-    fn login(
+    /// Whether an agent of `provider` on `account` needs a login before it starts: false when
+    /// the account is signed in, or does not sign in by device code. With `again`, the agent
+    /// said it is signed out: an account that signs in by device code needs a login even if it
+    /// looks signed in.
+    fn needs_login(
         &self,
         provider: &'static Provider,
         account: &str,
         again: bool,
-    ) -> anyhow::Result<Option<DeviceLogin>>;
+    ) -> anyhow::Result<bool>;
+
+    /// The login of `account` to run now. The caller holds the account's login lock: no other
+    /// login of the account runs.
+    fn login(&self, provider: &'static Provider, account: &str) -> anyhow::Result<DeviceLogin>;
+
+    /// Keeps the sign-in that a completed [`SignIn::login`] of `account` made.
+    fn keep(&self, provider: &'static Provider, account: &str) -> anyhow::Result<()>;
 }
 
-/// Runs `login`, gives `on_code` the page and code it prints, once, and waits for it to end.
-/// Fails when it prints no page and code, or ends with a failure (the code expired, the
-/// person refused). Dropping the future stops the program.
-pub async fn run(login: &DeviceLogin, mut on_code: impl FnMut(DeviceCode)) -> anyhow::Result<()> {
+/// Why a login did not sign the account in. It is the context of [`run`]'s error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginFailure {
+    /// The login program did not start, or printed no page and code: its program is missing,
+    /// or it could not reach the provider.
+    NotStarted,
+    /// The login program printed a code, then failed or ran out of time: the code was refused
+    /// or it expired.
+    NotCompleted,
+}
+
+impl std::fmt::Display for LoginFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NotStarted => "the sign-in could not start",
+            Self::NotCompleted => {
+                "the sign-in did not complete: the code expired or was refused; start it again"
+            }
+        })
+    }
+}
+
+/// How long a login may run: the code's lifetime and a margin for the program to end.
+pub const LOGIN_LIMIT: Duration = Duration::from_secs(CODE_LIFETIME.as_secs() + 60);
+
+/// Runs `login`, gives `on_code` the page and code it prints, once, and waits for it to end,
+/// for [`LOGIN_LIMIT`] at most. Fails with a [`LoginFailure`] as context when it prints no page
+/// and code, ends with a failure (the code expired, the person refused) or runs too long.
+/// Dropping the future stops the program.
+pub async fn run(login: &DeviceLogin, on_code: impl FnMut(DeviceCode)) -> anyhow::Result<()> {
+    run_within(login, LOGIN_LIMIT, on_code).await
+}
+
+async fn run_within(
+    login: &DeviceLogin,
+    limit: Duration,
+    mut on_code: impl FnMut(DeviceCode),
+) -> anyhow::Result<()> {
     let mut child = Command::new(&login.program)
         .args(&login.args)
         .env_clear()
@@ -78,41 +139,54 @@ pub async fn run(login: &DeviceLogin, mut on_code: impl FnMut(DeviceCode)) -> an
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .with_context(|| format!("cannot start {}", login.program.display()))?;
+        .with_context(|| format!("cannot start {}", login.program.display()))
+        .context(LoginFailure::NotStarted)?;
     let (sender, mut lines) = mpsc::unbounded_channel();
-    let stdout = child
-        .stdout
-        .take()
-        .context("the login program has no output")?;
-    let stderr = child
-        .stderr
-        .take()
-        .context("the login program has no output")?;
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(anyhow!("the login program has no output").context(LoginFailure::NotStarted));
+    };
     forward(stdout, sender.clone());
     forward(stderr, sender);
     let mut parser = Parser::default();
     let mut shown = false;
-    while let Some(line) = lines.recv().await {
-        if !shown && let Some(code) = parser.line(&line) {
-            on_code(code);
-            shown = true;
+    let ended = tokio::time::timeout(limit, async {
+        while let Some(line) = lines.recv().await {
+            if !shown && let Some(code) = parser.line(&line) {
+                on_code(code);
+                shown = true;
+            }
         }
-    }
-    let status = child
-        .wait()
-        .await
-        .context("cannot wait for the login program")?;
+        child.wait().await
+    })
+    .await;
+    let failure = if shown {
+        LoginFailure::NotCompleted
+    } else {
+        LoginFailure::NotStarted
+    };
+    let status = match ended {
+        // The child is killed when it drops.
+        Err(_) => {
+            return Err(anyhow!(
+                "{} ran longer than {} minutes",
+                login.program.display(),
+                limit.as_secs() / 60
+            )
+            .context(failure));
+        }
+        Ok(waited) => waited
+            .context("cannot wait for the login program")
+            .context(failure)?,
+    };
     if !shown {
-        bail!(
+        return Err(anyhow!(
             "{} printed no sign-in page and code ({status})",
             login.program.display()
-        );
+        )
+        .context(failure));
     }
     if !status.success() {
-        bail!(
-            "the sign-in did not complete ({status}): the code expired or was refused; start it \
-             again"
-        );
+        return Err(anyhow!("the login program ended with {status}").context(failure));
     }
     Ok(())
 }
@@ -256,6 +330,7 @@ mod tests {
             args: Vec::new(),
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             cwd: dir.to_path_buf(),
+            lock: None,
         }
     }
 
@@ -283,11 +358,57 @@ mod tests {
             dir.path(),
             "echo https://auth.example.com/device\necho WXYZ-1234\nexit 1\n",
         );
-        let error = run(&expired, |_| {}).await.unwrap_err().to_string();
-        assert!(error.contains("did not complete"), "{error}");
-        assert!(!error.contains("WXYZ"), "{error}");
+        let error = run(&expired, |_| {}).await.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<LoginFailure>(),
+            Some(&LoginFailure::NotCompleted)
+        );
+        let text = format!("{error:#}");
+        assert!(text.contains("did not complete"), "{text}");
+        assert!(!text.contains("WXYZ"), "{text}");
         let silent = script(dir.path(), "exit 0\n");
-        let error = run(&silent, |_| {}).await.unwrap_err().to_string();
-        assert!(error.contains("printed no sign-in page"), "{error}");
+        let error = run(&silent, |_| {}).await.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<LoginFailure>(),
+            Some(&LoginFailure::NotStarted)
+        );
+        assert!(
+            format!("{error:#}").contains("printed no sign-in page"),
+            "{error:#}"
+        );
+        let missing = DeviceLogin {
+            program: dir.path().join("absent"),
+            ..silent
+        };
+        let error = run(&missing, |_| {}).await.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<LoginFailure>(),
+            Some(&LoginFailure::NotStarted)
+        );
+    }
+
+    /// A login that runs past its limit is stopped: before its code, it did not start; after,
+    /// it did not complete.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_login_stops_at_its_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let limit = Duration::from_millis(300);
+        let waits = script(
+            dir.path(),
+            "echo https://auth.example.com/device\necho WXYZ-1234\nexec sleep 30\n",
+        );
+        let error = run_within(&waits, limit, |_| {}).await.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<LoginFailure>(),
+            Some(&LoginFailure::NotCompleted)
+        );
+        assert!(format!("{error:#}").contains("ran longer"), "{error:#}");
+        let silent = script(dir.path(), "exec sleep 30\n");
+        let error = run_within(&silent, limit, |_| {}).await.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<LoginFailure>(),
+            Some(&LoginFailure::NotStarted)
+        );
     }
 }

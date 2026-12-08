@@ -354,6 +354,41 @@ async fn resume_used_when_given() {
     assert_eq!(record.modes, vec!["default"]);
 }
 
+/// A Codex session declares no MCP server over ACP, since the account's Codex configuration
+/// declares the hub, and switches to the mode without Codex's own sandbox: new or resumed.
+#[tokio::test]
+async fn codex_sessions_declare_no_hub_and_run_in_full_access() {
+    let spec = AgentSpec {
+        provider: &fronde_agent::provider::Provider::CODEX,
+        ..spec()
+    };
+    let (_client, handle, _rx) = connect_with(&spec, FakeScript::default(), None).await;
+    let record = handle.record();
+    assert_eq!(record.new_sessions.len(), 1);
+    assert!(
+        record.new_sessions[0].mcp_servers.is_empty(),
+        "{:?}",
+        record.new_sessions[0].mcp_servers
+    );
+    assert_eq!(record.modes, vec!["agent-full-access"]);
+
+    let script = FakeScript {
+        resume: true,
+        ..FakeScript::default()
+    };
+    let (client, handle, _rx) = connect_with(&spec, script, Some("earlier-session")).await;
+    assert_eq!(client.session_id(), "earlier-session");
+    let record = handle.record();
+    assert!(record.new_sessions.is_empty());
+    assert_eq!(record.resumes.len(), 1);
+    assert!(
+        record.resumes[0].mcp_servers.is_empty(),
+        "{:?}",
+        record.resumes[0].mcp_servers
+    );
+    assert_eq!(record.modes, vec!["agent-full-access"]);
+}
+
 #[tokio::test]
 async fn resume_falls_back_to_a_new_session() {
     // Refused by the agent.

@@ -9,7 +9,7 @@ use fronde_agent::assistant::{Assistant, Connector};
 use fronde_agent::fake::{FakeScript, fake_agent, text_chunk};
 use fronde_agent::log::{Event, TurnOutcome};
 use fronde_agent::provider::Provider;
-use fronde_agent::sign_in::{DeviceLogin, SignIn};
+use fronde_agent::sign_in::{DeviceLogin, LoginBusy, SignIn};
 use fronde_agent::threads::{Accounts, Binding, Budget, ChildTask, Delegation, ThreadId, Threads};
 use fronde_protocol::{Card, Outcome, Response};
 use fronde_requests::Requests;
@@ -77,10 +77,13 @@ fn binding(account: &str, provider: &str) -> Binding {
 }
 
 /// A login program that prints a page and a code, then waits for `go` (exits 0, after making
-/// `signed`) or `fail` (exits 1) in its directory.
+/// `signed`) or `fail` (exits 1) in its directory. It records each `again` it is asked with,
+/// each login and each keep.
 struct Scripted {
     dir: PathBuf,
-    calls: Mutex<Vec<(String, bool)>>,
+    asked: Mutex<Vec<bool>>,
+    logins: Mutex<Vec<String>>,
+    kept: Mutex<Vec<String>>,
 }
 
 impl Scripted {
@@ -100,27 +103,38 @@ impl Scripted {
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         Arc::new(Self {
             dir: dir.to_path_buf(),
-            calls: Mutex::default(),
+            asked: Mutex::default(),
+            logins: Mutex::default(),
+            kept: Mutex::default(),
         })
     }
 
     fn release(&self, outcome: &str) {
         std::fs::write(self.dir.join(outcome), "").unwrap();
     }
+
+    fn logins(&self) -> Vec<String> {
+        self.logins.lock().unwrap().clone()
+    }
 }
 
 impl SignIn for Scripted {
-    fn login(
+    fn needs_login(
         &self,
         provider: &'static Provider,
-        account: &str,
+        _account: &str,
         again: bool,
-    ) -> anyhow::Result<Option<DeviceLogin>> {
-        self.calls.lock().unwrap().push((account.to_owned(), again));
-        if provider.id != "codex" || !again && self.dir.join("signed").exists() {
-            return Ok(None);
+    ) -> anyhow::Result<bool> {
+        self.asked.lock().unwrap().push(again);
+        Ok(provider.id == "codex" && (again || !self.dir.join("signed").exists()))
+    }
+
+    fn login(&self, _provider: &'static Provider, account: &str) -> anyhow::Result<DeviceLogin> {
+        if self.dir.join("busy").exists() {
+            return Err(LoginBusy.into());
         }
-        Ok(Some(DeviceLogin {
+        self.logins.lock().unwrap().push(account.to_owned());
+        Ok(DeviceLogin {
             program: self.dir.join("codex"),
             args: vec!["login".into(), "--device-auth".into()],
             env: vec![
@@ -128,7 +142,14 @@ impl SignIn for Scripted {
                 ("DIR".into(), self.dir.to_str().unwrap().into()),
             ],
             cwd: self.dir.clone(),
-        }))
+            lock: None,
+        })
+    }
+
+    fn keep(&self, _provider: &'static Provider, account: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.dir.join("unkept").exists(), "cannot move the sign-in");
+        self.kept.lock().unwrap().push(account.to_owned());
+        Ok(())
     }
 }
 
@@ -364,10 +385,8 @@ async fn a_codex_account_signs_in_on_a_card() {
     )));
     assert_eq!(notices(&ended), ["Compte Codex « work » connecté."]);
     assert_eq!(seen.lock().unwrap().len(), 1);
-    assert_eq!(
-        *scripted.calls.lock().unwrap(),
-        [("work".to_owned(), false)]
-    );
+    assert_eq!(scripted.logins(), ["work"]);
+    assert_eq!(*scripted.kept.lock().unwrap(), ["work"]);
 
     // Signed in: the next start needs no login.
     assert!(main.stop_agent().await);
@@ -407,7 +426,8 @@ async fn a_failed_or_refused_sign_in_says_how_to_retry() {
     let shown = notices(&events);
     assert_eq!(shown.len(), 1, "{shown:?}");
     assert!(
-        shown[0].contains("n'a pas abouti") && shown[0].contains("fronde account login work"),
+        shown[0].starts_with("Code refusé ou expiré pour le compte Codex « work »")
+            && shown[0].contains("fronde account login work"),
         "{shown:?}"
     );
     std::fs::remove_file(dir.path().join("fail")).unwrap();
@@ -448,6 +468,7 @@ async fn a_failed_or_refused_sign_in_says_how_to_retry() {
     );
     assert!(seen.lock().unwrap().is_empty());
     assert!(!dir.path().join("signed").exists());
+    assert!(scripted.kept.lock().unwrap().is_empty());
 }
 
 /// An agent that says at its start that it is signed out gets one login, then one start more.
@@ -465,8 +486,132 @@ async fn a_signed_out_agent_signs_in_again() {
     let events = until(&main, |events| turn_ended(events).is_some()).await;
     assert_eq!(turn_ended(&events), Some(TurnOutcome::Done), "{events:?}");
     assert_eq!(seen.lock().unwrap().len(), 2);
-    assert_eq!(
-        *scripted.calls.lock().unwrap(),
-        [("work".to_owned(), false), ("work".to_owned(), true)]
+    assert_eq!(scripted.logins(), ["work"]);
+    let asked = scripted.asked.lock().unwrap().clone();
+    assert_eq!(asked.first(), Some(&false), "{asked:?}");
+    assert!(asked.contains(&true), "{asked:?}");
+}
+
+/// A login that another process runs (`fronde account login` in a terminal) is not started
+/// again: the turn says which one runs, and the next message tries again.
+#[tokio::test]
+async fn a_login_running_elsewhere_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripted = Scripted::new(dir.path());
+    std::fs::write(dir.path().join("busy"), "").unwrap();
+    let (connector, seen) = connector(0);
+    let (threads, _requests) = codex_threads(dir.path(), connector, scripted.clone()).await;
+    let main = threads.main();
+    main.send("Salut".into()).await;
+    let events = until(&main, |events| turn_ended(events).is_some()).await;
+    assert_eq!(turn_ended(&events), Some(TurnOutcome::Error));
+    let shown = notices(&events);
+    assert!(
+        shown.len() == 1
+            && shown[0].starts_with("Une autre connexion du compte Codex « work » est en cours")
+            && shown[0].contains("fronde account login work"),
+        "{shown:?}"
     );
+    assert!(scripted.logins().is_empty());
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+/// A login that completes, but whose sign-in Fronde cannot keep, says so: the agent does not
+/// start.
+#[tokio::test]
+async fn a_sign_in_that_cannot_be_kept_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripted = Scripted::new(dir.path());
+    let (connector, seen) = connector(0);
+    let (threads, _requests) = codex_threads(dir.path(), connector, scripted.clone()).await;
+    let main = threads.main();
+    main.send("Salut".into()).await;
+    sign_in_card(&main).await;
+    std::fs::write(dir.path().join("unkept"), "").unwrap();
+    scripted.release("go");
+    let events = until(&main, |events| turn_ended(events).is_some()).await;
+    assert_eq!(turn_ended(&events), Some(TurnOutcome::Error));
+    let shown = notices(&events);
+    assert!(
+        shown.len() == 1
+            && shown[0].starts_with("Le code du compte Codex « work » a été accepté, mais"),
+        "{shown:?}"
+    );
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+/// A login that cannot start (its program is missing) says so, not that the code expired.
+#[tokio::test]
+async fn a_login_that_cannot_start_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripted = Scripted::new(dir.path());
+    std::fs::remove_file(dir.path().join("codex")).unwrap();
+    let (connector, seen) = connector(0);
+    let (threads, _requests) = codex_threads(dir.path(), connector, scripted).await;
+    let main = threads.main();
+    main.send("Salut".into()).await;
+    let events = until(&main, |events| turn_ended(events).is_some()).await;
+    assert_eq!(turn_ended(&events), Some(TurnOutcome::Error));
+    let shown = notices(&events);
+    assert!(
+        shown.len() == 1
+            && shown[0].starts_with("Impossible de lancer la connexion du compte Codex « work »"),
+        "{shown:?}"
+    );
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+/// One login per account at a time: a second thread on the account waits for the first one's
+/// login, shows no card of its own, and starts signed in once it completes. Stop gives up the
+/// wait.
+#[tokio::test]
+async fn threads_on_one_account_share_one_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripted = Scripted::new(dir.path());
+    let (connector, seen) = connector(0);
+    let (threads, _requests) = codex_threads(dir.path(), connector, scripted.clone()).await;
+    let main = threads.main();
+    main.send("Salut".into()).await;
+    sign_in_card(&main).await;
+
+    let start = |task: &str| {
+        threads.start_child(
+            ThreadId::MAIN,
+            None,
+            ChildTask {
+                task: task.into(),
+                provider: Some("codex".into()),
+                ..ChildTask::default()
+            },
+        )
+    };
+    let waiting = start("Mesure la porte").await.unwrap();
+    let waiting = threads.assistant(waiting.row.id).await.unwrap().unwrap();
+    let stopped = start("Mesure la fenêtre").await.unwrap();
+    let stopped = threads.assistant(stopped.row.id).await.unwrap().unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    stopped.cancel().await;
+    let ended = until(&stopped, |events| turn_ended(events).is_some()).await;
+    assert_eq!(
+        turn_ended(&ended),
+        Some(TurnOutcome::Cancelled),
+        "{ended:?}"
+    );
+    for child in [&waiting, &stopped] {
+        assert!(
+            !events(child)
+                .iter()
+                .any(|event| matches!(event, Event::Request { .. })),
+            "a second card"
+        );
+    }
+    assert!(seen.lock().unwrap().is_empty());
+
+    scripted.release("go");
+    for assistant in [&main, &waiting] {
+        let ended = until(assistant, |events| turn_ended(events).is_some()).await;
+        assert_eq!(turn_ended(&ended), Some(TurnOutcome::Done), "{ended:?}");
+    }
+    assert_eq!(scripted.logins(), ["work"]);
+    assert_eq!(seen.lock().unwrap().len(), 2);
 }

@@ -432,10 +432,26 @@ other account's: Codex refreshes the sign-in it keeps there, `auth.json`, and re
 to do so. The agent can therefore read its own account's ChatGPT sign-in. Keeping that file out
 of the agent's reach would need a broker that refreshes the sign-in for it, a mechanism for
 security alone, which [decision 0005](decisions/0005-priorities.md) rules out. Every thread on
-the account shares that home, its sessions included. Fronde never reads `auth.json`. The sign-in
-itself runs outside the sandbox, as Fronde's own process: `codex login --device-auth` with that
-Codex home and a home of its own, `<data>/accounts/<name>/login`, which no agent can write (see
-[Connect a Codex account](../how-to/connect-a-codex-account.md)).
+the account shares that home, its sessions included. Fronde never reads `auth.json`.
+
+At each start of an agent on the account, Fronde deletes `AGENTS.md`, `AGENTS.override.md` and
+`.env` from that Codex home and writes `config.toml` again. Codex reads the first two as
+instructions and loads `.env` into its own environment, for every thread on the account: without
+this, one thread could pass instructions or variables, such as a proxy, to the next.
+
+The sign-in runs outside the sandbox, as Fronde's own process, so it never runs in a home an agent
+can write. In the account's Codex home, an agent could plant a `.env` whose `HTTPS_PROXY` receives
+the login's connections, or a link at `auth.json` or at the login's log file that the login
+follows when it writes. Fronde runs `codex login --device-auth` in a staging home instead:
+`<data>/accounts/<name>/login`, with its `CODEX_HOME` at `login/codex`, which no agent can write.
+Fronde makes it again, empty, for each sign-in, and writes only its own `config.toml` there. When
+the sign-in completes, Fronde checks that `accounts`, the account's directory and its Codex home
+are directories, not links, and renames the new `auth.json` over the account's: a rename replaces
+a link at its target and never follows it. One sign-in of an account runs at a time, in every
+process: the lock file `<data>/accounts/<name>/login.lock`, which no agent can write, refuses a
+second one, since each sign-in makes the staging home again. The login's environment is built as
+an agent's: `PATH`, the locale, the time zone, and the proxy and certificate variables, from
+`[agent] env` else Fronde's environment, never an `{ env = "…" }` secret's variable (see [Connect a Codex account](../how-to/connect-a-codex-account.md)).
 
 The shell can read both `CLAUDE_CODE_OAUTH_TOKEN` and `FRONDE_HUB_TOKEN`, and a Codex agent's
 shell can read `auth.json`. Text that steers the agent can cause it to read these tokens and send

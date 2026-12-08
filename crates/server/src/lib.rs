@@ -851,6 +851,46 @@ fn configured_providers(config: &Config) -> Vec<(&'static Provider, Vec<String>)
         .collect()
 }
 
+/// What is missing to start the agent of each provider with an account, one line each: Claude's
+/// `[agent] command`, and for Codex the adapter and the CLI that signs its accounts in. Empty
+/// without a web chat, which is what starts agents.
+pub fn missing_agent_programs(config: &Config) -> Vec<String> {
+    if config.web.is_none() {
+        return Vec::new();
+    }
+    let env: Vec<(String, String)> = config.agent.env.clone().into_iter().collect();
+    let mut missing = Vec::new();
+    for (provider, command) in configured_providers(config) {
+        let Some(program) = command.first() else {
+            continue;
+        };
+        let installed = fronde_agent::acp::installed(program, &env);
+        if provider.id == Provider::CODEX.id {
+            if !installed {
+                missing.push(format!(
+                    "{program} was not found on PATH: Codex accounts cannot start an agent; run \
+                     `mise run agent` in the Fronde checkout, or install \
+                     @agentclientprotocol/codex-acp"
+                ));
+            }
+            if codex::find_cli(agent_path(config).as_deref()).is_none() {
+                missing.push(
+                    "codex was not found on PATH: Codex accounts cannot sign in; run `mise run \
+                     agent` in the Fronde checkout, or install @openai/codex"
+                        .to_owned(),
+                );
+            }
+        } else if !installed {
+            missing.push(format!(
+                "{program} was not found on PATH; run `mise run agent` in the Fronde checkout \
+                 and start Fronde with `mise exec -- fronde serve …`, or set [agent] command to \
+                 the adapter's full path"
+            ));
+        }
+    }
+    missing
+}
+
 /// A variable of the agent's environment: `[agent] env`'s, else Fronde's.
 fn agent_variable(config: &Config, name: &str) -> Option<std::ffi::OsString> {
     match config.agent.env.get(name) {
@@ -1316,7 +1356,7 @@ async fn start_with_stdio(
             bindings.set_sign_in(Arc::new(codex::Logins {
                 data: data_dir.clone(),
                 path: path.clone(),
-                hub: spec.hub_url.clone(),
+                env: codex::login_environment(&config),
             }));
             let connector = agent_home::connector(connector, data_dir.clone(), executable, path)?;
             let threads =

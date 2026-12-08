@@ -429,23 +429,26 @@ mod tests {
     /// switch, whatever ids it uses, Claude's included.
     #[test]
     fn an_unknown_provider_has_empty_allowlists() {
-        let codex = Provider::bare("gemini");
-        assert_eq!(codex.permissions, PermissionRules::NONE);
-        assert!(codex.permissions.mode_switch_options.is_empty());
-        assert!(!codex.permissions.switches_mode("exit-plan-default"));
+        let unknown = Provider::bare("gemini");
+        assert_eq!(unknown.permissions, PermissionRules::NONE);
+        assert!(unknown.permissions.mode_switch_options.is_empty());
+        assert!(!unknown.permissions.switches_mode("exit-plan-default"));
         for (tool, id) in [
             (Some("Read"), "allow-with-updates"),
             (Some("mcp__fronde__memory_search"), "allow-with-updates"),
             (Some("Skill"), "allow-skill-exact"),
             (None, "allow-always"),
         ] {
-            assert!(!codex.permissions.lasting.allows(tool, id), "{tool:?} {id}");
+            assert!(
+                !unknown.permissions.lasting.allows(tool, id),
+                "{tool:?} {id}"
+            );
         }
-        assert_eq!(codex.session_meta.build(), None);
-        assert_eq!(codex.mode_after_open, None);
-        assert_eq!(codex.sign_in_env, None);
-        assert_eq!(codex.install, Install::Directory);
-        assert_eq!(codex.usage, UsageSource::None);
+        assert_eq!(unknown.session_meta.build(), None);
+        assert_eq!(unknown.mode_after_open, None);
+        assert_eq!(unknown.sign_in_env, None);
+        assert_eq!(unknown.install, Install::Directory);
+        assert_eq!(unknown.usage, UsageSource::None);
     }
 
     #[test]
