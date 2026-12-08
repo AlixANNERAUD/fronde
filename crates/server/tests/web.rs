@@ -600,10 +600,18 @@ async fn thread_home_refreshes_at_agent_start() {
     assert_eq!(fs::read(&module).unwrap(), fronde::PYTHON_MODULE);
     fs::write(&module, "Changed by the thread").unwrap();
     let copied = main.home.join(".claude/skills/travel");
-    assert_eq!(
-        fs::read_to_string(&instructions).unwrap(),
+    let installed = fs::read_to_string(&instructions).unwrap();
+    assert!(installed.starts_with(
         "## USER.md\nLives in Paris\n\n## MEMORY.md\nPrefers trains\n\nFrom the shell, `fronde search`, `fronde run <tool> --json '…'` and the Python module `fronde` call the hub's tools as this thread.\n"
-    );
+    ));
+    for service_instruction in [
+        "use its official MCP server first",
+        "ask for Copy as cURL",
+        "$FRONDE_URL/s/<service>/<host>/<path>",
+        "fronde lease <service> --plan plan.md --max N",
+    ] {
+        assert!(installed.contains(service_instruction), "{installed}");
+    }
     assert_eq!(
         fs::read_to_string(copied.join("SKILL.md")).unwrap(),
         "Find a route"
