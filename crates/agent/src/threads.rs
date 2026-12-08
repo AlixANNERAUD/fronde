@@ -10,8 +10,9 @@
 //! and no other thread's; and each start of an agent process its own hub token ([`Tokens`]),
 //! by which the hub knows the thread, revoked when Fronde lets the process go.
 //!
-//! At most [`Budget::max_running`] agent processes run at once ([`Pool`]); an agent idle for
-//! [`Budget::idle_stop`] stops, and resumes its session on the next message.
+//! At most [`Budget::max_running`] agent processes run at once ([`Pool`]), one of them kept for
+//! the threads you start; an agent idle for [`Budget::idle_stop`] stops, and resumes its session
+//! on the next message.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -197,9 +198,14 @@ impl Default for Budget {
 /// The agent processes that may run at once. Each running agent holds a [`Slot`]; a turn whose
 /// thread has no agent running takes one before its agent starts. When none is free, the pool
 /// stops the agent idle for the longest time, never one in a turn; when every agent is in a
-/// turn, it waits for one to end.
+/// turn, it waits for one to end. The threads you did not start (sub-agents) share all the slots
+/// but one, and never stop the agent of a thread you started: one of your messages always finds
+/// a slot that no sub-agent holds.
 pub(crate) struct Pool {
-    slots: Arc<Semaphore>,
+    all: Arc<Semaphore>,
+    /// For the threads you did not start; `None` when only one agent runs at once, which they
+    /// then wait for like any other turn.
+    others: Option<Arc<Semaphore>>,
     idle_stop: Duration,
     /// The open threads' assistants, among which an idle agent is stopped to make room.
     members: Mutex<Vec<Weak<Assistant>>>,
@@ -209,13 +215,16 @@ pub(crate) struct Pool {
 
 /// A running agent's place in the [`Pool`], given back when the agent stops.
 pub(crate) struct Slot {
-    _permit: OwnedSemaphorePermit,
+    _all: OwnedSemaphorePermit,
+    _other: Option<OwnedSemaphorePermit>,
 }
 
 impl Pool {
     fn new(budget: Budget) -> Arc<Self> {
+        let max = budget.max_running.max(1);
         Arc::new(Self {
-            slots: Arc::new(Semaphore::new(budget.max_running.max(1))),
+            all: Arc::new(Semaphore::new(max)),
+            others: (max > 1).then(|| Arc::new(Semaphore::new(max - 1))),
             idle_stop: budget.idle_stop,
             members: Mutex::new(Vec::new()),
             turn_ended: Notify::new(),
@@ -237,45 +246,71 @@ impl Pool {
         self.turn_ended.notify_waiters();
     }
 
-    /// A slot for `me`'s agent, once one is free, stopping an idle agent to make room. A turn
-    /// that has to wait says so once in its thread's stream. Dropping the future gives up the
-    /// wait.
+    /// A slot for `me`'s agent, once one is free. A turn that has to wait says so once in its
+    /// thread's stream. Dropping the future gives up the wait.
     pub(crate) async fn acquire(&self, me: &Assistant) -> anyhow::Result<Slot> {
-        let slot = |permit| Slot { _permit: permit };
         let mut waiting = false;
+        // With one slot, none is kept: every thread waits for it alike.
+        let reserved = self.others.as_ref().filter(|_| !me.started_by_user());
+        let others_only = reserved.is_some();
+        let other = match reserved {
+            Some(others) => Some(self.take(others, me, others_only, &mut waiting).await?),
+            None => None,
+        };
+        let all = self.take(&self.all, me, others_only, &mut waiting).await?;
+        Ok(Slot {
+            _all: all,
+            _other: other,
+        })
+    }
+
+    /// A permit of `semaphore`, stopping idle agents to make one free; those of the threads you
+    /// did not start only, when `others_only`.
+    async fn take(
+        &self,
+        semaphore: &Arc<Semaphore>,
+        me: &Assistant,
+        others_only: bool,
+        waiting: &mut bool,
+    ) -> anyhow::Result<OwnedSemaphorePermit> {
         loop {
-            if let Ok(permit) = self.slots.clone().try_acquire_owned() {
-                return Ok(slot(permit));
+            if let Ok(permit) = semaphore.clone().try_acquire_owned() {
+                return Ok(permit);
             }
             // Listening before looking for an idle agent: a turn ending meanwhile is not missed.
             let ended = self.turn_ended.notified();
             tokio::pin!(ended);
             ended.as_mut().enable();
-            if self.stop_idle(me).await
-                && let Ok(permit) = self.slots.clone().try_acquire_owned()
-            {
-                return Ok(slot(permit));
+            // A slot freed here goes first to a turn already waiting for it: stop the next one.
+            while self.stop_idle(me, others_only).await {
+                if let Ok(permit) = semaphore.clone().try_acquire_owned() {
+                    return Ok(permit);
+                }
             }
-            if !waiting {
-                waiting = true;
+            if !*waiting {
+                *waiting = true;
                 me.waiting_for_a_slot().await;
             }
             tokio::select! {
-                permit = self.slots.clone().acquire_owned() => {
-                    return permit.map(slot).context("the agent pool was closed");
+                permit = semaphore.clone().acquire_owned() => {
+                    return permit.context("the agent pool was closed");
                 }
                 () = &mut ended => {}
             }
         }
     }
 
-    /// Stops the agent idle for the longest time, other than `me`'s and never one in a turn.
-    /// Whether it stopped one.
-    async fn stop_idle(&self, me: &Assistant) -> bool {
+    /// Stops the agent idle for the longest time, other than `me`'s and never one in a turn;
+    /// among the threads you did not start only, when `others_only`. Whether it stopped one.
+    async fn stop_idle(&self, me: &Assistant, others_only: bool) -> bool {
         let mut candidates: Vec<Arc<Assistant>> = lock(&self.members)
             .iter()
             .filter_map(Weak::upgrade)
-            .filter(|member| !std::ptr::eq(Arc::as_ptr(member), me) && member.agent_running())
+            .filter(|member| {
+                !std::ptr::eq(Arc::as_ptr(member), me)
+                    && member.agent_running()
+                    && !(others_only && member.started_by_user())
+            })
             .collect();
         candidates.sort_by_key(|member| member.last_active());
         for candidate in candidates {
@@ -639,6 +674,7 @@ impl Threads {
             main_signer,
             shared,
             false,
+            true,
             None,
             None,
         )
@@ -788,6 +824,7 @@ impl Threads {
             signer,
             shared,
             row.archived_at.is_some(),
+            row.started_by == StartedBy::User,
             parent,
             turn_timeout,
         )

@@ -128,6 +128,8 @@ pub struct Assistant {
     tokens: Tokens,
     /// Where its agent gets a place among those running at once.
     pool: Arc<Pool>,
+    /// You started this thread: its agent may take the pool's last slot.
+    started_by_user: bool,
     log: ConversationLog,
     db: DatabaseConnection,
     /// The thread is archived: it refuses messages.
@@ -277,8 +279,9 @@ impl Session {
 impl Assistant {
     /// Opens the conversation of `thread`, stored in `db` under `topic`; the agent is started on
     /// the first message. [`Threads`](crate::threads::Threads) opens each thread once.
-    /// `parent`: the thread whose agent started this one, which its results wake.
-    /// `turn_timeout`: how long each of its turns may run, a sub-agent's.
+    /// `started_by_user`: you started the thread. `parent`: the thread whose agent started this
+    /// one, which its results wake. `turn_timeout`: how long each of its turns may run, a
+    /// sub-agent's.
     ///
     /// A turn a stop left open is closed as interrupted, unless it is a wake whose prompt never
     /// went out: that one runs again, once the requests are set, and the wakes logged after it
@@ -292,6 +295,7 @@ impl Assistant {
         signer: Signer,
         shared: Shared,
         archived: bool,
+        started_by_user: bool,
         parent: Option<ThreadId>,
         turn_timeout: Option<Duration>,
     ) -> anyhow::Result<(Arc<Self>, Option<String>)> {
@@ -314,6 +318,7 @@ impl Assistant {
             connector,
             tokens,
             pool,
+            started_by_user,
             log,
             db,
             archived: AtomicBool::new(archived),
@@ -1114,6 +1119,11 @@ impl Assistant {
     /// When a turn last started or ended.
     pub(crate) fn last_active(&self) -> tokio::time::Instant {
         *lock(&self.last_active)
+    }
+
+    /// Whether you started this thread: its agent may take the pool's last slot.
+    pub(crate) fn started_by_user(&self) -> bool {
+        self.started_by_user
     }
 
     /// Stops the agent once it has been idle for the pool's `idle_stop`, unless a turn starts

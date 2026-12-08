@@ -1466,7 +1466,8 @@ async fn slice_budget_is_set_at_start() {
     assert_eq!(fake.calls("systemctl")[1], set);
     assert_eq!(
         fronde::pool_line(&setup.config, Some(&scope)),
-        "at most 3 at once, stopped after 10m idle, 4 GiB for all of them (2 GiB each)"
+        "at most 3 at once (one kept for your own threads), stopped after 10m idle, 4 GiB for \
+         all of them (2 GiB each)"
     );
 
     let (setup, _) = acp_setup(
@@ -1516,8 +1517,8 @@ async fn slice_budget_is_set_at_start() {
     // the budget.
     assert_eq!(
         fronde::pool_line(&setup.config, None),
-        "at most 3 at once, stopped after 10m idle, their memory capped only by the \
-         container's or the service's limits"
+        "at most 3 at once (one kept for your own threads), stopped after 10m idle, their \
+         memory capped only by the container's or the service's limits"
     );
 }
 

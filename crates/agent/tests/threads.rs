@@ -641,6 +641,94 @@ async fn lru_idle_agent_makes_room() {
     assert!(threads.holder(token.as_bytes()).await.is_some());
 }
 
+/// With two agents at most, the threads you did not start share one: two children queue behind
+/// a running one, and a message to the main thread starts at once.
+#[tokio::test]
+async fn children_never_take_the_last_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let (threads, pooled) = open_pooled(dir.path(), 2).await;
+    let main = threads.main();
+    let parent = StartedBy::Thread(ThreadId::MAIN);
+    let first = new_thread(&threads, parent.clone()).await;
+    let second = new_thread(&threads, parent.clone()).await;
+    let third = new_thread(&threads, parent).await;
+    for child in [&first, &second, &third] {
+        pooled.gate(child.thread());
+    }
+
+    first.send("Un".into()).await;
+    pooled.wait_for_starts(1).await;
+    second.send("Deux".into()).await;
+    third.send("Trois".into()).await;
+    for child in [&second, &third] {
+        wait_until(child, "a child never said it waits", |events| {
+            events.contains(&waiting())
+        })
+        .await;
+    }
+
+    main.send("Bonjour".into()).await;
+    let shown = wait_for_turns(&main, 1).await;
+    assert!(!shown.contains(&waiting()), "{shown:?}");
+    assert_eq!(
+        shown.last(),
+        Some(&Event::TurnEnded {
+            outcome: TurnOutcome::Done
+        })
+    );
+    assert_eq!(pooled.threads(), [first.thread(), main.thread()]);
+
+    // Stop gives up a wait.
+    third.cancel().await;
+    assert_eq!(
+        wait_for_turns(&third, 1).await.last(),
+        Some(&Event::TurnEnded {
+            outcome: TurnOutcome::Cancelled
+        })
+    );
+
+    // Once the first child's turn ends, the second's starts in its place.
+    pooled.open(first.thread());
+    pooled.open(second.thread());
+    let shown = wait_for_turns(&second, 1).await;
+    assert_eq!(count(&shown, &waiting()), 1, "{shown:?}");
+    assert_eq!(
+        pooled.threads(),
+        [first.thread(), main.thread(), second.thread()]
+    );
+    wait_closed(&pooled.handles(first.thread())[0]).await;
+    // The main thread's idle agent was not the one stopped: a child's makes room for a child.
+    assert!(main.agent_running());
+}
+
+/// A sub-agent waits for a slot rather than stop the idle agent of a thread you started; your
+/// next message stops one.
+#[tokio::test]
+async fn children_never_stop_your_idle_agents() {
+    let dir = tempfile::tempdir().unwrap();
+    let (threads, pooled) = open_pooled(dir.path(), 2).await;
+    let main = threads.main();
+    let other = new_thread(&threads, StartedBy::User).await;
+    main.send("Un".into()).await;
+    wait_for_turns(&main, 1).await;
+    other.send("Deux".into()).await;
+    wait_for_turns(&other, 1).await;
+
+    let child = new_thread(&threads, StartedBy::Thread(ThreadId::MAIN)).await;
+    child.send("Trois".into()).await;
+    wait_until(&child, "the child never said it waits", |events| {
+        events.contains(&waiting())
+    })
+    .await;
+    assert!(main.agent_running() && other.agent_running());
+
+    let third = new_thread(&threads, StartedBy::User).await;
+    third.send("Quatre".into()).await;
+    wait_for_turns(&third, 1).await;
+    wait_for_turns(&child, 1).await;
+    assert_eq!(pooled.threads().len(), 4);
+}
+
 /// An agent idle for `idle_stop` stops, its token revoked; the next message starts it again and
 /// resumes the same session.
 #[tokio::test]

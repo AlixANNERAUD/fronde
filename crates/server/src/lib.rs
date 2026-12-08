@@ -703,9 +703,15 @@ pub fn usage_line(
 }
 
 /// The pool of agents and their memory together, for the start log and `fronde check`:
-/// `at most 3 at once, stopped after 10m idle, 4 GiB for all of them (2 GiB each)`.
+/// `at most 3 at once (one kept for your own threads), stopped after 10m idle, 4 GiB for all of
+/// them (2 GiB each)`.
 pub fn pool_line(config: &Config, scope: Option<&Scope>) -> String {
     let threads = &config.threads;
+    let kept = if threads.max_running > 1 {
+        " (one kept for your own threads)"
+    } else {
+        ""
+    };
     let idle = fronde_hub::config::duration_text(threads.idle_stop);
     let memory = match scope {
         Some(scope) => {
@@ -722,7 +728,7 @@ pub fn pool_line(config: &Config, scope: Option<&Scope>) -> String {
         None => "their memory capped only by the container's or the service's limits".to_owned(),
     };
     format!(
-        "at most {} at once, stopped after {idle} idle, {memory}",
+        "at most {} at once{kept}, stopped after {idle} idle, {memory}",
         threads.max_running
     )
 }

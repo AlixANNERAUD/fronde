@@ -16,8 +16,9 @@ A sub-agent is a thread like any other: a row in the `threads` table with its pa
 below its parent's, and `started_by` naming the thread that started it. It belongs to its
 parent's owner. It runs in its own agent process, in its own directories
 (`<data>/threads/<id>/work` and `home`), confined like every agent, and takes a slot of the
-agent pool among those kept for threads you did not start, so that a thread you talk to always
-gets one.
+agent pool among those open to threads you did not start. One slot stays closed to them, so that
+a thread you talk to always gets one, and a sub-agent never stops the agent of a thread you
+started.
 
 ## What a sub-agent sees
 
@@ -162,7 +163,8 @@ within them, an agent can still spend a share of your quota you did not ask for.
   turn at once, those waiting for an agent included. It bounds the work one agent sets going in
   parallel, and the queue behind the agent pool.
 - **Agents at once** (`max_running`). Sub-agents share the pool's slots but one with every other
-  thread you did not start, so a thread you talk to always gets one.
+  thread you did not start, so a thread you talk to always gets one. To make room, they stop each
+  other's idle agents only. With `max_running = 1`, no slot is kept.
 - **Your reserve** (`reserve`, 30 %). The share of each subscription window kept for you (see
   [What background work may spend](#what-background-work-may-spend)).
 - **Per day** (`children_per_day`, 30), only when no usage reading decides. How many sub-agents
