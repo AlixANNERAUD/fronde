@@ -32,25 +32,25 @@ export async function handleRequest(request: NodeRequest, dependencies: RequestD
       return runFetch(request, dependencies.runner);
     case "permission": {
       const item = pending(request.id, "permission", request.service, [request.origin]);
-      if (!(await gate.allows(item.origins[0]!)) && !(await approvals.ask(item))) throw declined();
+      if (!(await gate.allows(item.origins[0]!)) && (await approvals.ask(item)) !== true) throw declined();
       return { granted: true };
     }
     case "sign_in": {
       const urls = [request.url, ...(request.origins ?? [])];
       const item = pending(request.id, "sign_in", request.service, urls);
       item.url = request.url;
-      if (!(await approvals.ask({ ...item, stage: "open" }))) throw declined();
+      if ((await approvals.ask({ ...item, stage: "open" })) !== true) throw declined();
       const tab = await dependencies.openSignIn(request.url);
       const answer = await approvals.ask({ ...item, patterns: [], stage: "confirm" });
-      if (answer === false) throw declined();
       // Also after `cancel`: the person confirmed on the node, so the tab is ready to drive.
+      if (answer !== true && answer !== "cancelled") throw declined();
       return dependencies.signedIn(tab);
     }
     case "export_cookies": {
       const item = pending(request.id, "export_cookies", request.service, request.origins);
       if (!item.origins.length) throw new RequestError("invalid_request", 'Send at least one origin in "origins".');
       // Each export needs a click, even for origins that are already allowed.
-      if (!(await approvals.ask(item))) throw declined();
+      if ((await approvals.ask(item)) !== true) throw declined();
       return { cookies: await dependencies.exportCookies(item.origins) };
     }
     case "page":

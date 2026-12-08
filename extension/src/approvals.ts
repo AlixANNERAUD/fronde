@@ -13,8 +13,11 @@ export interface Pending {
   stage?: "open" | "confirm";
 }
 
-/** `undefined`: the node cancelled the request. */
-export type Answer = boolean | undefined;
+/**
+ * `true` or `false`: what the person chose. `"cancelled"`: the node withdrew the request.
+ * `undefined`: the connection dropped. Only `true` is an acceptance.
+ */
+export type Answer = boolean | "cancelled" | undefined;
 
 export class Approvals {
   private readonly waiting = new Map<string, { pending: Pending; answer: (answer: Answer) => void }>();
@@ -49,7 +52,10 @@ export class Approvals {
 
   /** The connection dropped: nothing will take these answers. */
   clear(): void {
+    const held = [...this.waiting.values()];
     this.waiting.clear();
     this.changed();
+    // Or the requests would wait for ever.
+    for (const { answer } of held) answer(undefined);
   }
 }

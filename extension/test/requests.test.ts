@@ -81,7 +81,7 @@ describe("requests that need the person", () => {
     await next(approvals);
     approvals.answer("1", true);
     await next(approvals);
-    approvals.answer("1", undefined);
+    approvals.answer("1", "cancelled");
     await asked;
     expect(result.signedIn).toHaveBeenCalledWith(5);
   });
@@ -96,11 +96,31 @@ describe("requests that need the person", () => {
     expect(result.exportCookies).toHaveBeenCalledWith([bank]);
   });
 
-  test("forgets what waits when the connection drops", async () => {
+  test("ends what waits when the connection drops, and accepts nothing", async () => {
     const { result, approvals } = dependencies();
-    void handleRequest({ type: "permission", id: "1", service: "bank", origin: bank }, result);
+    const asked = handleRequest({ type: "export_cookies", id: "1", service: "bank", origins: [bank] }, result);
     await next(approvals);
     approvals.clear();
     expect(approvals.list()).toEqual([]);
+    await expect(asked).rejects.toMatchObject({ code: "declined" });
+    expect(result.exportCookies).not.toHaveBeenCalled();
+
+    // A sign-in that the person did not confirm records no tab.
+    const signIn = handleRequest({ type: "sign_in", id: "2", service: "bank", url: bank }, result);
+    await next(approvals);
+    approvals.answer("2", true);
+    await next(approvals);
+    approvals.clear();
+    await expect(signIn).rejects.toMatchObject({ code: "declined" });
+    expect(result.signedIn).not.toHaveBeenCalled();
+  });
+
+  test("accepts nothing that the node cancels", async () => {
+    const { result, approvals } = dependencies();
+    const asked = handleRequest({ type: "export_cookies", id: "1", service: "bank", origins: [bank] }, result);
+    await next(approvals);
+    approvals.answer("1", "cancelled");
+    await expect(asked).rejects.toMatchObject({ code: "declined" });
+    expect(result.exportCookies).not.toHaveBeenCalled();
   });
 });

@@ -85,7 +85,9 @@ const requestDependencies: RequestDependencies = {
           origins: [],
           patterns: ["<all_urls>"],
         });
-        if (!allowed) throw new RequestError("declined", "The person refused screenshots. Read the page with a snapshot.");
+        if (allowed !== true) {
+          throw new RequestError("declined", "The person refused screenshots. Read the page with a snapshot.");
+        }
       },
     }),
   openSignIn: (url) => tabs.open(url, { focus: true, recorded: false }),
@@ -134,7 +136,7 @@ const connection = new Connection({
     await ready;
     return handleRequest(request, requestDependencies);
   },
-  cancel: (id) => approvals.answer(id, undefined),
+  cancel: (id) => approvals.answer(id, "cancelled"),
   dropped: () => approvals.clear(),
   alive: () => void browser.runtime.getPlatformInfo(),
 });
