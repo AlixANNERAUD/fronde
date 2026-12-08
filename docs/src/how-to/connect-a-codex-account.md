@@ -107,7 +107,8 @@ Each says how to try again: send a message, or use `fronde account login`.
 - `<data>/accounts/<name>/codex/config.toml`, written again at each agent start: the sign-in in
   `auth.json` (`cli_auth_credentials_store = "file"`, never the desktop keychain), no hooks, no
   plugins, no connectors (`apps`), no native sub-agents (`multi_agent`, `multi_agent_v2`), no
-  analytics, no feedback upload, no update check, and the hub as the MCP server `fronde`, whose
+  browser or computer control (`browser_use*`, `computer_use`), no in-app features (`in_app_*`), no
+  background daemon (`daemon_auto_start`), no remote plugins (`remote_plugin`), no analytics, no feedback upload, no update check, and the hub as the MCP server `fronde`, whose
   token Codex reads from `FRONDE_HUB_TOKEN`. Changes you make to the file are lost.
 - At each agent start, Fronde also deletes `AGENTS.md`, `AGENTS.override.md` and `.env` from the
   account's Codex home: Codex would read them for every thread on the account, so one thread

@@ -101,9 +101,9 @@ fn remove(path: &Path) -> anyhow::Result<()> {
 }
 
 /// Codex's configuration for an account: the sign-in in a file of the home (no keychain), no
-/// hooks, plugins, connectors (`apps`), native sub-agents, analytics, feedback upload or update
-/// check, and the hub. The token stays in the agent's environment: Codex reads it from
-/// `FRONDE_HUB_TOKEN`.
+/// hooks, plugins, connectors (`apps`), native sub-agents, browser and computer control, in-app
+/// features, background daemon, analytics, feedback upload or update check, and the hub. The
+/// token stays in the agent's environment: Codex reads it from `FRONDE_HUB_TOKEN`.
 fn config_toml(hub: Option<&str>) -> String {
     let mut text = String::from(
         "# Written by Fronde at each start of an agent on this account: changes are lost.\n\
@@ -121,7 +121,19 @@ fn config_toml(hub: Option<&str>) -> String {
          plugins = false\n\
          apps = false\n\
          multi_agent = false\n\
-         multi_agent_v2 = false\n",
+         multi_agent_v2 = false\n\
+         browser_use = false\n\
+         browser_use_external = false\n\
+         browser_use_full_cdp_access = false\n\
+         computer_use = false\n\
+         daemon_auto_start = false\n\
+         in_app_browser = false\n\
+         in_app_chat = false\n\
+         in_app_dictation = false\n\
+         in_app_local_automation = false\n\
+         in_app_updates = false\n\
+         in_app_voice = false\n\
+         remote_plugin = false\n",
     );
     if let Some(hub) = hub {
         let url = toml::Value::String(hub.to_owned());
@@ -370,7 +382,23 @@ mod tests {
         assert_eq!(value["cli_auth_credentials_store"].as_str(), Some("file"));
         assert_eq!(value["features"]["hooks"].as_bool(), Some(false));
         assert_eq!(value["features"]["plugins"].as_bool(), Some(false));
-        for feature in ["apps", "multi_agent", "multi_agent_v2"] {
+        for feature in [
+            "apps",
+            "multi_agent",
+            "multi_agent_v2",
+            "browser_use",
+            "browser_use_external",
+            "browser_use_full_cdp_access",
+            "computer_use",
+            "daemon_auto_start",
+            "in_app_browser",
+            "in_app_chat",
+            "in_app_dictation",
+            "in_app_local_automation",
+            "in_app_updates",
+            "in_app_voice",
+            "remote_plugin",
+        ] {
             assert_eq!(
                 value["features"][feature].as_bool(),
                 Some(false),
