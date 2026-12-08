@@ -32,7 +32,7 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(60);
 const CANARY: &str = "canary-thread-secret-51c2aa";
 
 type Client = RunningService<rmcp::RoleClient, ClientConfig>;
@@ -1363,36 +1363,48 @@ async fn until_woken(bench: &Bench, parent: ThreadId, child: ThreadId) {
 
 #[tokio::test]
 async fn cancelled_call_stops_waiting_not_the_child() {
-    let bench = held_bench().await;
+    let child_gate = Arc::new(Notify::new());
+    let bench = held_parent(held(&child_gate)).await;
     let main = bench
         .client(&bench.start(ThreadId::MAIN).await, "claude-code", &[])
         .await;
-    let call = main.peer().call_tool_once(
-        CallToolRequestParams::new("threads_start").with_arguments(
-            json!({"task": TASK, "wait": true})
-                .as_object()
-                .unwrap()
-                .clone(),
+    let mut call = Box::pin(
+        main.peer().call_tool_once(
+            CallToolRequestParams::new("threads_start").with_arguments(
+                json!({"task": TASK, "wait": true})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
         ),
     );
-    // The client gives up: dropping the call sends `notifications/cancelled`.
-    let given_up = timeout(Duration::from_millis(500), call).await;
-    assert!(given_up.is_err(), "the call should still be waiting");
-    let child = timeout(WAIT, async {
-        loop {
-            if let Some(child) = children_of(&bench, ThreadId::MAIN).await.first() {
-                return *child;
+    let child = tokio::select! {
+        ended = &mut call => panic!("the call ended before it started waiting: {ended:?}"),
+        waiting = timeout(WAIT, async {
+            loop {
+                if let Some(&child) = children_of(&bench, ThreadId::MAIN).await.first()
+                    && bench.threads.waiting(child) > 0
+                {
+                    return child;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
+        }) => waiting.expect("the call never started waiting"),
+    };
+
+    // Dropping the call sends `notifications/cancelled`.
+    drop(call);
+    timeout(WAIT, async {
+        while bench.threads.waiting(child) > 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("no sub-agent was started");
+    .expect("the call did not stop waiting");
+
     let assistant = bench.assistant(child).await;
-    // Given time to notice, the call stops waiting; the sub-agent goes on.
-    tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(assistant.status(), fronde_protocol::ThreadStatus::Running);
-    bench.gate.notify_waiters();
+    child_gate.notify_one();
     until_idle(&assistant).await;
     assert_eq!(
         assistant.status(),

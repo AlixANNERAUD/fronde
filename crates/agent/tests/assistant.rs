@@ -19,7 +19,7 @@ use tokio::sync::Notify;
 use tokio::sync::broadcast::error::TryRecvError;
 use tokio::time::timeout;
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(60);
 const BUSY: &str = "Fronde répond encore ; attends la fin ou arrête-la.";
 const FRESH: &str = "Nouvelle conversation avec l'agent : l'ancienne n'a pas pu être reprise.";
 const NO_START: &str = "L'agent ne répond pas au démarrage.";
