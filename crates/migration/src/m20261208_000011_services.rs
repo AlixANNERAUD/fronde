@@ -17,6 +17,7 @@ enum ServiceOrigins {
     Service,
     Authority,
     Origin,
+    Operations,
 }
 
 #[derive(DeriveIden)]
@@ -67,6 +68,7 @@ impl MigrationTrait for Migration {
                     .col(text(ServiceOrigins::Service))
                     .col(text(ServiceOrigins::Authority))
                     .col(text(ServiceOrigins::Origin))
+                    .col(text_null(ServiceOrigins::Operations))
                     .primary_key(
                         Index::create()
                             .col(ServiceOrigins::Service)
