@@ -56,8 +56,8 @@ key alone opens nothing. Back the key up once, apart from those copies, in a pas
 for instance, and keep it out of copies you send elsewhere. To restore, put both back. Fronde
 checks the key when it starts: with a `fronde.db` restored beside a different key file, it
 refuses to start and says the key is wrong; with no key file while secrets are stored, it
-refuses to start too, and makes no new key until you put the right one back or remove every
-stored secret (`fronde secret remove`).
+refuses to start and does not create a replacement. Restore the right key. If the database
+holds source credentials only, `fronde secret remove` can remove those credentials.
 
 The memory files are plain Markdown: you can read and edit them by hand. An edit by hand is
 indexed at the next start, and committed with the next change Fronde makes.

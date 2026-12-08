@@ -25,6 +25,8 @@ A missing service returns `404`. An unlisted host returns `403`. A browser servi
 `503` until the browser extension is available. If the origin responds with `401` or `403`,
 `Fronde-Service-Hint` suggests updating the credentials.
 
+For URL examples and journal details, see [Service gateway and writes](../explanation/services.md).
+
 ## With `[web]`
 
 | Method and path | Answer |

@@ -20,6 +20,8 @@
 - [Call tools from a script](how-to/call-tools-from-a-script.md)
 - [Store a secret](how-to/store-a-secret.md)
 - [Set up an integration from the chat](how-to/set-up-an-integration-from-the-chat.md)
+- [Connect a service with an API token](how-to/connect-a-service-with-a-token.md)
+- [Connect a service with Copy as cURL](how-to/connect-a-service-with-copy-as-curl.md)
 - [Run behind a reverse proxy](how-to/reverse-proxy.md)
 - [Install the Fronde browser extension](how-to/install-the-browser-extension.md)
 - [Publish the browser extension](how-to/publish-the-browser-extension.md)
@@ -42,6 +44,7 @@
 
 - [How Fronde works](explanation/architecture.md)
 - [Security model](explanation/security.md)
+- [Service gateway and writes](explanation/services.md)
 - [Requests and cards](explanation/requests.md)
 - [Threads and sub-agents](explanation/threads.md)
 - [Memory](explanation/memory.md)
