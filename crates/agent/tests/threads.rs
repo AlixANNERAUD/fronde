@@ -146,76 +146,6 @@ fn ask(topic: &str) -> Ask {
     }
 }
 
-/// The chat from before threads opens as thread 1: same stream, untouched, and the agent's
-/// session moved from the key-value table to the thread's row.
-#[tokio::test]
-async fn main_thread_keeps_the_conversation_and_session() {
-    let dir = tempfile::tempdir().unwrap();
-    let log_id = {
-        let db = fronde_db::open(dir.path()).await.unwrap();
-        let log = ConversationLog::open(&db, TOPIC).await.unwrap();
-        log.append(user("Salut")).await.unwrap();
-        log.append(Event::TurnEnded {
-            outcome: TurnOutcome::Done,
-        })
-        .await
-        .unwrap();
-        fronde_db::kv::set(&db, "agent", "session", b"s1".to_vec(), None)
-            .await
-            .unwrap();
-        log.log_id().to_owned()
-    };
-    let before = {
-        let db = fronde_db::open(dir.path()).await.unwrap();
-        ConversationLog::open(&db, TOPIC).await.unwrap().since(0)
-    };
-
-    let script = FakeScript {
-        resume: true,
-        updates: vec![text_chunk("Re")],
-        ..FakeScript::default()
-    };
-    let (connector, handles) = fake_connector(script);
-    let threads = open(dir.path(), connector).await;
-    let main = threads.main();
-    assert_eq!(main.thread(), ThreadId::MAIN);
-    assert_eq!(main.topic(), "conversation");
-    assert_eq!(main.log().log_id(), log_id);
-    assert_eq!(main.log().since(0), before);
-
-    let db = fronde_db::open(dir.path()).await.unwrap();
-    let row = fronde_entity::threads::Entity::find_by_id(1)
-        .one(&db)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.topic, "conversation");
-    assert_eq!(row.session_id.as_deref(), Some("s1"));
-    assert_eq!(
-        fronde_db::kv::get(&db, "agent", "session").await.unwrap(),
-        None,
-        "the session id is kept in one place"
-    );
-    let listed = threads.list(false).await.unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].title, "Fronde");
-    assert_eq!(listed[0].started_by, StartedBy::User);
-    assert_eq!(listed[0].depth, 0);
-
-    // The agent resumes the moved session.
-    main.send("Re".into()).await;
-    wait_for_turns(&main, 2).await;
-    let record = handles.lock().unwrap()[0].record();
-    assert_eq!(&*record.resumes[0].session_id.0, "s1");
-
-    // A second start finds the thread as it left it.
-    drop((threads, main));
-    let (connector, _) = fake_connector(FakeScript::default());
-    let threads = open(dir.path(), connector).await;
-    assert_eq!(threads.list(true).await.unwrap().len(), 1);
-    assert_eq!(threads.main().log().log_id(), log_id);
-}
-
 /// A new database gets thread 1, with the session the agent gives it.
 #[tokio::test]
 async fn a_new_database_starts_with_the_main_thread() {
@@ -236,10 +166,6 @@ async fn a_new_database_starts_with_the_main_thread() {
         .unwrap()
         .unwrap();
     assert_eq!(row.session_id.as_deref(), Some(FAKE_SESSION_ID));
-    assert_eq!(
-        fronde_db::kv::get(&db, "agent", "session").await.unwrap(),
-        None
-    );
 }
 
 #[tokio::test]

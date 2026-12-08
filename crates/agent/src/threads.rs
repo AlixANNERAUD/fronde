@@ -36,7 +36,6 @@ pub use fronde_protocol::ThreadId;
 
 use crate::acp::{AgentSpec, Model, OauthToken};
 use crate::assistant::{self, Assistant, Connector, Shared, TOPIC};
-use crate::legacy;
 use crate::log::{Event, TurnOutcome, new_log_id, new_stream};
 use crate::tokens::Tokens;
 
@@ -52,9 +51,6 @@ pub use children::{
 };
 pub use fronde_protocol::usage::Background;
 
-/// Where the agent's session id was kept before threads: the key-value table's scope and key.
-/// Read once, then moved to thread 1's row.
-const LEGACY_SESSION: (&str, &str) = ("agent", "session");
 /// The main thread's title.
 const MAIN_TITLE: &str = "Fronde";
 /// What `threads.owner` holds, a column from when several people signed in.
@@ -553,9 +549,8 @@ pub struct Threads {
 }
 
 impl Threads {
-    /// Opens the threads stored in `db`: first imports the files that held the conversation in
-    /// `data_dir` before the database, then makes sure the main thread exists, moving the
-    /// agent's session id there from the key-value table. Other threads open when first needed,
+    /// Opens the threads stored in `db` and creates the main thread if it is missing.
+    /// Other threads open when first needed,
     /// or now if a stop left their last turn open, so that it is closed, or left late answers
     /// waiting, so that they are given. Every thread's agent
     /// is started by `connector`, on its first message: the main thread's from `spec`, another
@@ -602,7 +597,6 @@ impl Threads {
         budget: Budget,
     ) -> anyhow::Result<Arc<Self>> {
         let accounts = Arc::new(accounts);
-        legacy::import(&db, data_dir, TOPIC, LEGACY_SESSION).await?;
         ensure_main(&db, spec.provider.id)
             .await
             .context("cannot make the main thread in the database")?;
@@ -1338,9 +1332,7 @@ fn move_aside_leftover(data_dir: &Path, id: ThreadId) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Makes the main thread's stream and row when missing, and moves the agent's session id from
-/// the key-value table to the row, in one transaction: the row is then the only place it is
-/// kept.
+/// Creates the main thread's stream and row in one transaction when they are missing.
 async fn ensure_main(db: &DatabaseConnection, provider: &str) -> anyhow::Result<()> {
     let transaction = fronde_db::begin_write(db).await?;
     if streams::Entity::find_by_id(TOPIC)
@@ -1376,14 +1368,6 @@ async fn ensure_main(db: &DatabaseConnection, provider: &str) -> anyhow::Result<
         })
         .exec(&transaction)
         .await?;
-    }
-    let (scope, key) = LEGACY_SESSION;
-    if let Some(session) = fronde_db::kv::get(&transaction, scope, key).await? {
-        match String::from_utf8(session) {
-            Ok(session) => set_session_id(&transaction, ThreadId::MAIN, &session).await?,
-            Err(_) => tracing::warn!("the saved agent session id is not text: dropped"),
-        }
-        fronde_db::kv::delete(&transaction, scope, key).await?;
     }
     transaction.commit().await?;
     Ok(())

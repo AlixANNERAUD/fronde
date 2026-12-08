@@ -33,7 +33,7 @@ async fn migrations_apply_on_a_fresh_file() {
     );
     assert_eq!(kv_rows::Entity::find().count(&db).await.unwrap(), 0);
     assert_eq!(pragma(&db, "journal_mode").await, "wal");
-    // FULL: a commit is synced before it returns, as the JSONL log synced each line.
+    // FULL: a commit is synced before it returns.
     assert_eq!(pragma(&db, "synchronous").await, "2");
     assert_eq!(pragma(&db, "foreign_keys").await, "1");
     assert_eq!(
@@ -46,7 +46,7 @@ async fn migrations_apply_on_a_fresh_file() {
 async fn reopen_is_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let db = fronde_db::open(dir.path()).await.unwrap();
-    kv::set(&db, "agent", "session", b"s-1".to_vec(), None)
+    kv::set(&db, "example", "key", b"value".to_vec(), None)
         .await
         .unwrap();
     db.close().await.unwrap();
@@ -63,8 +63,8 @@ async fn reopen_is_idempotent() {
         Migrator::migrations().len()
     );
     assert_eq!(
-        kv::get(&db, "agent", "session").await.unwrap(),
-        Some(b"s-1".to_vec())
+        kv::get(&db, "example", "key").await.unwrap(),
+        Some(b"value".to_vec())
     );
 }
 

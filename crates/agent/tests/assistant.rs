@@ -10,7 +10,7 @@ use fronde_agent::log::{Event, ToolState, TurnOutcome};
 use fronde_agent::threads::{ThreadId, Threads};
 use fronde_protocol::{Card, Outcome, PermissionChoice, PermissionKind, RequestId, Response};
 use fronde_requests::{Refusal, Requests};
-use sea_orm::EntityTrait;
+use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -545,14 +545,20 @@ async fn restart_resumes_or_starts_fresh() {
         "{events:?}"
     );
 
-    // An agent that cannot resume it starts a new conversation, and says so. The session was
-    // saved where it was kept before threads.
+    // An agent that cannot resume the saved session starts a new one and reports it.
     let dir = tempfile::tempdir().unwrap();
     {
+        let _ = open(dir.path(), FakeScript::default()).await;
         let db = fronde_db::open(dir.path()).await.unwrap();
-        fronde_db::kv::set(&db, "agent", "session", b"earlier-session".to_vec(), None)
-            .await
-            .unwrap();
+        let mut row: fronde_entity::threads::ActiveModel =
+            fronde_entity::threads::Entity::find_by_id(ThreadId::MAIN.0)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .into();
+        row.session_id = Set(Some("earlier-session".into()));
+        row.update(&db).await.unwrap();
     }
     let refusing = FakeScript {
         refuse_resume: true,
@@ -943,38 +949,6 @@ async fn open_closes_a_turn_left_open() {
     // A log whose last turn ended is left alone.
     let (assistant, _) = open(dir.path(), FakeScript::default()).await;
     assert_eq!(events(&assistant), closed);
-}
-
-#[tokio::test]
-async fn open_imports_the_files_from_before_fronde() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("jarvis.jsonl"),
-        concat!(
-            "{\"log_id\":\"jarvis-log\"}\n",
-            "{\"seq\":1,\"at\":\"2026-11-16T10:00:00Z\",\"event\":{\"type\":\"user\",\"text\":\"Un\"}}\n",
-            "{\"seq\":2,\"at\":\"2026-11-16T10:00:01Z\",\"event\":{\"type\":\"turn_ended\",\"outcome\":\"done\"}}\n",
-        ),
-    )
-    .unwrap();
-    std::fs::write(dir.path().join("jarvis.session"), "earlier-session").unwrap();
-
-    let (assistant, _) = open(dir.path(), FakeScript::default()).await;
-
-    assert_eq!(
-        events(&assistant),
-        vec![user("Un"), ended(TurnOutcome::Done)]
-    );
-    assert_eq!(assistant.log().log_id(), "jarvis-log");
-    drop(assistant);
-    assert_eq!(
-        saved_session(dir.path()).await.as_deref(),
-        Some("earlier-session")
-    );
-    assert!(!dir.path().join("jarvis.jsonl").exists());
-    assert!(!dir.path().join("jarvis.session").exists());
-    assert!(dir.path().join("jarvis.jsonl.imported").exists());
-    assert!(dir.path().join("jarvis.session.imported").exists());
 }
 
 #[tokio::test]

@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn atomic_write_creates_a_missing_file_0600() {
         let t = tempfile::tempdir().unwrap();
-        let f = t.path().join("agent.session");
+        let f = t.path().join("private-file");
         write_atomic(&f, "id").unwrap();
         assert_eq!(mode(&f), 0o600);
         assert_eq!(fs::read_to_string(&f).unwrap(), "id");

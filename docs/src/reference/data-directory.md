@@ -16,7 +16,6 @@ and, separately, a key file.
 | `master.key` | Only from an earlier version, which kept the master key here. Fronde moves it to its place beside the configuration (or to `[secrets] master_key`) at the next start or `fronde secret` command, and logs it. If both places hold a key and they differ, Fronde refuses to start: keep the one that opens the stored secrets (`fronde check` says) and move the other away. |
 | `fronde.lock` | Locked by `fronde serve` while it runs, and by `fronde secret rotate-key` and `move-key`, so that none of them runs beside another on this data directory; it holds the process id and command of the last one. The system releases the lock when the process ends, crash included; deleting the file while nothing runs is harmless. |
 | `master-key.lock` | An empty file that two `fronde secret set` commands storing a first secret at once lock in turn, so that they make one master key. It holds nothing; deleting it while no command runs is harmless. |
-| `*.imported` | Files an earlier version kept the conversation in, once imported into the database (see below). Fronde no longer reads them: keep them as a backup or delete them. |
 | `agent/` | The main thread's agent's working directory. It starts empty. |
 | `sources/<name>/home/` | The named MCP command source's working directory, default `HOME` and `TMPDIR`. Created when the source starts. |
 | `home/` | The main thread's agent's home (`HOME`): Claude's sign-in and settings (`.claude.json`, `.claude/`), its sessions' transcripts, and `tmp/`, its `TMPDIR`. Your own `~/.claude` is never used. See [Sign Fronde in to Claude](../how-to/sign-in-to-claude.md). |
@@ -31,29 +30,15 @@ parent if another thread started it, the id of its agent session, resumed after 
 the agent allows it, the subscription account picked for it, empty for the default,
 and when it was archived) and a stream of numbered entries, with the log id
 pages use to notice a new conversation. The chat is thread 1, over the stream `conversation`.
-Earlier versions kept the agent's session id apart, in a key-value row: the first start of this
-version moves it to thread 1's row. Each thread's agent works in a directory of its own and has
-a home of its own: `agent/` and `home/` for the main thread, as before threads, and
-`threads/<id>/work/` and `threads/<id>/home/` for the others. Its sandbox lets it read and write
-those two and no other thread's (see [Security](../explanation/security.md#threads)).
-
-Earlier versions also kept the conversation in `conversation.jsonl` and the agent's session id in
-`agent.session` (`jarvis.jsonl` and `jarvis.session` before that). When the database has no
-conversation yet, Fronde imports them at start, in one transaction, then renames each one
-`*.imported`. If the import fails, nothing is imported, the files stay as they are and the next
-start tries again. A line of the log that is not a conversation entry stops the import: the error
-names the file and the line; fix or delete that line, then start Fronde again. A last line cut
-short by a crash was never shown and is skipped. If a crash came between the import and the
-renames, the next start finishes the renames of the files the database already holds; any other
-such file left beside an existing conversation is not imported, and a warning names it.
+Each thread's agent has its own working directory and home: `agent/` and `home/` for the main
+thread, and `threads/<id>/work/` and `threads/<id>/home/` for the others. Its sandbox lets it
+read and write those two and no other thread's (see [Security](../explanation/security.md#threads)).
 
 To start a new conversation, stop Fronde, delete `fronde.db`, `fronde.db-wal` and `fronde.db-shm`,
 and start it again. This also drops the memory's search index, rebuilt at the start, signs every
 browser out, forgets the component approvals stored there (hashes in the configuration stay) and
-drops the stored secrets: set them again afterwards (the master key can stay). Fronde never
-imports a `*.imported` file again, but it imports a `conversation.jsonl` or `agent.session` (or
-`jarvis.*`) still there: delete those too. A command that starts a new conversation without
-touching the rest is planned.
+drops the stored secrets: set them again afterwards (the master key can stay). A command that
+starts a new conversation without touching the rest is planned.
 
 To back up, stop Fronde, then copy the whole directory; the master key is not in it (see
 below). A copy taken while Fronde runs can be inconsistent: SQLite may move changes from the
