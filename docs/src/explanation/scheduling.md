@@ -13,7 +13,8 @@ clock moves forward. A fixed time in a repeated hour runs on its first occurrenc
 Each run starts a root thread with a title that begins with *Planning*. The task is its
 first message. If the schedule names an account, the run uses that account. Otherwise it
 uses the provider's current default account. The run shares the pool of background slots
-with sub-agents. The daily sub-agent counts still apply to sub-agents started by a
+with sub-agents. Your message in the thread of a run takes the slot that the pool keeps
+for you. The daily sub-agent counts still apply to sub-agents started by a
 scheduled run.
 
 The node skips an occurrence when the previous run of the schedule is still active: a

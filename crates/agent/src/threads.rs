@@ -261,12 +261,13 @@ impl Pool {
         self.turn_ended.notify_waiters();
     }
 
-    /// A slot for `me`'s agent, once one is free. A turn that has to wait says so once in its
-    /// thread's stream. Dropping the future gives up the wait.
-    pub(crate) async fn acquire(&self, me: &Assistant) -> anyhow::Result<Slot> {
+    /// A slot for `me`'s agent, once one is free; with `for_owner`, the kept slot too. A turn
+    /// that has to wait says so once in its thread's stream. Dropping the future gives up the
+    /// wait.
+    pub(crate) async fn acquire(&self, me: &Assistant, for_owner: bool) -> anyhow::Result<Slot> {
         let mut waiting = false;
         // With one slot, none is kept: every thread waits for it alike.
-        let reserved = self.others.as_ref().filter(|_| !me.started_by_user());
+        let reserved = self.others.as_ref().filter(|_| !for_owner);
         let others_only = reserved.is_some();
         let other = match reserved {
             Some(others) => Some(self.take(others, me, others_only, &mut waiting).await?),

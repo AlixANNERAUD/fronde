@@ -432,6 +432,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn your_reply_in_the_thread_of_a_run_takes_the_kept_slot() {
+        let gate = Arc::new(Notify::new());
+        let bench = Bench::open(held(&gate), 2).await;
+        let now = Utc::now();
+        let schedule = bench.schedule(now).await;
+        bench.scheduler.tick(now).await;
+        let run = bench.run_thread(schedule.id).await;
+        let answering = |event: &Event| matches!(event, Event::Assistant { .. });
+        wait_for(&run, answering).await;
+
+        // An older run, idle with no agent, while the new one holds the background slot.
+        let threads = &bench.scheduler.threads;
+        let older = threads
+            .create(StartedBy::Schedule(99), None, "Planning : Reçus")
+            .await
+            .unwrap();
+        let older = threads.assistant(older.id).await.unwrap().unwrap();
+        older.send("Voici la réponse".into()).await;
+        wait_for(&older, answering).await;
+        gate.notify_waiters();
+    }
+
+    #[tokio::test]
     async fn waiting_run_ends_with_the_missing_permission() {
         let bench = Bench::open(
             FakeScript {

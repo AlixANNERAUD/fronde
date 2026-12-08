@@ -263,6 +263,8 @@ struct Start {
     work: Option<TurnWork>,
     proposal_review: bool,
     delegated: bool,
+    /// Your message, or your late answer to a card, started it.
+    by_owner: bool,
 }
 
 /// A connected agent and the task recording its events.
@@ -672,6 +674,7 @@ impl Assistant {
                 work,
                 proposal_review: false,
                 delegated: self.parent.is_some() && !by_owner,
+                by_owner,
             },
         );
         Ok(seq)
@@ -825,6 +828,7 @@ impl Assistant {
                 work: None,
                 proposal_review: false,
                 delegated: false,
+                by_owner: true,
             },
         );
     }
@@ -1707,6 +1711,9 @@ impl Assistant {
             None => {
                 // A scheduled thread does not start while the owner's reserve of the account is
                 // reached. Checked before the agent takes a place or signs in.
+                // Your message in a thread that is not a sub-agent's, such as a scheduled run's,
+                // takes the slot kept for you.
+                let for_owner = self.started_by_user() || (start.by_owner && self.parent.is_none());
                 if start.seq == Some(1)
                     && let StartedBy::Schedule(schedule) = self.started_by
                     && let Some(account) = self.signer.account()
@@ -1720,7 +1727,10 @@ impl Assistant {
                     .await;
                     return Ok(TurnOutcome::Limit);
                 }
-                match self.start_signed_in(cancel, start.work.as_ref()).await? {
+                match self
+                    .start_signed_in(cancel, start.work.as_ref(), for_owner)
+                    .await?
+                {
                     Some(session) => session,
                     None => return Ok(TurnOutcome::Cancelled),
                 }
@@ -1817,16 +1827,17 @@ impl Assistant {
         self: &Arc<Self>,
         cancel: &CancellationToken,
         work: Option<&TurnWork>,
+        for_owner: bool,
     ) -> anyhow::Result<Option<Session>> {
         if self.sign_in(cancel, false).await? == SignedIn::Stopped {
             return Ok(None);
         }
-        match self.start(cancel, work).await {
+        match self.start(cancel, work, for_owner).await {
             Err(error) if Failure::of(&error) == Failure::SignedOut => {
                 match self.sign_in(cancel, true).await? {
                     SignedIn::Already => Err(error),
                     SignedIn::Stopped => Ok(None),
-                    SignedIn::Now => self.start(cancel, work).await,
+                    SignedIn::Now => self.start(cancel, work, for_owner).await,
                 }
             }
             started => started,
@@ -1840,11 +1851,12 @@ impl Assistant {
         self: &Arc<Self>,
         cancel: &CancellationToken,
         work: Option<&TurnWork>,
+        for_owner: bool,
     ) -> anyhow::Result<Option<Session>> {
         let slot = tokio::select! {
             biased;
             () = cancel.cancelled() => return Ok(None),
-            slot = self.pool.acquire(self) => slot?,
+            slot = self.pool.acquire(self, for_owner) => slot?,
         };
         self.set_activity(|activity| activity.queued = false);
         // Dropping the connect future stops an agent that is still starting.
@@ -2268,6 +2280,7 @@ impl Start {
             work: None,
             proposal_review: false,
             delegated: false,
+            by_owner: false,
         }
     }
 }
