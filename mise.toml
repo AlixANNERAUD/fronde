@@ -244,6 +244,21 @@ rm -rf "$directory"
 cargo fmt --package fronde-entity
 '''
 
+# The browser extension is a standalone TypeScript project. `test` and `check` leave it out: it
+# shares no code with the Rust crates and needs its own `npm ci`.
+[tasks.extension-build]
+description = "Build the browser extension into extension/dist (Chrome, Edge, Firefox, Zen)"
+run = ["npm ci --prefix extension", "npm run --prefix extension build"]
+
+[tasks.extension-test]
+description = "Type-check and test the browser extension; the end-to-end test needs Chromium"
+depends = ["extension-build"]
+run = [
+  "npm run --prefix extension check",
+  "npm run --prefix extension test",
+  "npm run --prefix extension test:end-to-end",
+]
+
 [tasks.docs]
 description = "Build the documentation into docs/book"
 run = "mdbook build docs"

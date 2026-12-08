@@ -8,3 +8,5 @@ mise.local.toml
 components/dist
 python
 python.lock
+extension/node_modules
+extension/dist

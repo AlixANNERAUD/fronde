@@ -1,0 +1,23 @@
+{
+  "name": "fronde-browser-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The browser extension of a Fronde node",
+  "scripts": {
+    "build": "node build.ts",
+    "check": "tsc --noEmit",
+    "test": "vitest run test",
+    "test:end-to-end": "vitest run end-to-end"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.3.10",
+    "@types/node": "22.20.7",
+    "@types/ws": "8.18.2",
+    "playwright-core": "1.65.2",
+    "typescript": "7.0.2",
+    "vite": "8.4.2",
+    "vitest": "5.1.2",
+    "ws": "8.23.1"
+  }
+}
