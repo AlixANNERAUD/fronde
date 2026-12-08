@@ -8,6 +8,8 @@ use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, ErrorKind};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,7 +22,8 @@ pub(crate) fn connector(
     let directory = executable
         .parent()
         .context("the fronde executable has no directory")?;
-    let path = prepend_path("PATH", directory, path.as_deref())?;
+    let previous = path.as_deref().into_iter().flat_map(std::env::split_paths);
+    let path = join_paths("PATH", previous.chain([directory.to_path_buf()]))?;
     Ok(Arc::new(move |spec, resume, events| {
         let (start, data, mut spec, path) =
             (start.clone(), data.clone(), spec.clone(), path.clone());
@@ -37,7 +40,9 @@ fn prepare(spec: &mut AgentSpec, data: &Path, path: String) -> anyhow::Result<()
     prepare_provider_files(spec, data)?;
     let python = spec.home.join(".fronde");
     private_directory(&python)?;
-    fronde_fs::write_atomic(python.join("fronde.py"), crate::PYTHON_MODULE)?;
+    let module = python.join("fronde.py");
+    fronde_fs::write_atomic(&module, crate::PYTHON_MODULE)
+        .with_context(|| format!("cannot write {}", module.display()))?;
     let hub = spec
         .hub_url
         .strip_suffix("/mcp")
@@ -46,8 +51,9 @@ fn prepare(spec: &mut AgentSpec, data: &Path, path: String) -> anyhow::Result<()
         .env
         .iter()
         .find(|(name, _)| name == "PYTHONPATH")
-        .map(|(_, value)| OsStr::new(value));
-    let python_path = prepend_path("PYTHONPATH", &python, python_path)?;
+        .into_iter()
+        .flat_map(|(_, value)| std::env::split_paths(OsStr::new(value)));
+    let python_path = join_paths("PYTHONPATH", [python].into_iter().chain(python_path))?;
     spec.env
         .retain(|(name, _)| !matches!(name.as_str(), "FRONDE_URL" | "PATH" | "PYTHONPATH"));
     spec.env.extend([
@@ -58,9 +64,8 @@ fn prepare(spec: &mut AgentSpec, data: &Path, path: String) -> anyhow::Result<()
     Ok(())
 }
 
-fn prepend_path(name: &str, directory: &Path, previous: Option<&OsStr>) -> anyhow::Result<String> {
-    let previous = previous.into_iter().flat_map(std::env::split_paths);
-    std::env::join_paths(std::iter::once(directory.to_path_buf()).chain(previous))
+fn join_paths(name: &str, paths: impl IntoIterator<Item = PathBuf>) -> anyhow::Result<String> {
+    std::env::join_paths(paths)
         .with_context(|| format!("cannot set the agent's {name}"))?
         .into_string()
         .map_err(|_| anyhow::anyhow!("the agent's {name} must be valid UTF-8"))
@@ -72,15 +77,29 @@ fn prepare_provider_files(spec: &AgentSpec, data: &Path) -> anyhow::Result<()> {
     };
 
     let instructions = spec.home.join(files.instructions);
-    let mut text = spec.system_prompt.clone();
-    text.push('\n');
+    private_directory(instructions.parent().expect("instructions are in the home"))?;
+    for setting in files.settings_to_remove {
+        let path = spec.home.join(setting);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot remove {}", path.display()));
+            }
+        }
+    }
+
+    let mut text = String::new();
     let core = Core::read(&data.join("memory"));
     for (name, content) in [("USER.md", core.user), ("MEMORY.md", core.memory)] {
         if !content.trim().is_empty() {
-            writeln!(text, "\n## {name}\n{content}")?;
+            writeln!(text, "## {name}\n{content}\n")?;
         }
     }
-    private_directory(instructions.parent().expect("instructions are in the home"))?;
+    writeln!(
+        text,
+        "From the shell, `fronde search`, `fronde run <tool> --json '…'` and the Python module `fronde` call the hub's tools as this thread."
+    )?;
     fronde_fs::write_atomic(&instructions, text)
         .with_context(|| format!("cannot write {}", instructions.display()))?;
 
@@ -139,8 +158,34 @@ fn copy_skills(entries: fs::ReadDir, destination: &Path) -> io::Result<()> {
         if kind.is_dir() {
             copy_skills(fs::read_dir(entry.path())?, &target)?;
         } else if kind.is_file() {
-            fronde_fs::write_atomic(&target, fs::read(entry.path())?)?;
+            fs::copy(entry.path(), &target)?;
+            #[cfg(unix)]
+            {
+                let executable = entry.metadata()?.permissions().mode() & 0o111 != 0;
+                let mode = if executable { 0o700 } else { 0o600 };
+                fs::set_permissions(&target, fs::Permissions::from_mode(mode))?;
+            }
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn refuses_a_link_in_place_of_the_claude_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let claude = directory.path().join(".claude");
+        symlink(outside.path(), &claude).unwrap();
+
+        let error = private_directory(&claude).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("replace {} with a directory", claude.display())
+        );
+    }
 }

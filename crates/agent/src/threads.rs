@@ -460,6 +460,8 @@ pub struct Holder {
     pub topic: String,
     /// The seq of the thread's running turn's user message.
     pub turn: Option<u64>,
+    /// Whether Fronde writes core memory to the provider's home instructions.
+    pub core_memory_in_home: bool,
 }
 
 /// A subscription account, as the threads use it: its name, which its usage is kept under,
@@ -875,6 +877,7 @@ impl Threads {
             thread,
             topic: assistant.topic().to_owned(),
             turn: assistant.current_turn().await,
+            core_memory_in_home: self.spec.provider.home_files.is_some(),
         })
     }
 

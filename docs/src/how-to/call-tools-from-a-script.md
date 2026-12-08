@@ -7,6 +7,9 @@ Fronde sets `FRONDE_URL` to the node's loopback address and gives each process i
 Fronde puts the executable on `PATH` and the module on `PYTHONPATH`. Calls use the same
 thread identity and tool permissions as calls from the conversation.
 
+The container image has no native Python interpreter. Install Python 3.8 or later to use
+`import fronde` inside the container.
+
 ## From outside a thread
 
 Put the `fronde` executable on `PATH`. Set the hub URL and read the bearer token from

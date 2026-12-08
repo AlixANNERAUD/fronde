@@ -128,7 +128,6 @@ dir = "/app/python"
 command = ["claude-agent-acp"]
 # Extra environment for the agent, written in plain text: never put a secret here.
 env = {}
-# Claude Code's own tools Fronde may use besides the hub's; only these two are allowed, [] for none.
 ```
 
 [`fronde.example.toml`](fronde.example.toml) also shows the memory caps and the `[[sources]]` of
@@ -169,12 +168,10 @@ password: Fronde adds it to requests for that origin, over https only (or plain 
 
 ## Signing Fronde in to Claude
 
-The agent uses Claude Code's own sign-in and inherits Fronde's environment. It reads none of
-Claude Code's settings: your plugins, MCP servers, hooks and permission rules do not apply to
-Fronde, which only has the hub's tools plus web search and fetch.
+Fronde gives each Claude Code process its own home and a limited environment.
 
-- **Native**: nothing to do. The agent uses your Claude Code sign-in in `~/.claude`. To run your
-  installed Claude Code rather than the one bundled with the adapter, set
+- **Native**: use a token as described in the [sign-in guide](docs/src/how-to/sign-in-to-claude.md).
+  To run your installed Claude Code instead of the one bundled with the adapter, set
   `env = { CLAUDE_CODE_EXECUTABLE = "/home/you/.local/bin/claude" }` under `[agent]`.
 - **Docker, with a token** (recommended): on any machine with a browser, run
   `claude setup-token`. It signs in to your subscription and prints a long-lived token. Give it to
@@ -184,7 +181,8 @@ Fronde, which only has the hub's tools plus web search and fetch.
 - **Docker, with an existing sign-in**: mount a Claude configuration directory at
   `/data/home/.claude`, owned by uid 65532, for example
   `-v ./claude:/data/home/.claude` after `cp -r ~/.claude ./claude && sudo chown -R 65532:65532 ./claude`.
-  The copy and the original share one sign-in; if one of them stops working, use a token.
+  The copy and the original share one sign-in. If either stops working, use a token.
+  Fronde deletes `settings.json` and `settings.local.json` from the copy at each agent start.
 
 When the agent is not signed in, the chat answers « L'agent n'est pas connecté à Claude » and the
 server's log has the details. When the adapter is missing, it asks to install it.

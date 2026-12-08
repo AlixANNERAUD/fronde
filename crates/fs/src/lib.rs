@@ -34,7 +34,7 @@ pub fn tighten_dir(dir: &Path) -> std::io::Result<()> {
         let mode = fs::metadata(dir)?.permissions().mode();
         if mode & 0o077 != 0 {
             tracing::warn!(
-                "data directory {} had mode {:o}; restricting it to 0700",
+                "directory {} had mode {:o}; restricting it to 0700",
                 dir.display(),
                 mode & 0o777
             );

@@ -304,10 +304,31 @@ the history gives no reason, the entry says so.
   one Fronde serves one person. Expected: none. Observed: to observe. Scope: general (only Claude
   Code has read it). Evaluation: none.
 
+- 2026-12-08, `c1f6ac8`. Surface: `agent_home.rs` `prepare`. Change: write the thread's persona
+  and current core memory to `.claude/CLAUDE.md` before each process starts. Rationale: put the
+  thread's instructions alongside its skills. Expected: Claude Code reads the instructions from
+  the home. Observed: with `--setting-sources user`, Claude Code loaded markers from
+  `~/.claude/CLAUDE.md` and `~/.claude/skills` into the system prompt it sent to a fake API
+  server. Scope: Claude Code. Evaluation: `thread_home_refreshes_at_agent_start` checks the
+  files.
+- 2026-12-08, `fix(agent): follow up on shell tools and home files`. Surfaces: `agent_home.rs`
+  `prepare` and the hub's MCP `instructions`. Change: put the persona only in the session system
+  prompt. For providers with home instructions, put the core memory only in the home file and
+  omit it from the hub's instructions. Outside MCP clients still receive it. Rationale: each
+  text reaches the thread through one channel. Expected: the persona and core memory appear
+  once. Observed: to observe. Scope: providers with home instructions. Evaluation:
+  `thread_home_refreshes_at_agent_start` and `ws_send_runs_a_turn` check both surfaces.
+- 2026-12-08, same commit. Surface: `agent_home.rs` `prepare`. Change: add "From the shell,
+  `fronde search`, `fronde run <tool> --json '…'` and the Python module `fronde` call the hub's
+  tools as this thread." Rationale: make the shell client and its identity explicit. Expected:
+  the agent can use the shell client for tool calls. Observed: to observe. Scope: Claude Code.
+  Evaluation: `thread_home_refreshes_at_agent_start` checks the sentence.
+
 ## Surfaces
 
 | Surface | File and symbol | Last journal entry |
 | --- | --- | --- |
+| Thread home instructions | `crates/server/src/agent_home.rs` `prepare` | 2026-12-08 |
 | Persona | `crates/server/src/lib.rs` `system_prompt` | 2026-12-08 |
 | Sub-agent persona | `crates/agent/src/threads/children.rs` `SYSTEM_PROMPT` | 2026-11-17 |
 | MCP instructions | `crates/hub/src/guide.rs` `instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-12-08 |
@@ -322,12 +343,3 @@ the history gives no reason, the entry says so.
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
 | Turn start notices | `crates/agent/src/assistant.rs` `NO_ACCOUNT`, `NOT_CONNECTED` | 2026-12-08 |
-
-## Instructions in the thread's home
-
-- 2026-12-08, `feat(agent): write instructions and skills into the thread's home`.
-  Surface: `agent_home.rs` `prepare`. Change: write the thread's persona and current core memory
-  to `.claude/CLAUDE.md` before each process starts. Rationale: put the thread's instructions
-  alongside its skills. Expected: the provider reads the persona and core memory from the home.
-  Observed: to observe. Scope: Claude Code. Evaluation: `thread_home_refreshes_at_agent_start`
-  checks the files. A live check must confirm the provider loads the instructions.

@@ -428,7 +428,13 @@ async fn ws_requires_sign_in_and_same_origin() {
 #[tokio::test]
 async fn ws_send_runs_a_turn() {
     let dir = tempfile::tempdir().unwrap();
-    let (addr, seen) = start(dir.path()).await;
+    let configuration = config(dir.path(), true);
+    let memory = configuration.data.dir.join("memory");
+    std::fs::create_dir_all(&memory).unwrap();
+    std::fs::write(memory.join("USER.md"), "Lives in Paris").unwrap();
+    std::fs::write(memory.join("MEMORY.md"), "Prefers trains").unwrap();
+    let (connector, seen) = fake_connector();
+    let addr = start_with(configuration, connector, &site(dir.path())).await;
     let cookie = sign_in(addr).await;
     let mut socket = open_chat(addr, &cookie).await;
 
@@ -507,7 +513,7 @@ async fn ws_send_runs_a_turn() {
     assert_eq!(environment["FRONDE_TEST"], "1");
     assert_eq!(environment["FRONDE_URL"], format!("http://{addr}"));
     assert_eq!(
-        std::env::split_paths(environment["PATH"]).next().as_deref(),
+        std::env::split_paths(environment["PATH"]).last().as_deref(),
         std::env::current_exe().unwrap().parent()
     );
     let python = Path::new(environment["PYTHONPATH"]);
@@ -533,8 +539,14 @@ async fn ws_send_runs_a_turn() {
             .body(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#)
             .send()
     };
-    assert_eq!(mcp(hub_token).await.unwrap().status(), 200);
-    assert_eq!(mcp(TOKEN.into()).await.unwrap().status(), 200);
+    for (token, includes_core) in [(hub_token, false), (TOKEN.into(), true)] {
+        let response = mcp(token).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let body = response.text().await.unwrap();
+        assert!(body.contains("Tools and memory hub"), "{body}");
+        assert_eq!(body.contains("Lives in Paris"), includes_core, "{body}");
+        assert_eq!(body.contains("Prefers trains"), includes_core, "{body}");
+    }
     assert_eq!(mcp("x".repeat(64)).await.unwrap().status(), 401);
     assert_eq!(spec.cwd, dir.path().join("data").join("agent"));
     assert!(spec.cwd.is_dir());
@@ -560,6 +572,14 @@ async fn thread_home_refreshes_at_agent_start() {
     fs::write(memory.join("MEMORY.md"), "Prefers trains").unwrap();
     fs::write(skills.join("travel/SKILL.md"), "Find a route").unwrap();
     fs::write(skills.join("travel/.git/HEAD"), "reference").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let script = skills.join("travel/script");
+        fs::write(&script, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o654)).unwrap();
+        symlink(skills.join("travel/SKILL.md"), skills.join("travel/link")).unwrap();
+    }
     let (connector, seen) = fake_connector();
     let address = start_with(configuration, connector, &site(dir.path())).await;
     let cookie = sign_in(address).await;
@@ -582,17 +602,30 @@ async fn thread_home_refreshes_at_agent_start() {
     let copied = main.home.join(".claude/skills/travel");
     assert_eq!(
         fs::read_to_string(&instructions).unwrap(),
-        format!(
-            "{}\n\n## USER.md\nLives in Paris\n\n## MEMORY.md\nPrefers trains\n",
-            main.system_prompt
-        )
+        "## USER.md\nLives in Paris\n\n## MEMORY.md\nPrefers trains\n\nFrom the shell, `fronde search`, `fronde run <tool> --json '…'` and the Python module `fronde` call the hub's tools as this thread.\n"
     );
     assert_eq!(
         fs::read_to_string(copied.join("SKILL.md")).unwrap(),
         "Find a route"
     );
     assert!(!copied.join(".git").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(fs::symlink_metadata(copied.join("link")).is_err());
+        for (file, mode) in [("script", 0o700), ("SKILL.md", 0o600)] {
+            let permissions = fs::metadata(copied.join(file)).unwrap().permissions();
+            assert_eq!(permissions.mode() & 0o777, mode);
+        }
+    }
 
+    let settings = [
+        main.home.join(".claude/settings.json"),
+        main.home.join(".claude/settings.local.json"),
+    ];
+    for path in &settings {
+        fs::write(path, "{}").unwrap();
+    }
     fs::write(&instructions, "Changed by the thread").unwrap();
     fs::write(copied.join("SKILL.md"), "Changed by the thread").unwrap();
     fs::write(copied.join("extra"), "Created by the thread").unwrap();
@@ -629,8 +662,11 @@ async fn thread_home_refreshes_at_agent_start() {
     assert!(
         fs::read_to_string(&instructions)
             .unwrap()
-            .ends_with("Prefers direct trains\n")
+            .contains("## MEMORY.md\nPrefers direct trains\n")
     );
+    for path in &settings {
+        assert!(!path.exists());
+    }
     assert_eq!(
         fs::read_to_string(copied.join("SKILL.md")).unwrap(),
         "Find a direct route"

@@ -211,6 +211,7 @@ async fn require_token(
             id: holder.thread,
             topic: holder.topic,
             turn: holder.turn,
+            core_memory_in_home: holder.core_memory_in_home,
         },
         (true, None) => McpCaller::Outside,
         (false, None) => return Err(StatusCode::UNAUTHORIZED),
@@ -868,7 +869,7 @@ fn agent_sandbox(config: &Config, executable: &Path) -> anyhow::Result<Sandbox> 
             .map(|path| path.display().to_string())
             .collect();
         tracing::warn!(
-            "agent sandbox: the agent may read these paths inside your home: {}",
+            "agent sandbox: the agent may read these paths inside your home: {}; keep secrets out of them",
             paths.join(", ")
         );
     }
@@ -1232,6 +1233,7 @@ async fn start_with_stdio(
                     );
                 }
             }
+            // Preserve the secret filter when rebuilding PATH for the shell client.
             let path = agent_variable(&config, "PATH")
                 .filter(|_| !config.secret_env_names().iter().any(|name| name == "PATH"));
             let connector = agent_home::connector(connector, data_dir.clone(), executable, path)?;

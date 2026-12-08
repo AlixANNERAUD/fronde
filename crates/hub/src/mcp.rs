@@ -31,6 +31,7 @@ pub enum McpCaller {
         id: ThreadId,
         topic: String,
         turn: Option<u64>,
+        core_memory_in_home: bool,
     },
     /// Any other MCP client, holding `server.token`.
     Outside,
@@ -52,14 +53,13 @@ impl HubServer {
     /// context's extensions, and the gate put its [`McpCaller`] in theirs. An outside client is
     /// named from the `clientInfo` it gave at initialisation.
     fn call_context(&self, context: &RequestContext<RoleServer>) -> CallContext {
-        let holder = context
-            .extensions
-            .get::<http::request::Parts>()
-            .and_then(|parts| parts.extensions.get::<McpCaller>())
+        let holder = Self::token_holder(context)
             .cloned()
             .unwrap_or(McpCaller::Outside);
         let (caller, topic, turn) = match holder {
-            McpCaller::Thread { id, topic, turn } => (Caller::Thread(id), topic, turn),
+            McpCaller::Thread {
+                id, topic, turn, ..
+            } => (Caller::Thread(id), topic, turn),
             McpCaller::Outside => {
                 let name = context
                     .peer
@@ -76,6 +76,13 @@ impl HubServer {
             turn,
             cancelled: context.ct.clone(),
         }
+    }
+
+    fn token_holder(context: &RequestContext<RoleServer>) -> Option<&McpCaller> {
+        context
+            .extensions
+            .get::<http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<McpCaller>())
     }
 
     /// Whether `caller` may start and drive sub-agents.
@@ -96,13 +103,10 @@ impl HubServer {
     }
 
     /// The hub's instructions for `context`, from the tools it is offered.
-    async fn instructions_for(&self, context: &CallContext) -> String {
+    async fn instructions_for(&self, context: &CallContext, core_memory_in_home: bool) -> String {
         let tools = self.offered(context, self.hub.registry.all()).await;
-        instructions(
-            &self.hub.config.data.user,
-            &tools,
-            &self.hub.memory.core_now(),
-        )
+        let core = (!core_memory_in_home).then(|| self.hub.memory.core_now());
+        instructions(&self.hub.config.data.user, &tools, core.as_ref())
     }
 
     /// Whether `caller` is offered the tool `name`: the `threads_*` and `integrations_*` tools
@@ -138,7 +142,7 @@ impl ServerHandler for HubServer {
         let text = instructions(
             &self.hub.config.data.user,
             &tools,
-            &self.hub.memory.core_now(),
+            Some(&self.hub.memory.core_now()),
         );
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("fronde-hub", env!("CARGO_PKG_VERSION")))
@@ -153,7 +157,14 @@ impl ServerHandler for HubServer {
         context.peer.set_peer_info(request.clone());
         let mut result = self.negotiate_initialize(&request)?;
         let caller = self.call_context(&context);
-        result.instructions = Some(self.instructions_for(&caller).await);
+        let core_memory_in_home = matches!(
+            Self::token_holder(&context),
+            Some(McpCaller::Thread {
+                core_memory_in_home: true,
+                ..
+            })
+        );
+        result.instructions = Some(self.instructions_for(&caller, core_memory_in_home).await);
         Ok(result)
     }
 

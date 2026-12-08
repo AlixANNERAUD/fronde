@@ -55,6 +55,7 @@ pub struct Provider {
 pub struct HomeFiles {
     pub instructions: &'static str,
     pub skills: &'static str,
+    pub settings_to_remove: &'static [&'static str],
 }
 
 /// How a spawned agent is told the hub's token in its session's MCP header. The token itself
@@ -187,6 +188,7 @@ impl Provider {
         home_files: Some(HomeFiles {
             instructions: ".claude/CLAUDE.md",
             skills: ".claude/skills",
+            settings_to_remove: &[".claude/settings.json", ".claude/settings.local.json"],
         }),
         usage: UsageSource::ClaudeRateLimitMeta,
     };
@@ -259,28 +261,34 @@ fn claude_lasting(tool: Option<&str>, id: &str) -> bool {
 fn claude_session_meta() -> serde_json::Map<String, serde_json::Value> {
     let built_in_tools = [
         "Bash",
-        "BashOutput",
-        "KillShell",
         "Read",
         "Write",
         "Edit",
-        "MultiEdit",
         "NotebookEdit",
         "Glob",
         "Grep",
         "WebFetch",
         "WebSearch",
+        "TaskStop",
+        "Monitor",
+        "ToolSearch",
         "TodoWrite",
+        "TaskCreate",
+        "TaskGet",
+        "TaskList",
+        "TaskUpdate",
+        "Skill",
     ];
     let allowed: Vec<_> = ["mcp__fronde"].into_iter().chain(built_in_tools).collect();
     let tools: Vec<_> = built_in_tools
         .into_iter()
-        .chain(["Skill", ASK_USER_QUESTION])
+        .chain([ASK_USER_QUESTION])
         .collect();
     let serde_json::Value::Object(meta) = json!({
         "claudeCode": {"options": {
             "tools": tools,
             "allowedTools": allowed,
+            "disallowedTools": ["Agent", "Task"],
             "settingSources": ["user"],
             "strictMcpConfig": true,
             "allowDangerouslySkipPermissions": false,
@@ -300,7 +308,7 @@ mod tests {
         let meta = Provider::CLAUDE.session_meta.build().unwrap();
         assert_eq!(
             serde_json::to_string(&meta).unwrap(),
-            r#"{"claudeCode":{"options":{"tools":["Bash","BashOutput","KillShell","Read","Write","Edit","MultiEdit","NotebookEdit","Glob","Grep","WebFetch","WebSearch","TodoWrite","Skill","AskUserQuestion"],"allowedTools":["mcp__fronde","Bash","BashOutput","KillShell","Read","Write","Edit","MultiEdit","NotebookEdit","Glob","Grep","WebFetch","WebSearch","TodoWrite"],"settingSources":["user"],"strictMcpConfig":true,"allowDangerouslySkipPermissions":false}}}"#
+            r#"{"claudeCode":{"options":{"tools":["Bash","Read","Write","Edit","NotebookEdit","Glob","Grep","WebFetch","WebSearch","TaskStop","Monitor","ToolSearch","TodoWrite","TaskCreate","TaskGet","TaskList","TaskUpdate","Skill","AskUserQuestion"],"allowedTools":["mcp__fronde","Bash","Read","Write","Edit","NotebookEdit","Glob","Grep","WebFetch","WebSearch","TaskStop","Monitor","ToolSearch","TodoWrite","TaskCreate","TaskGet","TaskList","TaskUpdate","Skill"],"disallowedTools":["Agent","Task"],"settingSources":["user"],"strictMcpConfig":true,"allowDangerouslySkipPermissions":false}}}"#
         );
     }
 

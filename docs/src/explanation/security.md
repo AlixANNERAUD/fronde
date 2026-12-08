@@ -347,14 +347,22 @@ as the browser sent it, port included.
 
 ## The agent
 
-Fronde allows Claude Code's shell, file, search, web and task list tools and the hub's tools
-without a permission card. Use `threads_start` to delegate work through Fronde's thread pool.
-`AskUserQuestion` opens a form card. Claude Code loads user settings from the thread's home.
-At each start, Fronde writes the thread's persona, `USER.md` and `MEMORY.md` to
-`.claude/CLAUDE.md` in the thread's home. It also replaces `.claude/skills/` with a copy of
-`<data>/skills/` when present. To keep an edit to a skill, make it in `<data>/skills/`.
-Fronde discards changes to the home copies at the next start. Verify on a live thread that
-Claude Code loads `.claude/CLAUDE.md` through the adapter before you rely on it.
+Fronde allows Claude Code's shell, file, search, web, task list and skill tools, and the hub's
+tools, without a permission card. Claude Code's `Agent` tool is off. The agent delegates through
+`threads_start`. `AskUserQuestion` opens a form card.
+
+The session system prompt carries the persona. At each start, Fronde writes `USER.md`,
+`MEMORY.md` and a sentence about the shell client to `.claude/CLAUDE.md` in the thread's home.
+Claude Code loads this file and `.claude/skills/` from the thread's home. Outside MCP clients
+still receive the core memory in the hub's instructions.
+
+Fronde replaces the home copy of `.claude/skills/` with a copy of `<data>/skills/` when present.
+To keep an edit to a skill, make it in `<data>/skills/`. Fronde also deletes
+`.claude/settings.json` and `.claude/settings.local.json` at each start so settings the agent
+writes do not persist across restarts.
+
+Fronde refuses to use a symbolic link in place of `.claude`. A process the agent left running
+could replace that directory with a link between the check and the writes.
 
 Shell calls through `fronde` and the Python module use the process's thread token. The Linux
 sandbox grants read and execute access to the `fronde` executable itself.
@@ -390,7 +398,11 @@ among them `XDG_*` and `DBUS_*`, which point at your session's directories and b
 the values from its environment; its command line, which any user can read, carries names and
 paths only.
 
-Two secrets reach the agent, both through its environment, which only your user can read:
+Fronde sets `FRONDE_URL` to the node's loopback address, adds the directory with
+`fronde.py` to the start of `PYTHONPATH`, and adds the executable's directory to the end of
+`PATH`.
+
+Two secrets reach the agent through its environment:
 
 - its account's token (see [`[accounts.<name>]`](../reference/configuration.md#accountsname)),
   its Claude sign-in, as `CLAUDE_CODE_OAUTH_TOKEN`, read again at each start;
@@ -399,6 +411,9 @@ Two secrets reach the agent, both through its environment, which only your user 
   Code on its command line, which every user of the machine can read in `/proc`, so the header
   Fronde sends holds only `Bearer ${FRONDE_HUB_TOKEN}`, which Claude Code expands from its
   environment.
+
+The shell can read both `CLAUDE_CODE_OAUTH_TOKEN` and `FRONDE_HUB_TOKEN`. Text that steers
+the agent can cause it to read these tokens and send them out through its web tools.
 
 The agent has its own home rather than yours, so that it never reads or writes your
 `~/.claude`: a hook it wrote there would run in your own terminal. For the same reason, never run
@@ -621,8 +636,9 @@ kernel since Linux 3.17 has. The rest is applied when the kernel has it, and mis
 sockets); seccomp: no Unix sockets but connected pairs, only IPv4, IPv6 and netlink route sockets,
 no io_uring`.
 
-The sandbox runs on Linux. On other systems, the agent runs with your user's file and network
-access.
+The sandbox runs on Linux. On macOS and Windows, the agent runs unconfined. Its shell can read
+any file your user can read, including the master key file and `fronde.db`. It also has your
+user's network access.
 
 On Linux, with `[agent] sandbox = true`, the default, the agent does not start without Landlock,
 with ABI 1 or 2, or where the seccomp filter cannot be installed: the chat answers *L'agent a

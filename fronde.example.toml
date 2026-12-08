@@ -119,8 +119,6 @@ command = ["claude-agent-acp"]
 # Claude Code instead of the adapter's own:
 # env = { CLAUDE_CODE_EXECUTABLE = "/home/alix/.local/bin/claude" }
 env = {}
-# Claude Code's own tools Fronde may use besides the hub's. Only the web ones are allowed; [] for
-# none.
 # Confine the agent with Landlock: it reads only system directories, its PATH, the adapter and
 # `read`, and writes only <data>/agent and <data>/home. false runs it unconfined, with a warning.
 sandbox = true
