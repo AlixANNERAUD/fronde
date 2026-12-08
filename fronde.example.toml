@@ -99,7 +99,7 @@ secure_cookie = false
 # { env = "…" } or { stored = "…" } (stored for https://api.anthropic.com). Never run `claude`
 # with HOME set to the agent's home. Without [accounts], [agent] oauth_token (or
 # CLAUDE_CODE_OAUTH_TOKEN in Fronde's environment) is read as one account named "claude".
-[accounts.alix]
+[accounts.personal]
 provider = "claude"
 oauth_token = { env = "CLAUDE_CODE_OAUTH_TOKEN" }
 # With a second account of a provider, mark one of them `default = true`:

@@ -112,8 +112,8 @@ pub enum Card {
         /// A sign-in or setup page, over https, shown as a button naming its host.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
-        /// Offered to an admin besides "this conversation": keep the secret, sealed, under this
-        /// name for this origin.
+        /// Offered, whenever the asker offers it, besides "this conversation": keep the secret,
+        /// sealed, under this name for this origin.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remember: Option<Remember>,
     },
@@ -402,7 +402,7 @@ impl PermissionKind {
         matches!(self, Self::AllowOnce | Self::AllowAlways)
     }
 
-    /// A lasting grant or refusal, which only an admin is offered.
+    /// A lasting grant or refusal, offered whenever the asker offers lasting options.
     pub fn lasts(self) -> bool {
         matches!(self, Self::AllowAlways | Self::RejectAlways)
     }

@@ -317,7 +317,7 @@ account no longer in the file runs on the default. Picking an account from the p
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `provider` | string | required | The provider the subscription is for: `"claude"`, the only one configured. Codex and Gemini/Antigravity are refused as planned. |
-| `default` | boolean | `false` | Whether the account is its provider's default. When a provider has one account, that account is the default without the key. |
+| `default` | boolean | `false` | Whether the account is its provider's default. The only account of a provider is its default, whatever this key says. |
 | `oauth_token` | secret | required | The token `claude setup-token` prints, run in your own home and signed in with the Claude account of the subscription: `{ stored = "…" }` (stored with `fronde secret set <name> --origin https://api.anthropic.com`), `{ file = "…" }` or `{ env = "…" }`. Fronde reads it at each start of an agent that runs on the account and gives it as `CLAUDE_CODE_OAUTH_TOKEN`, through the environment only. |
 
 The name matches `^[a-z][a-z0-9_]{0,63}$`. Fronde refuses, naming the keys:
@@ -474,4 +474,4 @@ wakes_without_owner = 10
 | `FRONDE_SITE_ROOT` | Directory of the built web interface. Default `target/dx/fronde-web/release/web/public`, relative to the working directory. |
 | `RUST_LOG` | Log filter, such as `debug` or `fronde_hub=debug`. Default `info`. The WebSocket library's targets (`tungstenite`, `tokio_tungstenite`) stay off whatever it says: they would log the chat's messages, secrets typed in a card included. |
 | `FRONDE_KEYCHAIN` | `off` makes the platform's keychain absent, for tests and development (see [`[secrets]`](#secrets-1)); Fronde warns at start while it is set. |
-| `CLAUDE_CODE_OAUTH_TOKEN` | The token from `claude setup-token`, read by Fronde as the legacy form's account when the file has neither `[accounts]` nor `[agent] oauth_token` (see [The legacy form](#the-legacy-form)); never inherited by an agent as it is. Prefer naming it, as `oauth_token = { env = "CLAUDE_CODE_OAUTH_TOKEN" }` in the owner's account. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | The token from `claude setup-token`, read by Fronde as the legacy form's account when the file has neither `[accounts]` nor `[agent] oauth_token` (see [The legacy form](#the-legacy-form)); never inherited by an agent as it is. Prefer naming it, as `oauth_token = { env = "CLAUDE_CODE_OAUTH_TOKEN" }` in an account. |

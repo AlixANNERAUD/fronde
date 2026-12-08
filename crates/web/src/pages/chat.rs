@@ -104,7 +104,7 @@ pub fn ChatView(
     /// The other threads with cards waiting for an answer, for the tray.
     #[props(default)]
     elsewhere: Vec<Elsewhere>,
-    /// The subscription usage of the default accounts, for the meter.
+    /// The default accounts' readings, one per provider, for the meter.
     #[props(default)]
     usage: Option<Usage>,
 ) -> Element {

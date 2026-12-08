@@ -172,6 +172,7 @@ impl Talk<'_> {
                 log_id,
                 thread,
             } => self.hello(socket, last_seq, log_id, thread).await,
+            // A refusal names the thread as the page did: none, for a page that named none.
             ClientMsg::Send { text, thread } => {
                 let id = thread.unwrap_or(ThreadId::MAIN);
                 match self.writable(id).await {
@@ -179,7 +180,7 @@ impl Talk<'_> {
                         assistant.send(text).await;
                         Ok(())
                     }
-                    Err(error) => refuse(socket, Some(id), None, &error).await,
+                    Err(error) => refuse(socket, thread, None, &error).await,
                 }
             }
             ClientMsg::Cancel { thread } => {
@@ -189,7 +190,7 @@ impl Talk<'_> {
                         assistant.cancel().await;
                         Ok(())
                     }
-                    Err(error) => refuse(socket, Some(id), None, &error).await,
+                    Err(error) => refuse(socket, thread, None, &error).await,
                 }
             }
             ClientMsg::Answer { id, response } => {
@@ -249,7 +250,7 @@ impl Talk<'_> {
                 // reach it any more.
                 self.current = None;
                 self.live = None;
-                refuse(socket, Some(id), None, &error).await?;
+                refuse(socket, thread, None, &error).await?;
                 // The list still comes, so that the page offers the threads there are, and so
                 // does the meter.
                 if thread.is_some() {

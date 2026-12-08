@@ -13,12 +13,11 @@ for the answer when it needs it now. The tools are `threads_start`, `threads_sen
 ## What a sub-agent is
 
 A sub-agent is a thread like any other: a row in the `threads` table with its parent, a depth one
-below its parent's, and `started_by` naming the thread that started it. It belongs to its
-parent's owner. It runs in its own agent process, in its own directories
-(`<data>/threads/<id>/work` and `home`), confined like every agent, and takes a slot of the
-agent pool among those open to threads you did not start. One slot stays closed to them, so that
-a thread you talk to always gets one, and a sub-agent never stops the agent of a thread you
-started.
+below its parent's, and `started_by` naming the thread that started it. It runs in its own
+agent process, in its own directories (`<data>/threads/<id>/work` and `home`), confined like
+every agent, and takes a slot of the agent pool among those open to threads you did not start.
+One slot stays closed to them, so that a thread you talk to always gets one, and a sub-agent
+never stops the agent of a thread you started.
 
 ## What a sub-agent sees
 

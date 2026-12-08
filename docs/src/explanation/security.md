@@ -225,11 +225,12 @@ What it may change is narrow:
 - **Who writes.** The agent only names the component and suggests non-secret settings
   (`prefill`), each checked against the manifest's schema. Fronde's own process builds the card
   from the manifest, and writes `fronde.toml` only after you answered it, never from the
-  agent's arguments, each value the agent suggested marked so on the card. The card is
-  `admin_only`, refused in a turn a sub-agent's result started (as a secret card and a lasting
-  permission are), refused to a sub-agent whatever its turn, refused outside the caller's turn,
-  and never offered to an outside MCP client; `search_tools` tells neither it nor a sub-agent of
-  the integrations. Only the threads check the turn, so the tool is served only with them.
+  agent's arguments, each value the agent suggested marked so on the card. Only you answer the
+  card, which grants something lasting (`admin_only`). It is refused in a turn a sub-agent's
+  result started (as a secret card and a lasting permission are), refused to a sub-agent
+  whatever its turn, refused outside the caller's turn, and never offered to an outside MCP
+  client; `search_tools` tells neither it nor a sub-agent of the integrations. Only the threads
+  check the turn, so the tool is served only with them.
 - **Secrets.** A password or token is typed in a secret field of that card. Such a field is
   accepted only in a card this tool builds: a request refuses one from `user_ask`, an elicitation
   or anyone else. The value goes from the page to the requests, then

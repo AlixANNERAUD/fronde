@@ -1,5 +1,5 @@
 use fronde_agent::acp::{AgentClient, AgentSpec};
-use fronde_agent::assistant::{Assistant, Connector, TOPIC};
+use fronde_agent::assistant::{Assistant, Connector, NO_ACCOUNT, TOPIC};
 use fronde_agent::fake::{
     FAKE_MODEL_OPTION, FAKE_MODELS, FAKE_SESSION_ID, FakeHandle, FakeScript, fake_agent, text_chunk,
 };
@@ -727,6 +727,52 @@ async fn children_never_stop_your_idle_agents() {
     wait_for_turns(&third, 1).await;
     wait_for_turns(&child, 1).await;
     assert_eq!(pooled.threads().len(), 4);
+}
+
+/// A thread on a provider without an account starts no agent and says why, and starts no
+/// sub-agent.
+#[tokio::test]
+async fn a_provider_without_an_account_starts_no_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = AgentSpec {
+        account: None,
+        ..spec()
+    };
+    let (threads, pooled) = open_pooled_spec(dir.path(), spec, Budget::default()).await;
+    let main = threads.main();
+
+    main.send("Bonjour".into()).await;
+    let shown = wait_for_turns(&main, 1).await;
+    assert!(
+        shown.contains(&Event::Notice {
+            text: NO_ACCOUNT.into()
+        }),
+        "{shown:?}"
+    );
+    assert_eq!(
+        shown.last(),
+        Some(&Event::TurnEnded {
+            outcome: TurnOutcome::Error
+        })
+    );
+    let error = threads
+        .start_child(
+            ThreadId::MAIN,
+            None,
+            ChildTask {
+                task: "Mesure la porte".into(),
+                ..ChildTask::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<Delegation>(),
+        Some(&Delegation::NoAccount {
+            provider: "claude".into()
+        })
+    );
+    assert!(pooled.threads().is_empty());
 }
 
 /// An agent idle for `idle_stop` stops, its token revoked; the next message starts it again and

@@ -120,8 +120,8 @@ pub struct Assistant {
     /// How this thread's agent starts: its directories and its scope's name are the thread's.
     /// It holds no token and no account: [`Assistant::signer`] gives them at each start.
     spec: AgentSpec,
-    /// The account its agent signs in with, resolved at each start from the thread's owner,
-    /// provider and pick.
+    /// The account its agent signs in with, resolved at each start from the thread's provider
+    /// and pick.
     signer: Signer,
     connector: Connector,
     /// Where each start of the agent gets its own hub token.
@@ -1241,8 +1241,8 @@ impl Assistant {
     /// are: a turn that ends or is stopped meanwhile waits for the card and cancels it with its
     /// other requests, before its end is logged. `None`, with nothing asked, once that turn is
     /// over or ending: its card would outlive it. In a turn of wake origin, the card says so, as
-    /// the agent's own do, and a secret card or an admin's card is refused; a sub-agent's or a
-    /// member's thread's admin's card is refused whatever its turn.
+    /// the agent's own do, and a secret card or an `admin_only` card is refused; a sub-agent's
+    /// `admin_only` card is refused whatever its turn.
     pub async fn ask_during(&self, ask: Ask) -> anyhow::Result<Option<Waiter>> {
         anyhow::ensure!(
             ask.topic == self.topic && ask.caller == Caller::Thread(self.thread),
@@ -1585,9 +1585,8 @@ impl Assistant {
     /// Starts the agent in `slot` and resumes the saved session, or opens a new one. Each start
     /// of the agent gets a new hub token, which the session holds with the slot.
     async fn connect(self: &Arc<Self>, slot: Slot) -> anyhow::Result<Session> {
-        // The thread's account, resolved now and before anything starts: without one (no
-        // account, a pick its owner may no longer use, an owner no longer configured), no hub
-        // token is made and no process starts.
+        // The thread's account, resolved now and before anything starts: when its provider has
+        // none, no hub token is made and no process starts.
         let binding = self.signer.binding()?;
         // The main thread's directories are the data directory's `agent` and `home`, which the
         // server makes; another thread's are made when its agent first starts.
@@ -1654,7 +1653,7 @@ impl Assistant {
         Ok(session)
     }
 
-    /// The thread was switched to `account` (`None`: its owner's default), which its next start
+    /// The thread was switched to `account` (`None`: its provider's default), which its next start
     /// signs in with ([`Threads::set_account`](crate::threads::Threads::set_account)).
     pub(crate) fn set_account(&self, account: Option<String>) {
         self.signer.set(account);

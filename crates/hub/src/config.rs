@@ -254,7 +254,8 @@ pub struct AccountConfig {
     /// One of [`PROVIDERS`].
     pub provider: String,
     /// The account threads of its provider run on, unless one is picked for a thread. Needed
-    /// when a provider has several accounts.
+    /// when a provider has several accounts; the only account of a provider is its default
+    /// whatever this says.
     #[serde(default)]
     pub default: bool,
     /// The token `claude setup-token` printed; a stored one is stored for [`CLAUDE_ORIGIN`].

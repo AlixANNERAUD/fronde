@@ -273,6 +273,19 @@ the history gives no reason, the entry says so.
   Rationale: one person's accounts need no permission rules. Expected: none beyond the removal.
   Observed: to observe. Scope: general (only Claude Code has read it). Evaluation: threads tests.
 
+- 2026-12-08, commit `fix: follow up on the single-owner node`. Surface: `assistant.rs`
+  `NO_ACCOUNT` and `NOT_CONNECTED`, the French notices of a turn that could not start, which a
+  parent agent reads through `threads_read`. Change, made by `refactor: keep one person's accounts
+  with a default per provider` and `refactor: serve one person per node` and recorded here:
+  « Aucun abonnement Claude n'est configuré : ajoute un compte dans [accounts]. » replaces
+  « Aucun abonnement Claude n'est relié à ton compte : demande à l'administrateur. », and
+  « Ton abonnement Claude n'est pas encore connecté : enregistre son jeton avec « fronde secret
+  set ». » replaces « … : demande à l'administrateur. ». Rationale: the person who reads the
+  notice is the one who configures Fronde. Expected: a parent agent tells the user how to fix it.
+  Observed: to observe. Scope: general (only Claude Code has read it). Evaluation:
+  `a_provider_without_an_account_starts_no_agent` checks that `NO_ACCOUNT` is shown; none for the
+  wording's effect.
+
 ## Agent's identity and tone
 
 - 2026-11-16, `ed1d969`. Surface: `server/src/lib.rs` `system_prompt`. Change: "You are Jarvis,
@@ -307,3 +320,4 @@ the history gives no reason, the entry says so.
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
+| Turn start notices | `crates/agent/src/assistant.rs` `NO_ACCOUNT`, `NOT_CONNECTED` | 2026-12-08 |

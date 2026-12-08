@@ -309,9 +309,9 @@ mod tests {
     fn claude_card(
         tool: &ToolCallUpdateFields,
         options: &[PermissionOption],
-        admin: bool,
+        lasting: bool,
     ) -> Option<Card> {
-        super::card(&Provider::CLAUDE.permissions, tool, options, admin)
+        super::card(&Provider::CLAUDE.permissions, tool, options, lasting)
     }
 
     fn option(id: &str, name: &str, kind: PermissionOptionKind) -> PermissionOption {
@@ -369,7 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn options_follow_the_agent_and_lasting_ones_need_an_admin() {
+    fn options_follow_the_agent_and_lasting_ones_need_the_flag() {
         let tool = ToolCallUpdateFields::new()
             .title("git status".to_owned())
             .name("Bash".to_owned());
@@ -386,9 +386,9 @@ mod tests {
                 ("reject".into(), PermissionKind::RejectOnce, None),
             ]
         );
-        let family = claude_card(&tool, &claude_options(), false).unwrap();
+        let one_time = claude_card(&tool, &claude_options(), false).unwrap();
         assert_eq!(
-            choices(&family),
+            choices(&one_time),
             [
                 ("allow-once".into(), PermissionKind::AllowOnce, None),
                 ("reject".into(), PermissionKind::RejectOnce, None),
@@ -444,7 +444,7 @@ mod tests {
         let plan = ToolCallUpdateFields::new()
             .title("Ready to code?".to_owned())
             .kind(AcpToolKind::SwitchMode);
-        // Even for an admin, with or without the tool's kind.
+        // Even when lasting options are offered, with or without the tool's kind.
         let card = claude_card(&plan, &exit_plan, true).unwrap();
         assert_eq!(choices(&card), expected);
         let untyped = ToolCallUpdateFields::new().title("Ready to code?".to_owned());
@@ -489,7 +489,7 @@ mod tests {
             let card = claude_card(&claude_tool(tool), options, true).unwrap();
             ids(&card).contains(&"allow-with-updates".to_owned())
         };
-        // An allow rule for the tool at hand: offered to an admin.
+        // An allow rule for the tool at hand: offered as a lasting option.
         for (tool, name) in [
             ("Bash", "Yes, and don't ask again for git status commands"),
             (
@@ -571,8 +571,8 @@ mod tests {
         assert_eq!(ids(&card), ["ok", "no"]);
     }
 
-    /// Another provider's adapter never inherits Claude's allowlists: with Claude's very ids, an
-    /// admin gets no lasting option, and a mode switch offers nothing, so it is refused.
+    /// Another provider's adapter never inherits Claude's allowlists: with Claude's very ids, it
+    /// gets no lasting option, and a mode switch offers nothing, so it is refused.
     #[test]
     fn an_unknown_provider_gets_no_lasting_option_and_no_mode_switch() {
         let rules = Provider::bare("codex").permissions;

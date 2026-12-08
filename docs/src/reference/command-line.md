@@ -93,8 +93,8 @@ the `account/` scope included, which the next start moves): `usage: claude: 5 h 
 not today, rounded up to the minute; `use unknown (reset since the reading)` once a reset time has
 passed; `background work paused
 until 16:40 (5-hour window past the reserve's line, 70%)` past `[threads] reserve`), or `usage:
-marie: no reading yet; background work bounded by the daily counts` before that account's first
-turn, or `usage: cannot read (the usage of marie: …)` when its stored reading does not read, and
+work: no reading yet; background work bounded by the daily counts` before that account's first
+turn, or `usage: cannot read (the usage of work: …)` when its stored reading does not read, and
 the check goes on (see [Usage and quotas](../explanation/subscriptions.md#usage-and-quotas)); the
 start log prints the same lines; then one line per
 [account](configuration.md#accountsname), `default` marked, never with its token (it first

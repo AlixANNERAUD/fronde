@@ -41,7 +41,7 @@ pub struct Threads {
     /// it is.
     creating: Option<(String, String)>,
     refusal: Option<ThreadRefusal>,
-    /// The latest usage of the default accounts; none before a reading.
+    /// The default accounts' latest readings, one per provider; none before a reading.
     usage: Option<Usage>,
 }
 
@@ -65,9 +65,9 @@ impl Threads {
         }
     }
 
-    /// The usage the meter shows: the default accounts' (one per provider, Claude's today; the
-    /// pill is the first's) and the reserve in percent; `None` until the server sent a
-    /// reading.
+    /// The usage the meter shows: the default accounts' readings, one per provider (Claude's
+    /// today; the pill is the first's), and the reserve in percent; `None` until the server sent
+    /// a reading.
     pub fn usage(&self) -> Option<&Usage> {
         self.usage.as_ref()
     }

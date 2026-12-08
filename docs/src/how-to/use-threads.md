@@ -105,7 +105,9 @@ how old the reading is (« relevé il y a 12 min »), and whether background wor
 30 %) », or, when no reading decides, that the daily counts limit it. Escape or a tap elsewhere
 closes it. The pill follows each new reading without reloading the page.
 
-The pill is the default account's subscription. Without a reading of it, there is no pill.
+The pill is the default account's subscription. Without a reading of it, there is no pill. The
+readings of the other accounts are in `fronde check` (see
+[Command line](../reference/command-line.md)).
 
 ## Change the limits on sub-agents
 

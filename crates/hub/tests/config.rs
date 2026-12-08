@@ -40,7 +40,7 @@ fn loads_example() {
     assert_eq!(accounts.len(), 1);
     assert_eq!(
         (accounts[0].name.as_str(), accounts[0].default),
-        ("alix", true)
+        ("personal", true)
     );
     assert_eq!(
         c.python.unwrap().dir,
@@ -1332,6 +1332,14 @@ fn one_default_per_provider() {
         defaults,
         [("alix".to_owned(), false), ("alix_pro".to_owned(), true)]
     );
+    // The only account of a provider is its default, whatever the key says.
+    for key in ["", "default = false\n"] {
+        let c = load_str(&format!(
+            "{MIN}[accounts.alix]\nprovider = \"claude\"\n{key}oauth_token = {{ file = \"a\" }}\n"
+        ))
+        .unwrap();
+        assert!(c.accounts()[0].default, "{key:?}");
+    }
     let e = refused(&two("", ""));
     assert!(
         e.contains("[accounts.alix], [accounts.alix_pro]") && e.contains("default = true"),
