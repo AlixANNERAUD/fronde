@@ -1,0 +1,326 @@
+# Protocol between a node and the browser extension
+
+Version: 1.
+
+The extension connects to the node. The node never connects to the extension. After the extension
+authenticates, the node sends requests and the extension answers each one.
+
+## Transport
+
+- The endpoint is `GET <node URL>/ws/browser`, upgraded to a WebSocket. `http` becomes `ws` and
+  `https` becomes `wss`. A node URL with a path keeps it: `https://host/fronde` gives
+  `wss://host/fronde/ws/browser`.
+- The extension accepts an `http` node URL only for a loopback host (`localhost`, `127.0.0.0/8`,
+  `::1`). All other node URLs must use `https`.
+- Each text frame holds one JSON object with a `type` field. Binary frames are not used.
+- A frame is at most 16 MiB. Configure the node to accept frames of that size.
+- The browser sends an `Origin` header such as `chrome-extension://<id>` or
+  `moz-extension://<uuid>`. The node must not apply its same-origin check to this endpoint. The
+  node refuses a handshake whose `Origin` starts with `http:` or `https:`, so that a web page
+  cannot connect. The pairing code or the device token authenticates the extension.
+- Both sides ignore unknown fields. Both sides ignore an unknown message type without an `id`.
+- Binary data is base64 (standard alphabet, with padding).
+
+## Pairing and connection
+
+### Pair
+
+The node shows a one-time code. The person types it in the extension. The extension removes all
+spaces, opens the WebSocket and sends:
+
+```json
+{"type": "pair", "protocol": 1, "code": "K7QF-2MXD",
+ "device": {"name": "Firefox on Linux", "browser": "firefox", "extension_version": "0.1.0"}}
+```
+
+`browser` is `chrome`, `edge` or `firefox`. Zen reports `firefox`.
+
+The node accepts the code once, for a limited time. It answers:
+
+```json
+{"type": "paired", "device_id": "d1", "device_token": "<long random string>"}
+```
+
+The connection is then authenticated. The extension keeps `device_id` and `device_token` in
+`storage.local`. The node stores a hash of the token, not the token.
+
+### Hello
+
+On each later connection, the extension sends:
+
+```json
+{"type": "hello", "protocol": 1, "device_id": "d1", "device_token": "...",
+ "device": {"name": "...", "browser": "firefox", "extension_version": "0.1.0"}}
+```
+
+The node answers `{"type": "welcome"}`.
+
+### Refusal
+
+The node answers `pair` or `hello` with a refusal, then closes the connection:
+
+```json
+{"type": "refused", "reason": "bad_code", "message": "..."}
+```
+
+| `reason` | Meaning | Extension behaviour |
+| --- | --- | --- |
+| `bad_code` | The code is wrong, used or expired | Shows the error, does not retry |
+| `unknown_device` | The device was revoked or never paired | Deletes its token and permissions |
+| `unsupported_protocol` | The node does not speak this version | Shows the error, retries every 60 seconds |
+
+### Revocation
+
+- To revoke a connected device, the node sends `{"type": "revoked"}` and closes the connection.
+  A device that is not connected gets `refused` with `unknown_device` at its next `hello`.
+- The person can revoke from the extension. The extension sends `{"type": "unpair"}` when it is
+  connected, then deletes its token and permissions. When it is not connected, the node keeps the
+  device until the person removes it on the node.
+
+### Keepalive and reconnection
+
+- The extension sends `{"type": "ping"}` every 20 seconds. The node answers `{"type": "pong"}`.
+  The pings also keep the browser from stopping the extension's background page.
+- The extension closes a connection that received nothing for 50 seconds.
+- The node treats a device that sent nothing for 60 seconds as not connected.
+- After a connection drops, the extension reconnects after 1, 2, 4, 8, 16, 32 and then every
+  60 seconds. An alarm also wakes a stopped background page every 30 seconds.
+- When a connection drops, the node fails all requests that wait for an answer, and the extension
+  discards them. The node sends them again if it still wants them.
+
+## Requests and results
+
+Each request from the node has a string `id`, unique on the connection. The extension sends
+exactly one result for each `id`, except after `cancel`. Results can arrive in any order.
+
+```json
+{"type": "result", "id": "r1", "ok": true, "value": {}}
+{"type": "result", "id": "r1", "ok": false,
+ "error": {"code": "origin_not_permitted", "message": "...", "origin": "https://bank.example"}}
+```
+
+`value` depends on the request. `origin` is present only for `origin_not_permitted`.
+
+| `code` | Meaning |
+| --- | --- |
+| `origin_not_permitted` | The person did not allow this origin. Send `permission` first |
+| `declined` | The person refused in the extension |
+| `no_such_tab` | The tab is closed or the extension did not open it |
+| `no_such_element` | No element matches the reference or selector |
+| `timeout` | The action did not finish in time |
+| `unknown_placeholder` | No recorded value for a placeholder at this origin |
+| `too_large` | The request or the result is over a size limit |
+| `invalid_request` | A field is missing or wrong |
+| `unsupported` | The extension does not know this request |
+| `failed` | Any other error; `message` says what happened |
+
+Some requests wait for the person: `permission`, `sign_in`, `export_cookies` and the first
+`screenshot`. The extension lists them in its popup, shows a number on its icon and sends a
+notification. They stay until the person answers or the node sends:
+
+```json
+{"type": "cancel", "id": "r1"}
+```
+
+`cancel` removes a request that waits for the person. The extension sends no result. Use it when
+the person answered on the node, or when the request is no longer wanted.
+
+## Origins and permissions
+
+An origin is `scheme://host[:port]`, for example `https://bank.example`. Only `http` and `https`
+are accepted. The extension acts on an origin only when both are true:
+
+1. The person approved this origin in the extension.
+2. The browser holds the host permission for it. A host permission covers all ports of a host.
+
+### `permission`
+
+```json
+{"type": "permission", "id": "r1", "service": "bank", "origin": "https://bank.example"}
+```
+
+One origin per request. The person allows it with one click, which opens the browser's own
+permission prompt. Result value: `{"granted": true}`. An origin that is already allowed answers
+at once.
+
+## Gateway requests
+
+### `fetch`
+
+```json
+{"type": "fetch", "id": "r2", "service": "bank", "method": "POST",
+ "url": "https://bank.example/api/transfers",
+ "headers": [["content-type", "application/json"]],
+ "body": "eyJ9", "max_response_bytes": 1048576, "timeout_ms": 30000}
+```
+
+`headers`, `body`, `max_response_bytes` and `timeout_ms` are optional. The extension runs `fetch`
+with `credentials: "include"`, so the browser adds its own cookies.
+
+Request headers:
+
+- The extension drops headers that the browser controls: `cookie`, `host`, `content-length`,
+  `connection`, `accept-encoding`, `user-agent`, `keep-alive`, `te`, `trailer`,
+  `transfer-encoding`, `upgrade`, `via`, `expect`, `date`, `dnt`, and all names that start with
+  `proxy-`, `sec-` or `access-control-request-`.
+- The extension sets `origin` and `referer` to the given values. Without an `origin` header, a
+  request other than `GET` and `HEAD` carries the origin of `url`.
+
+Result value:
+
+```json
+{"status": 200, "url": "https://bank.example/api/transfers",
+ "headers": [["content-type", "application/json"]], "body": "eyJ9", "truncated": false}
+```
+
+- `url` is the final address after redirects. When a redirect leaves the approved origins, the
+  result is `origin_not_permitted` with the final origin.
+- `set-cookie` is never returned: the browser keeps the cookies.
+- `content-encoding`, `content-length` and `transfer-encoding` are removed, because `body` is
+  already decoded.
+- `body` holds at most `max_response_bytes` bytes (default and maximum 8 MiB). `truncated` is
+  true when the response was longer.
+- The request body is at most 8 MiB.
+
+### Placeholders
+
+A recorded request replaces secret values with placeholders of the form `{{fronde:<name>}}`, for
+example `Bearer {{fronde:authorization}}`. A `fetch` request can use a placeholder in `url`, in a
+header value and in a text body. The extension replaces it with the last value that it recorded
+under this name for the origin of `url`. A value recorded for one origin is never sent to another
+origin. The extension keeps values in memory (`storage.session`) until the browser closes.
+
+When no value is known, the result is `unknown_placeholder`. Open the site in a tab with `page`,
+let it make its requests, then send the request again.
+
+## Sign-in to a service
+
+### `sign_in`
+
+```json
+{"type": "sign_in", "id": "r3", "service": "bank",
+ "url": "https://bank.example/login", "origins": ["https://api.bank.example"]}
+```
+
+`origins` (optional) lists other origins of the service. The popup shows the request. One click
+asks the browser for the permission for the origin of `url` and for `origins`, and opens `url` in
+the "Fronde" window. The person signs in as usual. Then the person confirms in the popup.
+
+Result value: `{"tab": 12, "url": "https://bank.example/accounts"}`. The tab stays open and the
+node can drive it. The extension does not record the tab until the person confirms. When the node
+takes the confirmation itself (on its own card), it sends `cancel`.
+
+## Cookie export
+
+### `export_cookies`
+
+```json
+{"type": "export_cookies", "id": "r4", "service": "bank", "origins": ["https://bank.example"]}
+```
+
+This is a fallback for work while the browser is closed. One click in the popup asks for the
+missing permissions and sends the cookies of these origins:
+
+```json
+{"cookies": [{"name": "session", "value": "...", "domain": ".bank.example", "path": "/",
+              "secure": true, "http_only": true, "same_site": "lax", "host_only": false,
+              "expires": 1798761600}]}
+```
+
+`expires` (seconds since 1970) is absent for a session cookie. `same_site` is `strict`, `lax`,
+`no_restriction` or `unspecified`.
+
+Limits: a site, a bank in particular, can refuse cookies that come from another IP address or
+device. Cookies expire, and the node cannot renew them. Only the default cookie store is read:
+not private windows, not Firefox containers.
+
+## Page driving
+
+All page requests have `"type": "page"` and an `action`. A `tab` is a number that the extension
+gave. The extension acts only on tabs that it opened, and on tabs that those tabs opened. All of
+them are in one window, in a tab group "Fronde" where the browser has tab groups. The current
+origin of the tab must be approved.
+
+| `action` | Fields | Result value |
+| --- | --- | --- |
+| `tabs` | none | `{"tabs": [{"tab", "url", "title"}]}` |
+| `open` | `url` | `{"tab", "url", "title"}` |
+| `navigate` | `tab`, `url` | `{"tab", "url", "title"}` |
+| `close` | `tab` | `{}` |
+| `snapshot` | `tab`, `mode`: `text` or `accessibility` | `{"url", "title", "content", "truncated"}` |
+| `click` | `tab`, `ref` or `selector` | `{}` |
+| `type` | `tab`, `ref` or `selector`, `text`, `submit` (optional) | `{}` |
+| `wait` | `tab`, `selector` or `text` (optional), `timeout_ms` (optional) | `{}` |
+| `screenshot` | `tab` | `{"mime": "image/png", "body"}` |
+| `download` | `tab`, and `url`, `ref` or `selector`, `timeout_ms` (optional) | `{"url", "mime", "filename", "body", "truncated"}` |
+
+- `open` and `navigate` wait until the page has loaded, at most 30 seconds.
+- An `accessibility` snapshot has one line per element: role, name, state and, for elements that
+  accept input, a reference such as `[e7]`. A reference stays valid until the page changes. Use it
+  as `ref`. The value of a password field is not included. A `text` snapshot is the visible text.
+  `content` is at most 200,000 characters.
+- `type` replaces the content of the field. `submit` then submits its form, or presses Enter when
+  there is no form.
+- `wait` waits for a CSS selector to match a visible element, or for the page text to contain
+  `text`. Without either, it waits for the page to load. The default time limit is 30 seconds.
+- `screenshot` captures the visible part of the tab. The first screenshot needs the person: the
+  browser only captures tabs with the permission for all sites. The extension asks for it once,
+  and still acts only on approved origins.
+- `download` with `url` reads that address with the browser's cookies. With `ref` or `selector`,
+  it clicks the element, takes the address of the download that starts, cancels the browser's copy
+  and reads the address again. This does not work for a download that answers a form post or that
+  can be read only once.
+- Page actions reach the top frame only. Frames and closed shadow roots are not visible.
+
+## Network record
+
+The extension records the requests of the tabs that it drives. The node reads the record:
+
+```json
+{"type": "requests", "id": "r5", "tab": 12, "after": 0, "limit": 100}
+```
+
+`tab` (all tabs when absent), `after` (only records with a larger `seq`, default 0) and `limit`
+(default 100) are optional. Result value:
+
+```json
+{"records": [{"seq": 41, "tab": 12, "time": 1796745600000, "method": "GET",
+              "url": "https://api.bank.example/v1/accounts",
+              "request_headers": [["authorization", "Bearer {{fronde:authorization}}"]],
+              "request_body": {"text": "...", "truncated": false},
+              "status": 200,
+              "response_headers": [["content-type", "application/json"]],
+              "response_body": {"text": "...", "truncated": false}}],
+ "next": 41}
+```
+
+Records come oldest first. Send `next` as `after` to read the following records. The answer holds
+fewer than `limit` records when they would make the frame too large.
+
+Sources:
+
+- `webRequest` gives method, URL, request headers, request body, status and response headers, for
+  approved origins.
+- A script in the page's main world wraps `fetch` and `XMLHttpRequest`. It gives the response
+  bodies. It also sees requests to origins that are not approved.
+
+Placeholders replace:
+
+- the values of `cookie`, `set-cookie`, `authorization` and `proxy-authorization` (the scheme,
+  such as `Bearer`, stays);
+- the values of headers, query parameters, form fields and JSON members whose name contains
+  `token`, `secret`, `password`, `passwd`, `session`, `csrf`, `xsrf`, `apikey`, `api_key`,
+  `api-key`, `credential` or `authorization`;
+- JSON Web Tokens anywhere in a URL or a body.
+
+Replacement is by name and by shape. A secret under another name stays visible.
+
+Limits:
+
+- A body is kept as text, at most 256 KiB. `truncated` is true when it was longer. Binary bodies
+  are absent.
+- A request that the wrapper cannot see has no `response_body`: page loads, form posts, requests
+  from a service worker or a worker, WebSockets, and requests made before the wrapper started.
+- The record holds the last 500 requests, in memory. It is lost when the browser stops the
+  extension.
+- Data from a page is not trusted: a page can write false entries in its own record.
