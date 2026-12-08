@@ -31,6 +31,11 @@ const TURN: Duration = Duration::from_secs(180);
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 fn config(dir: &Path, agent: &str) -> fronde_hub::config::Config {
+    // RUST_LOG shows why an agent failed to start, which the chat only calls an error.
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_test_writer()
+        .try_init();
     fronde_hub::private::write(dir.join("token"), TOKEN).unwrap();
     fronde_hub::private::write(dir.join("password"), PASSWORD).unwrap();
     let env = match std::env::var("FRONDE_LIVE_CLAUDE") {
@@ -189,11 +194,14 @@ async fn live_chat_with_claude() {
         "Exécute la commande `echo fronde-shell-test`, puis donne le résultat.",
     )
     .await;
+    // The adapter titles a shell call « Terminal », without the command.
     assert!(
-        listing
-            .iter()
-            .any(|event| matches!(event, Event::Tool { title, .. } if title.contains("fronde-shell-test"))),
+        listing.iter().any(is_shell),
         "no shell tool ran: {listing:?}"
+    );
+    assert!(
+        reply(&listing).contains("fronde-shell-test"),
+        "the command's output did not come back: {listing:?}"
     );
 }
 
@@ -283,4 +291,71 @@ async fn live_ask_user_question_becomes_a_card() {
 /// The adapter's titles for WebSearch (`Search "…"`, `Web search`) and WebFetch (`Fetch …`).
 fn is_web(title: &str) -> bool {
     title.starts_with("Search \"") || title == "Web search" || title.starts_with("Fetch")
+}
+
+/// The home instructions reach the model, and the agent calls the hub from its shell with the
+/// `fronde` client. Run as `live_chat_with_claude` is, with `--run-ignored only`.
+#[tokio::test]
+#[ignore = "talks to the real Claude; set FRONDE_LIVE_AGENT to the adapter's path"]
+async fn live_home_instructions_and_client() {
+    let Ok(agent) = std::env::var("FRONDE_LIVE_AGENT") else {
+        eprintln!("FRONDE_LIVE_AGENT is not set: skipped");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let memory = dir.path().join("data/memory");
+    std::fs::create_dir_all(&memory).unwrap();
+    std::fs::write(
+        memory.join("USER.md"),
+        "Mon fruit préféré est le kumquat.\n",
+    )
+    .unwrap();
+    let helper = Path::new(env!("CARGO_BIN_EXE_fronde"));
+    let (addr, _server) = fronde::start_with_helper(config(dir.path(), &agent), helper)
+        .await
+        .unwrap();
+    let cookie = sign_in(addr).await;
+    let mut socket = open_chat(addr, &cookie).await;
+
+    let fruit = turn(
+        &mut socket,
+        "Quel est mon fruit préféré ? Réponds en un mot, sans utiliser d'outil.",
+    )
+    .await;
+    let answer = reply(&fruit);
+    assert!(
+        answer.to_lowercase().contains("kumquat"),
+        "the home instructions did not reach the model: {answer:?}"
+    );
+
+    let listing = turn(
+        &mut socket,
+        "Exécute dans le shell la commande `fronde ls`, puis dis combien de lignes elle affiche.",
+    )
+    .await;
+    assert!(
+        listing.iter().any(is_shell),
+        "no shell call of the client: {listing:?}"
+    );
+    // `fronde ls` prints one line per tool: the answer gives a count, not an error.
+    let answer = reply(&listing);
+    assert!(
+        answer.chars().any(|character| character.is_ascii_digit()),
+        "the client gave no listing: {answer:?}"
+    );
+}
+
+fn is_shell(event: &Event) -> bool {
+    matches!(event, Event::Tool { title, .. } if title == "Terminal")
+}
+
+/// The assistant's text in `events`, its chunks joined.
+fn reply(events: &[Event]) -> String {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Assistant { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
 }

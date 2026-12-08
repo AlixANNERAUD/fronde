@@ -31,8 +31,9 @@ phone or computer. Other agents, such as Claude Code, Codex or T3 Code, reach th
 
 - **Chat** from any browser, behind a password: answers stream in, the tools Fronde uses show as
   they run, any turn can be stopped, and the conversation survives restarts.
-- **Your subscription**: Claude Code runs through its ACP adapter, with its built-in tools turned
-  off except web search and fetch. Fronde otherwise only uses its own tools.
+- **Your subscription**: Claude Code runs through its ACP adapter, with its shell, file, search,
+  web, task list and skill tools allowed without a permission card. It delegates through Fronde's
+  threads (`threads_start`), and calls Fronde's tools from its shell with the `fronde` client.
 - **Memory** in plain Markdown files (`USER.md`, `MEMORY.md` and a dated journal), searchable and
   versioned with git.
 - **Calendar and reminders** on any CalDAV server (Nextcloud, Radicale, Fastmail and others).
