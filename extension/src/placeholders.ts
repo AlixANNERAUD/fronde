@@ -3,6 +3,14 @@
 // site's private API without ever reading its tokens.
 import { type HeaderList, RequestError } from "./protocol.ts";
 
+/** A page can make up values, so the vault is bounded. The oldest value goes first. */
+export const MAX_SECRETS = 200;
+export const MAX_SECRET_CHARACTERS = 16 * 1024;
+const MAX_NAME_CHARACTERS = 64;
+
+/** Takes the secret values that redaction finds. */
+export type Keeper = Pick<Vault, "remember">;
+
 export class Vault {
   private readonly values: Map<string, string>;
   private readonly changed: (entries: [string, string][]) => void;
@@ -14,13 +22,16 @@ export class Vault {
 
   load(entries: [string, string][]): void {
     // A value seen since the start is newer than a stored one.
-    for (const [key, value] of entries) if (!this.values.has(key)) this.values.set(key, value);
+    const newer = [...this.values];
+    this.values.clear();
+    for (const [key, value] of [...entries, ...newer]) this.set(key, value);
   }
 
   remember(origin: string, name: string, value: string): void {
     const key = `${origin} ${name}`;
-    if (!value || value.includes("{{fronde:") || this.values.get(key) === value) return;
-    this.values.set(key, value);
+    if (!value || value.length > MAX_SECRET_CHARACTERS || value.includes("{{fronde:")) return;
+    if (this.values.get(key) === value) return;
+    this.set(key, value);
     this.changed([...this.values]);
   }
 
@@ -31,6 +42,12 @@ export class Vault {
   clear(): void {
     this.values.clear();
     this.changed([]);
+  }
+
+  private set(key: string, value: string): void {
+    this.values.delete(key);
+    this.values.set(key, value);
+    if (this.values.size > MAX_SECRETS) this.values.delete(this.values.keys().next().value!);
   }
 }
 
@@ -44,7 +61,7 @@ const PAIR = /(^|[?&#;])([^=&#?;\s"'<>]+)=([^&#;\s"'<>]+)/g;
 const JSON_WEB_TOKEN = /eyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g;
 
 function nameOf(raw: string): string {
-  return raw.toLowerCase().replace(/[^a-z0-9_.-]/g, "-");
+  return raw.slice(0, MAX_NAME_CHARACTERS).toLowerCase().replace(/[^a-z0-9_.-]/g, "-");
 }
 
 function decoded(value: string): string {
@@ -56,7 +73,7 @@ function decoded(value: string): string {
 }
 
 /** Replaces a credential and keeps its scheme, such as `Bearer`. */
-function hide(origin: string, name: string, value: string, vault: Vault): string {
+function hide(origin: string, name: string, value: string, vault: Keeper): string {
   if (!value || value.includes("{{fronde:")) return value;
   const [, scheme = "", credential = value] = /^((?:Bearer|Basic|Token|ApiKey)\s+)(.+)$/i.exec(value) ?? [];
   vault.remember(origin, name, credential);
@@ -64,7 +81,7 @@ function hide(origin: string, name: string, value: string, vault: Vault): string
 }
 
 /** Replaces the secrets of a URL or of a text body. */
-export function redactText(origin: string, text: string, vault: Vault): string {
+export function redactText(origin: string, text: string, vault: Keeper): string {
   return text
     .replace(JSON_MEMBER, (whole, start: string, key: string, value: string, end: string) => {
       if (!SECRET_NAME.test(key) || !value) return whole;
@@ -84,7 +101,7 @@ export function redactText(origin: string, text: string, vault: Vault): string {
     .replace(JSON_WEB_TOKEN, (token) => hide(origin, "jwt", token, vault));
 }
 
-export function redactHeaders(origin: string, headers: HeaderList, vault: Vault): HeaderList {
+export function redactHeaders(origin: string, headers: HeaderList, vault: Keeper): HeaderList {
   return headers.map(([header, value]) => {
     const name = header.toLowerCase();
     // The browser sends its own cookies, so their values are not kept at all.

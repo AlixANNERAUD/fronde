@@ -202,9 +202,10 @@ browser.runtime.onMessage.addListener((message: PopupMessage | { kind: "record";
   if (message.kind === "record") {
     const tab = sender.tab?.id;
     const report = pageReport(message.report);
-    if (report && tab !== undefined) {
+    if (report && tab !== undefined && sender.url) {
+      const page = new URL(sender.url).origin;
       void ready.then(() => {
-        if (tabs.recorded(tab)) records.report(tab, report);
+        if (tabs.recorded(tab)) records.report(tab, report, page);
       });
     }
     return false;

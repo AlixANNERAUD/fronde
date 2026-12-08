@@ -1,5 +1,12 @@
 import { describe, expect, test } from "vitest";
-import { redactHeaders, redactText, substitute, Vault } from "../src/placeholders.ts";
+import {
+  MAX_SECRET_CHARACTERS,
+  MAX_SECRETS,
+  redactHeaders,
+  redactText,
+  substitute,
+  Vault,
+} from "../src/placeholders.ts";
 
 const origin = "https://api.example";
 const token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl";
@@ -80,6 +87,19 @@ describe("substitution", () => {
     expect(() => substitute("https://evil.example", "{{fronde:authorization}}", vault)).toThrow(
       expect.objectContaining({ code: "unknown_placeholder" }),
     );
+  });
+
+  test("keeps a bounded number of bounded values, the newest ones", () => {
+    const full = new Vault();
+    full.remember(origin, "long", "x".repeat(MAX_SECRET_CHARACTERS + 1));
+    expect(full.lookup(origin, "long")).toBeUndefined();
+    for (let index = 0; index <= MAX_SECRETS; index++) full.remember(origin, `name-${index}`, "v");
+    expect(full.lookup(origin, "name-0")).toBeUndefined();
+    expect(full.lookup(origin, "name-1")).toBe("v");
+    // A stored value is older than every value seen since the start.
+    full.load([[`${origin} stored`, "v"]]);
+    expect(full.lookup(origin, "stored")).toBeUndefined();
+    expect(full.lookup(origin, `name-${MAX_SECRETS}`)).toBe("v");
   });
 
   test("tells the storage about new values only", () => {

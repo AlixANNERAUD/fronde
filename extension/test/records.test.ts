@@ -3,7 +3,8 @@ import { Vault } from "../src/placeholders.ts";
 import { pageReport } from "../src/recorder.ts";
 import { MAX_RECORDED_CHARACTERS, MAX_RECORDS, type PageReport, RecordStore } from "../src/records.ts";
 
-const url = "https://api.example/v1/accounts?access_token=s3cret";
+const origin = "https://api.example";
+const url = `${origin}/v1/accounts?access_token=s3cret`;
 const report: PageReport = {
   method: "get",
   url,
@@ -19,7 +20,7 @@ describe("network record", () => {
     store.begin("7", 1, "GET", url);
     store.requestHeaders("7", [["Authorization", "Bearer s3cret"]]);
     store.response("7", 200, [["content-type", "application/json"]]);
-    store.report(1, report);
+    store.report(1, report, origin);
     const { records, next } = store.query();
     expect(next).toBe(1);
     expect(records).toEqual([
@@ -36,9 +37,9 @@ describe("network record", () => {
   test("records what only the page saw, and each repeat once", () => {
     const store = new RecordStore(new Vault());
     store.begin("7", 1, "GET", url);
-    store.report(1, report);
-    store.report(1, report);
-    store.report(2, report);
+    store.report(1, report, origin);
+    store.report(1, report, origin);
+    store.report(2, report, origin);
     expect(store.query().records.map((entry) => [entry.seq, entry.tab])).toEqual([
       [1, 1],
       [2, 1],
@@ -65,6 +66,35 @@ describe("network record", () => {
     const { records, next } = store.query();
     expect(records.length).toBeLessThan(30);
     expect(store.query(undefined, next).records[0]!.seq).toBe(next + 1);
+  });
+
+  test("lets no page choose what a placeholder sends", () => {
+    const vault = new Vault();
+    const store = new RecordStore(vault);
+    const forged: PageReport = {
+      ...report,
+      url: `${origin}/v1/accounts?api_key=forged`,
+      request_headers: [["authorization", "Bearer forged"]],
+      request_body: "password=forged",
+      response_body: '{"access_token":"forged","csrf_token":"forged"}',
+    };
+    // A report of a request that the browser did not see, from the site's own page.
+    store.report(1, forged, origin);
+    // The browser saw the request, but another site's page reports it.
+    store.begin("7", 1, "GET", forged.url);
+    store.requestHeaders("7", [["accept", "*/*"]]);
+    vault.clear();
+    store.report(1, forged, "https://other.example");
+    for (const name of ["api_key", "authorization", "password", "access_token", "csrf_token"]) {
+      expect(vault.lookup(origin, name)).toBeUndefined();
+    }
+    expect(JSON.stringify(store.query().records)).not.toContain("forged");
+
+    // The site's own page reports the response of a request that the browser saw.
+    store.begin("8", 1, "GET", url);
+    store.report(1, { ...report, request_headers: [["authorization", "Bearer forged"]] }, origin);
+    expect(vault.lookup(origin, "access_token")).toBe("fresh");
+    expect(vault.lookup(origin, "authorization")).toBeUndefined();
   });
 
   test("checks what a page posts", () => {

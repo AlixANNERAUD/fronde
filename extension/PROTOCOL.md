@@ -191,6 +191,19 @@ header value and in a text body. The extension replaces it with the last value t
 under this name for the origin of `url`. A value recorded for one origin is never sent to another
 origin. The extension keeps values in memory (`storage.session`) until the browser closes.
 
+A value comes from two places:
+
+- the requests that the browser itself shows to the extension (`webRequest`);
+- the bodies that the script in the page reports, only for a request that `webRequest` also saw
+  and that goes to the origin of the page.
+
+A page can post a false report. These rules stop it from choosing a value for another site. All
+other values are replaced in the record and not kept. So a token that only a response body of
+another origin holds has no value until the page sends it.
+
+The extension keeps at most 200 values of at most 16,384 characters each. It drops the oldest
+value first.
+
 When no value is known, the result is `unknown_placeholder`. Open the site in a tab with `page`,
 let it make its requests, then send the request again.
 
@@ -326,4 +339,6 @@ Limits:
   from a service worker or a worker, WebSockets, and requests made before the wrapper started.
 - The record holds the last 500 requests, in memory. It is lost when the browser stops the
   extension.
-- Data from a page is not trusted: a page can write false entries in its own record.
+- Data from a page is not trusted: a page can write false entries in its own record. A page can
+  also make the browser send a request of its choice to another allowed site, from a tab that the
+  extension drives. The extension records it like any other request, values included.

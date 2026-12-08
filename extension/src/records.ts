@@ -1,12 +1,14 @@
 // The network record of the tabs that the extension drives. Secrets are replaced when a request is
 // stored, so the record never holds them.
-import { redactHeaders, redactText, type Vault } from "./placeholders.ts";
+import { type Keeper, redactHeaders, redactText, type Vault } from "./placeholders.ts";
 import type { HeaderList } from "./protocol.ts";
 
 export const MAX_RECORDS = 500;
 export const MAX_RECORDED_CHARACTERS = 256 * 1024;
 /** One `requests` answer stays well under the frame limit. */
 const MAX_ANSWER_CHARACTERS = 6 * 1024 * 1024;
+/** Redacts and keeps no value. */
+const DISCARD: Keeper = { remember: () => undefined };
 
 export interface Body {
   text: string;
@@ -56,17 +58,24 @@ export class RecordStore {
     this.vault = vault;
   }
 
-  begin(requestId: string | undefined, tab: number, method: string, url: string, body?: string): void {
+  begin(
+    requestId: string | undefined,
+    tab: number,
+    method: string,
+    url: string,
+    body?: string,
+    keeper: Keeper = this.vault,
+  ): void {
     const origin = new URL(url).origin;
     const entry: Entry = {
       seq: ++this.seq,
       tab,
       time: Date.now(),
       method: method.toUpperCase(),
-      url: redactText(origin, url, this.vault),
+      url: redactText(origin, url, keeper),
       request_headers: [],
     };
-    if (body) entry.request_body = this.body(origin, body);
+    if (body) entry.request_body = this.body(origin, body, keeper);
     const kept: Kept = { entry, address: url, reported: false };
     if (requestId !== undefined) kept.requestId = requestId;
     this.kept.push(kept);
@@ -85,27 +94,35 @@ export class RecordStore {
     kept.entry.response_headers = redactHeaders(new URL(kept.address).origin, headers, this.vault);
   }
 
-  /** Adds what the page saw to the matching request, or records it: `webRequest` only sees allowed origins. */
-  report(tab: number, report: PageReport): void {
+  /**
+   * Adds what the page saw to the matching request, or records it: `webRequest` only sees allowed
+   * origins. A page can post any report. So a value of a report fills a placeholder only when
+   * `webRequest` saw the same request and the request goes to `page`, the origin of the reporting
+   * page: a page must not choose what is sent to another site. Headers come from `webRequest` only.
+   */
+  report(tab: number, report: PageReport, page: string): void {
     const method = report.method.toUpperCase();
     const matches = (kept: Kept): boolean =>
       !kept.reported && kept.entry.tab === tab && kept.entry.method === method && kept.address === report.url;
     let kept = this.kept.find(matches);
+    const origin = new URL(report.url).origin;
+    const keeper = kept && origin === page ? this.vault : DISCARD;
     if (!kept) {
-      this.begin(undefined, tab, method, report.url);
+      this.begin(undefined, tab, method, report.url, undefined, DISCARD);
       kept = this.kept.at(-1)!;
     }
     kept.reported = true;
-    const origin = new URL(kept.address).origin;
     const { entry } = kept;
     if (!entry.request_headers.length) {
-      entry.request_headers = redactHeaders(origin, report.request_headers, this.vault);
+      entry.request_headers = redactHeaders(origin, report.request_headers, DISCARD);
     }
-    if (!entry.request_body && report.request_body) entry.request_body = this.body(origin, report.request_body);
+    if (!entry.request_body && report.request_body) {
+      entry.request_body = this.body(origin, report.request_body, keeper);
+    }
     entry.status ??= report.status;
-    entry.response_headers ??= redactHeaders(origin, report.response_headers, this.vault);
+    entry.response_headers ??= redactHeaders(origin, report.response_headers, DISCARD);
     if (report.response_body !== undefined) {
-      entry.response_body = this.body(origin, report.response_body);
+      entry.response_body = this.body(origin, report.response_body, keeper);
       entry.response_body.truncated ||= report.response_truncated === true;
     }
   }
@@ -132,9 +149,9 @@ export class RecordStore {
     return this.kept.findLast((kept) => kept.requestId === requestId);
   }
 
-  private body(origin: string, text: string): Body {
+  private body(origin: string, text: string, keeper: Keeper): Body {
     // Redact first: a cut could split a secret in a way that no rule matches.
-    const redacted = redactText(origin, text, this.vault);
+    const redacted = redactText(origin, text, keeper);
     return {
       text: redacted.slice(0, MAX_RECORDED_CHARACTERS),
       truncated: redacted.length > MAX_RECORDED_CHARACTERS,
