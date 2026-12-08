@@ -19,6 +19,7 @@ its own file instead of being rewritten.
 - [0012](0012-native-tools-and-home-files.md): Agents use their provider's native tools and home files, Accepted (2026-12-08)
 - [0013](0013-kept-agent-slot.md): The agent pool keeps one slot for your threads, Accepted (2026-12-08)
 - [0014](0014-live-tests.md): Live tests use the owner's subscriptions, by hand only, Accepted (2026-12-08)
+- [0015](0015-codex-provider.md): Codex runs through codex-acp, one Codex home per account, Accepted (2026-12-08)
 - [0016](0016-services-and-gateway.md): Services and gateway, Accepted (2026-12-08)
 - [0017](0017-browser-extension.md): The browser extension, Accepted (2026-12-08)
 - [0018](0018-react-interface.md): The React interface, Accepted (2026-12-08)
