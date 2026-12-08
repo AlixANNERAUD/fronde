@@ -24,7 +24,7 @@ for (const [name, entry] of Object.entries(entries)) {
     build: {
       outDir: scripts,
       emptyOutDir: false,
-      target: ["chrome116", "firefox128"],
+      target: ["chrome116", "firefox140"],
       // Readable output keeps store review simple.
       minify: false,
       rollupOptions: {

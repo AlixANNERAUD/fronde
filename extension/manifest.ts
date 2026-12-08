@@ -39,8 +39,9 @@ export function manifest(family: "chromium" | "firefox", version: string): Recor
     browser_specific_settings: {
       gecko: {
         id: "browser-extension@fronde",
-        // The first version with MAIN-world scripts and optional host permissions.
-        strict_min_version: "128.0",
+        // Tab groups need 139 and the data collection declaration needs 140, the oldest supported
+        // release. MAIN-world scripts need only 128.
+        strict_min_version: "140.0",
         data_collection_permissions: {
           required: ["authenticationInfo", "websiteActivity", "websiteContent"],
         },
