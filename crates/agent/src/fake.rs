@@ -20,7 +20,7 @@ use tokio::sync::Notify;
 pub const FAKE_SESSION_ID: &str = "fake-session-1";
 
 /// The models the fake agent offers with [`FakeScript::models`], the first one current.
-pub const FAKE_MODELS: [&str; 2] = ["fake-small", "fake-large"];
+pub const FAKE_MODELS: [&str; 3] = ["fake-small", "fake-large", "fake-review"];
 
 /// The id of the fake agent's model option.
 pub const FAKE_MODEL_OPTION: &str = "model";

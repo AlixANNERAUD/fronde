@@ -3854,7 +3854,7 @@ fn team_choice(model: &str) -> Vec<fronde_protocol::team::ModelChoice> {
 }
 
 #[tokio::test]
-async fn team_routes_to_the_account_with_the_most_headroom() {
+async fn team_routes_using_headroom_and_active_turns() {
     use fronde_protocol::team::{TaskKind, TeamPolicy};
 
     let directory = tempfile::tempdir().unwrap();
@@ -3880,8 +3880,12 @@ async fn team_routes_to_the_account_with_the_most_headroom() {
         });
     }
     accounts.set_default("claude", "default");
+    let gate = Arc::new(Notify::new());
+    let paused = Arc::new(tokio::sync::Semaphore::new(0));
     let (connector, _) = fake_connector(FakeScript {
         models: true,
+        pause: Some((0, gate.clone())),
+        paused: Some(paused.clone()),
         ..Default::default()
     });
     let threads = Threads::open_accounts_with_team(
@@ -3907,6 +3911,12 @@ async fn team_routes_to_the_account_with_the_most_headroom() {
     .unwrap();
     let main = threads.main();
     main.send("Load the model catalog".into()).await;
+    timeout(WAIT, paused.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    gate.notify_one();
     wait_for_turns(&main, 1).await;
     let child = threads
         .start_child(
@@ -3921,6 +3931,29 @@ async fn team_routes_to_the_account_with_the_most_headroom() {
         .unwrap();
     assert_eq!(child.row.account.as_deref(), Some("more"));
     assert_eq!(child.row.model.as_deref(), Some(FAKE_MODELS[0]));
+    timeout(WAIT, paused.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    let second = threads
+        .start_child(
+            ThreadId::MAIN,
+            None,
+            ChildTask {
+                kind: Some(TaskKind::Lookup),
+                ..task("Look up a second answer")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.row.account.as_deref(), Some("less"));
+    timeout(WAIT, paused.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    gate.notify_waiters();
     let assistant = threads.assistant(child.row.id).await.unwrap().unwrap();
     assert!(
         wait_for_turns(&assistant, 1)
@@ -3933,6 +3966,7 @@ async fn team_routes_to_the_account_with_the_most_headroom() {
 
 #[tokio::test]
 async fn team_escalates_after_two_rejections_and_delivers_one_result() {
+    use agent_client_protocol::{SessionUpdate, ToolCall, ToolCallStatus};
     use fronde_protocol::team::{TaskKind, TeamPolicy};
 
     let directory = tempfile::tempdir().unwrap();
@@ -3947,26 +3981,57 @@ async fn team_escalates_after_two_rejections_and_delivers_one_result() {
                     std::fs::write(&file, "first")?;
                     "Initial result."
                 }
-                3 | 4 => {
+                3 => {
                     assert_eq!(spec.cwd, workspace);
+                    assert!(spec.read_only_workspace);
                     assert_eq!(std::fs::read_to_string(&file)?, "first");
                     "REJECT\nThe result is incomplete."
                 }
+                4 => {
+                    assert_eq!(spec.cwd, workspace);
+                    assert!(!spec.read_only_workspace);
+                    std::fs::write(&file, "second")?;
+                    "Second result."
+                }
                 5 => {
+                    assert_eq!(spec.cwd, workspace);
+                    assert!(spec.read_only_workspace);
+                    assert_eq!(std::fs::read_to_string(&file)?, "second");
+                    "REJECT\nOne more fix is needed."
+                }
+                6 => {
                     assert_eq!(spec.cwd, workspace);
                     std::fs::write(&file, "revised")?;
                     "Revised result."
                 }
-                6 => {
+                7 => {
                     assert_eq!(spec.cwd, workspace);
+                    assert!(spec.read_only_workspace);
                     assert_eq!(std::fs::read_to_string(&file)?, "revised");
-                    "PASS\nThe result is complete."
+                    "**PASS**\nThe result is complete."
                 }
                 _ => "Parent response.",
             };
+            let updates = if spec.thread == ThreadId(7) {
+                vec![
+                    text_chunk("I will inspect the result."),
+                    SessionUpdate::ToolCall(
+                        ToolCall::new("inspect", "Read the result")
+                            .status(ToolCallStatus::Completed),
+                    ),
+                    text_chunk(answer),
+                ]
+            } else if spec.thread == ThreadId(6) {
+                vec![text_chunk(&format!(
+                    "{answer} {}",
+                    "a".repeat(fronde_protocol::MAX_ANSWER)
+                ))]
+            } else {
+                vec![text_chunk(answer)]
+            };
             let (transport, _) = fake_agent(FakeScript {
                 models: true,
-                updates: vec![text_chunk(answer)],
+                updates,
                 ..Default::default()
             });
             AgentClient::connect(transport, &spec, resume, events).await
@@ -3989,13 +4054,18 @@ async fn team_escalates_after_two_rejections_and_delivers_one_result() {
             max_running: 2,
             limits: Limits {
                 children_running: 1,
+                children_kept: 1,
                 ..Default::default()
             },
             ..Default::default()
         },
         TeamPolicy {
-            implement: ladder.clone(),
-            review: ladder,
+            implement: ladder,
+            review: vec![
+                team_choice(FAKE_MODELS[0]),
+                team_choice(FAKE_MODELS[1]),
+                team_choice(FAKE_MODELS[2]),
+            ],
             ..Default::default()
         },
     )
@@ -4016,11 +4086,18 @@ async fn team_escalates_after_two_rejections_and_delivers_one_result() {
         .unwrap();
     let assistant = threads.assistant(child.row.id).await.unwrap().unwrap();
     let child_events = wait_for_turns(&assistant, 1).await;
-    assert!(
-        child_events
-            .iter()
-            .any(|event| matches!(event, Event::TeamResult { reviewed: true, .. }))
-    );
+    let report = child_events
+        .iter()
+        .find_map(|event| match event {
+            Event::TeamResult {
+                text,
+                reviewed: true,
+                ..
+            } => Some(text),
+            _ => None,
+        })
+        .expect("the review passed");
+    assert_eq!(report.matches("Review rejected").count(), 2);
 
     assert!(child_events.contains(&Event::TurnEnded {
         outcome: TurnOutcome::Done
@@ -4037,17 +4114,19 @@ async fn team_escalates_after_two_rejections_and_delivers_one_result() {
         .collect();
     assert_eq!(results.len(), 1, "{parent_events:#?}");
     assert_eq!(results[0].0, child.row.id);
-    assert_eq!(results[0].1.matches("Review rejected").count(), 2);
-    assert!(results[0].1.contains("Review passed"));
+    assert!(results[0].1.starts_with("Review passed.\n"));
+    assert_eq!(results[0].1.chars().count(), fronde_protocol::MAX_ANSWER);
     assert!(results[0].1.contains("Revised result."));
     for (id, model) in [
         (3, FAKE_MODELS[1]),
-        (4, FAKE_MODELS[1]),
+        (4, FAKE_MODELS[0]),
         (5, FAKE_MODELS[1]),
-        (6, FAKE_MODELS[0]),
+        (6, FAKE_MODELS[1]),
+        (7, FAKE_MODELS[2]),
     ] {
         let row = threads.existing(ThreadId(id)).await.unwrap();
         assert_eq!(row.model.as_deref(), Some(model));
+        assert!(row.archived_at.is_some());
         let follow_up = threads.assistant(row.id).await.unwrap().unwrap();
         assert!(
             follow_up
@@ -4112,7 +4191,7 @@ async fn team_retries_a_failed_turn_on_the_next_ladder_step() {
     assert!(child_events.contains(&Event::TurnEnded {
         outcome: TurnOutcome::Done
     }));
-    assert!(child_events.iter().any(|event| matches!(event, Event::TeamResult { text, reviewed: false } if text.contains("Task result."))));
+    assert!(child_events.iter().any(|event| matches!(event, Event::TeamResult { text, reviewed: false, .. } if text.starts_with("Not reviewed.\n") && text.contains("Task result."))));
     let retry = threads.existing(ThreadId(3)).await.unwrap();
     assert_eq!(retry.model.as_deref(), Some(FAKE_MODELS[1]));
 }
@@ -4227,6 +4306,174 @@ async fn team_wait_reports_the_review_card_and_cancellation_stops_the_review() {
     assert!(
         !wait_for_turns(&main, 1)
             .await
+            .iter()
+            .any(|event| matches!(event, Event::ChildEnded { .. }))
+    );
+}
+
+#[tokio::test]
+async fn team_retries_a_usage_limited_single_step_on_another_account() {
+    use fronde_agent::fake::rate_limit_error;
+    use fronde_protocol::team::{TaskKind, TeamPolicy};
+
+    for kind in [TaskKind::Lookup, TaskKind::Hard] {
+        let directory = tempfile::tempdir().unwrap();
+        let database = fronde_db::open(directory.path()).await.unwrap();
+        let connector: Connector = Arc::new(|spec, resume, events| {
+            let spec = spec.clone();
+            Box::pin(async move {
+                let (transport, _) = fake_agent(FakeScript {
+                    models: true,
+                    fail_prompt_data: (spec.thread == ThreadId(2))
+                        .then(|| rate_limit_error(serde_json::Value::Null)),
+                    updates: vec![text_chunk("Task result.")],
+                    ..Default::default()
+                });
+                AgentClient::connect(transport, &spec, resume, events).await
+            })
+        });
+        let mut accounts = Accounts::default();
+        accounts.insert(binding("first", "claude"));
+        accounts.insert(binding("second", "claude"));
+        accounts.set_default("claude", "first");
+        let threads = Threads::open_accounts_with_team(
+            database,
+            directory.path(),
+            spec(),
+            connector,
+            accounts,
+            Budget::default(),
+            TeamPolicy {
+                lookup: vec![team_choice(FAKE_MODELS[0])],
+                hard: vec![team_choice(FAKE_MODELS[1])],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let child = threads
+            .start_child(
+                ThreadId::MAIN,
+                None,
+                ChildTask {
+                    kind: Some(kind),
+                    ..task("Complete the task")
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(child.row.account.as_deref(), Some("first"));
+        let assistant = threads.assistant(child.row.id).await.unwrap().unwrap();
+        assert!(
+            wait_for_turns(&assistant, 1)
+                .await
+                .contains(&Event::TurnEnded {
+                    outcome: TurnOutcome::Done
+                })
+        );
+        let retry = threads.existing(ThreadId(3)).await.unwrap();
+        assert_eq!(retry.model, child.row.model);
+        assert_eq!(retry.account.as_deref(), Some("second"));
+        assert!(retry.archived_at.is_some());
+    }
+}
+
+#[tokio::test]
+async fn team_archiving_the_parent_cancels_and_archives_the_retry() {
+    use fronde_protocol::team::{TaskKind, TeamPolicy};
+
+    let directory = tempfile::tempdir().unwrap();
+    let database = fronde_db::open(directory.path()).await.unwrap();
+    let connector: Connector = Arc::new(|spec, resume, events| {
+        let spec = spec.clone();
+        Box::pin(async move {
+            let (transport, _) = fake_agent(FakeScript {
+                models: true,
+                fail_prompt: spec.thread == ThreadId(3),
+                ask_permission: spec.thread == ThreadId(4),
+                ..Default::default()
+            });
+            AgentClient::connect(transport, &spec, resume, events).await
+        })
+    });
+    let mut accounts = Accounts::default();
+    accounts.insert(binding("claude", "claude"));
+    let threads = Threads::open_accounts_with_team(
+        database.clone(),
+        directory.path(),
+        spec(),
+        connector,
+        accounts,
+        Budget::default(),
+        TeamPolicy {
+            lookup: vec![team_choice(FAKE_MODELS[0]), team_choice(FAKE_MODELS[1])],
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let requests = Requests::open(database, threads.clone()).await.unwrap();
+    threads.set_requests(&requests).await;
+    let parent = threads
+        .create(StartedBy::User, None, "Parent")
+        .await
+        .unwrap();
+    let child = threads
+        .start_child(
+            parent.id,
+            None,
+            ChildTask {
+                kind: Some(TaskKind::Lookup),
+                ..task("Complete the task")
+            },
+        )
+        .await
+        .unwrap();
+    let original = threads.assistant(child.row.id).await.unwrap().unwrap();
+    wait_until(&original, "retry starts", |events| {
+        events.iter().any(|event| {
+            matches!(
+                event,
+                Event::TeamFollowUp {
+                    thread: ThreadId(4)
+                }
+            )
+        })
+    })
+    .await;
+    let retry = threads.assistant(ThreadId(4)).await.unwrap().unwrap();
+    wait_until(&retry, "retry requests permission", |events| {
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Request { .. }))
+    })
+    .await;
+    timeout(WAIT, threads.set_archived(parent.id, true))
+        .await
+        .unwrap()
+        .unwrap();
+    for assistant in [&original, &retry] {
+        let events = wait_for_turns(assistant, 1).await;
+        assert!(events.contains(&Event::TurnEnded {
+            outcome: TurnOutcome::Cancelled
+        }));
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Event::TeamResult { .. }))
+        );
+    }
+    assert!(
+        threads
+            .existing(retry.thread())
+            .await
+            .unwrap()
+            .archived_at
+            .is_some()
+    );
+    let parent = threads.assistant(parent.id).await.unwrap().unwrap();
+    assert!(
+        !events(&parent)
             .iter()
             .any(|event| matches!(event, Event::ChildEnded { .. }))
     );

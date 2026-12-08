@@ -845,7 +845,7 @@ async fn unknown_model_is_refused_with_the_choices() {
         .to_string();
     assert_eq!(
         error,
-        "unknown model \"fake-huge\"; choose one of: fake-small, fake-large"
+        "unknown model \"fake-huge\"; choose one of: fake-small, fake-large, fake-review"
     );
     // Refused before the agent is asked.
     assert!(handle.record().config_sets.is_empty());
