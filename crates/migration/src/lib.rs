@@ -8,6 +8,8 @@
 
 pub use sea_orm_migration::prelude::*;
 
+pub mod central;
+
 mod m20261117_000001_kv;
 mod m20261117_000002_memory_fts;
 mod m20261117_000003_streams;

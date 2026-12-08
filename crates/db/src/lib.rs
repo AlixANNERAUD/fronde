@@ -53,7 +53,13 @@ pub fn path(data_dir: &Path) -> PathBuf {
 /// `synchronous = FULL` syncs each commit, so a committed row survives a power cut. Every
 /// error names the file and says how to fix it.
 pub async fn open(data_dir: &Path) -> anyhow::Result<DatabaseConnection> {
-    let file = path(data_dir);
+    open_file::<Migrator>(&path(data_dir)).await
+}
+
+/// [`open`] for the database `file`, with the migrations of `M`: `fronde-central` opens
+/// `central.db` with it.
+pub async fn open_file<M: MigratorTrait>(file: &Path) -> anyhow::Result<DatabaseConnection> {
+    let file = file.to_path_buf();
     let shown = file.display();
     fronde_fs::write_if_missing(&file).with_context(|| {
         format!(
@@ -101,7 +107,7 @@ pub async fn open(data_dir: &Path) -> anyhow::Result<DatabaseConnection> {
              Fronde can write, and that no other Fronde is using it"
         )
     })?;
-    migrate(&db).await.with_context(|| {
+    migrate::<M>(&db).await.with_context(|| {
         format!(
             "cannot update the database {shown} to this version of Fronde; if a newer Fronde \
              used it, run that version again or restore a backup of the data directory"
@@ -248,9 +254,9 @@ pub fn is_at_rest(data_dir: &Path) -> bool {
 /// Applies the pending migrations in one transaction. sea-orm-migration runs a SQLite migration
 /// outside any transaction unless it asks for one, so a failure between a migration's change and
 /// its record would leave a schema that every later start fails to migrate again.
-async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
+async fn migrate<M: MigratorTrait>(db: &DatabaseConnection) -> Result<(), DbErr> {
     let transaction = begin_write(db).await?;
-    Migrator::up(&transaction, None).await?;
+    M::up(&transaction, None).await?;
     transaction.commit().await
 }
 

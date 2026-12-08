@@ -284,10 +284,10 @@ run = "npm run check --prefix interface"
 description = "Write the React interface's types and test vectors from crates/protocol"
 run = "FRONDE_WRITE_INTERFACE=1 cargo nextest run --package fronde-protocol interface::"
 
-# The throwaway database and the generated files live under target/ rather than the system
+# The throwaway databases and the generated files live under target/ rather than the system
 # temporary directory, and the committed entities are only replaced once generation succeeded.
 # The example applies the migrations without building the server. FTS5 tables (virtual and
-# shadow) are not entities.
+# shadow) are not entities. The central's database gets its own module, `central`.
 [tasks.entities]
 description = "Regenerate the SeaORM entities from the migrations"
 run = '''
@@ -297,8 +297,11 @@ rm -rf "$directory"
 mkdir -p "$directory"
 cargo run --quiet --package fronde-migration --example migrate -- "sqlite://$PWD/$directory/schema.db?mode=rwc"
 sea-orm-cli generate entity --database-url "sqlite://$PWD/$directory/schema.db" --output-dir "$directory/entities" --with-serde both --date-time-crate chrono --banner-version off --ignore-tables seaql_migrations,memory_fts,memory_fts_data,memory_fts_idx,memory_fts_content,memory_fts_docsize,memory_fts_config
-rm -rf crates/entity/src/entities
+cargo run --quiet --package fronde-migration --example migrate -- "sqlite://$PWD/$directory/central.db?mode=rwc" central
+sea-orm-cli generate entity --database-url "sqlite://$PWD/$directory/central.db" --output-dir "$directory/central" --with-serde both --date-time-crate chrono --banner-version off --ignore-tables seaql_migrations
+rm -rf crates/entity/src/entities crates/entity/src/central
 mv "$directory/entities" crates/entity/src/entities
+mv "$directory/central" crates/entity/src/central
 rm -rf "$directory"
 cargo fmt --package fronde-entity
 '''
