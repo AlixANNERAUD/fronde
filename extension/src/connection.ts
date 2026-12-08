@@ -53,6 +53,8 @@ export class Connection {
   private received = 0;
   private failures = 0;
   private readonly cancelled = new Set<string>();
+  // Resolves when what the person gave to an earlier node is gone.
+  private replaced: Promise<unknown> = Promise.resolve();
 
   constructor(dependencies: ConnectionDependencies) {
     this.dependencies = dependencies;
@@ -73,10 +75,9 @@ export class Connection {
     // Fails on a bad address before anything is dropped.
     socketUrl(nodeUrl);
     const device = await this.dependencies.device();
-    // What the person allowed was for the earlier node.
-    if ((await this.dependencies.load()).credentials) await this.dependencies.forget();
+    const earlier = (await this.dependencies.load()).credentials;
     this.close();
-    await new Promise<void>((resolve, reject) => {
+    const accepted = new Promise<void>((resolve, reject) => {
       const message: ExtensionMessage = {
         type: "pair",
         protocol: PROTOCOL_VERSION,
@@ -84,6 +85,11 @@ export class Connection {
         device,
       };
       this.open(nodeUrl, message, (problem) => (problem ? reject(new Error(problem)) : resolve()));
+    });
+    await accepted.catch((error: unknown) => {
+      // The earlier pairing still holds.
+      if (earlier) void this.start();
+      throw error;
     });
   }
 
@@ -162,8 +168,11 @@ export class Connection {
       case "paired": {
         const { device_id, device_token } = message;
         if (typeof device_id !== "string" || typeof device_token !== "string") return;
+        // What the person allowed was for the earlier node.
+        this.replaced = this.dependencies.load().then(({ credentials }) => credentials && this.dependencies.forget());
         // Connected first: the socket must not be judged while the token is saved.
         this.connected();
+        await this.replaced;
         await this.dependencies.save(nodeUrl, { device_id, device_token });
         settled();
         return;
@@ -219,6 +228,7 @@ export class Connection {
     const socket = this.socket;
     let result: ExtensionMessage;
     try {
+      await this.replaced;
       const value = await this.dependencies.handle(parseRequest(message));
       result = { type: "result", id, ok: true, value: value ?? {} };
     } catch (error) {

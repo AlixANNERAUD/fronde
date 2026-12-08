@@ -45,6 +45,10 @@ The node accepts the code once, for a limited time. It answers:
 The connection is then authenticated. The extension keeps `device_id` and `device_token` in
 `storage.local`. The node stores a hash of the token, not the token.
 
+An extension that is already paired keeps its pairing until the new node sends `paired`. It then
+deletes the earlier token, the site permissions, the placeholder values and the record. The
+earlier node keeps the device until the person removes it there.
+
 ### Hello
 
 On each later connection, the extension sends:

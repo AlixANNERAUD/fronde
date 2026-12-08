@@ -105,6 +105,28 @@ describe("pairing", () => {
     expect(run.connection.status).toBe("unpaired");
   });
 
+  test("keeps the earlier pairing until the new node accepts", async () => {
+    const run = await connected();
+    const refused = run.connection.pair("http://127.0.0.1:9000", "wrong").catch(() => "refused");
+    await vi.advanceTimersByTimeAsync(0);
+    run.socket().onopen!();
+    await run.socket().receive({ type: "refused", reason: "bad_code" });
+    expect(await refused).toBe("refused");
+    expect(run.dependencies.forget).not.toHaveBeenCalled();
+    expect(run.stored()).toEqual(credentials);
+    run.socket().onopen!();
+    expect(run.socket().sent[0]).toMatchObject({ type: "hello", ...credentials });
+
+    const next = { device_id: "d2", device_token: "other" };
+    const paired = run.connection.pair("http://127.0.0.1:9000", "right");
+    await vi.advanceTimersByTimeAsync(0);
+    run.socket().onopen!();
+    await run.socket().receive({ type: "paired", ...next });
+    await paired;
+    expect(run.dependencies.forget).toHaveBeenCalledOnce();
+    expect(run.stored()).toEqual(next);
+  });
+
   test("forgets a revoked device", async () => {
     for (const message of [{ type: "revoked" }, { type: "refused", reason: "unknown_device" }]) {
       const run = await connected();
