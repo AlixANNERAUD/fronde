@@ -10,6 +10,21 @@
 `/mcp` does not check the `Host` header: every request must carry the token, which a page on
 another site cannot know.
 
+## Service gateway
+
+Use `/s/<token>/<service>/<host>/<path>` or send `Authorization: Bearer <token>` to
+`/s/<service>/<host>/<path>`. The token follows the same rules as `/mcp`. Use the host and
+optional port exactly as `fronde service ls` shows it. The stored origin supplies the scheme.
+The gateway forwards the method, path, query and body. It adds credentials for that origin
+and removes connection-specific headers. It does not follow redirects or pass their
+`Location` headers to the client.
+
+`GET`, `HEAD` and `OPTIONS` bypass the write policy. A write refused by the policy returns
+`403`. Writes under `lease` require a thread token and an approved lease with capacity.
+A missing service returns `404`. An unlisted host returns `403`. A browser service returns
+`503` until the browser extension is available. If the origin responds with `401` or `403`,
+`Fronde-Service-Hint` suggests updating the credentials.
+
 ## With `[web]`
 
 | Method and path | Answer |

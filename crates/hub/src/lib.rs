@@ -12,6 +12,7 @@ pub mod memory;
 pub mod origin;
 pub mod private;
 pub mod search;
+pub mod services;
 pub mod source;
 pub mod stored;
 pub mod threads;

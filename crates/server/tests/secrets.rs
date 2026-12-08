@@ -152,6 +152,8 @@ const ALLOWED: &[(&str, usize)] = &[
     // A stored secret's value, sealed by the cipher.
     ("crates/db/src/secrets.rs", 1),
     // The upstream MCP token handed to rmcp's transport.
+    // Decode the stored service headers.
+    ("crates/hub/src/services/credentials.rs", 1),
     ("crates/hub/src/upstream.rs", 1),
     // The command-line client gives the hub token to the MCP transport.
     ("crates/server/src/client.rs", 1),

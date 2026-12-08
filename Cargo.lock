@@ -2430,6 +2430,7 @@ dependencies = [
 name = "fronde"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "async-trait",
  "axum",
@@ -2449,6 +2450,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.3",
  "hmac",
+ "http-body",
  "iana-time-zone",
  "proc-macro2",
  "quote",

@@ -7,11 +7,15 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+aho-corasick = "1"
 anyhow.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
+futures.workspace = true
+http-body.workspace = true
 axum = { workspace = true, features = ["ws"] }
+base64.workspace = true
 clap.workspace = true
 fronde-agent = { path = "../agent" }
 fronde-db = { path = "../db" }
@@ -23,7 +27,7 @@ fronde-wasm = { path = "../wasm" }
 getrandom.workspace = true
 hmac.workspace = true
 iana-time-zone.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["stream"] }
 rmcp.workspace = true
 secrecy.workspace = true
 serde.workspace = true
@@ -44,8 +48,6 @@ zeroize.workspace = true
 rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
-base64.workspace = true
-futures.workspace = true
 # The `expose_secret_call_sites` architecture test parses the sources.
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"

@@ -326,6 +326,11 @@ the history gives no reason, the entry says so.
   the agent can use the shell client for tool calls. Observed: to observe. Scope: Claude Code.
   Evaluation: `thread_home_refreshes_at_agent_start` checks the sentence.
 
+- 2026-12-08, `feat: serve the service gateway`. Surface: gateway refusals and credential hint.
+  Change: name the gateway fix for denied hosts, write policy and upstream authentication.
+  Expected: a thread can resolve a refusal from the response. Observed: to observe.
+  Evaluation: `crates/server/tests/services.rs`.
+
 ## Agent cannot recover from a failed browser request
 
 - 2026-12-08, commit `feat: run gateway requests, drive pages and record the network in the
@@ -361,6 +366,7 @@ the history gives no reason, the entry says so.
 | Sub-agent persona | `crates/agent/src/threads/children.rs` `SYSTEM_PROMPT` | 2026-11-17 |
 | MCP instructions | `crates/hub/src/guide.rs` `instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-12-08 |
 | `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools` | 2026-11-16 |
+| Gateway refusals and hints | `crates/server/src/gateway.rs` | 2026-12-08 |
 | Unknown tool answer | `crates/hub/src/tools.rs` `unknown_tool` | 2026-11-18 |
 | `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-11-16 |
 | `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-08 |

@@ -3,6 +3,7 @@
 mod agent_home;
 pub mod check;
 pub mod config_edit;
+mod gateway;
 pub mod hardening;
 pub mod init;
 pub mod integrations;
@@ -185,37 +186,46 @@ impl Gate {
     }
 }
 
+fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| {
+            let (scheme, token) = value.split_once(' ')?;
+            scheme.eq_ignore_ascii_case("bearer").then_some(token)
+        })
+}
+
+impl Gate {
+    async fn caller(&self, given: &[u8]) -> Option<McpCaller> {
+        let outside = same_secret(given, &self.token);
+        let holder = match &self.threads {
+            Some(threads) => threads.holder(given).await,
+            None => None,
+        };
+        match (outside, holder) {
+            (_, Some(holder)) => Some(McpCaller::Thread {
+                id: holder.thread,
+                topic: holder.topic,
+                turn: holder.turn,
+                core_memory_in_home: holder.core_memory_in_home,
+            }),
+            (true, None) => Some(McpCaller::Outside),
+            (false, None) => None,
+        }
+    }
+}
+
 async fn require_token(
     State(gate): State<Arc<Gate>>,
     mut req: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
-    let given = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .unwrap_or_default();
-    // Both looked up, so the time taken does not tell which kind of token was close. Each
-    // comparison is constant-time: `same_secret` here, and the agents' tokens' digests in
-    // `Tokens::lookup`.
-    let outside = same_secret(given.as_bytes(), &gate.token);
-    let holder = match &gate.threads {
-        Some(threads) => threads.holder(given.as_bytes()).await,
-        None => None,
-    };
-    // The token alone names the thread: nothing else in the request (headers, arguments,
-    // `clientInfo`, `_meta`) is read for it.
-    let caller = match (outside, holder) {
-        (_, Some(holder)) => McpCaller::Thread {
-            id: holder.thread,
-            topic: holder.topic,
-            turn: holder.turn,
-            core_memory_in_home: holder.core_memory_in_home,
-        },
-        (true, None) => McpCaller::Outside,
-        (false, None) => return Err(StatusCode::UNAUTHORIZED),
-    };
+    let given = bearer(req.headers()).unwrap_or_default();
+    let caller = gate
+        .caller(given.as_bytes())
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
     // An MCP session is tied to the token that opened it: another valid token cannot use it,
     // even one whose caller would be the same. Defence in depth: every request is already
     // checked and attributed by its own token above.
@@ -258,6 +268,12 @@ async fn require_token(
 pub fn router(hub: Arc<Hub>, token: SecretString, threads: Option<Arc<Threads>>) -> Router {
     // Host checks are off: every /mcp request must carry the token, which a rebinding page cannot know.
     let config = StreamableHttpServerConfig::default().disable_allowed_hosts();
+    let gate = Arc::new(Gate {
+        token,
+        threads,
+        sessions: Default::default(),
+    });
+    let services = gateway::router(&hub, gate.clone());
     let mcp = StreamableHttpService::new(
         move || Ok(HubServer::new(hub.clone())),
         Arc::new(LocalSessionManager::default()),
@@ -265,18 +281,11 @@ pub fn router(hub: Arc<Hub>, token: SecretString, threads: Option<Arc<Threads>>)
     );
     let protected = Router::new()
         .nest_service("/mcp", mcp)
-        // Only /mcp: unknown paths stay 404 and other routers can be merged in.
-        .route_layer(middleware::from_fn_with_state(
-            Arc::new(Gate {
-                token,
-                threads,
-                sessions: Default::default(),
-            }),
-            require_token,
-        ));
+        .route_layer(middleware::from_fn_with_state(gate, require_token));
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .merge(protected)
+        .merge(services)
 }
 
 /// Where this machine reaches a server listening on `address`: a server bound to every
