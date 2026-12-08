@@ -73,7 +73,8 @@ export class Connection {
     // Fails on a bad address before anything is dropped.
     socketUrl(nodeUrl);
     const device = await this.dependencies.device();
-    await this.dependencies.forget();
+    // What the person allowed was for the earlier node.
+    if ((await this.dependencies.load()).credentials) await this.dependencies.forget();
     this.close();
     await new Promise<void>((resolve, reject) => {
       const message: ExtensionMessage = {
