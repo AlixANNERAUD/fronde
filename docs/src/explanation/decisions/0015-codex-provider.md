@@ -45,8 +45,7 @@ Codex differs from Claude Code in four ways that matter here:
 - Fronde turns off Codex's native sub-agents and connectors in `config.toml`: sub-agents go
   through `threads_start`, as on Claude Code.
 - After each prompt returns, Fronde starts a separate `codex app-server` with the account's
-  Codex home and the thread's confinement. It initializes the app server over standard input
-  and output, then calls `account/rateLimits/read` to get the account's windows.
+  Codex home and the thread's confinement.
 
 ## Consequences
 
@@ -62,7 +61,9 @@ and Fronde's confinement runs on Linux only.
 Bad: an agent can read its own account's ChatGPT sign-in, and text that steers the agent can make
 it send that sign-in out.
 
-Good: Fronde can apply the account's usage reserve to Codex sub-agents.
+Good: Fronde can apply the account's usage reserve to Codex sub-agents. It initializes the app
+server over standard input and output and calls `account/rateLimits/read`. The request skips
+the separate lookup for reset credits.
 
 Bad: each read starts a short-lived process and makes a separate request. Fronde stops the
 process after the response or a timeout. The read runs in the background and can finish after
