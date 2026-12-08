@@ -294,7 +294,13 @@ fn main() -> ExitCode {
         return confine(policy, command);
     }
     // The MCP initialization response includes the hub's instructions and memory.
-    let log = if matches!(&cli.command, Command::Client(_)) {
+    let log = if matches!(
+        &cli.command,
+        Command::Client(_)
+            | Command::Service {
+                action: ServiceCommand::Hub(_)
+            }
+    ) {
         Some(std::env::var("FRONDE_LOG").unwrap_or_else(|_| "off".to_owned()))
     } else {
         std::env::var("RUST_LOG").ok()

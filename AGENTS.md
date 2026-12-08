@@ -37,8 +37,9 @@ is the only place allowed `unsafe` code (the generated glue needs it); component
 The server has no Dioxus dependency: it serves the built interface as static files from
 `FRONDE_SITE_ROOT` (default `target/dx/fronde-web/release/web/public`, written by
 `mise run web-build`). In development, `mise run web-dev` serves the pages itself and proxies
-`/ws` and `/auth` to `mise run dev` (`crates/web/Dioxus.toml`): keep every backend-only route
-under one of those.
+`/ws` and `/auth` to `mise run dev` (`crates/web/Dioxus.toml`). Keep backend routes for the
+web interface under one of those prefixes. The command-line client and service gateway use
+the node address.
 
 Server-side Cargo commands leave out `fronde-web` (`$FRONDE_SERVER_PACKAGES`), whose
 dependencies are wasm-only. Lint and tests run it on its own, natively and for wasm32. It embeds
