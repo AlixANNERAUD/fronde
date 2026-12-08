@@ -92,6 +92,7 @@ impl ThreadControl for ThreadBridge {
         let NewChild {
             task,
             title,
+            kind,
             provider,
             model,
             client_request_id,
@@ -99,6 +100,7 @@ impl ThreadControl for ThreadBridge {
         let task = ChildTask {
             task,
             title,
+            kind,
             provider,
             model,
             client_request_id,

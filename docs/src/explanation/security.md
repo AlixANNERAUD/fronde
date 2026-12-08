@@ -591,10 +591,11 @@ The agent may:
   for a native program, its directory), and `[agent] read`;
 - read `/dev/zero`, `/dev/random` and `/dev/urandom`, and write `/dev/null` and `/dev/full`: no
   other device, so no terminal (`/dev/tty`, `/dev/pts`) and no shared memory (`/dev/shm`);
-- read, write, create and remove files in its thread's two directories, and no other thread's:
-  its working directory and its home, `<data>/agent` and `<data>/home` for the main thread,
-  `<data>/threads/<id>/work` and `<data>/threads/<id>/home` for another; on a Codex account, also
-  that account's Codex home, `<data>/accounts/<name>/codex`, and no other account's;
+- read, write, create and remove files in its assigned working directory and home:
+  `<data>/agent` and `<data>/home` for the main thread, and `<data>/threads/<id>/work`
+  and `<data>/threads/<id>/home` for another thread. A team follow-up uses the original
+  task's working directory and its own home. On a Codex account, it can also use that
+  account's Codex home, `<data>/accounts/<name>/codex`, and no other account's;
 - connect over TCP to ports 443 (https: Claude's API, `chatgpt.com` and `auth.openai.com` for
   Codex, and `WebFetch`), 53 (DNS over TCP), the
   hub's own port, for `/mcp`, and the port of an `HTTPS_PROXY` or `HTTP_PROXY` it is given. It may
@@ -605,7 +606,7 @@ The agent may:
   starts.
 
 Everything else on disk is out of its reach. It cannot read or write `fronde.db` (with its `-wal`
-and `-shm`), the memory files, another thread's directories, anything else in the data directory, the configuration's directory
+and `-shm`), the memory files, unassigned directories under the data directory, the configuration directory
 (`fronde.toml`, `master.key`, a systemd `.cred` file), any `{ file = "…" }` secret, systemd's
 credentials (`$CREDENTIALS_DIRECTORY`, `/run/credentials`, `/run/user/<uid>/credentials`), or
 your own files (`~/.ssh`, `~/.claude` and the rest of your home) outside what the grants above

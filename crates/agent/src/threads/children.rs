@@ -14,6 +14,7 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use chrono::{DateTime, Utc};
 use fronde_entity::{stream_entries, threads};
+use fronde_protocol::team::TaskKind;
 use fronde_protocol::usage::{
     Background, LimitStatus, Pause as UsagePause, WindowKind, ceil_minute,
 };
@@ -24,6 +25,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use super::team::{FollowUp, TurnWork};
 use super::{StartedBy, ThreadId, ThreadRow, Threads, lock};
 use crate::assistant::{Assistant, Refused};
 use crate::log::{Entry, Event, TurnOutcome};
@@ -235,7 +237,7 @@ struct HandoffState {
     /// The last turns of each thread whose end was decided, by seq.
     ended: HashMap<ThreadId, std::collections::BTreeMap<u64, Fate>>,
     /// `(parent, client_request_id)` → (child, the parent's turn that started it).
-    retries: HashMap<(ThreadId, String), (ThreadId, u64)>,
+    retries: HashMap<(ThreadId, String), (ThreadId, u64, Option<TaskKind>)>,
 }
 
 /// What became of an ended turn's result.
@@ -330,7 +332,7 @@ impl Handoff {
         let mut state = lock(&self.state);
         state
             .retries
-            .retain(|(parent, _), (_, turn)| !(*parent == thread && *turn <= seq));
+            .retain(|(parent, _), (_, turn, _)| !(*parent == thread && *turn <= seq));
         let mut handed = 0;
         for (_, sender) in state.waiting.remove(&(thread, seq)).unwrap_or_default() {
             if sender.send(result.clone()).is_ok() {
@@ -413,10 +415,11 @@ impl Handoff {
         client_request_id: &str,
         child: ThreadId,
         turn: u64,
+        kind: Option<TaskKind>,
     ) {
         lock(&self.state)
             .retries
-            .insert((parent, client_request_id.to_owned()), (child, turn));
+            .insert((parent, client_request_id.to_owned()), (child, turn, kind));
     }
 
     /// Whether `client_request_id` started `child` in `parent`'s turn `turn`.
@@ -426,11 +429,12 @@ impl Handoff {
         client_request_id: &str,
         child: ThreadId,
         turn: u64,
+        kind: Option<TaskKind>,
     ) -> bool {
         lock(&self.state)
             .retries
             .get(&(parent, client_request_id.to_owned()))
-            .is_some_and(|started| *started == (child, turn))
+            .is_some_and(|started| *started == (child, turn, kind))
     }
 
     fn forget_retry(&self, parent: ThreadId, client_request_id: &str) {
@@ -447,6 +451,7 @@ pub struct ChildTask {
     pub task: String,
     /// Its title; by default the task's first words.
     pub title: Option<String>,
+    pub kind: Option<TaskKind>,
     /// Its provider; by default its parent's.
     pub provider: Option<String>,
     /// Its model; by default the provider's.
@@ -463,6 +468,7 @@ pub struct StartedChild {
     pub joined: bool,
     /// The seq of its task's message in its stream: its first turn's.
     pub seq: u64,
+    pub(crate) step: Option<usize>,
 }
 
 /// How waiting for a sub-agent's turn ended.
@@ -489,20 +495,35 @@ pub enum ChildEnd {
 /// Why a thread's agent may not do what it asked with a sub-agent. The texts are for the agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Delegation {
+    MixedTeamRoute,
+    /// No configured model and account can start this task now.
+    NoTeamRoute,
+    /// The follow-up shares a workspace with the original task.
+    TeamFollowUp,
     /// No such thread, or not one the caller started: the same refusal.
     NoSuchThread,
     /// The caller is a sub-agent as deep as sub-agents go.
-    TooDeep { max_depth: u32 },
+    TooDeep {
+        max_depth: u32,
+    },
     /// The caller's own thread is archived.
     CallerArchived,
     /// The caller has as many sub-agents in a turn as it may.
-    TooManyRunning { limit: usize },
+    TooManyRunning {
+        limit: usize,
+    },
     /// The caller keeps as many sub-agents as it may.
-    TooManyKept { limit: usize },
+    TooManyKept {
+        limit: usize,
+    },
     /// The threads started as many sub-agents in the last 24 hours as they may.
-    TooManyToday { limit: usize },
+    TooManyToday {
+        limit: usize,
+    },
     /// The threads started as many turns of sub-agents in the last 24 hours as they may.
-    TooManyTurnsToday { limit: usize },
+    TooManyTurnsToday {
+        limit: usize,
+    },
     /// The caller named its own thread.
     Itself,
     /// The sub-agent is in a turn: one message at a time.
@@ -516,11 +537,16 @@ pub enum Delegation {
         child: ThreadId,
     },
     /// A provider other than the configured one.
-    Provider { given: String, configured: String },
+    Provider {
+        given: String,
+        configured: String,
+    },
     /// The caller's turn that made the call ended before it went through.
     TurnOver,
     /// No account is configured for the provider: no sub-agent runs on it.
-    NoAccount { provider: String },
+    NoAccount {
+        provider: String,
+    },
     /// The owner's reserve of a subscription window is reached (`[threads] reserve`): `window`,
     /// its use in percent and status as read, the reserve in percent and when the window resets.
     Reserve {
@@ -549,6 +575,9 @@ impl Delegation {
 impl std::fmt::Display for Delegation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::MixedTeamRoute => write!(f, "Omit provider and model when you set kind."),
+            Self::NoTeamRoute => write!(f, "No model and account can run this kind now. Ask the owner to check the team ladder and usage, or do the task in this thread."),
+            Self::TeamFollowUp => write!(f, "This thread records a team follow-up. Send the message to the original task thread."),
             Self::NoSuchThread => f.write_str(
                 "no such thread among the sub-agents you started; threads_list shows them",
             ),
@@ -671,6 +700,16 @@ pub fn final_answer(entries: &[Entry]) -> String {
         .iter()
         .rposition(|entry| matches!(entry.event, Event::User { .. }))
         .map_or(0, |index| index + 1);
+    if let Some(answer) = entries[start..]
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.event {
+            Event::TeamResult { text, .. } => Some(text),
+            _ => None,
+        })
+    {
+        return answer.clone();
+    }
     entries[start..]
         .iter()
         .filter_map(|entry| match &entry.event {
@@ -727,7 +766,7 @@ impl Threads {
 
     /// Refuses background work past the owner's reserve of `account`; whether the daily counts
     /// apply: only when no usage reading decides.
-    fn check_reserve(&self, account: &str) -> Result<bool, Delegation> {
+    pub(super) fn check_reserve(&self, account: &str) -> Result<bool, Delegation> {
         match self.background(account) {
             Background::Paused(pause) => Err(Delegation::reserve(pause, self.limits().reserve)),
             Background::Allowed { .. } => Ok(false),
@@ -764,6 +803,9 @@ impl Threads {
     async fn delegates(&self, row: &ThreadRow) -> anyhow::Result<()> {
         if row.archived_at.is_some() || self.chain_archived(row.id).await? {
             bail!(Delegation::CallerArchived);
+        }
+        if row.team_workspace.is_some() {
+            bail!(Delegation::TeamFollowUp);
         }
         let max_depth = self.max_depth();
         if row.depth >= max_depth {
@@ -878,6 +920,15 @@ impl Threads {
         Ok(())
     }
 
+    pub(super) async fn check_start_today(&self, account: &str) -> anyhow::Result<()> {
+        let limit = self.limits().children_per_day;
+        let today = self.started_since(account, Utc::now() - DAY).await?;
+        if today >= u64::try_from(limit).unwrap_or(u64::MAX) {
+            bail!(Delegation::TooManyToday { limit });
+        }
+        self.check_turns_today(account).await
+    }
+
     /// How many of `children` are in a turn or waiting for an agent: only an open thread runs
     /// one.
     async fn running_among(&self, children: &[ThreadId]) -> usize {
@@ -885,6 +936,7 @@ impl Threads {
         children
             .iter()
             .filter_map(|id| open.get(id))
+            .filter(|assistant| !assistant.is_team_follow_up())
             .filter(|assistant| {
                 matches!(
                     assistant.status(),
@@ -956,18 +1008,33 @@ impl Threads {
         turn: Option<u64>,
         child: ChildTask,
     ) -> anyhow::Result<StartedChild> {
+        self.start_child_with(parent, turn, child, None).await
+    }
+
+    pub(super) async fn start_child_with(
+        &self,
+        parent: ThreadId,
+        turn: Option<u64>,
+        child: ChildTask,
+        follow_up: Option<FollowUp>,
+    ) -> anyhow::Result<StartedChild> {
         let starting = self.children.starting.lock().await;
         let Some(parent_row) = self.get(parent).await? else {
             bail!(Delegation::NoSuchThread);
         };
         self.delegates(&parent_row).await?;
-        let provider = child
-            .provider
-            .clone()
-            .unwrap_or_else(|| parent_row.provider.clone());
-        if !self.providers().contains(&provider.as_str()) {
+        let requested_provider = child.provider.as_deref().unwrap_or(&parent_row.provider);
+        if child.kind.is_some() && (child.provider.is_some() || child.model.is_some()) {
+            bail!(Delegation::MixedTeamRoute);
+        }
+        // A team route takes its provider from the team policy, and `team_route` skips every
+        // provider that `providers()` does not list. A follow-up keeps its parent's provider.
+        if child.kind.is_none()
+            && follow_up.is_none()
+            && !self.providers().contains(&requested_provider)
+        {
             bail!(Delegation::Provider {
-                given: provider,
+                given: requested_provider.into(),
                 configured: self.providers().join(", "),
             });
         }
@@ -986,13 +1053,14 @@ impl Threads {
         {
             let earlier = ThreadRow::from_model(earlier)?;
             if let Some(seq) = self
-                .retried(parent, turn, &child, &title, &provider, &earlier)
+                .retried(parent, turn, &child, &title, requested_provider, &earlier)
                 .await?
             {
                 return Ok(StartedChild {
                     row: earlier,
                     joined: true,
                     seq,
+                    step: None,
                 });
             }
             bail!(Delegation::Reused {
@@ -1000,22 +1068,47 @@ impl Threads {
                 child: earlier.id,
             });
         }
-        // The sub-agent's turn follows what the calling turn followed: a turn of wake origin
-        // gives its own to it (see `Assistant::origin_of`).
-        let origin = self.opened(parent).await?.origin_of(turn).await?;
-        // Under the start lock: two starts never both pass. The owner's reserve first, from
-        // Fronde's own book: nothing the agent says changes it.
-        // The sub-agent spends the account it will run on: its parent's, which it copies, on
-        // the parent's provider; the default on another. Nothing when that is none.
-        let chosen = parent_row
-            .account
-            .as_deref()
-            .filter(|_| provider == parent_row.provider);
-        let account = self.account_or_refuse(&provider, chosen)?;
+        let origin = match &follow_up {
+            Some(follow_up) => {
+                if follow_up.cancel.is_cancelled()
+                    || self.chain_archived(follow_up.workspace).await?
+                {
+                    bail!(Delegation::Archived);
+                }
+                follow_up.origin.clone()
+            }
+            None => self.opened(parent).await?.origin_of(turn).await?,
+        };
+        let route = match (&follow_up, child.kind) {
+            (Some(follow_up), _) => Some(
+                self.team_route(
+                    follow_up.kind,
+                    follow_up.first_step,
+                    follow_up.author.as_ref(),
+                )
+                .await?,
+            ),
+            (None, Some(kind)) => Some(self.team_route(kind, 0, None).await?),
+            (None, None) => None,
+        };
+        let provider = route
+            .as_ref()
+            .map_or(requested_provider, |route| route.provider.as_str());
+        let chosen = route
+            .as_ref()
+            .map(|route| route.account.as_str())
+            .or_else(|| {
+                parent_row
+                    .account
+                    .as_deref()
+                    .filter(|_| provider == parent_row.provider)
+            });
+        let account = self.account_or_refuse(provider, chosen)?;
         let counts = self.check_reserve(&account)?;
         let limits = self.limits();
         let kept = self.kept_children(parent).await?;
-        if self.running_among(&kept).await >= limits.children_running {
+        // The original turn still holds the running place for its follow-up.
+        if follow_up.is_none() && self.running_among(&kept).await >= limits.children_running {
             bail!(Delegation::TooManyRunning {
                 limit: limits.children_running
             });
@@ -1025,15 +1118,8 @@ impl Threads {
                 limit: limits.children_kept
             });
         }
-        // The daily counts are the safety net when no usage reading decides.
         if counts {
-            let today = self.started_since(&account, Utc::now() - DAY).await?;
-            if today >= u64::try_from(limits.children_per_day).unwrap_or(u64::MAX) {
-                bail!(Delegation::TooManyToday {
-                    limit: limits.children_per_day
-                });
-            }
-            self.check_turns_today(&account).await?;
+            self.check_start_today(&account).await?;
         }
         Pauses::at(&self.children.pauses.start).await;
         let transaction = fronde_db::begin_write(&self.db).await?;
@@ -1047,29 +1133,62 @@ impl Threads {
                 child.client_request_id.as_deref(),
             )
             .await?;
-        if let Some(model) = &child.model {
+        let model = route
+            .as_ref()
+            .map(|route| route.model.clone())
+            .or(child.model);
+        let workspace = follow_up.as_ref().map(|follow_up| follow_up.workspace);
+        if route.is_some() || model.is_some() {
             threads::Entity::update_many()
+                .col_expr(threads::Column::Provider, Expr::value(provider.to_owned()))
                 .col_expr(threads::Column::Model, Expr::value(model.clone()))
-                .col_expr(threads::Column::UpdatedAt, Expr::value(Utc::now()))
+                .col_expr(
+                    threads::Column::Account,
+                    Expr::value(chosen.map(str::to_owned)),
+                )
+                .col_expr(
+                    threads::Column::TeamWorkspace,
+                    Expr::value(workspace.map(|id| id.0)),
+                )
                 .filter(threads::Column::Id.eq(row.id.0))
                 .exec(&transaction)
                 .await?;
-            row.model = Some(model.clone());
+            row.provider = provider.to_owned();
+            row.model = model;
+            row.account = chosen.map(str::to_owned);
+            row.team_workspace = workspace;
         }
         transaction.commit().await?;
         self.changes.notify();
         if let (Some(client_request_id), Some(turn)) = (&child.client_request_id, turn) {
-            self.children
-                .handoff
-                .remember_retry(parent, client_request_id, row.id, turn);
+            self.children.handoff.remember_retry(
+                parent,
+                client_request_id,
+                row.id,
+                turn,
+                child.kind,
+            );
         }
+        let step = route.as_ref().map(|route| route.step);
+        let work = match follow_up {
+            Some(follow_up) => Some(TurnWork::FollowUp {
+                cancel: follow_up.cancel.child_token(),
+                completed: follow_up.completed,
+            }),
+            None => child.kind.zip(route).map(|(kind, route)| TurnWork::Task {
+                kind,
+                route,
+                task: child.task.clone(),
+            }),
+        };
         let sent = match self.opened(row.id).await {
             Ok(assistant) => assistant
-                .try_send_from(child.task, Some(parent_row.title.clone()), origin)
+                .try_send_with(child.task, Some(parent_row.title.clone()), origin, work)
                 .await
                 .map_err(|refused| match refused {
                     Refused::Busy => anyhow::Error::new(Delegation::Busy),
                     Refused::Archived => anyhow::Error::new(Delegation::Archived),
+                    Refused::TeamFollowUp => anyhow::Error::new(Delegation::TeamFollowUp),
                 }),
             Err(error) => Err(error),
         };
@@ -1100,6 +1219,7 @@ impl Threads {
             row,
             joined: false,
             seq,
+            step,
         })
     }
 
@@ -1120,14 +1240,17 @@ impl Threads {
         let Some(client_request_id) = &child.client_request_id else {
             return Ok(None);
         };
-        let same_turn =
-            self.children
-                .handoff
-                .started_in(parent, client_request_id, earlier.id, turn);
+        let same_turn = self.children.handoff.started_in(
+            parent,
+            client_request_id,
+            earlier.id,
+            turn,
+            child.kind,
+        );
         if !same_turn
             || earlier.title != title
-            || earlier.provider != provider
-            || earlier.model != child.model
+            || (child.kind.is_none()
+                && (earlier.provider != provider || earlier.model != child.model))
         {
             return Ok(None);
         }
@@ -1160,6 +1283,9 @@ impl Threads {
         // sub-agent itself is idle, or the send is refused below as busy.
         let _starting = self.children.starting.lock().await;
         self.check_delegate(caller).await?;
+        if row.team_workspace.is_some() {
+            bail!(Delegation::TeamFollowUp);
+        }
         let account = self.account_or_refuse(&row.provider, row.account.as_deref())?;
         let counts = self.check_reserve(&account)?;
         let kept = self.kept_children(caller).await?;
@@ -1178,6 +1304,7 @@ impl Threads {
             Ok(None) => bail!("the message to sub-agent {target} could not be logged"),
             Err(Refused::Busy) => bail!(Delegation::Busy),
             Err(Refused::Archived) => bail!(Delegation::Archived),
+            Err(Refused::TeamFollowUp) => bail!(Delegation::TeamFollowUp),
         }
     }
 
@@ -1370,6 +1497,7 @@ impl Threads {
         let deadline = tokio::time::Instant::now() + timeout;
         let mut seen = seq;
         let mut open_cards = HashSet::new();
+        let mut follow_up = None;
         let stopped = loop {
             for entry in assistant.log().since(seen) {
                 seen = entry.seq;
@@ -1380,6 +1508,18 @@ impl Threads {
                     Event::RequestClosed { id, .. } => {
                         open_cards.remove(&id);
                     }
+                    Event::TeamFollowUp { thread, .. } => {
+                        follow_up = self
+                            .open
+                            .lock()
+                            .await
+                            .get(&thread)
+                            .cloned()
+                            .map(|assistant| {
+                                let live = assistant.log().subscribe();
+                                (assistant, live, 0, HashSet::new())
+                            });
+                    }
                     // The turn's end comes through the handoff, once decided.
                     _ => {}
                 }
@@ -1389,6 +1529,27 @@ impl Threads {
             }
             if assistant.status() == ThreadStatus::Queued {
                 break ChildEnd::Queued;
+            }
+            if let Some((assistant, _, seen, open_cards)) = &mut follow_up {
+                for entry in assistant.log().since(*seen) {
+                    *seen = entry.seq;
+                    match entry.event {
+                        Event::Request { id, .. } => {
+                            open_cards.insert(id);
+                        }
+                        Event::RequestClosed { id, .. } => {
+                            open_cards.remove(&id);
+                        }
+                        Event::TurnEnded { .. } => open_cards.clear(),
+                        _ => {}
+                    }
+                }
+                if !open_cards.is_empty() {
+                    break ChildEnd::WaitingForUser;
+                }
+                if assistant.status() == ThreadStatus::Queued {
+                    break ChildEnd::Queued;
+                }
             }
             if parent.current_turn().await != caller_turn || !parent.agent_running() {
                 break ChildEnd::GaveUp;
@@ -1410,6 +1571,16 @@ impl Threads {
                     }
                 }
                 received = parent_live.recv() => {
+                    if let Err(RecvError::Closed) = received {
+                        break ChildEnd::GaveUp;
+                    }
+                }
+                received = async {
+                    match &mut follow_up {
+                        Some((_, live, ..)) => live.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
                     if let Err(RecvError::Closed) = received {
                         break ChildEnd::GaveUp;
                     }
@@ -1710,14 +1881,17 @@ mod tests {
     fn retries_go_with_the_turn_that_started_them() {
         let handoff = Handoff::default();
         let (parent, other, child) = (ThreadId(1), ThreadId(5), ThreadId(2));
-        handoff.remember_retry(parent, "a", child, 4);
-        handoff.remember_retry(other, "a", ThreadId(6), 4);
-        assert!(handoff.started_in(parent, "a", child, 4));
-        assert!(!handoff.started_in(parent, "a", child, 5), "another turn");
-        handoff.turn_ended(parent, 4, result(""));
-        assert!(!handoff.started_in(parent, "a", child, 4));
+        handoff.remember_retry(parent, "a", child, 4, None);
+        handoff.remember_retry(other, "a", ThreadId(6), 4, None);
+        assert!(handoff.started_in(parent, "a", child, 4, None));
         assert!(
-            handoff.started_in(other, "a", ThreadId(6), 4),
+            !handoff.started_in(parent, "a", child, 5, None),
+            "another turn"
+        );
+        handoff.turn_ended(parent, 4, result(""));
+        assert!(!handoff.started_in(parent, "a", child, 4, None));
+        assert!(
+            handoff.started_in(other, "a", ThreadId(6), 4, None),
             "another parent's"
         );
     }

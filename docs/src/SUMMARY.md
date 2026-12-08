@@ -74,3 +74,4 @@
   - [0016. Services and gateway](explanation/decisions/0016-services-and-gateway.md)
   - [0017. The browser extension](explanation/decisions/0017-browser-extension.md)
   - [0018. The React interface](explanation/decisions/0018-react-interface.md)
+  - [0024. Team policy for delegated tasks](explanation/decisions/0024-team-policy.md)

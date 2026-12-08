@@ -558,7 +558,7 @@ impl Default for AgentLimits {
 /// included, may spend of the subscription's quota in the background: `reserve` keeps a share of
 /// each subscription window for the owner, read from the provider's usage readings, and the
 /// daily counts apply only when no reading decides.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ThreadsConfig {
     /// Agent processes running at once, the main thread's included; at least 1.
@@ -598,6 +598,7 @@ pub struct ThreadsConfig {
     /// window's use reaches `100% - reserve`, sub-agents are neither started nor sent messages,
     /// and their results wait for the owner's next message. `"0%"` turns it off.
     pub reserve: Percent,
+    pub team: fronde_protocol::team::TeamPolicy,
 }
 
 /// A percentage from `"0%"` to `"100%"`, written with its sign: `"30%"`.
@@ -652,6 +653,7 @@ impl Default for ThreadsConfig {
             child_turn_timeout: std::time::Duration::from_secs(30 * 60),
             wakes_without_owner: 10,
             reserve: Percent(30),
+            team: Default::default(),
         }
     }
 }

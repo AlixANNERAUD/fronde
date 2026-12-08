@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod interface;
 pub mod request;
+pub mod team;
 pub mod text;
 pub mod usage;
 
@@ -101,6 +102,16 @@ pub enum Event {
     },
     TurnEnded {
         outcome: TurnOutcome,
+    },
+    /// A review or retry that shares the current task's workspace.
+    TeamFollowUp {
+        thread: ThreadId,
+        text: String,
+    },
+    /// The final answer of a task with a review or a retry.
+    TeamResult {
+        text: String,
+        reviewed: bool,
     },
     Notice {
         text: String,

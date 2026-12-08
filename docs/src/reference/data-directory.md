@@ -20,7 +20,7 @@ and, separately, a key file.
 | `agent/` | The main thread's agent's working directory. It starts empty. |
 | `sources/<name>/home/` | The named MCP command source's working directory, default `HOME` and `TMPDIR`. Created when the source starts. |
 | `home/` | The main thread's agent's home (`HOME`): Claude's sign-in and settings (`.claude.json`, `.claude/`), its sessions' transcripts, and `tmp/`, its `TMPDIR`. Your own `~/.claude` is never used. See [Sign Fronde in to Claude](../how-to/sign-in-to-claude.md). |
-| `threads/<id>/work/` | Thread `<id>`'s agent's working directory, for every thread but the main one. Created private (0700) when that thread's agent first starts. |
+| `threads/<id>/work/` | Thread `<id>`'s agent's working directory, for each ordinary thread except the main one. Fronde creates it private (0700) at the first start. A team review or retry uses the original task's working directory. |
 | `threads/<id>/home/` | Thread `<id>`'s agent's home, with its `tmp/`: its own Claude settings and transcripts, never another thread's. Fronde installs the thread's instructions and skills here at each agent start. |
 | `accounts/<name>/codex/` | The Codex account `<name>`'s Codex home (`CODEX_HOME`), private (0700): its sign-in, `auth.json`, which Codex writes and refreshes, its sessions, and `config.toml`, which Fronde writes again at each agent start. Every thread on the account shares it. Fronde never reads `auth.json`. See [Connect a Codex account](../how-to/connect-a-codex-account.md). |
 | `accounts/<name>/login/` | The staging home of the Codex CLI while it signs the account in (`fronde account login`, or the card in the chat), with its `CODEX_HOME` in `codex/`. Fronde makes it again, empty, for each sign-in, moves the new `auth.json` to `accounts/<name>/codex/` and removes it. No agent can write it. |
@@ -35,10 +35,11 @@ parent if another thread started it, the id of its agent session, resumed after 
 the agent allows it, the subscription account picked for it, empty for the default,
 and when it was archived) and a stream of numbered entries, with the log id
 pages use to notice a new conversation. The chat is thread 1, over the stream `conversation`.
-Each thread's agent has its own working directory and home: `agent/` and `home/` for the main
-thread, and `threads/<id>/work/` and `threads/<id>/home/` for the others. Its sandbox lets it
-read and write those two and no other thread's, and on a Codex account that account's Codex home
-and no other account's (see [Security](../explanation/security.md#threads)).
+The main thread uses `agent/` and `home/`. Other threads use `threads/<id>/work/` and
+`threads/<id>/home/`. A team review or retry has its own home and uses the workspace recorded
+for the original task. The sandbox lets an agent read and write those two directories and no other
+thread's, and on a Codex account that account's Codex home and no other account's. See
+[Security](../explanation/security.md#threads).
 
 To start a new conversation, stop Fronde, delete `fronde.db`, `fronde.db-wal` and `fronde.db-shm`,
 and start it again. This also drops the memory's search index, rebuilt at the start, signs every

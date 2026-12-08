@@ -395,6 +395,18 @@ the history gives no reason, the entry says so.
   the system prompt and the skills copy. A live check must confirm that Codex follows the
   instructions and loads the skills.
 
+- 2026-12-08, team policy. Surface: `threads_start` and the hub instructions. Change: ask
+  the parent to give the task kind. Refuse mixed legacy and policy arguments. Explain when no
+  route can start. Expected: the parent can delegate without selecting a provider or model.
+  Observed: pending.
+- 2026-12-08, same change. Surface: `threads/team.rs` and `threads/children.rs`. Change: give
+  reviewers the original task and the author's result. Ask for `PASS` or `REJECT` on the first
+  line. Give retry turns the original task, the last result and the review history. Return the
+  review status and the final result to the parent. Direct follow-up messages to the original
+  thread and prevent delegation from a follow-up. Expected: one parent result after the
+  review or retry. Observed: pending. Evaluation:
+  `team_escalates_after_two_rejections_and_delivers_one_result`.
+
 ## Agent cannot use a service
 
 - 2026-12-08, `feat: serve the service gateway`. Surface: gateway refusals and credential hint.

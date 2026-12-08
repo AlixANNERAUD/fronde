@@ -486,6 +486,44 @@ child_turn_timeout = "30m"
 wakes_without_owner = 10
 ```
 
+### `[threads.team]`
+
+Fronde uses this policy for a `threads_start` call with a `kind`. Each kind has a ladder.
+Each step is a list of model choices. Fronde tries the steps in order. Within a step it prefers
+known headroom, then the most headroom, then the fewest active or queued turns on the account.
+When usage is unknown, the daily limits apply. An empty ladder prevents starts of that kind.
+
+| Setting | Default |
+| --- | --- |
+| `lookup` | Haiku |
+| `mechanical` | Haiku, then Sonnet |
+| `implement` | Sonnet, then Opus |
+| `hard` | Opus |
+| `review` | Sonnet, then Opus. An automatic review skips the author's model. |
+| `cross_review` | `true`. Review workspace changes from implementation and mechanical tasks. |
+| `escalate` | `true`. Try a later step after failure or repeated rejection. |
+| `review_rejections` | `2`. Set a number from 1 to 255. |
+
+Each choice has a `provider` and an exact model identifier in `model`. An optional
+`model_prefix` permits a model family. If the catalog has no exact match, Fronde takes its first
+identifier with that prefix. It skips a choice with no match. Before a catalog is available,
+it tries the exact identifier. The default
+choices use the Claude Code family alias and a versioned prefix, for example `sonnet` and
+`claude-sonnet-`.
+
+```toml
+[threads.team]
+cross_review = true
+escalate = true
+review_rejections = 2
+implement = [
+  [{ provider = "claude", model = "sonnet", model_prefix = "claude-sonnet-" }],
+  [{ provider = "claude", model = "opus", model_prefix = "claude-opus-" }],
+]
+```
+
+Set only the values you want to change. Restart Fronde to apply the policy.
+
 ## Environment variables
 
 | Variable | Meaning |

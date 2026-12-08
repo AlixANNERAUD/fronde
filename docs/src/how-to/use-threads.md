@@ -80,6 +80,13 @@ Stop in a sub-agent's own thread stops that sub-agent; its parent is told it end
 *(interrompu)*. A sub-agent's turn that runs longer than 30 minutes is stopped the same way, with
 *Délai dépassé* in its thread.
 
+## See the review or retry of a task
+
+Open the original task's thread to see which model did the work and whether a second model reviewed
+it. A passed review shows *Vérifié par un second modèle*. A review or retry has its own thread
+under the same parent. The original task's notice gives
+its thread number. The parent receives the final result after the follow-up ends.
+
 ## When the subscription's limit is reached
 
 When your subscription's 5-hour or weekly window is used up, Claude refuses the turn, and the

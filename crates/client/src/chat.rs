@@ -360,7 +360,17 @@ impl Chat {
                     self.unwoken = true;
                 }
             }
-            Event::Notice { text } => self.push(seq, Item::Notice { text }),
+            Event::Notice { text } | Event::TeamFollowUp { text, .. } => {
+                self.push(seq, Item::Notice { text });
+            }
+            Event::TeamResult { text, reviewed } => {
+                let text = if reviewed {
+                    format!("Vérifié par un second modèle.\n\n{text}")
+                } else {
+                    text
+                };
+                self.push(seq, Item::Notice { text });
+            }
             Event::Request {
                 id,
                 card,

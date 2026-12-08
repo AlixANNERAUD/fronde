@@ -24,6 +24,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use fronde_db::DatabaseConnection;
 use fronde_entity::{stream_entries, streams, threads};
+use fronde_protocol::team::TeamPolicy;
 use fronde_protocol::{Card, Outcome, RequestId, ThreadStatus, ThreadSummary};
 use fronde_requests::{Ask, Caller, Journal, LateAnswer, Requests, Waiter};
 use sea_orm::sea_query::Expr;
@@ -43,6 +44,7 @@ use crate::sign_in::SignIn;
 use crate::tokens::Tokens;
 
 mod children;
+pub(crate) mod team;
 pub(crate) mod wakes;
 
 pub(crate) use children::Handoff;
@@ -115,6 +117,7 @@ pub struct ThreadRow {
     /// The account picked for it; `None`, or a pick no longer configured, runs it on its
     /// provider's default, looked up at each start ([`Accounts::for_thread`]).
     pub account: Option<String>,
+    team_workspace: Option<ThreadId>,
 }
 
 impl ThreadRow {
@@ -138,6 +141,7 @@ impl ThreadRow {
             updated_at: row.updated_at,
             archived_at: row.archived_at,
             account: row.account,
+            team_workspace: row.team_workspace.map(ThreadId),
         })
     }
 }
@@ -673,6 +677,7 @@ pub struct Threads {
     tails: Mutex<HashMap<ThreadId, Tail>>,
     /// What the threads' agents may do with sub-agents: see [`children`].
     children: children::Children,
+    team: TeamPolicy,
     /// Itself, as the assistants reach it to wake a parent: see [`wakes`].
     registry: Registry,
 }
@@ -724,6 +729,27 @@ impl Threads {
         accounts: Accounts,
         budget: Budget,
     ) -> anyhow::Result<Arc<Self>> {
+        Self::open_accounts_with_team(
+            db,
+            data_dir,
+            spec,
+            connector,
+            accounts,
+            budget,
+            TeamPolicy::default(),
+        )
+        .await
+    }
+
+    pub async fn open_accounts_with_team(
+        db: DatabaseConnection,
+        data_dir: &Path,
+        spec: AgentSpec,
+        connector: Connector,
+        accounts: Accounts,
+        budget: Budget,
+        team: TeamPolicy,
+    ) -> anyhow::Result<Arc<Self>> {
         let accounts = Arc::new(accounts);
         ensure_main(&db, spec.provider.id)
             .await
@@ -774,6 +800,7 @@ impl Threads {
             handoff: handoff.clone(),
             registry: registry.clone(),
             limits: budget.limits,
+            team_follow_up: false,
         };
         let (main, _) = Assistant::open(
             ThreadId::MAIN,
@@ -802,6 +829,7 @@ impl Threads {
             changes,
             tails: Mutex::new(HashMap::new()),
             children: children::Children::new(handoff, budget.limits),
+            team,
             registry: registry.clone(),
         });
         // Set before any thread but the main one opens: a turn's end may wake its parent.
@@ -873,6 +901,7 @@ impl Threads {
         };
         // Once the thread is in `open`, which the parent's wake goes through.
         if let Some(answer) = interrupted
+            && !assistant.is_team_follow_up()
             && let Err(error) = Box::pin(self.child_ended(id, TurnOutcome::Error, &answer)).await
         {
             tracing::error!(
@@ -913,10 +942,15 @@ impl Threads {
             handoff: self.children.handoff.clone(),
             registry: self.registry.clone(),
             limits: self.limits(),
+            team_follow_up: row.team_workspace.is_some(),
         };
         // Only a thread's sub-agent wakes its parent.
         let parent = match row.started_by {
-            StartedBy::Thread(starter) if row.parent == Some(starter) => Some(starter),
+            StartedBy::Thread(starter)
+                if row.parent == Some(starter) && row.team_workspace.is_none() =>
+            {
+                Some(starter)
+            }
             _ => None,
         };
         let turn_timeout = row.parent.map(|_| self.limits().child_turn_timeout);
@@ -966,12 +1000,18 @@ impl Threads {
     }
 
     /// How thread `row`'s agent starts: its provider's spec, with the thread's own directories
-    /// (the base's for the main thread) and scope name, and a sub-agent's own system prompt: see
-    /// [`bound_spec`]. Its account is its [`Signer`]'s. `None` when its provider is not
-    /// configured.
+    /// (the base's for the main thread; a team follow-up shares its original task's working
+    /// directory) and scope name, and a sub-agent's own system prompt: see [`bound_spec`]. Its
+    /// account is its [`Signer`]'s. `None` when its provider is not configured.
     fn spec_for(&self, row: &ThreadRow) -> Option<AgentSpec> {
         let base = provider_spec(&self.spec, &self.accounts, &row.provider)?;
-        let dirs = (row.id != ThreadId::MAIN).then(|| thread_dirs(&self.data_dir, row.id));
+        let dirs = (row.id != ThreadId::MAIN).then(|| {
+            let mut dirs = thread_dirs(&self.data_dir, row.id);
+            if let Some(workspace) = row.team_workspace {
+                dirs.work = thread_dirs(&self.data_dir, workspace).work;
+            }
+            dirs
+        });
         Some(bound_spec(&base, row.id, row.parent.is_some(), dirs))
     }
 
@@ -1410,7 +1450,7 @@ impl Threads {
         let (Some(parent), StartedBy::Thread(starter)) = (row.parent, &row.started_by) else {
             return;
         };
-        if *starter != parent {
+        if *starter != parent || row.team_workspace.is_some() {
             return;
         }
         let assistant = match self.assistant(parent).await {

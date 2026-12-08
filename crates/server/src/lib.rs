@@ -1359,9 +1359,16 @@ async fn start_with_stdio(
                 env: codex::login_environment(&config),
             }));
             let connector = agent_home::connector(connector, data_dir.clone(), executable, path)?;
-            let threads =
-                Threads::open_accounts(db.clone(), &data_dir, spec, connector, bindings, budget)
-                    .await?;
+            let threads = Threads::open_accounts_with_team(
+                db.clone(),
+                &data_dir,
+                spec,
+                connector,
+                bindings,
+                budget,
+                config.threads.team.clone(),
+            )
+            .await?;
             let secrets = SecretStore::new(backends.clone(), ephemeral.clone())
                 .reserving(account_secrets(&config), [claude_origin()?]);
             let requests = Requests::open_with(db.clone(), threads.clone(), Some(secrets)).await?;

@@ -10,6 +10,7 @@ use crate::log::{ConversationLog, Event, ToolState, TurnOutcome};
 use crate::permission;
 use crate::provider::Provider;
 use crate::sign_in::{self, DeviceCode};
+use crate::threads::team::{self, TurnWork};
 use crate::threads::wakes::{self, Opened, Queue, Wake};
 use crate::threads::{
     self, Changes, Delegation, Handoff, Limits, Pause, Pool, Registry, Signer, Slot, ThreadId,
@@ -105,6 +106,7 @@ pub(crate) struct Shared {
     pub(crate) registry: Registry,
     /// What threads may do with sub-agents: the wake budget and the wake turns' time cap.
     pub(crate) limits: Limits,
+    pub(crate) team_follow_up: bool,
 }
 
 pub struct Assistant {
@@ -124,6 +126,7 @@ pub struct Assistant {
     pool: Arc<Pool>,
     /// You started this thread: its agent may take the pool's last slot.
     started_by_user: bool,
+    team_follow_up: bool,
     log: ConversationLog,
     db: DatabaseConnection,
     /// The thread is archived: it refuses messages.
@@ -206,6 +209,8 @@ pub enum Refused {
     Busy,
     /// The thread is archived: it receives no message.
     Archived,
+    /// The follow-up shares the original task's workspace and runs only once.
+    TeamFollowUp,
 }
 
 struct Turn {
@@ -246,6 +251,7 @@ struct Start {
     /// It waits for the requests to be set before it starts: it may come at start, before
     /// them (a wake, the late answers a stop left).
     wait_requests: bool,
+    work: Option<TurnWork>,
 }
 
 /// A connected agent and the task recording its events.
@@ -302,6 +308,7 @@ impl Assistant {
             handoff,
             registry,
             limits,
+            team_follow_up,
         } = shared;
         let log = ConversationLog::open(&db, &topic).await?;
         let assistant = Arc::new(Self {
@@ -313,6 +320,7 @@ impl Assistant {
             tokens,
             pool,
             started_by_user,
+            team_follow_up,
             log,
             db,
             archived: AtomicBool::new(archived),
@@ -559,6 +567,12 @@ impl Assistant {
                 .await;
             }
             Err(Refused::Busy) => self.append(Event::Notice { text: BUSY.into() }).await,
+            Err(Refused::TeamFollowUp) => {
+                self.append(Event::Notice {
+                    text: Delegation::TeamFollowUp.to_string(),
+                })
+                .await;
+            }
         }
     }
 
@@ -583,8 +597,21 @@ impl Assistant {
         by: Option<String>,
         origin: Option<WokenBy>,
     ) -> Result<Option<u64>, Refused> {
+        self.try_send_with(text, by, origin, None).await
+    }
+
+    pub(crate) async fn try_send_with(
+        self: &Arc<Self>,
+        text: String,
+        by: Option<String>,
+        origin: Option<WokenBy>,
+        work: Option<TurnWork>,
+    ) -> Result<Option<u64>, Refused> {
         if self.archived.load(Ordering::SeqCst) {
             return Err(Refused::Archived);
+        }
+        if self.team_follow_up && !matches!(&work, Some(TurnWork::FollowUp { .. })) {
+            return Err(Refused::TeamFollowUp);
         }
         // The turn is locked while its start or refusal is logged, as it is while its end is
         // logged: a message sent on seeing `TurnEnded` finds the turn over. Locks are always
@@ -625,6 +652,7 @@ impl Assistant {
                 held,
                 origin,
                 wait_requests: false,
+                work,
             },
         );
         Ok(seq)
@@ -695,7 +723,7 @@ impl Assistant {
     /// answer. When that cannot be told, it gets none either: the answer is dropped where the
     /// owner sees it rather than given to an agent the owner may have archived.
     async fn gets_no_late(&self) -> bool {
-        if self.archived.load(Ordering::SeqCst) {
+        if self.team_follow_up || self.archived.load(Ordering::SeqCst) {
             return true;
         }
         self.under_archived().await.unwrap_or_else(|error| {
@@ -775,6 +803,7 @@ impl Assistant {
                 held,
                 origin: None,
                 wait_requests: true,
+                work: None,
             },
         );
     }
@@ -902,7 +931,10 @@ impl Assistant {
     /// Starts the turn of `start` in the background, `turn` being the turn's slot, locked and
     /// empty.
     fn begin(self: &Arc<Self>, turn: &mut Option<Turn>, start: Start) {
-        let cancel = CancellationToken::new();
+        let cancel = match &start.work {
+            Some(TurnWork::FollowUp { cancel, .. }) => cancel.clone(),
+            _ => CancellationToken::new(),
+        };
         let woken_by = start
             .wake
             .as_ref()
@@ -936,28 +968,20 @@ impl Assistant {
     /// spent.
     fn run(self: Arc<Self>, start: Start, cancel: CancellationToken) -> BoxFuture<'static, ()> {
         Box::pin(async move {
-            let Start {
-                seq,
-                after,
-                prompt,
-                wake,
-                held: carried,
-                origin,
-                wait_requests,
-            } = start;
+            let before = match &start.work {
+                Some(TurnWork::Task { kind, .. })
+                    if self
+                        .registry
+                        .get()
+                        .and_then(Weak::upgrade)
+                        .is_some_and(|registry| registry.reviews(*kind)) =>
+                {
+                    Some(team::snapshot(self.spec.cwd.clone()).await)
+                }
+                _ => None,
+            };
             let mut delivered = false;
-            let from_wake = wake.is_some() || origin.is_some();
-            let outcome = match self
-                .run_turn(
-                    &prompt,
-                    &cancel,
-                    wake.as_ref(),
-                    from_wake,
-                    wait_requests,
-                    &mut delivered,
-                )
-                .await
-            {
+            let mut outcome = match self.run_turn(&start, &cancel, &mut delivered).await {
                 Ok(outcome) => outcome,
                 Err(error) => {
                     tracing::warn!("the turn failed: {error:#}");
@@ -969,22 +993,82 @@ impl Assistant {
                     TurnOutcome::Error
                 }
             };
+            let Start {
+                seq,
+                after,
+                wake,
+                held: carried,
+                work,
+                ..
+            } = start;
             // Nobody waits for the answers any more, and their cards close before the turn: a
             // card being shown holds the lock taken here, and is cancelled below. A request
             // coming in later (a background task of the agent's) finds the turn over rather than
             // one whose requests were already cancelled.
-            let (quiet, stopped) = match self.turn.lock().await.as_mut() {
+            let quiet = match self.turn.lock().await.as_mut() {
                 Some(turn) => {
                     turn.ending = true;
-                    (turn.quiet, turn.stopped)
+                    turn.quiet
                 }
-                None => (false, false),
+                None => false,
             };
             // A question whose call was cut stays open: its answer comes as a message.
-            self.end_requests(seq).await;
+            if self.team_follow_up {
+                self.cancel_requests(seq).await;
+            } else {
+                self.end_requests(seq).await;
+            }
+            let started_team_work = work.is_some();
+            let mut completed = None;
+            let mut team_result = None;
+            match work {
+                Some(TurnWork::Task { kind, route, task }) if !quiet && !cancel.is_cancelled() => {
+                    if let Some(registry) = self.registry.get().and_then(Weak::upgrade) {
+                        let result = TurnResult {
+                            outcome,
+                            answer: threads::final_answer(&self.log.since(after)),
+                        };
+                        if let Some((result, reviewed)) = registry
+                            .finish_team_task(
+                                &self,
+                                team::Task {
+                                    kind,
+                                    route,
+                                    task,
+                                    before,
+                                    cancel: &cancel,
+                                },
+                                result,
+                            )
+                            .await
+                        {
+                            team_result = Some((result, reviewed));
+                        }
+                    }
+                }
+                Some(TurnWork::FollowUp {
+                    completed: sender, ..
+                }) => {
+                    self.release_team_agent();
+                    completed = Some(sender);
+                }
+                _ => {}
+            }
             let mut turn = self.turn.lock().await;
             // Stopped with its tree, or archived: the wakes waiting end with it.
+            let quiet = turn.as_ref().is_some_and(|turn| turn.quiet);
+            let stopped = turn.as_ref().is_some_and(|turn| turn.stopped);
             let dropping = quiet || self.archived.load(Ordering::SeqCst);
+            if cancel.is_cancelled() && started_team_work {
+                outcome = TurnOutcome::Cancelled;
+            } else if let Some((result, reviewed)) = team_result {
+                outcome = result.outcome;
+                self.append(Event::TeamResult {
+                    text: result.answer,
+                    reviewed,
+                })
+                .await;
+            }
             if !dropping {
                 // Past the owner's reserve, the results waiting are held, as past the wake
                 // budget: under the turn's lock, from Fronde's own book.
@@ -1034,7 +1118,9 @@ impl Assistant {
                 };
                 // Stopped with its tree, the one who stopped it knows: no wake. A call that waits
                 // for the turn afterwards reads its end from the stream.
-                if !self
+                if let Some(completed) = completed.take() {
+                    let _ = completed.send(result);
+                } else if !self
                     .handoff
                     .turn_ended_with(self.thread, seq, result, quiet)
                 {
@@ -1109,6 +1195,18 @@ impl Assistant {
                 self.thread
             );
         }
+    }
+
+    pub(crate) fn release_team_agent(&self) {
+        self.session_slot().take();
+    }
+
+    pub(crate) fn is_team_follow_up(&self) -> bool {
+        self.team_follow_up
+    }
+
+    pub(crate) fn signed_in_account(&self) -> Option<String> {
+        self.signer.account()
     }
 
     /// The agent was used now.
@@ -1462,18 +1560,16 @@ impl Assistant {
         });
     }
 
-    /// Runs the turn of `text`, of wake origin when `from_wake`; `delivered` is set once its
-    /// prompt is about to go out.
+    /// Runs one attempt. Sets `delivered` before it sends the prompt.
     async fn run_turn(
         self: &Arc<Self>,
-        text: &str,
+        start: &Start,
         cancel: &CancellationToken,
-        wake: Option<&Wake>,
-        from_wake: bool,
-        wait_requests: bool,
         delivered: &mut bool,
     ) -> anyhow::Result<TurnOutcome> {
-        if wait_requests {
+        let wake = start.wake.as_ref();
+        let from_wake = wake.is_some() || start.origin.is_some();
+        if start.wait_requests {
             // It may come at start, before the requests its turn asks through are set.
             tokio::select! {
                 biased;
@@ -1517,7 +1613,7 @@ impl Assistant {
             lock(&self.wakes).since_owner += 1;
         }
         *delivered = true;
-        let prompt = session.client.prompt(text);
+        let prompt = session.client.prompt(&start.prompt);
         tokio::pin!(prompt);
         // From here the agent has the turn: a sub-agent's may last this long, and so may a turn
         // its result woke.
@@ -1531,6 +1627,7 @@ impl Assistant {
         };
         tokio::pin!(timed_out);
         let mut wedged = false;
+        let mut attempt_timed_out = false;
         let end = tokio::select! {
             // The prompt is polled first so the cancel always reaches the agent after it.
             biased;
@@ -1547,7 +1644,10 @@ impl Assistant {
                     text: format!("{notice} {limit} ([threads] child_turn_timeout)."),
                 })
                 .await;
-                cancel.cancel();
+                attempt_timed_out = start.work.is_some();
+                if !attempt_timed_out {
+                    cancel.cancel();
+                }
                 // Stopped, however the agent ends it.
                 stop_prompt(&session, prompt.as_mut(), &mut wedged)
                     .await
@@ -1561,6 +1661,7 @@ impl Assistant {
             *self.session_slot() = None;
         }
         Ok(match end? {
+            _ if attempt_timed_out => TurnOutcome::Error,
             TurnEnd::Done => TurnOutcome::Done,
             TurnEnd::Cancelled => TurnOutcome::Cancelled,
             TurnEnd::Refused => TurnOutcome::Refused,
@@ -1991,6 +2092,7 @@ impl Start {
             held: Vec::new(),
             origin: None,
             wait_requests: true,
+            work: None,
         }
     }
 }

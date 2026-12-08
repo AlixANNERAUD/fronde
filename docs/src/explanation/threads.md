@@ -222,9 +222,10 @@ background work may run before it tries.
 
 Readings, the reserve and the daily counts belong to a subscription account: the one the thread
 runs on, the pick for it or else the default of its provider (see
-[`[accounts.<name>]`](../reference/configuration.md#accountsname)). A sub-agent runs on its root
-thread's account: it copies its parent's pick when it is made. A switch of a conversation to
-another account (never while a turn runs or waits in it or under it) moves the whole tree at once,
+[`[accounts.<name>]`](../reference/configuration.md#accountsname)). A sub-agent started without
+a task kind copies its parent's account. A start with `kind` uses the
+[team policy](../reference/configuration.md#threadsteam) to select an account. A switch of a
+conversation to another account (never while a turn runs or waits in it or under it) moves the whole tree at once,
 stopping its idle agents, which resume the same sessions in the same homes on the new account at
 the next message. Background work on an account stops at that account's line, never at another's.
 `threads_list` names the account a sub-agent of the caller would run on beside each provider's
@@ -259,3 +260,24 @@ is not a coding tool: each sub-agent has its own confined directories rather tha
 git checkout, there is no mode to raise (permissions are cards), the providers and models come
 from `threads_list` rather than a tool of their own, and Claude Code's own sub-agents (`Task`)
 stay off, so that every sub-agent is a Fronde thread you can see, confine and stop.
+
+## Reviews and retries
+
+Fronde checks the original workspace before and after a successful implementation or mechanical
+task. It compares files and symbolic links. It skips Git metadata. If the scan cannot complete, it
+requests a review. The scan covers up to 4096 entries and 64 MiB of file contents. It does not
+track files outside the workspace or writes to outside services.
+
+The reviewer runs in the same workspace and has its own home and session. It receives the task
+and the author's result. Fronde asks it to inspect the files and return a verdict. If no different
+model can review within the configured limits, the result says the review could not finish.
+
+A failed attempt or repeated rejection can start a retry on a later step. The retry sees the
+original task, the last result and the review history. It can continue from the files already
+present. A manual stop cancels the follow-up in progress. A restart interrupts the workflow.
+
+A review or retry uses the original task's running place. It counts against the kept and daily
+limits. A wait for the task also reports a card or a slot wait in the review or retry.
+The original task returns the combined result once. Its log gives the thread number of each
+follow-up. A follow-up runs one turn and cannot delegate. Send additional messages to the
+original task.
