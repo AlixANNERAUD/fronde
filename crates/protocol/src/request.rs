@@ -170,8 +170,14 @@ impl Card {
                 text("message", message, MAX_MESSAGE, true)?;
                 if let Some(url) = url {
                     text("url", url, MAX_URL, false)?;
-                    if !url.starts_with("https://") {
+                    let Some(rest) = url.strip_prefix("https://") else {
                         return Err("a form's url must start with https://".into());
+                    };
+                    // `https://example.com@evil.example/` opens `evil.example`: the button
+                    // names the host the page is on, never a user name before it.
+                    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+                    if authority.contains('@') {
+                        return Err("a form's url must not name a user before its host".into());
                     }
                 }
                 for call in during {
@@ -2197,10 +2203,13 @@ mod tests {
             url: Some(url.into()),
         };
         assert_eq!(form("https://auth.openai.com/codex/device").check(), Ok(()));
+        assert_eq!(form("https://example.com/a?b=c@d#e@f").check(), Ok(()));
         for url in [
             "http://auth.openai.com/",
             "javascript:alert(1)",
             "https://a\u{202e}b/",
+            "https://auth.openai.com@evil.example/device",
+            "https://user@evil.example",
         ] {
             assert!(form(url).check().is_err(), "{url}");
         }
