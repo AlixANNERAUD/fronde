@@ -131,6 +131,7 @@ fn question() -> Card {
         replaced: false,
         during: Vec::new(),
         url: None,
+        body: None,
     }
 }
 
@@ -145,6 +146,7 @@ fn ask(topic: &str) -> Ask {
         timeout: WAIT,
         tied: false,
         secret_fields: false,
+        proposal: None,
     }
 }
 
@@ -2582,10 +2584,12 @@ fn setup_ask(assistant: &Assistant, turn: Option<u64>, password: bool) -> Ask {
             replaced: false,
             during: Vec::new(),
             url: None,
+            body: None,
         },
         admin_only: true,
         tied: true,
         secret_fields: password,
+        proposal: None,
         ..ask(assistant.topic())
     }
 }

@@ -254,14 +254,14 @@ requires HTTPS for remote hubs.
 | `fronde describe <name> [--json]` | Tool signature and parameters, or a service operation with its gateway path and inputs. A question mark marks an optional tool parameter. JSON output gives the definition. |
 | `fronde run <tool> [--json '<object>'] [--json-output]` | The tool result. Pass `--json -` to read arguments from standard input. Omit `--json` to pass an empty object. The client prints strings as text and other values as JSON. With `--json-output`, it also encodes strings as JSON. |
 | `fronde ask "<question>" [--choice A --choice B …] [--json]` | The answer and any note, or the status when there is no answer. Supply two to four distinct choices of 1 to 60 characters each after trimming spaces, or omit them to invite a typed answer. The person can type an answer in either case. JSON output gives the status and, when answered, the answer fields. This command requires the chat. |
-| `fronde propose skill <directory>` | Proposes the directory's `SKILL.md` under the directory's name. Other files stay local. The command prints the result as JSON. |
-| `fronde propose memory <file> <text> [--old <text>]` | Proposes a memory addition. With `--old`, proposes an exact replacement. Use empty replacement text to remove a line. The command prints the result as JSON. |
+| `fronde skill propose <directory>` | Proposes the directory's `SKILL.md` under the directory's name. The directory must contain only `SKILL.md`. The command prints the result as JSON. |
+| `fronde memory propose <file> <text> [--old <text>]` | Proposes a memory addition. With `--old`, proposes an exact replacement. Use empty replacement text to remove a line. The command prints the result as JSON. |
 | `fronde python-module` | The bundled Python module. Redirect standard output to a file named `fronde.py`. |
 
 Pass `--timeout <seconds>` to `search`, `ls`, `describe` or `run` to change the maximum
 wait for a hub call. The default is 300 seconds. The `ask` command uses the chat's wait
-for an answer. Proposal commands use the card's 10-minute timeout. They also accept the forms
-`fronde skill propose <directory>` and `fronde memory propose <file> <text>`.
+for an answer. Proposal commands return `pending` from a thread as soon as the card opens.
+Outside clients wait up to ten minutes for the decision. The card stays open for seven days.
 
 These commands print results to standard output. They exit with status 0 on success and
 status 1 on failure. Tool errors and `next: <text>` hints go to standard error. Client

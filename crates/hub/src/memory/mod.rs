@@ -3,7 +3,7 @@
 use crate::config::MemoryConfig;
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use tokio::sync::Mutex;
@@ -13,7 +13,7 @@ pub mod index;
 mod proposal;
 pub mod tools;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum MemoryFile {
     User,
@@ -259,9 +259,16 @@ impl MemoryStore {
         })
     }
 
-    async fn apply(&self, change: Change) -> Result<PathBuf, MemoryError> {
+    async fn apply_replacement(
+        &self,
+        file: MemoryFile,
+        old: &str,
+        new: &str,
+        before: &str,
+    ) -> Result<PathBuf, MemoryError> {
         let _guard = self.lock.lock().await;
-        if read(&change.path)? != change.before {
+        let change = self.plan_replace(file, old, new)?;
+        if change.before != before {
             return Err(MemoryError::Changed);
         }
         write_atomic(&change.path, &change.after)?;

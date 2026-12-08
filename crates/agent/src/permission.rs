@@ -147,7 +147,9 @@ pub fn outcome(
             RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(choice.clone()))
         }
         Resolution::Answered(_) | Resolution::Declined | Resolution::Expired => denial(options),
-        Resolution::Cancelled | Resolution::Saved(_) => RequestPermissionOutcome::Cancelled,
+        Resolution::Cancelled | Resolution::Saved(_) | Resolution::Proposal(_) => {
+            RequestPermissionOutcome::Cancelled
+        }
     }
 }
 

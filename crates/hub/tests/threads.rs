@@ -111,7 +111,30 @@ impl ThreadControl for Recording {
     }
 }
 
-async fn hub(dir: &std::path::Path, control: Arc<Recording>) -> Arc<Hub> {
+#[async_trait]
+impl fronde_requests::Journal for Recording {
+    async fn announce(
+        &self,
+        _: &str,
+        _: u64,
+        _: &fronde_protocol::Card,
+        _: &fronde_requests::Caller,
+    ) -> anyhow::Result<u64> {
+        unreachable!("schema checks open no card")
+    }
+
+    async fn close(
+        &self,
+        _: &str,
+        _: u64,
+        _: &fronde_protocol::Outcome,
+        _: Option<&str>,
+    ) -> anyhow::Result<()> {
+        unreachable!("schema checks close no card")
+    }
+}
+
+async fn hub(dir: &std::path::Path, control: Arc<Recording>, review: bool) -> Arc<Hub> {
     let toml = format!(
         "[server]\ntoken = {{ env = \"UNUSED\" }}\n[data]\ndir = {:?}\ntimezone = \"Europe/Paris\"\nuser = \"alix\"\n[memory]\ngit = false\n",
         dir.display().to_string()
@@ -119,9 +142,18 @@ async fn hub(dir: &std::path::Path, control: Arc<Recording>) -> Arc<Hub> {
     let config: fronde_hub::config::Config = toml::from_str(&toml).unwrap();
     fronde_hub::private::prepare_data_dir(dir).unwrap();
     let db = fronde_db::open(dir).await.unwrap();
+    let requests = if review {
+        Some(
+            fronde_requests::Requests::open(db.clone(), control.clone())
+                .await
+                .unwrap(),
+        )
+    } else {
+        None
+    };
     let control: Arc<dyn ThreadControl> = control;
     Arc::new(
-        Hub::start(config, db, vec![], None, Some(control), None)
+        Hub::start(config, db, vec![], requests, Some(control), None)
             .await
             .unwrap(),
     )
@@ -138,7 +170,7 @@ fn text(result: &rmcp::model::CallToolResult) -> Value {
 async fn an_outside_client_never_reaches_the_threads() {
     let dir = tempfile::tempdir().unwrap();
     let control = Arc::new(Recording::default());
-    let hub = hub(dir.path(), control.clone()).await;
+    let hub = hub(dir.path(), control.clone(), false).await;
     // Registered, for the threads' agents.
     for name in [
         "threads_start",
@@ -149,6 +181,9 @@ async fn an_outside_client_never_reaches_the_threads() {
     ] {
         assert!(hub.registry.get(name).is_some(), "{name}");
     }
+    let description = hub.registry.get("memory_add").unwrap().description;
+    assert!(!description.contains("memory_propose"), "{description}");
+    assert!(description.contains("the web, an email or a document"), "{description}");
     let (a, b) = tokio::io::duplex(1 << 16);
     tokio::spawn(async move {
         let running = HubServer::new(hub).serve(a).await.unwrap();
@@ -215,4 +250,26 @@ async fn an_outside_client_never_reaches_the_threads() {
         "the threads were asked: {:?}",
         control.0.lock().unwrap()
     );
+}
+
+#[tokio::test]
+async fn native_tool_schemas_have_no_top_level_combinators() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = hub(dir.path(), Arc::new(Recording::default()), true).await;
+    let proposal = hub.registry.get("memory_propose").unwrap();
+    for field in ["file", "text", "old"] {
+        assert!(
+            proposal.input_schema["properties"].get(field).is_some(),
+            "{field}"
+        );
+    }
+    for tool in hub.registry.all() {
+        for keyword in ["oneOf", "anyOf", "allOf"] {
+            assert!(
+                tool.input_schema.get(keyword).is_none(),
+                "{} uses {keyword}",
+                tool.name
+            );
+        }
+    }
 }

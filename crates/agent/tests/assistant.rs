@@ -989,6 +989,7 @@ async fn requests_are_shown_in_the_conversation() {
         replaced: false,
         during: Vec::new(),
         url: None,
+        body: None,
     };
     let waiter = requests
         .ask(Ask {
@@ -1001,6 +1002,7 @@ async fn requests_are_shown_in_the_conversation() {
             timeout: WAIT,
             tied: false,
             secret_fields: false,
+            proposal: None,
         })
         .await
         .unwrap();
@@ -1070,6 +1072,7 @@ fn question_card() -> fronde_protocol::Card {
         replaced: false,
         during: Vec::new(),
         url: None,
+        body: None,
     }
 }
 
@@ -1094,6 +1097,7 @@ async fn ask_during_a_turn(
             timeout: Duration::from_secs(600),
             tied: false,
             secret_fields: false,
+            proposal: None,
         })
         .await
         .unwrap();

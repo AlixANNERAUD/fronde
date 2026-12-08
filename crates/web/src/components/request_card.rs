@@ -107,7 +107,7 @@ pub fn RequestCard(
     open: bool,
     on_send: EventHandler<Outgoing>,
 ) -> Element {
-    let (message, fields, submit, truncated, replaced, during, url) = match card {
+    let (message, body, fields, submit, truncated, replaced, during, url) = match card {
         Card::Permission {
             title,
             tool,
@@ -135,13 +135,14 @@ pub fn RequestCard(
         }
         Card::Form {
             message,
+            body,
             fields,
             submit,
             truncated,
             replaced,
             during,
             url,
-        } => (message, fields, submit, truncated, replaced, during, url),
+        } => (message, body, fields, submit, truncated, replaced, during, url),
         Card::Secret {
             label,
             reason,
@@ -168,13 +169,18 @@ pub fn RequestCard(
             };
         }
     };
-    let title = asker(from.as_deref(), server, fields.len());
+    let title = if fields.is_empty() && submit.as_deref() == Some("Approuver") {
+        "Proposition".into()
+    } else {
+        asker(from.as_deref(), server, fields.len())
+    };
     match status {
         RequestStatus::Open => rsx! {
             FormCard {
                 id,
                 title,
                 message,
+                body,
                 fields,
                 submit,
                 truncated,
@@ -194,6 +200,12 @@ pub fn RequestCard(
                     CardDescription { class: "text-xs font-medium", "{title}" }
                 }
                 CardContent { class: "flex flex-col gap-1",
+                    if !message.is_empty() && fields.is_empty() {
+                        p { class: "text-sm whitespace-pre-wrap wrap-break-word", "{message}" }
+                    }
+                    if let Some(body) = body {
+                        pre { id: "r{id}-body", dir: "ltr", class: PRE, "{body}" }
+                    }
                     for field in fields.iter() {
                         p { class: "text-muted-foreground text-sm wrap-break-word", {field.label()} }
                     }
@@ -324,9 +336,10 @@ fn PermissionCard(
     }
 }
 
+const PRE: &str = "bg-muted max-h-96 overflow-auto rounded-md p-2 font-mono text-xs whitespace-pre-wrap wrap-break-word [unicode-bidi:bidi-override]";
+
 /// What the tool would do, in monospace: its first lines, the rest folded away.
 fn permission_body(id: RequestId, body: &str) -> Element {
-    const PRE: &str = "bg-muted max-h-96 overflow-auto rounded-md p-2 font-mono text-xs whitespace-pre-wrap wrap-break-word [unicode-bidi:bidi-override]";
     let lines: Vec<&str> = body.lines().collect();
     if lines.len() <= BODY_LINES {
         return rsx! {
@@ -936,6 +949,7 @@ fn FormCard(
     id: RequestId,
     title: String,
     message: String,
+    body: Option<String>,
     fields: Vec<Field>,
     submit: Option<String>,
     /// Part of a text was left out.
@@ -976,6 +990,7 @@ fn FormCard(
         replaced,
         during: during.clone(),
         url: url.clone(),
+        body: body.clone(),
     };
     let link_class = format!(
         "inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium [&_svg]:size-4 {} {} {BUTTON_CLASS}",
@@ -1044,6 +1059,9 @@ fn FormCard(
             CardContent { class: "flex flex-col gap-6",
                 if !message.is_empty() {
                     p { class: "text-sm whitespace-pre-wrap wrap-break-word", "{message}" }
+                }
+                if let Some(body) = body {
+                    pre { id: "r{id}-body", dir: "ltr", class: PRE, "{body}" }
                 }
                 if let Some((href, host)) = url.as_deref().and_then(link) {
                     a {
@@ -1667,6 +1685,7 @@ mod tests {
             replaced: false,
             during: Vec::new(),
             url: None,
+            body: None,
         }
     }
 
@@ -2255,6 +2274,27 @@ mod tests {
         let page = render(closed);
         assert!(disabled(&page, "r7-send") && disabled(&page, "r7-decline"));
         assert!(disabled(&page, "r7-q0-o0"));
+    }
+
+    #[test]
+    fn closed_proposal_preserves_its_path_and_difference() {
+        let card = Card::Form {
+            message: "skills/monthly-review/SKILL.md".into(),
+            fields: Vec::new(),
+            submit: Some("Approuver".into()),
+            truncated: false,
+            replaced: false,
+            during: Vec::new(),
+            body: Some("+Review the statement".into()),
+        };
+        let page = render(HarnessProps {
+            status: RequestStatus::Closed(Outcome::Declined),
+            ..props(card)
+        });
+        assert!(page.contains("Proposition"));
+        assert!(page.contains("skills/monthly-review/SKILL.md"));
+        assert!(page.contains("+Review the statement") && page.contains("<pre"));
+        assert!(page.contains("unicode-bidi:bidi-override"));
     }
 
     #[test]

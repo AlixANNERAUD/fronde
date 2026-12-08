@@ -540,6 +540,7 @@ fn setup_card(
         replaced: notes.replaced,
         during: Vec::new(),
         url: None,
+        body: None,
     };
     card.check()?;
     Ok(card)
@@ -723,6 +724,7 @@ async fn ask(
         // would, so the card expires or is cancelled rather than answered late.
         tied: true,
         secret_fields,
+        proposal: None,
     };
     let asking = Asking {
         requests: setup.requests.clone(),
@@ -1116,6 +1118,7 @@ async fn confirm(
         replaced: false,
         during: Vec::new(),
         url: None,
+        body: None,
     };
     match ask(setup, context, card, timeout).await {
         Ok(Resolution::Answered(_)) => Ok(()),
@@ -1293,6 +1296,7 @@ async fn show_snippet(setup: &Setup, context: &CallContext, name: &str, snippet:
         replaced: false,
         during: Vec::new(),
         url: None,
+        body: None,
     };
     if let Err(error) = card.check() {
         tracing::warn!(
@@ -1310,6 +1314,7 @@ async fn show_snippet(setup: &Setup, context: &CallContext, name: &str, snippet:
         timeout: SNIPPET_TIMEOUT,
         tied: true,
         secret_fields: false,
+        proposal: None,
     };
     // Nobody waits on it: reading it is all it asks.
     if let Err(error) = setup.requests.ask(ask).await {

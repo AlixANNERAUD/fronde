@@ -484,6 +484,13 @@ the history gives no reason, the entry says so.
   Expected: scripts use the same approval as tool calls. Observed: to observe. Evaluation:
   `proposals_require_approval_and_reach_the_next_home` checks the card and the resulting files.
 
+- 2026-12-08, `fix: preserve proposals until review`. Surfaces: memory tool descriptions,
+  proposal arguments and results, and proposal command help. Change: accept `file`, `text` and
+  optional `old` for memory proposals. Return the request identifier when review is pending.
+  The direct write tools tell callers to keep outside content out of direct memory writes.
+  Expected: clients can read the schema and the owner can review the proposal after the task.
+  Observed: to observe.
+
 ## Publish a report
 
 - 2026-12-09. Surface: `crates/server/src/client.rs` `publish_report` and

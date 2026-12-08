@@ -1536,6 +1536,7 @@ impl Assistant {
                 // The agent's call alone waits on it.
                 tied: true,
                 secret_fields: false,
+                proposal: None,
             })
             .await;
         drop(running_turn);

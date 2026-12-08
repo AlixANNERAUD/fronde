@@ -1743,6 +1743,16 @@ impl Journal for Threads {
         closed
     }
 
+    async fn proposal_failed(&self, topic: &str, id: RequestId) -> anyhow::Result<()> {
+        let Some(assistant) = self.by_topic(topic).await? else {
+            bail!("no stream {topic:?} to show the failure of proposal {id} in");
+        };
+        assistant.append(Event::Notice {
+            text: format!("La proposition n°{id} n’a pas pu être appliquée. Vérifie le fichier et soumets une nouvelle proposition."),
+        }).await;
+        Ok(())
+    }
+
     /// The answer goes to the agent of the thread that asked, in that thread's stream only.
     async fn answered_late(
         &self,

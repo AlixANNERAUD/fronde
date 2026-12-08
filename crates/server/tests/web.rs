@@ -3577,14 +3577,18 @@ async fn proposals_require_approval_and_reach_the_next_home() {
         loop {
             if let Event::Request {
                 id,
-                card: Card::Form {
-                    message, submit, ..
-                },
+                card:
+                    Card::Form {
+                        message,
+                        body: Some(body),
+                        submit,
+                        ..
+                    },
                 ..
             } = next_entry(socket).await.event
             {
                 assert_eq!(submit.as_deref(), Some("Approuver"));
-                return (id, message);
+                return (id, format!("{message}\n{body}"));
             }
         }
     }
@@ -3642,9 +3646,40 @@ async fn proposals_require_approval_and_reach_the_next_home() {
     }
     assert_eq!(fs::read_to_string(&memory).unwrap(), "- Review monthly\n");
 
-    let stale = memory_proposal();
+    let addition = command(
+        ["memory", "propose", "memory", "Reconcile accounts"]
+            .map(Into::into)
+            .into(),
+    );
     let (id, _) = proposal_card(&mut socket).await;
     fs::write(&memory, "- Review monthly\n- Keep receipts\n").unwrap();
+    say(
+        &mut socket,
+        ClientMsg::Answer {
+            id,
+            response: approve(),
+        },
+    )
+    .await;
+    assert_eq!(result(addition.await.unwrap())["status"], "applied");
+    let stale = command(
+        [
+            "memory",
+            "propose",
+            "memory",
+            "Review weekly",
+            "--old",
+            "Review monthly",
+        ]
+        .map(Into::into)
+        .into(),
+    );
+    let (id, _) = proposal_card(&mut socket).await;
+    fs::write(
+        &memory,
+        "- Review monthly\n- Keep receipts\n- Reconcile accounts\n- Review fees\n",
+    )
+    .unwrap();
     say(
         &mut socket,
         ClientMsg::Answer {
@@ -3657,16 +3692,34 @@ async fn proposals_require_approval_and_reach_the_next_home() {
     assert!(!stale.status.success());
     assert!(String::from_utf8_lossy(&stale.stderr).contains("memory changed during review"));
 
+    loop {
+        if let Event::Notice { text } = next_entry(&mut socket).await.event {
+            assert!(text.contains("n’a pas pu être appliquée"), "{text}");
+            break;
+        }
+    }
+
+    let extra = draft.join("notes.md");
+    fs::write(&extra, "Additional notes").unwrap();
+    let skill_command = || {
+        command(vec![
+            "skill".into(),
+            "propose".into(),
+            draft.clone().into_os_string(),
+        ])
+    };
+    let refused = skill_command().await.unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("Put the content in SKILL.md"));
+    fs::remove_file(extra).unwrap();
+
+    let large = format!("Check the balance {}", "x".repeat(3000));
     for (before, after) in [
-        (None, "Check the balance"),
-        (Some("Check the balance"), "Check every receipt"),
+        (None, large.as_str()),
+        (Some(large.as_str()), "Check every receipt"),
     ] {
         fs::write(&draft_file, format!("# Monthly review\n{after}\n")).unwrap();
-        let output = command(vec![
-            "propose".into(),
-            "skill".into(),
-            draft.clone().into_os_string(),
-        ]);
+        let output = skill_command();
         let (id, message) = proposal_card(&mut socket).await;
         assert!(message.contains(&format!("+{after}")), "{message}");
         if let Some(before) = before {

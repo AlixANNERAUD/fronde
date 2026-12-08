@@ -5,34 +5,98 @@ use crate::skills;
 use crate::source::Tool;
 use crate::tools::{CallContext, ToolOutput, typed_tool_with_context};
 use crate::user::{Asking, NotShown, check_asker};
-use fronde_protocol::request::{Card, Response};
-use fronde_requests::{Ask, Caller, Resolution};
-use serde::Deserialize;
-use serde_json::json;
+use chrono::{DateTime, Utc};
+use fronde_protocol::request::Card;
+use fronde_requests::{Ask, Caller, ProposalHandler, Resolution};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[derive(Deserialize, schemars::JsonSchema)]
+const REVIEW_WINDOW: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const CALL_WINDOW: Duration = Duration::from_secs(600);
+
+#[derive(Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MemoryProposal {
     file: MemoryFile,
-    #[serde(flatten)]
-    edit: MemoryEdit,
+    /// Text to add or the replacement text. Use an empty string to remove a line.
+    text: String,
+    /// Exact text to find once in the file. Omit to add a line.
+    old: Option<String>,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(tag = "operation", rename_all = "snake_case")]
-enum MemoryEdit {
-    Add {
-        text: String,
+#[derive(Deserialize, Serialize)]
+enum Change {
+    Memory {
+        proposal: MemoryProposal,
+        planned_at: DateTime<Utc>,
+        // Replacements require the exact contents shown during review.
+        before: Option<String>,
     },
-    Replace {
-        /// Exact text to find once in the file.
-        old: String,
-        /// Replacement text. Use an empty string to remove the whole line.
-        new: String,
-    },
+    Skill(skills::Change),
+}
+
+struct Apply {
+    memory: Arc<MemoryTools>,
+    skills: PathBuf,
+}
+
+#[async_trait::async_trait]
+impl ProposalHandler for Apply {
+    async fn apply(&self, change: Value) -> Result<Value, String> {
+        let change = serde_json::from_value(change)
+            .map_err(|error| format!("Cannot read the saved proposal: {error}. Propose again."))?;
+        match change {
+            Change::Memory {
+                proposal,
+                planned_at,
+                before,
+            } => {
+                let file = proposal.file;
+                let _guard = self.memory.writing.lock().await;
+                let path = match (proposal.old, before) {
+                    (None, None) => {
+                        self.memory
+                            .store
+                            .add(file, &proposal.text, planned_at)
+                            .await
+                    }
+                    (Some(old), Some(before)) => {
+                        self.memory
+                            .store
+                            .apply_replacement(file, &old, &proposal.text, &before)
+                            .await
+                    }
+                    _ => return Err("The saved edit is incomplete. Propose again.".into()),
+                }
+                .map_err(|error| format!("{error}. Check the file before you retry."))?;
+                let mut output = self
+                    .memory
+                    .after_write(file, path, "approve change to")
+                    .await;
+                output.value["status"] = json!("applied");
+                if let Some(next) = output.next {
+                    output.value["next"] = json!(next);
+                }
+                Ok(output.value)
+            }
+            Change::Skill(change) => {
+                let file = format!("skills/{}", change.relative);
+                let root = self.skills.clone();
+                tokio::task::spawn_blocking(move || change.apply(&root))
+                    .await
+                    .map_err(|_| {
+                        "Cannot apply the skill. Check the skills repository before you retry."
+                            .to_owned()
+                    })?
+                    .map_err(|error| format!("{error:#}. Check the skills repository."))?;
+                Ok(json!({"status": "applied", "file": file}))
+            }
+        }
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -44,6 +108,10 @@ struct SkillProposal {
 }
 
 pub(super) fn tools(memory: Arc<MemoryTools>, asking: Asking, skills: PathBuf) -> [Tool; 2] {
+    asking.requests.set_proposal_handler(Arc::new(Apply {
+        memory: memory.clone(),
+        skills: skills.clone(),
+    }));
     let memory_asking = asking.clone();
     [
         typed_tool_with_context(
@@ -73,10 +141,14 @@ async fn propose_memory(
     context: &CallContext,
     proposal: MemoryProposal,
 ) -> ToolOutput {
-    let file = proposal.file;
-    let planned = match proposal.edit {
-        MemoryEdit::Add { text } => memory.store.plan_add(file, &text, chrono::Utc::now()),
-        MemoryEdit::Replace { old, new } => memory.store.plan_replace(file, &old, &new),
+    let planned_at = Utc::now();
+    let planned = match &proposal.old {
+        None => memory
+            .store
+            .plan_add(proposal.file, &proposal.text, planned_at),
+        Some(old) => memory
+            .store
+            .plan_replace(proposal.file, old, &proposal.text),
     };
     let change = match planned {
         Ok(change) => change,
@@ -90,18 +162,14 @@ async fn propose_memory(
         .expect("memory file is inside the store")
         .to_string_lossy()
         .replace('\\', "/");
-    if let Err(output) = approve(asking, context, &name, &change.before, &change.after).await {
-        return output;
-    }
-    let _guard = memory.writing.lock().await;
-    match memory.store.apply(change).await {
-        Ok(path) => {
-            let mut output = memory.after_write(file, path, "approve change to").await;
-            output.value["status"] = json!("applied");
-            output
-        }
-        Err(error) => ToolOutput::error(format!("{error}. Check the file before you retry.")),
-    }
+    let before = change.before.replace("\r\n", "\n");
+    let after = change.after.replace("\r\n", "\n");
+    let change = Change::Memory {
+        before: proposal.old.is_some().then_some(change.before),
+        proposal,
+        planned_at,
+    };
+    approve(asking, context, &name, &before, &after, change).await
 }
 
 async fn propose_skill(
@@ -111,7 +179,7 @@ async fn propose_skill(
     proposal: SkillProposal,
 ) -> ToolOutput {
     let change = match tokio::task::spawn_blocking(move || {
-        skills::Change::plan(root, &proposal.name, &proposal.content)
+        skills::Change::plan(&root, &proposal.name, &proposal.content)
     })
     .await
     {
@@ -122,24 +190,21 @@ async fn propose_skill(
         Err(_) => return ToolOutput::error("Cannot read the skill. Check the node and try again."),
     };
     let name = format!("skills/{}", change.relative);
-    if let Err(output) = approve(
+    let before = change
+        .before
+        .as_deref()
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
+    let after = change.after.clone();
+    approve(
         asking,
         context,
         &name,
-        change.before.as_deref().unwrap_or_default(),
-        &change.after,
+        &before,
+        &after,
+        Change::Skill(change),
     )
     .await
-    {
-        return output;
-    }
-    match tokio::task::spawn_blocking(move || change.apply()).await {
-        Ok(Ok(())) => ToolOutput::ok(json!({"status": "applied", "file": name})),
-        Ok(Err(error)) => ToolOutput::error(format!("{error:#}. Check the skills repository.")),
-        Err(_) => ToolOutput::error(
-            "Cannot apply the skill. Check the skills repository before you retry.",
-        ),
-    }
 }
 
 async fn approve(
@@ -148,27 +213,34 @@ async fn approve(
     file: &str,
     before: &str,
     after: &str,
-) -> Result<(), ToolOutput> {
-    check_asker(&context.caller).map_err(ToolOutput::error)?;
+    change: Change,
+) -> ToolOutput {
+    if let Err(message) = check_asker(&context.caller) {
+        return ToolOutput::error(message);
+    }
     if matches!(context.caller, Caller::Thread(_)) && context.turn.is_none() {
-        return Err(ToolOutput::error("start a turn before you make a proposal"));
+        return ToolOutput::error("Start a turn before you make a proposal.");
     }
     if before == after {
-        return Err(ToolOutput::error(
-            "The proposal makes no change. Check the current file.",
-        ));
+        return ToolOutput::error("The proposal makes no change. Check the current file.");
     }
     let card = Card::Form {
-        message: difference(file, before, after),
+        message: file.into(),
+        body: Some(difference(before, after)),
         fields: Vec::new(),
         submit: Some("Approuver".into()),
         truncated: false,
         replaced: false,
         during: Vec::new(),
     };
-    card.check().map_err(|error| ToolOutput::error(format!(
-        "The complete change cannot fit on a card. {error}. Shorten the change or remove hidden characters."
-    )))?;
+    if let Err(error) = card.check() {
+        return ToolOutput::error(format!(
+            "The complete change cannot fit on a card. {error}. Shorten the change or remove hidden characters."
+        ));
+    }
+    let Ok(payload) = serde_json::to_value(change) else {
+        return ToolOutput::error("Cannot save the proposal. Check the file and try again.");
+    };
     let ask = Ask {
         topic: context.topic.clone(),
         turn: context.turn,
@@ -176,43 +248,55 @@ async fn approve(
         client_request_id: None,
         card,
         admin_only: false,
-        timeout: Duration::from_secs(600),
-        tied: true,
+        timeout: REVIEW_WINDOW,
+        tied: false,
         secret_fields: false,
+        proposal: Some(payload),
     };
-    let waiter = asking
-        .open("proposal", context, ask)
-        .await
-        .map_err(|error| match error {
-            NotShown::Refused(message) => ToolOutput::error(message),
-            NotShown::TurnOver => ToolOutput::error(
+    let waiter = match asking.open("proposal", context, ask).await {
+        Ok(waiter) => waiter,
+        Err(NotShown::Refused(message)) => return ToolOutput::error(message),
+        Err(NotShown::TurnOver) => {
+            return ToolOutput::error(
                 "The turn ended before the proposal appeared. Propose again in a later turn.",
-            ),
-            NotShown::Reused(_) | NotShown::Failed => {
-                ToolOutput::error("Cannot show the proposal. Check the chat before you try again.")
-            }
-        })?;
+            );
+        }
+        Err(NotShown::Reused(_) | NotShown::Failed) => {
+            return ToolOutput::error(
+                "Cannot show the proposal. Check the chat before you try again.",
+            );
+        }
+    };
     let id = waiter.id();
+    if matches!(context.caller, Caller::Thread(_)) {
+        return ToolOutput::ok(json!({"status": "pending", "request": id}));
+    }
     let resolution = tokio::select! {
         biased;
         resolution = waiter.wait() => resolution,
-        () = context.cancelled.cancelled() => {
-            if let Err(error) = asking.requests.cancel(id).await {
-                tracing::error!("cannot cancel proposal {id}: {error:#}");
-            }
-            Resolution::Cancelled
-        }
+        () = context.cancelled.cancelled() => return ToolOutput::ok(json!({"status": "pending", "request": id})),
+        () = tokio::time::sleep(CALL_WINDOW) => return ToolOutput::ok(json!({"status": "pending", "request": id})),
     };
     let status = match resolution {
-        Resolution::Answered(Response::Form { .. }) => return Ok(()),
+        Resolution::Proposal(Ok(mut value)) => {
+            let next = value
+                .as_object_mut()
+                .and_then(|object| object.remove("next"));
+            let output = ToolOutput::ok(value);
+            return match next.as_ref().and_then(Value::as_str) {
+                Some(next) => output.with_next(next),
+                None => output,
+            };
+        }
+        Resolution::Proposal(Err(error)) => return ToolOutput::error(error),
         Resolution::Declined => "declined",
         Resolution::Expired => "expired",
         _ => "cancelled",
     };
-    Err(ToolOutput::ok(json!({"status": status})))
+    ToolOutput::ok(json!({"status": status}))
 }
 
-fn difference(file: &str, before: &str, after: &str) -> String {
+fn difference(before: &str, after: &str) -> String {
     let mut before: Vec<_> = before.split_inclusive('\n').collect();
     let mut after: Vec<_> = after.split_inclusive('\n').collect();
     let prefix = before
@@ -230,7 +314,7 @@ fn difference(file: &str, before: &str, after: &str) -> String {
         before.pop();
         after.pop();
     }
-    let mut message = format!("{file}\n@@ {} @@\n", prefix + 1);
+    let mut message = format!("@@ {} @@\n", prefix + 1);
     for (lines, sign) in [(before, '-'), (after, '+')] {
         for line in lines {
             let text = line

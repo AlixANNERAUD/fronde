@@ -309,6 +309,7 @@ impl UpstreamClient {
             timeout: asking.timeout.min(MAX_TIMEOUT),
             tied: true,
             secret_fields: false,
+            proposal: None,
         };
         // Given up when the server cancels its request, when the last call to the server ends,
         // or when this future is dropped (the call that waits on an `input_required` round was
@@ -348,6 +349,7 @@ impl UpstreamClient {
             Resolution::Declined => ElicitResult::new(ElicitationAction::Decline),
             Resolution::Answered(_)
             | Resolution::Saved(_)
+            | Resolution::Proposal(_)
             | Resolution::Expired
             | Resolution::Cancelled => cancel(),
         }

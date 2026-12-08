@@ -2,9 +2,10 @@
 
 use crate::memory::git;
 use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Output;
 use std::sync::{Mutex, MutexGuard};
 
@@ -17,23 +18,24 @@ pub fn lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+#[derive(Deserialize, Serialize)]
 pub(crate) struct Change {
-    root: PathBuf,
     pub(crate) relative: String,
     pub(crate) before: Option<String>,
     pub(crate) after: String,
 }
 
 impl Change {
-    pub(crate) fn plan(root: PathBuf, name: &str, content: &str) -> Result<Self> {
+    pub(crate) fn plan(root: &Path, name: &str, content: &str) -> Result<Self> {
         ensure!(
             !name.is_empty()
                 && name.len() <= 64
                 && !name.starts_with('-')
                 && name
                     .bytes()
-                    .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-')),
-            "use a skill name of 1 to 64 lowercase letters, digits or hyphens, starting with a letter or digit"
+                    .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+                && !reserved_name(name),
+            "use a skill name of 1 to 64 lowercase letters, digits or hyphens, starting with a letter or digit, and avoid Windows reserved names"
         );
         ensure!(!content.trim().is_empty(), "provide the text of SKILL.md");
         let mut after = content.replace("\r\n", "\n");
@@ -42,18 +44,23 @@ impl Change {
         }
         let relative = format!("{name}/SKILL.md");
         let _guard = lock();
-        let before = read(&root, &relative)?;
+        let before = read(root, &relative)?;
+        if root.join(".git").exists() {
+            let head = git::run(root, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+            if head.status.code() != Some(1) {
+                success(head)?;
+                check_clean(root, &relative)?;
+            }
+        }
         Ok(Self {
-            root,
             relative,
             before,
             after,
         })
     }
 
-    pub(crate) fn apply(self) -> Result<()> {
+    pub(crate) fn apply(self, root: &Path) -> Result<()> {
         let _guard = lock();
-        let root = &self.root;
         let relative = &self.relative;
         ensure!(
             read(root, relative)? == self.before,
@@ -75,22 +82,7 @@ impl Change {
         } else {
             success(head)?;
         }
-        ensure!(
-            checked(
-                root,
-                &[
-                    "status",
-                    "--porcelain",
-                    "--untracked-files=all",
-                    "--ignored",
-                    "--",
-                    relative
-                ]
-            )?
-            .stdout
-            .is_empty(),
-            "commit or restore local changes to {relative} in the skills repository, then propose again"
-        );
+        check_clean(root, relative)?;
 
         let path = root.join(relative);
         fronde_fs::create_dir_all(path.parent().expect("a skill has a directory"))?;
@@ -118,6 +110,37 @@ impl Change {
         }
         Ok(())
     }
+}
+
+fn reserved_name(name: &str) -> bool {
+    matches!(name, "con" | "nul" | "prn" | "aux")
+        || matches!(
+            name.as_bytes(),
+            [b'c', b'o', b'm', b'1'..=b'9'] | [b'l', b'p', b't', b'1'..=b'9']
+        )
+}
+
+fn check_clean(root: &Path, relative: &str) -> Result<()> {
+    let directory = relative
+        .strip_suffix("/SKILL.md")
+        .expect("a skill has a directory");
+    ensure!(
+        checked(
+            root,
+            &[
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--ignored",
+                "--",
+                directory
+            ]
+        )?
+        .stdout
+        .is_empty(),
+        "commit or restore local changes to {directory} in the skills repository, then propose again"
+    );
+    Ok(())
 }
 
 fn commit(root: &Path, relative: &str, new: bool) -> Result<()> {
@@ -166,5 +189,54 @@ fn read(root: &Path, relative: &str) -> Result<Option<String>> {
         }
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_unsafe_skill_names() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in [
+            "",
+            "-leading",
+            "Upper",
+            "../path",
+            "trailing.",
+            "con",
+            "nul",
+            "prn",
+            "aux",
+            "com1",
+            "com9",
+            "lpt1",
+            "lpt9",
+        ] {
+            assert!(
+                Change::plan(directory.path(), name, "Content").is_err(),
+                "{name}"
+            );
+        }
+        for name in ["monthly-review", "com0", "lpt10"] {
+            assert!(
+                Change::plan(directory.path(), name, "Content").is_ok(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_uncommitted_skill_changes_during_planning() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        Change::plan(root, "review", "Original")
+            .unwrap()
+            .apply(root)
+            .unwrap();
+        fs::write(root.join("review/SKILL.md"), "Hand edit").unwrap();
+        let error = Change::plan(root, "review", "Proposed").err().unwrap();
+        assert!(error.to_string().contains("commit or restore"));
     }
 }

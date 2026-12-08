@@ -311,6 +311,7 @@ async fn answer(
         timeout: Duration::from_millis(DEFAULT_TIMEOUT_MS),
         tied: true,
         secret_fields,
+        proposal: None,
     };
     let waiter = asking
         .open("services", context, ask)
@@ -452,6 +453,7 @@ async fn remove(
         truncated: false,
         replaced: false,
         during: Vec::new(),
+        body: None,
     };
     match answer(asking, &context, card, true, false).await {
         Ok(Response::Form { .. }) => {}
@@ -533,6 +535,7 @@ async fn add(
         truncated: false,
         replaced: false,
         during: Vec::new(),
+        body: None,
     };
     if card.check().is_err() {
         return ToolOutput::error("Use a shorter origin or header name.");

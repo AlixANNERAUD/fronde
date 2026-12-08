@@ -139,6 +139,7 @@ fn question() -> Card {
         replaced: false,
         during: Vec::new(),
         url: None,
+        body: None,
     }
 }
 
@@ -153,6 +154,7 @@ fn ask() -> Ask {
         timeout: Duration::from_secs(600),
         tied: false,
         secret_fields: false,
+        proposal: None,
     }
 }
 
@@ -872,6 +874,7 @@ async fn every_card_is_checked_before_it_is_written() {
         replaced: false,
         during: Vec::new(),
         url: None,
+        body: None,
     };
     let error = requests.ask(hidden).await.unwrap_err();
     assert!(format!("{error:#}").contains("U+200B"), "{error:#}");
@@ -914,6 +917,7 @@ fn setup_form() -> Card {
         replaced: false,
         during: Vec::new(),
         url: None,
+        body: None,
     }
 }
 
@@ -950,6 +954,7 @@ async fn a_secret_field_is_refused_outside_the_hubs_setup() {
     let error = refused(Ask {
         card: setup_form(),
         secret_fields: true,
+        proposal: None,
         ..ask()
     })
     .await;
@@ -971,6 +976,7 @@ async fn a_forms_secret_reaches_its_asker_only() {
             admin_only: true,
             tied: true,
             secret_fields: true,
+            proposal: None,
             ..ask()
         })
         .await
@@ -1376,6 +1382,7 @@ async fn cut_tool_call_answer_is_delivered_late() {
                 replaced: false,
                 during: Vec::new(),
                 url: None,
+                body: None,
             },
             ..ask()
         })
@@ -1965,4 +1972,77 @@ mod secrets {
             assert_eq!(requests.stored_origin(name).await.unwrap(), None);
         }
     }
+}
+
+#[derive(Default)]
+struct ProposalRecorder(Mutex<Vec<serde_json::Value>>);
+
+#[async_trait]
+impl fronde_requests::ProposalHandler for ProposalRecorder {
+    async fn apply(&self, change: serde_json::Value) -> Result<serde_json::Value, String> {
+        self.0.lock().unwrap().push(change);
+        Ok(serde_json::json!({"status": "applied"}))
+    }
+}
+
+#[tokio::test]
+async fn proposals_survive_turn_end_and_restart_but_expire() {
+    let directory = tempfile::tempdir().unwrap();
+    let (requests, _) = open(directory.path()).await;
+    let proposal = |caller, timeout| Ask {
+        caller,
+        timeout,
+        card: Card::Form {
+            message: "MEMORY.md".into(),
+            fields: Vec::new(),
+            submit: Some("Approuver".into()),
+            truncated: false,
+            replaced: false,
+            during: Vec::new(),
+            body: Some("+ A fact".into()),
+        },
+        proposal: Some(serde_json::json!("change")),
+        ..ask()
+    };
+    let waiter = requests
+        .ask(proposal(Caller::Thread(ThreadId::MAIN), WAIT))
+        .await
+        .unwrap();
+    let id = waiter.id();
+    drop(waiter);
+    assert_eq!(requests.end_turn(TOPIC, 1).await.unwrap(), 0);
+    let outside = requests
+        .ask(proposal(Caller::Mcp("shell".into()), WAIT))
+        .await
+        .unwrap()
+        .id();
+    let expired = requests
+        .ask(proposal(Caller::Thread(ThreadId::MAIN), Duration::ZERO))
+        .await
+        .unwrap();
+    let expired_id = expired.id();
+    assert_eq!(expired.wait().await, Resolution::Expired);
+    drop(requests);
+
+    let (requests, journal) = open(directory.path()).await;
+    let recorder = Arc::new(ProposalRecorder::default());
+    requests.set_proposal_handler(recorder.clone());
+    let approve = || Response::Form {
+        values: Default::default(),
+    };
+    assert_eq!(
+        requests.answer(expired_id, approve(), ALIX).await,
+        Err(Refusal::Closed)
+    );
+    requests.answer(id, approve(), ALIX).await.unwrap();
+    assert_eq!(
+        requests.answer(id, approve(), ALIX).await,
+        Err(Refusal::Closed)
+    );
+    requests.answer(outside, approve(), ALIX).await.unwrap();
+    assert!(journal.late().is_empty());
+    assert_eq!(
+        *recorder.0.lock().unwrap(),
+        [serde_json::json!("change"), serde_json::json!("change")]
+    );
 }

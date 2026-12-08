@@ -271,6 +271,7 @@ async fn user_secret(asking: &Asking, context: CallContext, args: SecretArgs) ->
         // A question or secret outlives the call: a late answer reaches the thread's agent.
         tied: false,
         secret_fields: false,
+        proposal: None,
     };
     let waiter = match asking.open("user_secret", &context, ask).await {
         Ok(waiter) => waiter,
@@ -314,7 +315,7 @@ async fn user_secret(asking: &Asking, context: CallContext, args: SecretArgs) ->
         .with_next(format!(
             "Stored for {origin} only. A component sends it there when its [[sources.credentials]] entry for {origin} names it as {{ stored = \"{name}\" }}; the owner edits the configuration."
         )),
-        Resolution::Answered(_) => {
+        Resolution::Answered(_) | Resolution::Proposal(_) => {
             ToolOutput::error("the answer is not a secret; ask again with user_secret")
         }
         Resolution::Declined => ToolOutput::ok(json!({"status": "declined"}))
@@ -467,6 +468,7 @@ async fn user_ask(asking: &Asking, context: CallContext, args: AskArgs) -> ToolO
         // A question or secret outlives the call: a late answer reaches the thread's agent.
         tied: false,
         secret_fields: false,
+        proposal: None,
     };
     let waiter = match asking.open("user_ask", &context, ask).await {
         Ok(waiter) => waiter,
@@ -511,7 +513,7 @@ async fn user_ask(asking: &Asking, context: CallContext, args: AskArgs) -> ToolO
                 .collect();
             ToolOutput::ok(json!({"status": "answered", "answers": answers}))
         }
-        Resolution::Answered(_) | Resolution::Saved(_) => {
+        Resolution::Answered(_) | Resolution::Saved(_) | Resolution::Proposal(_) => {
             ToolOutput::error("the answer does not fit the question; ask it in your reply instead")
         }
         Resolution::Declined => ToolOutput::ok(json!({"status": "declined"}))
@@ -728,6 +730,7 @@ fn check(args: &AskArgs) -> Result<(Card, Duration), String> {
         replaced: false,
         during: Vec::new(),
         url: None,
+        body: None,
     };
     Ok((card, timeout))
 }

@@ -122,13 +122,6 @@ pub enum Command {
         #[arg(long)]
         title: String,
     },
-    /// Propose a change for the owner to approve.
-    Propose {
-        #[command(flatten)]
-        connection: Connection,
-        #[command(subcommand)]
-        target: ProposalTarget,
-    },
     /// Propose changes to the shared skills.
     Skill {
         #[command(flatten)]
@@ -214,12 +207,6 @@ pub enum Policy {
 }
 
 #[derive(Subcommand)]
-pub enum ProposalTarget {
-    Skill(SkillProposal),
-    Memory(MemoryProposal),
-}
-
-#[derive(Subcommand)]
 pub enum SkillCommand {
     /// Propose a new or revised skill.
     Propose(SkillProposal),
@@ -249,6 +236,14 @@ impl SkillProposal {
             .file_name()
             .and_then(|name| name.to_str())
             .context("pass a named skill directory with a UTF-8 name")?;
+        for entry in std::fs::read_dir(&directory)? {
+            let entry = entry?;
+            anyhow::ensure!(
+                entry.file_name() == "SKILL.md",
+                "The skill directory contains {}. Put the content in SKILL.md, or add the file by hand to the shared skills repository and commit it.",
+                entry.path().display()
+            );
+        }
         let path = directory.join("SKILL.md");
         let content = std::fs::read_to_string(&path).with_context(|| {
             format!(
@@ -274,10 +269,8 @@ pub struct MemoryProposal {
 impl MemoryProposal {
     fn arguments(&self) -> Result<Map<String, Value>> {
         object(match &self.old {
-            Some(old) => {
-                json!({"file": self.file, "operation": "replace", "old": old, "new": self.text})
-            }
-            None => json!({"file": self.file, "operation": "add", "text": self.text}),
+            Some(old) => json!({"file": self.file, "old": old, "text": self.text}),
+            None => json!({"file": self.file, "text": self.text}),
         })
     }
 }
@@ -313,7 +306,6 @@ impl Command {
             ) => (&options.connection, Some(options.timeout)),
             Self::Ask { connection, .. }
             | Self::Lease { connection, .. }
-            | Self::Propose { connection, .. }
             | Self::Skill { connection, .. }
             | Self::Memory { connection, .. }
             | Self::Service(
@@ -395,19 +387,11 @@ impl Command {
                     }))?,
                 ))
             }
-            Self::Propose {
-                target: ProposalTarget::Skill(proposal),
-                ..
-            }
-            | Self::Skill {
+            Self::Skill {
                 action: SkillCommand::Propose(proposal),
                 ..
             } => Some(("skill_propose", proposal.arguments()?)),
-            Self::Propose {
-                target: ProposalTarget::Memory(proposal),
-                ..
-            }
-            | Self::Memory {
+            Self::Memory {
                 action: MemoryCommand::Propose(proposal),
                 ..
             } => Some(("memory_propose", proposal.arguments()?)),
@@ -575,11 +559,7 @@ impl Command {
                 write_services(out, &service_entries(services)?)?;
                 next
             }
-            Self::Lease { .. }
-            | Self::Service(_)
-            | Self::Propose { .. }
-            | Self::Skill { .. }
-            | Self::Memory { .. } => {
+            Self::Lease { .. } | Self::Service(_) | Self::Skill { .. } | Self::Memory { .. } => {
                 let (name, arguments) = call.expect("tool call prepared before connecting");
                 let (result, next) = call_tool(client, name, arguments).await?;
                 write_json(out, &result)?;

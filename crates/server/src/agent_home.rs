@@ -30,9 +30,13 @@ pub(crate) fn connector(
         let (start, data, mut spec, path) =
             (start.clone(), data.clone(), spec.clone(), path.clone());
         Box::pin(async move {
-            prepare(&mut spec, &data, path).with_context(|| {
-                format!("cannot prepare the agent's home {}", spec.home.display())
-            })?;
+            let spec = tokio::task::spawn_blocking(move || {
+                prepare(&mut spec, &data, path).with_context(|| {
+                    format!("cannot prepare the agent's home {}", spec.home.display())
+                })?;
+                Ok::<_, anyhow::Error>(spec)
+            })
+            .await??;
             start(&spec, resume, events).await
         })
     }))

@@ -69,17 +69,20 @@ first. See [Memory](../explanation/memory.md).
 
 ### Proposals
 
-The chat must be enabled. Each call waits up to 10 minutes for the owner to answer. The card
-shows every changed line. The file path and changed lines must fit in 2,000 characters.
+The chat must be enabled. The card shows the file path and every changed line. The difference
+must fit within 32 KiB and the whole card must fit within 64 KiB as JSON.
 
 | Tool | Parameters |
 | --- | --- |
-| `memory_propose` | `file` and `operation`. For `add`, pass `text`. For `replace`, pass `old` and `new`. The same rules apply as for `memory_add` and `memory_replace`. |
-| `skill_propose` | `name` and `content`, the full UTF-8 text of `SKILL.md`. Use a name of 1 to 64 lowercase letters, digits or hyphens. Start the name with a letter or digit. |
+| `memory_propose` | `file` and `text`. Pass `old` to replace an exact match. Use empty `text` with `old` to remove a line. The same rules apply as for `memory_add` and `memory_replace`. |
+| `skill_propose` | `name` and `content`, the full UTF-8 text of `SKILL.md`. Use a name of 1 to 64 lowercase letters, digits or hyphens. Start the name with a letter or digit. Windows reserved device names are forbidden. |
 
-Both return `status` with `applied`, `declined`, `expired` or `cancelled`. An applied change
-also returns `file`. A stale proposal or a write failure returns a tool error. Use
-`memory_propose` for facts derived from work or outside sources. Keep secrets out of proposals.
+Both return `status` with `pending`, `applied`, `declined`, `expired` or `cancelled`. An applied change
+also returns `file`. A stale proposal or a write failure returns a tool error if the caller is
+still waiting. Calls from a thread return `pending` with the request identifier as soon as the
+card opens. An outside client waits up to ten minutes, then returns `pending` if the card is
+still open. The proposal expires after seven days. Use `memory_propose` for facts derived from
+work or outside sources. Keep secrets out of proposals.
 
 ## Asking the user
 

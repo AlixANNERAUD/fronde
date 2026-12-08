@@ -185,6 +185,7 @@ mod tests {
             replaced: false,
             during: Vec::new(),
             url: None,
+            body: None,
         }
     }
 

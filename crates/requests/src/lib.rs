@@ -13,7 +13,7 @@
 //!
 //! An answer that comes once nobody waits for it any more (Fronde restarted, or the tool call
 //! that asked was cut) goes on as a [`LateAnswer`], for a thread's own questions and secrets
-//! only: see [`late`].
+//! only: see [`late`]. A proposal applies through its saved request after approval.
 
 pub mod elicitation;
 pub mod late;
@@ -40,7 +40,7 @@ use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use zeroize::Zeroize as _;
@@ -60,6 +60,7 @@ const PERMISSION: &str = "permission";
 /// The kind of a form's row whose asker alone waits on it, in its own process: an elicitation
 /// of the agent's or of an upstream server's ([`Ask::tied`]). It lives as long as that asker.
 const ELICITATION: &str = "elicitation";
+const PROPOSAL: &str = "proposal";
 /// What `requests.for_user` holds, a column from when several people signed in.
 const FOR_USER: &str = "owner";
 /// How long an asker waits past its request's expiry for the timer to close it, before it
@@ -152,6 +153,8 @@ pub struct Ask {
     /// form itself, sets it, and only for an `admin_only` card. Any other card with one is
     /// refused, whoever built it (a `user_ask`, an elicitation).
     pub secret_fields: bool,
+    /// Internal change data saved with a proposal. It never goes to the card or stream.
+    pub proposal: Option<serde_json::Value>,
 }
 
 /// How a request ended, for the one who asked.
@@ -160,6 +163,7 @@ pub enum Resolution {
     Answered(Response),
     /// A secret card was answered: where the secret is, never what it is.
     Saved(Saved),
+    Proposal(Result<serde_json::Value, String>),
     Declined,
     Expired,
     Cancelled,
@@ -300,6 +304,11 @@ pub trait Journal: Send + Sync {
         by: Option<&str>,
     ) -> anyhow::Result<()>;
 
+    /// Reports a proposal that was approved but could not be applied.
+    async fn proposal_failed(&self, _topic: &str, _id: RequestId) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     /// Gives `answer` to the agent of `thread`, whose stream is `topic`, as a message: its
     /// request was answered once nobody waited for it any more. A journal without threads has
     /// nobody to give it to.
@@ -389,6 +398,12 @@ impl Drop for Waiter {
     }
 }
 
+/// Applies a saved proposal after approval, with or without a waiting tool call.
+#[async_trait]
+pub trait ProposalHandler: Send + Sync {
+    async fn apply(&self, change: serde_json::Value) -> Result<serde_json::Value, String>;
+}
+
 pub struct Requests {
     db: DatabaseConnection,
     journal: Arc<dyn Journal>,
@@ -402,6 +417,7 @@ pub struct Requests {
     /// [`Requests::cancel_turn`] can wait for the ends other calls are showing.
     closing: tokio::sync::Mutex<()>,
     this: Weak<Self>,
+    proposals: OnceLock<Arc<dyn ProposalHandler>>,
 }
 
 impl Requests {
@@ -409,7 +425,8 @@ impl Requests {
     /// expire, and so do pending permissions, elicitations ([`Ask::tied`]) and anything an
     /// upstream server or an outside client asked: the call that waited on one is gone with the
     /// process that held it. A thread's own questions and secrets stay open, late: their answer
-    /// goes to that thread's agent as a message ([`LateAnswer`]). Those never announced (a crash
+    /// goes to that thread's agent as a message ([`LateAnswer`]). Proposals also stay open.
+    /// Those never announced (a crash
     /// between their row and their entry) are announced; the others get their timer again.
     pub async fn open(
         db: DatabaseConnection,
@@ -433,6 +450,7 @@ impl Requests {
             saving: tokio::sync::Mutex::default(),
             closing: tokio::sync::Mutex::default(),
             this: this.clone(),
+            proposals: OnceLock::new(),
         });
         requests.expire_due().await?;
         let pending = requests::Entity::find()
@@ -445,12 +463,13 @@ impl Requests {
             // a message (see `late`). Nothing else may reach an agent so: an answer meant for an
             // upstream server, for the agent's own form or permission, or for an outside client
             // (which cannot be reached any more) expires instead.
-            if row.kind == PERMISSION
-                || row.kind == ELICITATION
-                || matches!(
-                    Caller::parse(&row.caller),
-                    Caller::Source(_) | Caller::Mcp(_)
-                )
+            if row.kind != PROPOSAL
+                && (row.kind == PERMISSION
+                    || row.kind == ELICITATION
+                    || matches!(
+                        Caller::parse(&row.caller),
+                        Caller::Source(_) | Caller::Mcp(_)
+                    ))
             {
                 let id = row_id(&row)?;
                 if let Err(error) = requests.expire(id).await {
@@ -494,6 +513,10 @@ impl Requests {
             }
         }
         Ok(requests)
+    }
+
+    pub fn set_proposal_handler(&self, handler: Arc<dyn ProposalHandler>) {
+        self.proposals.get_or_init(|| handler);
     }
 
     /// Where secret answers go, when the service keeps them.
@@ -577,16 +600,33 @@ impl Requests {
             .ok()
             .and_then(|timeout| now.checked_add_signed(timeout))
             .with_context(|| format!("timeout {:?} is too long", ask.timeout))?;
+        let mut card = serde_json::to_value(&ask.card)?;
+        let kind = if let Some(change) = &ask.proposal {
+            anyhow::ensure!(
+                matches!(&ask.card, Card::Form { fields, .. } if fields.is_empty())
+                    && !ask.tied
+                    && ask.client_request_id.is_none(),
+                "a proposal must use a form without fields or a retry identifier"
+            );
+            card["proposal"] = change.clone();
+            PROPOSAL
+        } else {
+            match &ask.card {
+                Card::Form { .. } if ask.tied => ELICITATION,
+                card => card.kind(),
+            }
+        };
         let row = requests::ActiveModel {
             topic: Set(ask.topic.clone()),
-            turn: Set(ask.turn.map(i64::try_from).transpose()?),
+            turn: Set(ask
+                .turn
+                .filter(|_| kind != PROPOSAL)
+                .map(i64::try_from)
+                .transpose()?),
             caller: Set(caller.clone()),
             client_request_id: Set(ask.client_request_id.clone()),
-            kind: Set(match &ask.card {
-                Card::Form { .. } if ask.tied => ELICITATION.to_owned(),
-                card => card.kind().to_owned(),
-            }),
-            card: Set(serde_json::to_value(&ask.card)?),
+            kind: Set(kind.to_owned()),
+            card: Set(card),
             for_user: Set(FOR_USER.to_owned()),
             admin_only: Set(ask.admin_only),
             status: Set(PENDING.to_owned()),
@@ -658,6 +698,22 @@ impl Requests {
             .context("the request's card is not readable by this version of Fronde")
             .map_err(failed)?;
         request::check(&card, &response).map_err(Refusal::Invalid)?;
+        if row.kind == PROPOSAL {
+            if row.expires_at.is_some_and(|expiry| expiry <= Utc::now()) {
+                self.expire(id).await.map_err(failed)?;
+                return Err(Refusal::Closed);
+            }
+            if matches!(response, Response::Form { .. }) {
+                let requests = self.this.upgrade().ok_or(Refusal::Failed)?;
+                let by = by.to_owned();
+                // Once the owner answers, a disconnected page must not interrupt the write.
+                return tokio::spawn(
+                    async move { requests.approve_proposal(row, response, &by).await },
+                )
+                .await
+                .map_err(|error| failed(error.into()))?;
+            }
+        }
         let (status, outcome, resolution) = match response {
             Response::Secret { value, keep } => {
                 return self.save_secret(&row, &card, value, keep, by).await;
@@ -690,6 +746,41 @@ impl Requests {
         if !self.wake(id, resolution.clone()) {
             self.deliver_late(&row, &card, &resolution).await;
         }
+        Ok(())
+    }
+
+    async fn approve_proposal(
+        &self,
+        row: requests::Model,
+        response: Response,
+        by: &str,
+    ) -> Result<(), Refusal> {
+        let id = row_id(&row).map_err(failed)?;
+        let handler = self.proposals.get().ok_or(Refusal::Failed)?;
+        let change = row.card.get("proposal").cloned().ok_or(Refusal::Failed)?;
+        let won = self
+            .close(
+                id,
+                ANSWERED,
+                Some(serde_json::to_value(response).map_err(|error| failed(error.into()))?),
+                Outcome::Answered {
+                    summary: "Approuvé".into(),
+                },
+                Some(by),
+            )
+            .await
+            .map_err(failed)?;
+        if !won {
+            return Err(Refusal::Closed);
+        }
+        let result = handler.apply(change).await;
+        if let Err(error) = &result {
+            tracing::warn!("cannot apply proposal {id}: {error}");
+            if let Err(error) = self.journal.proposal_failed(&row.topic, id).await {
+                tracing::error!("cannot show failure notice for proposal {id}: {error:#}");
+            }
+        }
+        self.wake(id, Resolution::Proposal(result));
         Ok(())
     }
 

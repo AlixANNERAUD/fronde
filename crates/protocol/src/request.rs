@@ -39,6 +39,7 @@ pub const MAX_LABEL: usize = 60;
 pub const MAX_DESCRIPTION: usize = 200;
 pub const MAX_PREVIEW: usize = 4000;
 pub const MAX_MESSAGE: usize = 2000;
+pub const MAX_FORM_BODY_BYTES: usize = 32 * 1024;
 pub const MAX_KEY: usize = 64;
 /// The most fields a form shows, and the most options a question offers: a form from an
 /// elicitation may be longer than `user_ask`'s, never endless.
@@ -86,6 +87,9 @@ pub enum Card {
         /// Shown above the fields; empty when the fields say it all.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         message: String,
+        /// Preformatted material to review before answering.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
         fields: Vec<Field>,
         /// The send button's label, "Envoyer" when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -161,6 +165,7 @@ impl Card {
             }
             Self::Form {
                 message,
+                body,
                 fields,
                 submit,
                 during,
@@ -184,6 +189,12 @@ impl Card {
                     if url.contains('\\') {
                         return Err("a form's url must not contain a backslash: write / in its place, or %5C where it must stay".into());
                     }
+                }
+                if let Some(body) = body {
+                    if body.len() > MAX_FORM_BODY_BYTES {
+                        return Err(format!("the form body exceeds {MAX_FORM_BODY_BYTES} bytes"));
+                    }
+                    text("form body", body, MAX_FORM_BODY_BYTES, true)?;
                 }
                 for call in during {
                     if let CallBy::Client { name } = call {
@@ -1238,6 +1249,7 @@ mod tests {
             replaced: false,
             during: Vec::new(),
             url: None,
+            body: None,
         }
     }
 
@@ -1288,6 +1300,7 @@ mod tests {
             replaced: false,
             during: Vec::new(),
             url: None,
+            body: None,
         };
         let json = serde_json::to_string(&card).unwrap();
         assert_eq!(
@@ -2041,6 +2054,24 @@ mod tests {
             .map(|n| toggle_field(&format!("b{n}")))
             .collect();
         assert!(form(many).check().unwrap_err().contains("at most 12"));
+    }
+
+    #[test]
+    fn proposal_form_body_has_its_own_byte_limit() {
+        let mut card = form(Vec::new());
+        let Card::Form { body, .. } = &mut card else {
+            unreachable!()
+        };
+        *body = Some("é".repeat(MAX_FORM_BODY_BYTES / 2));
+        assert_eq!(card.check(), Ok(()));
+        let Card::Form {
+            body: Some(body), ..
+        } = &mut card
+        else {
+            unreachable!()
+        };
+        body.push('x');
+        assert!(card.check().unwrap_err().contains("32768 bytes"));
     }
 
     #[test]

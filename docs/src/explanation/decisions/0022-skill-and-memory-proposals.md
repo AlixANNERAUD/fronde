@@ -10,13 +10,15 @@ facts the owner states or confirms need little friction.
 
 ## Decision
 
-Use the existing request card to review each proposal. Show the changed lines with the file path.
-Require a live call to apply the answer. Cancel or expire the request if the call, turn or node
-ends before the owner can answer. Check the file against the reviewed version before applying
-the change.
+Use a form card with the file path and the complete difference. Save the planned change with
+the request. The owner can approve it for seven days, after the calling turn ends or the node
+restarts. The request service applies the approved change even if the caller stopped waiting.
+It shows a notice if the change fails.
 
-Use the current memory store for proposed additions, replacements and removals. Keep direct
-memory writes for facts the owner stated or confirmed and edits that add no new facts.
+Use the current memory store for additions, replacements and removals. Check the current size
+and append when applying an addition. Check that the file still matches the reviewed version
+when applying a replacement or removal. Keep direct memory writes for facts the owner stated or
+confirmed and edits that add no new facts.
 
 Store shared skills in a Git repository under `<data>/skills`. Each proposal changes one
 `SKILL.md`. Commit that file after approval. If the commit fails, restore the previous file
@@ -26,5 +28,10 @@ state. Use the existing home preparation step to install the approved files.
 
 The owner can review the full change and use Git to undo a skill commit. Existing skill
 directories stay usable. The first approval imports existing files when the repository has no
-commits. A rejected or expired proposal stays in the card history. An open proposal cannot be
-answered after a node restart. Long changes must fit the card or be split into smaller proposals.
+commits. Commit hand edits before proposing a change to the same skill. A declined or expired
+proposal stays in the card history. The difference must fit in the form body's 32 KiB limit
+and the card's 64 KiB limit. If the node stops between recording approval and applying the
+change, check the file and submit a new proposal if necessary.
+
+Fronde ships no starter skills. The owner's procedures depend on the tools and services they
+have installed. The owner can add a procedure once it has been tested with their setup.

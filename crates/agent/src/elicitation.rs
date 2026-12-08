@@ -45,6 +45,7 @@ pub fn response(resolution: &Resolution, elicited: &Elicited) -> CreateElicitati
         // An answer that is not a form's cannot pass `check`.
         Resolution::Answered(_)
         | Resolution::Saved(_)
+        | Resolution::Proposal(_)
         | Resolution::Expired
         | Resolution::Cancelled => CreateElicitationResponse::new(ElicitationAction::Cancel),
     }
