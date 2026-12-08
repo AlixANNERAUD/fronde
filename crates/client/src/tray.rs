@@ -226,6 +226,7 @@ mod tests {
                 user: Some("alix".into()),
                 thread: Some(ThreadId(2)),
                 no_sign_in: false,
+                simple: false,
             },
             entry(1, request(7, question("Quel   agenda ?"))),
             entry(2, request(8, secret)),

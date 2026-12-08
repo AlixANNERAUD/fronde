@@ -32,7 +32,7 @@ use fronde_agent::scope::{Limits, SLICE, Scope, Slice, bytes_text};
 use fronde_agent::threads::{Budget, ThreadId, Threads, thread_dirs};
 use fronde_db::ephemeral::EphemeralSecrets;
 use fronde_hub::Hub;
-use fronde_hub::config::{Config, SourceConfig};
+use fronde_hub::config::{Config, SourceConfig, WebMode};
 use fronde_hub::mcp::{HubServer, McpCaller};
 use fronde_hub::source::ToolSource;
 use fronde_protocol::usage::AccountUsage;
@@ -1103,7 +1103,7 @@ async fn start_with_stdio(
                     None
                 }
             };
-            Some((sign_in, web.secure_cookie))
+            Some((sign_in, web.secure_cookie, web.mode == WebMode::Simple))
         }
         None => None,
     };
@@ -1179,7 +1179,7 @@ async fn start_with_stdio(
     };
     // The chat's assistant and its requests come first: the hub's tools ask through them.
     let chat = match sign_in {
-        Some((sign_in, secure_cookie)) => {
+        Some((sign_in, secure_cookie, simple)) => {
             // Every account and each provider's default, its token read at each start of an
             // agent on it. The configuration is read once per run: a reload would have to stop
             // the agents of every thread whose account changed.
@@ -1251,7 +1251,7 @@ async fn start_with_stdio(
                 .reserving(account_secrets(&config), [claude_origin()?]);
             let requests = Requests::open_with(db.clone(), threads.clone(), Some(secrets)).await?;
             threads.set_requests(&requests).await;
-            Some((threads, requests, sign_in, secure_cookie))
+            Some((threads, requests, sign_in, secure_cookie, simple))
         }
         None => None,
     };
@@ -1290,7 +1290,7 @@ async fn start_with_stdio(
     let threads = chat.as_ref().map(|(threads, ..)| threads.clone());
     let mut app = router(hub, token, threads);
     let agent_router = agent_listener.map(|listener| (listener, app.clone()));
-    if let Some((threads, requests, sign_in, secure_cookie)) = chat {
+    if let Some((threads, requests, sign_in, secure_cookie, simple)) = chat {
         app = app.merge(web::router(
             web::Web {
                 threads,
@@ -1298,6 +1298,7 @@ async fn start_with_stdio(
                 owner: user,
                 sign_in,
                 secure_cookie,
+                simple,
                 signed_out: Default::default(),
             },
             site_root,

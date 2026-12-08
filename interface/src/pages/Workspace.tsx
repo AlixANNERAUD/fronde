@@ -1,6 +1,6 @@
 // The pages of the signed-in user: `/`, `/t/<id>`, `/threads` (the thread list, the whole screen
 // on a phone) and `/new`. From `md` up the list sits beside the chat once there is more than one
-// thread.
+// thread. The simple mode has one conversation: `/threads` and `/new` lead to it.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowLeft } from "../components/icons";
@@ -33,12 +33,16 @@ export function SignedIn({ place }: { place: Place }) {
 export function Workspace({ place, session }: { place: Place; session: Session }) {
   useSyncExternalStore(session.subscribe, session.snapshot);
   const [kept] = useState<Kept>(() => ({ drafts: new Map(), scrolls: new Map() }));
+  const { threads, status, send } = session;
+  const redirected = threads.simple === true && place.view !== "thread";
+  useEffect(() => {
+    if (redirected) navigate({ view: "thread", id: MAIN_THREAD }, true);
+  }, [redirected]);
   const id = place.view === "thread" ? place.id : undefined;
   useEffect(() => {
     if (id !== undefined) session.show(id);
   }, [session, id]);
 
-  const { threads, status, send } = session;
   const rows = threads.rows();
   const archived = threads.archivedRows();
   // The shown thread's open cards from its chat, the others' from the list.
@@ -51,6 +55,8 @@ export function Workspace({ place, session }: { place: Place; session: Session }
 
   const list = <ThreadList rows={rows} archived={archived} current={id} open={status === "open"} send={send} />;
   const refusal = threads.refusal?.reason;
+
+  if (redirected) return null;
 
   if (place.view === "list") {
     return (
@@ -68,12 +74,12 @@ export function Workspace({ place, session }: { place: Place; session: Session }
           </div>
         </header>
         {refusal && <Refusal reason={refusal} onDismiss={session.dismissRefusal} />}
-        <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">{list}</div>
+        <main className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">{list}</main>
       </div>
     );
   }
 
-  const sidebar = rows.length + archived.length > 1;
+  const sidebar = threads.simple === false && rows.length + archived.length > 1;
   return (
     <div className="flex h-dvh">
       {sidebar && <aside className="hidden w-72 shrink-0 flex-col border-r md:flex">{list}</aside>}
@@ -94,6 +100,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
         tray={tray}
         usage={threads.usage}
         noSignIn={threads.noSignIn}
+        simple={threads.simple}
       />
     </div>
   );

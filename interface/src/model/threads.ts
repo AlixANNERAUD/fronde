@@ -37,6 +37,8 @@ export class Threads {
   usage: Usage | undefined;
   /** The server asks for no password, as its last hello said. */
   noSignIn = false;
+  /** `[web] mode = "simple"`, as the last hello said; `undefined` before the first one. */
+  simple: boolean | undefined;
   /**
    * The thread the server streams, as its last hello said: its entries go to its chat. It
    * differs from `current` between a switch and the server's answer.
@@ -145,6 +147,7 @@ export class Threads {
     switch (message.type) {
       case "hello":
         this.noSignIn = message.no_sign_in ?? false;
+        this.simple = message.simple ?? false;
         this.streamed = message.thread ?? MAIN_THREAD;
         this.chatFor(this.streamed).apply(message);
         break;

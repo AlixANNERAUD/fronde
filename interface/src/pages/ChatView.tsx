@@ -1,7 +1,9 @@
-// `/` and `/t/<id>`: a thread's chat; `/new`: a chat whose first message makes a thread.
+// `/` and `/t/<id>`: a thread's chat; `/new`: a chat whose first message makes a thread. In the
+// simple mode the home thread is the one conversation. Another thread is open only to answer its
+// cards, and the tool and sub-agent lines do not show.
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { LogOut, Menu, Plus } from "../components/icons";
+import { ArrowLeft, LogOut, Menu, Plus } from "../components/icons";
 import { Composer } from "../components/Composer";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Button, cn, Spinner } from "../components/primitives";
@@ -13,8 +15,10 @@ import type { Chat } from "../model/chat";
 import { trayCount, trayHeading, type Tray } from "../model/tray";
 import type { Usage } from "../model/usage";
 import type { Send } from "../page";
-import type { ThreadId, ThreadSummary } from "../protocol/generated";
+import { MAIN_THREAD, type ThreadId, type ThreadSummary } from "../protocol/generated";
 import type { Status } from "../session";
+
+const HOME = { view: "thread", id: MAIN_THREAD } as const;
 
 /** What the page keeps of each chat while it shows another; `undefined` is a new thread's. */
 export type Kept = {
@@ -43,6 +47,8 @@ type Props = {
   usage: Usage | undefined;
   /** The server asks for no password: no sign-out button. */
   noSignIn: boolean;
+  /** `undefined` before the server said: neither mode's controls show yet. */
+  simple: boolean | undefined;
 };
 
 export function ChatView(props: Props) {
@@ -52,6 +58,18 @@ export function ChatView(props: Props) {
   const fresh = id === undefined;
   const archived = summary?.archived ?? false;
   const pending = fresh ? props.creatingText : undefined;
+  const simple = props.simple === true;
+  const developer = props.simple === false;
+  // A thread the simple mode opens for its cards only.
+  const aside = simple && id !== MAIN_THREAD;
+  const rows = simple
+    ? chat.rows.filter(({ item }) => item.kind !== "tool" && item.kind !== "child_ended")
+    : chat.rows;
+  // The simple mode shows no tool line: one line says that the turn runs, unless it just asked
+  // something. A card left open by an earlier turn does not hide it.
+  const last = chat.rows.at(-1)?.item;
+  const asked = last?.kind === "request" && last.outcome === null;
+  const working = simple && chat.running && !asked;
   const view = useRef<HTMLDivElement>(null);
   // A thread opens where it was left.
   useLayoutEffect(() => {
@@ -63,14 +81,23 @@ export function ChatView(props: Props) {
     <div className="flex h-dvh min-w-0 flex-1 flex-col">
       <header className="shrink-0 border-b pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex h-12 max-w-3xl items-center gap-1 px-4">
-          <PlaceLink
-            place={{ view: "list" }}
-            aria-label="Conversations"
-            className={cn(ICON_LINK, props.sidebar && "md:hidden")}
-          >
-            <Menu />
-          </PlaceLink>
-          {fresh ? (
+          {developer && (
+            <PlaceLink
+              place={{ view: "list" }}
+              aria-label="Conversations"
+              className={cn(ICON_LINK, props.sidebar && "md:hidden")}
+            >
+              <Menu />
+            </PlaceLink>
+          )}
+          {aside && (
+            <PlaceLink place={HOME} aria-label="Retour à la conversation" className={ICON_LINK}>
+              <ArrowLeft />
+            </PlaceLink>
+          )}
+          {simple ? (
+            <h1 className="min-w-0 truncate font-semibold">{(aside && summary?.title) || "Fronde"}</h1>
+          ) : fresh ? (
             <h1 className="min-w-0 truncate font-semibold">Nouvelle conversation</h1>
           ) : !summary ? (
             <span className="font-semibold">Fronde</span>
@@ -98,8 +125,8 @@ export function ChatView(props: Props) {
             </>
           )}
           <div className="ml-auto flex items-center gap-1">
-            {props.usage && <UsageMeter usage={props.usage} />}
-            {!fresh && (
+            {developer && props.usage && <UsageMeter usage={props.usage} />}
+            {developer && !fresh && (
               <PlaceLink place={{ view: "new" }} aria-label="Nouvelle conversation" className={ICON_LINK}>
                 <Plus />
               </PlaceLink>
@@ -125,12 +152,20 @@ export function ChatView(props: Props) {
         }}
       >
         <ol aria-label="Conversation" className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4">
-          {chat.rows.map(({ key, item }) => (
+          {rows.map(({ key, item }) => (
             // The id is where the tray scrolls to.
             <li key={key} id={item.kind === "request" ? `request-${item.id}` : undefined} className="scroll-mt-4">
-              <RowView item={item} open={open} send={send} />
+              <RowView item={item} open={open} send={send} simple={simple} />
             </li>
           ))}
+          {working && (
+            <li key="working">
+              <p role="status" className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
+                <Spinner />
+                Fronde travaille…
+              </p>
+            </li>
+          )}
           {pending !== undefined && (
             <li key="pending" className="flex flex-col gap-1">
               <UserBubble text={pending} by={undefined} />
@@ -144,7 +179,15 @@ export function ChatView(props: Props) {
       </div>
       <div className="shrink-0 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         {trayCount(tray) > 0 && <RequestTray tray={tray} />}
-        {archived ? (
+        {aside ? (
+          <p className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
+            Pour écrire,{" "}
+            <PlaceLink place={HOME} className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+              reviens à la conversation
+            </PlaceLink>
+            .
+          </p>
+        ) : archived ? (
           <p role="status" className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
             Conversation archivée : désarchive-la pour lui écrire.
           </p>

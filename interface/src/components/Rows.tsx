@@ -9,7 +9,15 @@ import { PlaceLink } from "./PlaceLink";
 import { Badge, Card, CardContent, CardFooter, CardHeader, cn, Spinner } from "./primitives";
 import { RequestCard } from "./requests/RequestCard";
 
-export const RowView = memo(function RowView({ item, open, send }: { item: Item; open: boolean; send: Send }) {
+type Props = {
+  item: Item;
+  open: boolean;
+  send: Send;
+  /** The simple mode says nothing of sub-agents. */
+  simple?: boolean;
+};
+
+export const RowView = memo(function RowView({ item, open, send, simple = false }: Props) {
   switch (item.kind) {
     case "user":
       return <UserBubble text={item.text} by={item.by} />;
@@ -20,19 +28,23 @@ export const RowView = memo(function RowView({ item, open, send }: { item: Item;
     case "permission":
       return <OldPermissionCard title={item.title} status={item.status} />;
     case "notice":
-      return <p className="px-4 text-center text-xs text-muted-foreground">{item.text}</p>;
+      return (
+        <p className="px-4 text-center text-xs text-muted-foreground">
+          {(simple && item.plain) || item.text}
+        </p>
+      );
     case "child_ended":
       return <ChildEndedLine thread={item.thread} title={item.title} outcome={item.outcome} />;
     case "request":
       return (
         <div className="flex flex-col gap-1">
           {/* A turn a sub-agent's result started follows text the owner did not write. */}
-          {item.wokenBy && (
+          {!simple && item.wokenBy && (
             <p className="px-1 text-xs wrap-break-word text-muted-foreground">
               Tour lancé par le résultat du sous-agent « {item.wokenBy.title} » (#{item.wokenBy.thread})
             </p>
           )}
-          {item.carries > 0 && (
+          {!simple && item.carries > 0 && (
             <p className="px-1 text-xs wrap-break-word text-muted-foreground">{carriesLine(item.carries)}</p>
           )}
           <RequestCard item={item} open={open} send={send} />

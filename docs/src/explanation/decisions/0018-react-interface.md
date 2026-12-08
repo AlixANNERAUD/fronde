@@ -28,6 +28,14 @@ libraries of its own.
 - `mise run build` and the container image build the React interface. The build writes Brotli
   and gzip copies of its text files so the node can serve them directly.
 - The framework-free model stays in `interface/src/model/`.
+- The simple mode is a setting of the node, `[web] mode`. One node serves one person, so the
+  setting is per person. The node sends it in each hello. The page hides parts of itself. The
+  node changes nothing else.
+- Before the first hello, the page shows the controls of neither mode.
+- In the simple mode, a thread other than the home thread opens only to answer its cards.
+- The interface has no screen for reports ("Documents") or for "Mes connexions" yet. The node
+  does not expose reports, services or the browser extension. Add each screen with the node
+  feature that gives its data.
 
 ## Consequences
 

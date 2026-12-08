@@ -463,6 +463,19 @@ pub struct WebConfig {
     /// Mark the session cookie `Secure`; turn on when the page is served over https.
     #[serde(default)]
     pub secure_cookie: bool,
+    /// What the web interface shows the user.
+    #[serde(default)]
+    pub mode: WebMode,
+}
+
+/// `[web] mode`: which parts of the web interface show. It changes nothing in what Fronde does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebMode {
+    #[default]
+    Developer,
+    /// One conversation and its cards, for a person who does not develop software.
+    Simple,
 }
 
 /// The coding agent Fronde talks to over ACP.

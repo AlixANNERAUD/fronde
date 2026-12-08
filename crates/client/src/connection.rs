@@ -126,6 +126,7 @@ mod tests {
             user: None,
             thread: None,
             no_sign_in: false,
+            simple: false,
         });
         assert_eq!(connection.state(), State::Open);
         assert_eq!(

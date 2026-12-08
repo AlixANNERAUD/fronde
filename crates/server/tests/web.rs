@@ -1,6 +1,7 @@
 use fronde_agent::acp::{AgentClient, AgentSpec};
 use fronde_agent::assistant::Connector;
 use fronde_agent::fake::{FakeScript, fake_agent, text_chunk};
+use fronde_hub::config::WebMode;
 use fronde_protocol::{
     ClientMsg, Entry, Event, Response, ServerMsg, ThreadId, ThreadStatus, ThreadSummary,
     TurnOutcome,
@@ -1019,6 +1020,34 @@ async fn missing_build_answers_503() {
         );
     }
     assert_eq!(get(addr, "/health", None).await.status(), 200);
+}
+
+/// The page learns from each hello whether `[web] mode` asks for the simple interface.
+#[tokio::test]
+async fn hello_names_the_simple_mode() {
+    for (mode, simple) in [(WebMode::Developer, false), (WebMode::Simple, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, _) = fake_connector();
+        let mut config = config(dir.path(), true);
+        config.web.as_mut().unwrap().mode = mode;
+        let addr = start_with(config, connector, &site(dir.path())).await;
+        let cookie = sign_in(addr).await;
+
+        let mut socket = open_chat(addr, &cookie).await;
+        say(
+            &mut socket,
+            ClientMsg::Hello {
+                last_seq: 0,
+                log_id: None,
+                thread: None,
+            },
+        )
+        .await;
+        match next_message(&mut socket).await {
+            ServerMsg::Hello { simple: told, .. } => assert_eq!(told, simple, "{mode:?}"),
+            other => panic!("expected the server's hello, got {other:?}"),
+        }
+    }
 }
 
 #[tokio::test]

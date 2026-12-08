@@ -346,6 +346,7 @@ mod tests {
             user: Some("alix".into()),
             thread: Some(ThreadId(thread)),
             no_sign_in: false,
+            simple: false,
         }
     }
 

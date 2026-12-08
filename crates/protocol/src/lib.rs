@@ -379,7 +379,8 @@ pub enum ServerMsg {
     /// `last_seq` is the newest entry at that moment. `user`: whom the page is signed in as, so
     /// a closed card can say who answered when it was someone else. `thread`: the thread
     /// streamed, when the page named one; the entries that follow are its. `no_sign_in`: the
-    /// server asks for no password, so the page offers no sign-out.
+    /// server asks for no password, so the page offers no sign-out. `simple`: `[web] mode =
+    /// "simple"`, so the page shows one conversation and its cards.
     Hello {
         log_id: String,
         last_seq: u64,
@@ -389,6 +390,8 @@ pub enum ServerMsg {
         thread: Option<ThreadId>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         no_sign_in: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        simple: bool,
     },
     Entry(Entry),
     /// The answer to the request `id` was refused, for this page only: the request did not
@@ -619,6 +622,7 @@ mod tests {
             user: None,
             thread: None,
             no_sign_in: false,
+            simple: false,
         };
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(json, r#"{"type":"hello","log_id":"0f3c","last_seq":12}"#);
@@ -629,6 +633,7 @@ mod tests {
             user: Some("alix".into()),
             thread: None,
             no_sign_in: false,
+            simple: false,
         };
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(
@@ -730,6 +735,7 @@ mod tests {
             user: Some("alix".into()),
             thread: Some(ThreadId(2)),
             no_sign_in: false,
+            simple: false,
         };
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(

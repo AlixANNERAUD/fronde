@@ -81,7 +81,7 @@ export type ClientMsg = { "type": "hello", last_seq: number, log_id?: string, th
   | { "type": "rename", thread: ThreadId, title: string, }
   | { "type": "archive", thread: ThreadId, archived: boolean, };
 
-export type ServerMsg = { "type": "hello", log_id: string, last_seq: number, user?: string, thread?: ThreadId, no_sign_in?: boolean, }
+export type ServerMsg = { "type": "hello", log_id: string, last_seq: number, user?: string, thread?: ThreadId, no_sign_in?: boolean, simple?: boolean, }
   | { "type": "entry" } & Entry
   | { "type": "refused", id: number, reason: string, }
   | { "type": "threads", threads: Array<ThreadSummary>, }

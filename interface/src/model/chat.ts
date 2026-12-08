@@ -42,7 +42,8 @@ export type Item =
   | { kind: "assistant"; text: string }
   | { kind: "tool"; id: string; title: string; status: ToolStatus }
   | { kind: "permission"; id: number; title: string; status: PermissionStatus }
-  | { kind: "notice"; text: string }
+  /** `plain`: what the simple mode says instead. */
+  | { kind: "notice"; text: string; plain?: string }
   | RequestItem
   | { kind: "child_ended"; thread: ThreadId; title: string; outcome: TurnOutcome };
 
@@ -193,6 +194,7 @@ export class Chat {
         this.push(seq, {
           kind: "notice",
           text: heldNotice(event.count, event.reason ?? "budget"),
+          plain: "Écris à Fronde pour recevoir la suite.",
         });
         break;
       case "turn_ended": {

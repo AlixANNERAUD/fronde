@@ -280,6 +280,7 @@ impl Talk<'_> {
             user: Some(self.web.owner.clone()),
             thread,
             no_sign_in: self.web.sign_in.is_none(),
+            simple: self.web.simple,
         };
         self.current = Some(assistant);
         send(socket, &hello).await?;

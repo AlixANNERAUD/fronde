@@ -44,6 +44,8 @@ pub struct Web {
     pub sign_in: Option<SignIn>,
     /// Served behind https: the cookie is `Secure`, and only https pages are Fronde's.
     pub secure_cookie: bool,
+    /// `[web] mode = "simple"`: the page shows one conversation and its cards.
+    pub simple: bool,
     /// Signalled at each sign-out: every socket closes, and reconnects only with the cookie.
     pub signed_out: watch::Sender<()>,
 }

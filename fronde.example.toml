@@ -93,6 +93,8 @@ password = { file = "/run/secrets/fronde_password" }
 # auth = "none"
 # Set to true when the page is served over https.
 secure_cookie = false
+# "simple" shows one conversation and its cards, for a person who does not develop software.
+# mode = "developer"
 
 # The Claude subscriptions the agents sign in with, one section per account. Its token is the one
 # `claude setup-token` prints, run in your own home: a secret like the others, { file = "…" },

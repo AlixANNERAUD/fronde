@@ -30,8 +30,9 @@ export function hrefOf(place: Place): string {
   return place.id === MAIN_THREAD ? "/" : `/t/${place.id}`;
 }
 
-export function navigate(place: Place): void {
-  history.pushState(null, "", hrefOf(place));
+/** `replace`: the current address leaves the history, as after a redirect. */
+export function navigate(place: Place, replace = false): void {
+  history[replace ? "replaceState" : "pushState"](null, "", hrefOf(place));
   dispatchEvent(new PopStateEvent("popstate"));
 }
 
