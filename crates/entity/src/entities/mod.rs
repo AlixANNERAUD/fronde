@@ -3,6 +3,7 @@
 pub mod prelude;
 
 pub mod approvals;
+pub mod browser_devices;
 pub mod kv;
 pub mod requests;
 pub mod schedules;
