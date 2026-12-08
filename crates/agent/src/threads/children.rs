@@ -757,12 +757,8 @@ impl Threads {
     /// ([`Threads::account`]), under [`Limits::reserve`]: [`Background::Unknown`] without a
     /// usage book or a reading.
     pub fn background(&self, account: &str) -> Background {
-        self.background_at(account, Utc::now())
-    }
-
-    pub(super) fn background_at(&self, account: &str, now: DateTime<Utc>) -> Background {
         let usage = self.spec.usage.as_ref().and_then(|book| book.get(account));
-        fronde_protocol::usage::background(usage.as_ref(), self.limits().reserve, now)
+        fronde_protocol::usage::background(usage.as_ref(), self.limits().reserve, Utc::now())
     }
 
     /// The latest usage of each provider's default account, as far as it was read: what the

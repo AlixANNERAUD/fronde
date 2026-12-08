@@ -82,6 +82,15 @@ mod tests {
     use std::sync::Mutex;
     use tokio::sync::Notify;
 
+    /// An agent that answers, then holds its turn until the gate opens.
+    fn held(gate: &Arc<Notify>) -> FakeScript {
+        FakeScript {
+            updates: vec![text_chunk("Je regarde."), text_chunk(" Voilà.")],
+            pause: Some((1, gate.clone())),
+            ..FakeScript::default()
+        }
+    }
+
     struct Bench {
         scheduler: Scheduler,
         requests: Arc<Requests>,
@@ -258,30 +267,85 @@ mod tests {
         bench.run_thread(schedule.id).await;
     }
 
-    #[tokio::test]
-    async fn reserve_skips_the_occurrence_with_a_notice() {
-        let bench = Bench::open(FakeScript::default(), 2).await;
-        let now = Utc::now();
+    /// A usage reading of the default account's 5-hour window.
+    fn read_usage(bench: &Bench, used: f64, resets_at: Option<DateTime<Utc>>) {
         bench.usage.record(
             "subscription",
             vec![Window {
                 kind: WindowKind::Session,
-                used: Some(0.8),
+                used: Some(used),
                 status: Some(LimitStatus::Allowed),
-                resets_at: Some(now + TimeDelta::hours(2)),
-                as_of: now,
+                resets_at,
+                as_of: Utc::now(),
                 reset_since_reading: false,
             }],
         );
+    }
+
+    #[tokio::test]
+    async fn reserve_pauses_the_schedule_until_the_window_resets() {
+        let bench = Bench::open(FakeScript::default(), 2).await;
+        let now = Utc::now();
+        let reset = now + TimeDelta::hours(2);
+        read_usage(&bench, 0.8, Some(reset));
         let schedule = bench.schedule(now).await;
         bench.scheduler.tick(now).await;
         assert_eq!(bench.scheduler.threads.list(false).await.unwrap().len(), 1);
         let saved = bench.saved(schedule.id).await;
-        assert!(saved.next_run > now);
+        assert_eq!(saved.next_run, reset);
         assert!(saved.last_run.is_none());
         assert!(bench.scheduler.threads.main().log().since(0).iter().any(|entry| {
             matches!(&entry.event, Event::Notice { text } if text.contains("réserve de l’abonnement"))
         }));
+
+        // A reading of the next window: use only goes down with a new reset time.
+        read_usage(&bench, 0.1, Some(reset + TimeDelta::hours(5)));
+        bench.scheduler.tick(reset).await;
+        bench.run_thread(schedule.id).await;
+    }
+
+    #[tokio::test]
+    async fn reserve_with_no_known_reset_retries_an_hour_later() {
+        let bench = Bench::open(FakeScript::default(), 2).await;
+        let now = Utc::now();
+        read_usage(&bench, 0.8, None);
+        let schedule = bench.schedule(now).await;
+        bench.scheduler.tick(now).await;
+        assert_eq!(
+            bench.saved(schedule.id).await.next_run,
+            now + TimeDelta::hours(1)
+        );
+    }
+
+    #[tokio::test]
+    async fn reserve_reached_while_a_run_waits_for_a_slot_pauses_the_schedule() {
+        let gate = Arc::new(Notify::new());
+        let bench = Bench::open(held(&gate), 2).await;
+        let now = Utc::now();
+        bench.schedule(now).await;
+        bench.scheduler.tick(now).await;
+        let threads = bench.scheduler.threads.clone();
+        let first = threads.list(false).await.unwrap()[1].id;
+        let first = threads.assistant(first).await.unwrap().unwrap();
+        wait_for(&first, |event| matches!(event, Event::Assistant { .. })).await;
+        let second = bench.schedule(now).await;
+        bench.scheduler.tick(now).await;
+        let waiting = threads.list(false).await.unwrap()[2].id;
+        let waiting = threads.assistant(waiting).await.unwrap().unwrap();
+
+        let reset = now + TimeDelta::hours(2);
+        read_usage(&bench, 0.8, Some(reset));
+        gate.notify_waiters();
+        wait_for(&waiting, |event| {
+            matches!(
+                event,
+                Event::TurnEnded {
+                    outcome: TurnOutcome::Limit
+                }
+            )
+        })
+        .await;
+        assert_eq!(bench.saved(second.id).await.next_run, reset);
     }
 
     #[tokio::test]
@@ -457,11 +521,6 @@ mod tests {
     #[tokio::test]
     async fn turns_of_a_run_end_after_the_wait_limit() {
         let gate = Arc::new(Notify::new());
-        let script = FakeScript {
-            updates: vec![text_chunk("Je regarde."), text_chunk(" Voilà.")],
-            pause: Some((1, gate.clone())),
-            ..FakeScript::default()
-        };
         let budget = Budget {
             limits: Limits {
                 child_turn_timeout: Duration::from_millis(10),
@@ -470,7 +529,7 @@ mod tests {
             },
             ..Budget::default()
         };
-        let bench = Bench::open_with(script, budget).await;
+        let bench = Bench::open_with(held(&gate), budget).await;
         let now = Utc::now();
         let schedule = bench.schedule(now).await;
         bench.scheduler.tick(now).await;

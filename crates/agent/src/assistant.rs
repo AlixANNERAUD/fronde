@@ -1708,11 +1708,14 @@ impl Assistant {
                 // A scheduled thread does not start while the owner's reserve of the account is
                 // reached. Checked before the agent takes a place or signs in.
                 if start.seq == Some(1)
-                    && matches!(self.started_by, StartedBy::Schedule(_))
-                    && self.reserve_hold().is_some()
+                    && let StartedBy::Schedule(schedule) = self.started_by
+                    && let Some(account) = self.signer.account()
+                    && let Some(threads) = self.registry.get().and_then(Weak::upgrade)
+                    && threads.postpone_schedule(schedule, &account).await?
                 {
                     self.append(Event::Notice {
-                        text: "Exécution ignorée : la réserve de l’abonnement est atteinte.".into(),
+                        text: "Exécution reportée : la réserve de l’abonnement est atteinte."
+                            .into(),
                     })
                     .await;
                     return Ok(TurnOutcome::Limit);

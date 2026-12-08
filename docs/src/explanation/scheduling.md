@@ -13,10 +13,15 @@ clock moves forward. A fixed time in a repeated hour runs on its first occurrenc
 Each run starts a root thread with a title that begins with *Planning*. The task is its
 first message. If the schedule names an account, the run uses that account. Otherwise it
 uses the provider's current default account. The run shares the pool of background slots
-with sub-agents. It skips an occurrence when the subscription reserve is reached,
-when the account is unavailable or when the pool has only the owner's slot. The main
-conversation shows the reason for the skip. The daily sub-agent counts still apply to
-sub-agents started by a scheduled run.
+with sub-agents. The daily sub-agent counts still apply to sub-agents started by a
+scheduled run.
+
+The node skips an occurrence when the provider or the account is not configured, or when
+the pool has only the owner's slot. When the
+[subscription reserve](subscriptions.md) is reached, the node pauses the schedule: it is
+due again when the usage window resets, or one hour later if the reset time is unknown.
+The same applies when a run reaches the reserve while it waits for an agent slot. The
+main conversation, or the thread of that waiting run, shows the reason.
 
 After downtime, each overdue schedule runs once if the account and a background slot
 permit it. The scheduler advances to the first occurrence after the current time. The

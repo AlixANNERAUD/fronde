@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::Context as _;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use fronde_entity::schedules;
 use fronde_protocol::{Card, Event};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
@@ -13,16 +13,32 @@ use super::{Background, StartedBy, ThreadId, Threads};
 /// it, also after a short stop of the node.
 pub(super) const SCHEDULE_CARD_MARGIN: Duration = Duration::from_secs(60 * 60);
 
+/// When a schedule tries again if the reset of the usage window that holds it is unknown.
+const RESERVE_RETRY: TimeDelta = TimeDelta::hours(1);
+
+/// Why a due schedule starts no run.
+enum Hold {
+    /// This occurrence is lost.
+    Skip(&'static str),
+    /// The schedule is due again at this time.
+    Pause(DateTime<Utc>),
+}
+
 impl Threads {
     /// Advance the schedule and create its thread together so concurrent ticks and removal use
-    /// the same decision. A missed series advances from now and starts at most one thread.
+    /// the same decision. A missed series advances from now and starts at most one thread. A stop
+    /// of the node between the commit and the first message loses that run.
     pub async fn run_schedule(
         &self,
         schedule: &schedules::Model,
         now: DateTime<Utc>,
         next: DateTime<Utc>,
     ) -> anyhow::Result<()> {
-        let starting = self.schedule_block(schedule, now);
+        let hold = self.schedule_hold(schedule, now);
+        let next = match hold {
+            Some(Hold::Pause(retry)) => retry,
+            _ => next,
+        };
         let transaction = fronde_db::begin_write(&self.db).await?;
         let mut advance = schedules::Entity::update_many()
             .col_expr(schedules::Column::NextRun, Expr::value(next))
@@ -30,14 +46,18 @@ impl Threads {
             .filter(schedules::Column::Enabled.eq(true))
             .filter(schedules::Column::NextRun.eq(schedule.next_run))
             .filter(schedules::Column::NextRun.lte(now));
-        if starting.is_none() {
+        if hold.is_none() {
             advance = advance.col_expr(schedules::Column::LastRun, Expr::value(now));
         }
         if advance.exec(&transaction).await?.rows_affected == 0 {
             return Ok(());
         }
-        if let Some(reason) = starting {
+        if let Some(hold) = hold {
             transaction.commit().await?;
+            let reason = match hold {
+                Hold::Skip(reason) => reason,
+                Hold::Pause(_) => "exécution reportée. La réserve de l’abonnement est atteinte.",
+            };
             self.main()
                 .log()
                 .append(Event::Notice {
@@ -80,33 +100,58 @@ impl Threads {
         Ok(())
     }
 
-    fn schedule_block(
-        &self,
-        schedule: &schedules::Model,
-        now: DateTime<Utc>,
-    ) -> Option<&'static str> {
+    fn schedule_hold(&self, schedule: &schedules::Model, now: DateTime<Utc>) -> Option<Hold> {
         if self.pool.others.is_none() {
-            return Some(
+            return Some(Hold::Skip(
                 "exécution ignorée. Augmente max_running dans [threads] pour lancer les plannings.",
-            );
+            ));
         }
         if schedule.provider != self.spec.provider.id {
-            return Some("exécution ignorée. Le fournisseur du planning n’est plus configuré.");
+            return Some(Hold::Skip(
+                "exécution ignorée. Le fournisseur du planning n’est plus configuré.",
+            ));
         }
         let account = match schedule.account.as_deref() {
             Some(name) => self.accounts().get(&schedule.provider, name),
             None => self.accounts().default_of(&schedule.provider),
         };
         let Some(account) = account else {
-            return Some("exécution ignorée. Configure le compte du planning.");
+            return Some(Hold::Skip(
+                "exécution ignorée. Configure le compte du planning.",
+            ));
         };
-        if matches!(
-            self.background_at(&account.account, now),
-            Background::Paused(_)
-        ) {
-            return Some("exécution ignorée. La réserve de l’abonnement est atteinte.");
+        self.reserve_retry(&account.account, now).map(Hold::Pause)
+    }
+
+    /// When work on `account` may try again, if the subscription reserve holds it now.
+    fn reserve_retry(&self, account: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        match self.background(account) {
+            Background::Paused(pause) => Some(
+                pause
+                    .resets_at
+                    .filter(|reset| *reset > now)
+                    .unwrap_or(now + RESERVE_RETRY),
+            ),
+            Background::Allowed { .. } | Background::Unknown => None,
         }
-        None
+    }
+
+    /// Makes `schedule` due again when the reserve of `account` allows, for a run that reached
+    /// the reserve while it waited for an agent slot. Whether it did.
+    pub(crate) async fn postpone_schedule(
+        &self,
+        schedule: i64,
+        account: &str,
+    ) -> anyhow::Result<bool> {
+        let Some(retry) = self.reserve_retry(account, Utc::now()) else {
+            return Ok(false);
+        };
+        schedules::Entity::update_many()
+            .col_expr(schedules::Column::NextRun, Expr::value(retry))
+            .filter(schedules::Column::Id.eq(schedule))
+            .exec(&self.db)
+            .await?;
+        Ok(true)
     }
 
     /// The thread of the scheduled run that thread `id` belongs to: itself, or the thread above
