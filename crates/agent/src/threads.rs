@@ -1144,6 +1144,7 @@ impl Threads {
             updated_at: Set(now),
             archived_at: Set(None),
             account: Set(account),
+            team_workspace: Set(None),
         };
         let row = threads::Entity::insert(row)
             .exec_with_returning(transaction)
@@ -1537,6 +1538,7 @@ async fn ensure_main(db: &DatabaseConnection, provider: &str) -> anyhow::Result<
             updated_at: Set(now),
             archived_at: Set(None),
             account: Set(None),
+            team_workspace: Set(None),
         })
         .exec(&transaction)
         .await?;

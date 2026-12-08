@@ -38,6 +38,7 @@ pub struct Model {
     pub archived_at: Option<DateTimeUtc>,
     #[sea_orm(column_type = "Text", nullable)]
     pub account: Option<String>,
+    pub team_workspace: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
