@@ -205,6 +205,10 @@ world.frondePage = (command: PageCommand): PageOutcome => {
   }
   const element = find(command);
   if (!(element instanceof Element)) return element;
+  if (command.action === "link") {
+    const link = element.closest<HTMLAnchorElement>("a[download]");
+    return { ok: true, value: { href: link?.href ?? "" } };
+  }
   element.scrollIntoView({ block: "center" });
   if (command.action === "click") {
     (element as HTMLElement).click();

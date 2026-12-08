@@ -291,10 +291,12 @@ and the result is `failed`.
 - `screenshot` captures the visible part of the tab. The first screenshot needs the person: the
   browser only captures tabs with the permission for all sites. The extension asks for it once,
   and still acts only on approved origins.
-- `download` with `url` reads that address with the browser's cookies. With `ref` or `selector`,
-  it clicks the element, takes the address of the download that starts, cancels the browser's copy
+- `download` with `url` reads that address with the browser's cookies. With `ref` or `selector`
+  of a link that has a `download` attribute and a `data:` or `blob:` address, it reads that
+  address in the page. With another element, it clicks the element, takes the address of the download that starts, cancels the browser's copy
   and reads the address again. This does not work for a download that answers a form post or that
-  can be read only once, or for a `data:` download of a page that sends no referrer.
+  can be read only once. It also does not work when a script of the page, not such a link, starts
+  a download of a `data:` address in Firefox, or in a page that sends no referrer.
 - Page actions reach the top frame only. Frames and closed shadow roots are not visible.
 
 ## Network record

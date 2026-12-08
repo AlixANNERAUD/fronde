@@ -2,7 +2,8 @@
 import type { ErrorCode } from "./protocol.ts";
 
 export interface PageCommand {
-  action: "snapshot" | "click" | "type" | "wait";
+  /** "link": the address of the download link that holds the element, for `download`. */
+  action: "snapshot" | "click" | "type" | "wait" | "link";
   mode?: "text" | "accessibility";
   ref?: string;
   selector?: string;

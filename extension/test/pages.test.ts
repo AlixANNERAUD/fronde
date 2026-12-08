@@ -3,7 +3,10 @@ import { type PageDependencies, runPage } from "../src/pages.ts";
 import { memoryGate } from "./helpers.ts";
 
 const browser = vi.hoisted(() => {
-  const page = vi.fn(() => ({ ok: true, value: {} }));
+  const page = vi.fn((_command?: unknown): { ok: boolean; value: Record<string, unknown> } => ({
+    ok: true,
+    value: {},
+  }));
   const listeners: ((item: object) => void)[] = [];
   const cancelled: number[] = [];
   Object.assign(globalThis, {
@@ -54,6 +57,7 @@ describe("page driving", () => {
     vi.stubGlobal("location", { origin: bank });
     const url = "data:text/plain,mine";
     // The person starts a download on another site while the click runs.
+    browser.page.mockImplementationOnce(() => ({ ok: true, value: { href: "" } }));
     browser.page.mockImplementationOnce(() => {
       browser.listeners[0]!({ id: 7, url, referrer: "https://other.example/" });
       browser.listeners[0]!({ id: 8, url, referrer: "" });
@@ -62,5 +66,24 @@ describe("page driving", () => {
     const request = { type: "page", id: "1", action: "download", tab: 1, selector: "a", timeout_ms: 20 } as const;
     await expect(runPage(request, dependencies)).rejects.toMatchObject({ code: "timeout" });
     expect(browser.cancelled).toEqual([]);
+  });
+
+  test("reads the file of a download link without a click", async () => {
+    vi.stubGlobal("location", { origin: bank });
+    browser.page.mockClear();
+    browser.page.mockImplementationOnce(() => ({ ok: true, value: { href: "data:text/plain,held" } }));
+    vi.stubGlobal(
+      "FileReader",
+      class {
+        result = "data:text/plain;base64,aGVsZA==";
+        onload: () => void = () => undefined;
+        readAsDataURL(): void {
+          queueMicrotask(() => this.onload());
+        }
+      },
+    );
+    const request = { type: "page", id: "1", action: "download", tab: 1, selector: "a" } as const;
+    await expect(runPage(request, dependencies)).resolves.toMatchObject({ mime: "text/plain", body: "aGVsZA==" });
+    expect(browser.page.mock.calls.map(([command]) => (command as { action: string }).action)).toEqual(["link"]);
   });
 });

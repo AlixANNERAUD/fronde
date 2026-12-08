@@ -176,7 +176,12 @@ async function download(request: PageRequest, dependencies: PageDependencies) {
     const command: PageCommand = { action: "click" };
     if (request.ref) command.ref = request.ref;
     if (request.selector) command.selector = request.selector;
-    url = await downloadStarted(tab.url, () => inPage(tab, command), request.timeout_ms ?? DEFAULT_TIMEOUT_MS);
+    // A link that holds its own file needs no click. Firefox also names no referrer for the
+    // download of a `data:` address, so a click could not tell it from another site's.
+    const href = String((await inPage(tab, { ...command, action: "link" }))["href"] ?? "");
+    url = /^(data|blob):/.test(href)
+      ? href
+      : await downloadStarted(tab.url, () => inPage(tab, command), request.timeout_ms ?? DEFAULT_TIMEOUT_MS);
   }
   if (url.startsWith("blob:") || url.startsWith("data:")) {
     return { url: url.slice(0, 200), filename: "download", ...(await readInPage(tab, url)) };
