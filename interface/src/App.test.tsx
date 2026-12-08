@@ -207,4 +207,77 @@ describe("the interface", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("group", { name: "Utilisation de l'abonnement" })).toBeNull();
   });
+
+  it("says that it reconnects, and sends nothing meanwhile", async () => {
+    await open();
+    await receive(hello(1, "main", 0));
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "brouillon");
+    await act(async () => {
+      FakeSocket.last().drop(1006);
+    });
+    expect(screen.getByRole("status").textContent).toBe("Reconnexion…");
+    expect(screen.getByRole("button", { name: "Envoyer" }).hasAttribute("disabled")).toBe(true);
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "{Enter}");
+    expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe("brouillon");
+  });
+
+  it("lists the waiting cards in the tray, and scrolls to the one picked", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled(this.id);
+    };
+    await open();
+    await receive(
+      hello(1, "main", 0),
+      SEVERAL,
+      user(1, "Salut"),
+      entry(2, {
+        type: "request",
+        id: 7,
+        card: { kind: "permission", title: "Lancer la sauvegarde", options: [] },
+        woken_by: { thread: 3, title: "Mesurer" },
+        carries: 1,
+      }),
+    );
+    const tray = screen.getByRole("navigation", { name: "Demandes en attente" });
+    expect(within(tray).getByRole("status").textContent).toBe("2 demandes en attente");
+    expect(within(tray).getByRole("link", { name: "Garage (1)" }).getAttribute("href")).toBe("/t/2");
+    await userEvent.click(within(tray).getByRole("button", { name: "Lancer la sauvegarde" }));
+    expect(scrolled).toHaveBeenCalledWith("request-7");
+    expect(screen.getByText("Tour lancé par le résultat du sous-agent « Mesurer » (#3)")).toBeTruthy();
+    expect(screen.getByText("Ce tour transmet 1 résultat de sous-agent")).toBeTruthy();
+    expect(document.title).toBe("(2) Fronde");
+  });
+
+  it("goes back from the list to the shown thread, and shows a refusal there too", async () => {
+    await open("/t/4");
+    await receive(hello(4, "quatre", 0), SEVERAL);
+    await userEvent.click(screen.getByRole("link", { name: "Conversations" }));
+    expect(location.pathname).toBe("/threads");
+    await receive({ type: "thread_refused", thread: 9, reason: "Conversation introuvable." });
+    expect(screen.getByRole("alert").textContent).toContain("Conversation introuvable.");
+    expect(screen.getByRole("heading", { name: "Conversations" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("link", { name: "Retour à la conversation" }));
+    expect(location.pathname).toBe("/t/4");
+  });
+
+  it("keeps every action a link or a button with a name, and arrow keys move along the list", async () => {
+    await open("/t/2");
+    await receive(hello(2, "deux", 0), SEVERAL);
+    for (const control of document.querySelectorAll("a, button")) {
+      const name = control.getAttribute("aria-label") ?? control.textContent;
+      expect(name?.trim(), control.outerHTML).toBeTruthy();
+    }
+    expect(document.querySelector("[tabindex]")).toBeNull();
+    for (const icon of document.querySelectorAll("svg")) expect(icon.getAttribute("aria-hidden")).toBe("true");
+    const list = screen.getByRole("navigation", { name: "Conversations" });
+    const garage = within(list).getByRole("link", { name: /^Garage/ });
+    expect(garage.getAttribute("aria-current")).toBe("page");
+    garage.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement?.getAttribute("href")).toBe("/t/3");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(document.activeElement).toBe(garage);
+    expect(screen.queryByRole("button", { name: /^Abonnement/ })).toBeNull();
+  });
 });

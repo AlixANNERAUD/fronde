@@ -138,6 +138,31 @@ describe("form card", () => {
     expect(JSON.stringify(answered())).not.toContain("le soir");
   });
 
+  it("is answered with the keyboard alone", async () => {
+    const { answered } = show({ kind: "form", fields: [FORM.fields[0]!] });
+    await userEvent.tab();
+    await userEvent.keyboard(" {ArrowDown}{Enter}");
+    expect(answered()).toMatchObject({ response: { values: { app: { selected: ["Seerr"] } } } });
+  });
+
+  it("takes several picks, and previews the last one ticked", async () => {
+    const choice = FORM.fields[0]!;
+    if (choice.type !== "choice") throw new Error("not a choice");
+    const { answered } = show({ kind: "form", fields: [{ ...choice, multi: true }] });
+    expect(screen.getByText("Choisis une option pour voir l'aperçu.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Seerr" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Mealie" }));
+    expect(screen.getAllByText("aperçu")).toHaveLength(2);
+    await userEvent.click(button("Envoyer"));
+    expect(answered()).toMatchObject({ response: { values: { app: { selected: ["Mealie", "Seerr"] } } } });
+  });
+
+  it("waits for the socket", () => {
+    render(<RequestCard item={item(FORM)} open={false} send={() => false} />);
+    expect(button("Envoyer").hasAttribute("disabled")).toBe(true);
+    expect(button("Refuser").hasAttribute("disabled")).toBe(true);
+  });
+
   it("names an outside asker and where the answer goes", () => {
     show(
       { kind: "form", fields: [FORM.fields[1]!], during: [{ by: "client", name: "Codex" }] },
