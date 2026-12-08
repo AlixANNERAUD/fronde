@@ -1,0 +1,18 @@
+# Decisions
+
+An architecture decision record (ADR) is a short file that records one significant decision, the
+context that led to it, and its consequences. Each record here was accepted by the owner on
+2026-12-08. A new decision gets the next number; a decision that is reversed changes status in
+its own file instead of being rewritten.
+
+- [0001](0001-two-binaries.md): Two binaries, Accepted (2026-12-08)
+- [0002](0002-one-node-one-person.md): One node serves one person, Accepted (2026-12-08)
+- [0003](0003-web-sign-in.md): Web sign-in on a node, Accepted (2026-12-08)
+- [0004](0004-subscriptions-only.md): Subscriptions only, Accepted (2026-12-08)
+- [0005](0005-priorities.md): Priorities, Accepted (2026-12-08)
+- [0006](0006-outbound-websocket.md): Nodes connect outbound to the central, Accepted (2026-12-08)
+- [0007](0007-react-pwa.md): React progressive web app, Accepted (2026-12-08)
+- [0008](0008-access-ladder.md): The ladder for outside services, Accepted (2026-12-08)
+- [0009](0009-cli-mcp-client.md): The command-line client speaks MCP, Accepted (2026-12-08)
+- [0010](0010-portability.md): Portability, Accepted (2026-12-08)
+- [0011](0011-wasm-frozen.md): WebAssembly components are frozen, Accepted (2026-12-08)
