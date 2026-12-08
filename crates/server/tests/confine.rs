@@ -389,7 +389,7 @@ fn inherited_sockets() -> String {
 
 /// Every kind of socket the agent might try, by name.
 fn probe_sockets(report: &mut Report, plan: &Plan) {
-    use rustix::net::{AddressFamily, SocketType, netlink, socket};
+    use rustix::net::{AddressFamily, SocketType, ipproto, netlink, socket};
     use std::os::linux::net::SocketAddrExt;
     use std::os::unix::net::{SocketAddr, UnixDatagram};
     let raw = |family, kind, protocol| errno(socket(family, kind, protocol).map_err(Into::into));
@@ -460,6 +460,43 @@ fn probe_sockets(report: &mut Report, plan: &Plan) {
     report.insert(
         "udp".to_owned(),
         errno(std::net::UdpSocket::bind("127.0.0.1:0")),
+    );
+    for (name, family) in [
+        ("ipv4", AddressFamily::INET),
+        ("ipv6", AddressFamily::INET6),
+    ] {
+        report.insert(
+            format!("multipath tcp {name}"),
+            raw(family, SocketType::STREAM, Some(ipproto::MPTCP)),
+        );
+        report.insert(
+            format!("default sequenced packet {name}"),
+            raw(family, SocketType::SEQPACKET, None),
+        );
+        report.insert(
+            format!("multipath tcp pair {name}"),
+            errno(
+                rustix::net::socketpair(
+                    family,
+                    SocketType::STREAM,
+                    rustix::net::SocketFlags::CLOEXEC,
+                    Some(ipproto::MPTCP),
+                )
+                .map_err(Into::into),
+            ),
+        );
+    }
+    report.insert(
+        "explicit tcp".to_owned(),
+        raw(AddressFamily::INET, SocketType::STREAM, Some(ipproto::TCP)),
+    );
+    report.insert(
+        "explicit udp".to_owned(),
+        raw(AddressFamily::INET, SocketType::DGRAM, Some(ipproto::UDP)),
+    );
+    report.insert(
+        "stream control transmission protocol".to_owned(),
+        raw(AddressFamily::INET, SocketType::STREAM, Some(ipproto::SCTP)),
     );
     report.insert(
         "netlink route".to_owned(),
@@ -907,6 +944,26 @@ fn agent_tcp_is_limited_to_its_ports() {
         assert_eq!(report["closed port"], "denied", "{report:#?}");
     } else {
         eprintln!("this kernel has no Landlock TCP rules (Linux 6.7): ports not checked");
+    }
+}
+
+#[test]
+fn agent_cannot_create_multipath_tcp_sockets() {
+    let probe = probe_setup();
+    let Some(report) = probe.run() else { return };
+    for attempt in [
+        "multipath tcp ipv4",
+        "multipath tcp ipv6",
+        "multipath tcp pair ipv4",
+        "multipath tcp pair ipv6",
+        "default sequenced packet ipv4",
+        "default sequenced packet ipv6",
+        "stream control transmission protocol",
+    ] {
+        assert_eq!(report[attempt], eacces(), "{attempt}: {report:#?}");
+    }
+    for attempt in ["explicit tcp", "explicit udp", "open port"] {
+        assert_eq!(report[attempt], "ok", "{attempt}: {report:#?}");
     }
 }
 

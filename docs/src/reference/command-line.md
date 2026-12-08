@@ -75,10 +75,11 @@ updating it. With
 `[python]`, it checks that `python.wasm` is the pinned build and compiles it, then prints
 `python: approved (CPython 3.15.2)`. With `[web]`, it prints what the agent's sandbox covers on
 this kernel, such as `agent sandbox: Landlock ABI 6 (files, TCP ports 443 53 8484, device ioctls,
-signals and abstract sockets); seccomp: no Unix sockets but connected pairs, only IPv4, IPv6 and netlink route
-sockets, no io_uring`, followed by `the agent cannot start` on a kernel without Landlock or
-seccomp (`agent sandbox: off ([agent] sandbox = false): the agent runs unconfined, which only a
-configuration with one account may choose` when it is off), then what caps its resources: `agent limits: 2 GiB memory, 2 CPUs, 512 tasks, in a
+signals and abstract sockets); seccomp: only TCP, UDP, netlink route sockets and connected Unix
+stream or sequenced packet pairs, no io_uring`, followed by `the agent cannot start` on a
+kernel without Landlock or seccomp (`agent sandbox: off ([agent] sandbox = false): the agent
+runs unconfined, which only a configuration with one account may choose` when it is off),
+then what caps its resources: `agent limits: 2 GiB memory, 2 CPUs, 512 tasks, in a
 systemd scope under fronde-agents.slice` once the systemd user manager made a scope like the
 agent's (it starts one that runs `true`), or `agent limits: none (…)` with the reason, then how
 many agents run at once and their memory together: `agents: at most 3 at once (one kept for your

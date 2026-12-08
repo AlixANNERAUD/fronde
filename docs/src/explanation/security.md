@@ -597,13 +597,18 @@ would type into it.
 
 Landlock checks a Unix socket reached by path only from ABI 9 (Linux 7.1). Before that, a
 confined agent could still talk to whatever listens on a socket it can name, and some of those
-would act for it outside the sandbox. So the seccomp filter makes `socket()` fail with
-`EACCES` (permission denied) for every family but IPv4, IPv6 and netlink route sockets: no Unix
-socket, by path or abstract, no raw packet, vsock (which reaches the host from a virtual
-machine) or other netlink socket. It refuses a pair of Unix datagram sockets too, which could
-still send to any datagram socket by path, and io_uring, which can create sockets without the
-`socket()` system call. A socket can only come from these calls, and the agent inherits none: its
-standard streams are pipes, and Fronde opens everything else close-on-exec. This closes:
+would act for it outside the sandbox. The seccomp filter allows TCP and UDP sockets over IPv4
+and IPv6, and netlink route sockets. For IPv4 and IPv6 it accepts protocol zero, TCP or UDP on
+stream and datagram sockets. Protocol zero selects TCP for a stream and UDP for a datagram.
+Other protocols, including Multipath TCP, fail with `EACCES` (permission denied). Landlock's TCP
+port rules do not cover Multipath TCP.
+
+The filter allows `socketpair()` for connected pairs of Unix stream or sequenced packet
+sockets. It refuses Unix datagram pairs because they can send to other Unix datagram sockets
+by path. It also refuses io_uring, which can create sockets directly. The agent inherits its
+standard streams as pipes. Fronde opens other descriptors with close-on-exec.
+
+The Unix socket restrictions block access to the following services:
 
 - the systemd user manager: `systemd-run --user` would run any command unconfined, able to read
   `fronde.db` or the configuration;
@@ -633,8 +638,8 @@ kernel since Linux 3.17 has. The rest is applied when the kernel has it, and mis
 
 `fronde check` and the log at start say which apply and which are missing, for example
 `agent sandbox: Landlock ABI 6 (files, TCP ports 443 53 8484, device ioctls, signals and abstract
-sockets); seccomp: no Unix sockets but connected pairs, only IPv4, IPv6 and netlink route sockets,
-no io_uring`.
+sockets); seccomp: only TCP, UDP, netlink route sockets and connected Unix stream or sequenced
+packet pairs, no io_uring`.
 
 The sandbox runs on Linux. On macOS and Windows, the agent runs unconfined. Its shell can read
 any file your user can read, including the master key file and `fronde.db`. It also has your

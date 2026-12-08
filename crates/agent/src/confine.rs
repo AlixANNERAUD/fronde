@@ -330,8 +330,8 @@ pub struct Support {
 }
 
 /// What the seccomp filter leaves the agent, for `fronde check` and the log.
-pub const SOCKETS: &str = "seccomp: no Unix sockets but connected pairs, only IPv4, IPv6 and \
-                           netlink route sockets, no io_uring";
+pub const SOCKETS: &str = "seccomp: only TCP, UDP, netlink route sockets and connected Unix \
+                           stream or sequenced packet pairs, no io_uring";
 
 /// The lowest Landlock ABI the agent runs under: ABI 1 forbids every rename across directories,
 /// which Claude Code's atomic writes need, and ABI 2 cannot stop `truncate`, which would empty
@@ -868,11 +868,11 @@ mod landlock_rules {
 
 /// The seccomp filter, which closes what Landlock leaves open below ABI 9: a Unix socket reached
 /// by path is how the systemd user manager, D-Bus and the keychain, ssh-agent, gnupg and Docker
-/// would act for the agent outside its sandbox. The agent gets only the sockets it needs: IPv4 and
-/// IPv6 (which Landlock limits by port), netlink route sockets (read-only for an unprivileged
-/// process; glibc's `getaddrinfo` and `getifaddrs` read the interfaces through them), and a
-/// connected pair of stream or sequenced Unix sockets, which reaches nothing but itself and is how
-/// Node gives its child processes their standard streams. A datagram pair is refused: it could
+/// would act for the agent outside its sandbox. The agent gets TCP and UDP over IPv4 and IPv6,
+/// and Landlock limits TCP by port. It also gets netlink route sockets (read-only for an
+/// unprivileged process; glibc's `getaddrinfo` and `getifaddrs` read the interfaces through them)
+/// and connected pairs of Unix stream or sequenced packet sockets. Node uses these pairs for
+/// its child processes' standard streams. A datagram pair is refused: it could
 /// still send to any datagram socket by path. io_uring is refused too, since it creates sockets
 /// without the `socket` system call, and so are the `ioctl`s that type into a terminal or drive
 /// the Linux console. Any other process architecture (32-bit x86, whose
@@ -926,7 +926,7 @@ mod seccomp_rules {
             ARCHES.contains(&arch),
             "the agent's seccomp filter does not cover {arch}"
         );
-        let socket = vec![
+        let mut socket = vec![
             SeccompRule::new(vec![
                 arg(0, Ne, libc::AF_INET)?,
                 arg(0, Ne, libc::AF_INET6)?,
@@ -936,9 +936,27 @@ mod seccomp_rules {
                 arg(0, Eq, libc::AF_NETLINK)?,
                 arg(2, Ne, libc::NETLINK_ROUTE)?,
             ])?,
+            // Landlock's TCP port rules do not cover Multipath TCP.
+            SeccompRule::new(vec![
+                arg(0, Ne, libc::AF_NETLINK)?,
+                arg(2, Ne, libc::IPPROTO_IP)?,
+                arg(2, Ne, libc::IPPROTO_TCP)?,
+                arg(2, Ne, libc::IPPROTO_UDP)?,
+            ])?,
         ];
+        // Protocol zero selects a default for the socket type. Only stream and datagram
+        // sockets default to TCP and UDP.
+        for socket_type in 0..=SOCK_TYPE_MASK as i32 {
+            if !matches!(socket_type, libc::SOCK_STREAM | libc::SOCK_DGRAM) {
+                socket.push(SeccompRule::new(vec![
+                    arg(0, Ne, libc::AF_NETLINK)?,
+                    arg(1, MaskedEq(SOCK_TYPE_MASK), socket_type)?,
+                ])?);
+            }
+        }
         // `AF_UNIX` with `SOCK_RAW` is a datagram socket too.
         let socketpair = vec![
+            SeccompRule::new(vec![arg(0, Ne, libc::AF_UNIX)?])?,
             SeccompRule::new(vec![arg(1, MaskedEq(SOCK_TYPE_MASK), libc::SOCK_DGRAM)?])?,
             SeccompRule::new(vec![arg(1, MaskedEq(SOCK_TYPE_MASK), libc::SOCK_RAW)?])?,
         ];
