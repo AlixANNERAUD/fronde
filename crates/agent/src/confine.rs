@@ -224,14 +224,14 @@ impl Confine {
         // The agent writes its thread's directories, and no other thread's, and its account's
         // Codex home, and no other account's.
         if let Some(sandbox) = &mut policy.sandbox {
-            for dir in [&spec.home].into_iter().chain(&spec.write) {
-                push(&mut sandbox.write, write_grant(dir, &self.protected)?);
-            }
             let workspace = write_grant(&spec.cwd, &self.protected)?;
             if spec.read_only_workspace {
                 push(&mut sandbox.read, workspace);
             } else {
                 push(&mut sandbox.write, workspace);
+            }
+            for dir in [&spec.home].into_iter().chain(&spec.write) {
+                push(&mut sandbox.write, write_grant(dir, &self.protected)?);
             }
         }
         for (name, _) in &env {
