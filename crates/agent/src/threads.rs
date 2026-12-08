@@ -585,9 +585,8 @@ pub struct Threads {
 
 impl Threads {
     /// Opens the threads stored in `db` and creates the main thread if it is missing.
-    /// Other threads open when first needed,
-    /// or now if a stop left their last turn open, so that it is closed, or left late answers
-    /// waiting, so that they are given. Every thread's agent
+    /// Other threads open when first needed, or now if a stop left their last turn open, so that
+    /// it is closed, or left late answers waiting, so that they are given. Every thread's agent
     /// is started by `connector`, on its first message: the main thread's from `spec`, another
     /// thread's from `spec` with that thread's [`thread_dirs`].
     pub async fn open(

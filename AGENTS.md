@@ -9,7 +9,7 @@ and offers a web chat. One node serves one person. The architecture decisions ar
 
 | Crate | Role |
 | --- | --- |
-| `crates/hub` (`fronde-hub`) | The tool registry and the MCP server (`tools.rs`, `mcp.rs`, `search.rs`, `guide.rs`), the tool sources and their supervisor (`source.rs`, `upstream.rs`), and the native tools (`memory/`, `user.rs`, `threads.rs`, `integrations.rs`). It also reads the configuration (`config.rs`) and holds the rules for outgoing addresses (`origin.rs`). |
+| `crates/hub` (`fronde-hub`) | The tool registry and the MCP server (`tools.rs`, `mcp.rs`, `search.rs`, `guide.rs`), the tool sources and their supervisor (`source.rs`, `upstream.rs`), and the native tools (`memory/`, `user.rs`, `threads.rs`, `integrations.rs`). It also reads the configuration (`config.rs`, `private.rs` for secret files), opens the sources' stored secrets (`stored.rs`) and holds the rules for outgoing addresses (`origin.rs`). |
 | `crates/fs` (`fronde-fs`) | Private files: 0700 directories, 0600 files and atomic replacement. |
 | `crates/db` (`fronde-db`) | The one SQLite database `<data>/fronde.db` through SeaORM, with its key-value table, component approvals and data directory lock (`kv.rs`, `approvals.rs`, `running.rs`). It also keeps secrets, sealed in the database with a master key (`secrets.rs`, `master_key/`) or in memory only (`ephemeral.rs`). |
 | `crates/migration` (`fronde-migration`) | The schema migrations, one per change, applied when the database opens. |
@@ -23,7 +23,7 @@ and offers a web chat. One node serves one person. The architecture decisions ar
 | `crates/component-sdk` (`fronde-component`) | The guest SDK that components depend on, with a copy of the WIT it targets. It stands alone: not in the root workspace, and with no dependency on another Fronde crate. |
 | `wit/` | The components' WIT, one frozen directory per released version of `fronde:component`. |
 | `components/` | The tool components, each a standalone Cargo project for `wasm32-wasip2` with its manifest `fronde-component.toml`: `echo` (the host's test bench) and `calendar` (CalDAV). |
-| `crates/server` (`fronde`) | The `fronde` binary and library: the HTTP server with `/mcp`, the sign-in and the chat WebSocket (`lib.rs`, `web.rs`, `ws.rs`), the commands `serve`, `init`, `check`, `healthcheck`, `service` and `secret`, and what the hub needs from the process (`stdio.rs`, `thread_control.rs`, `integrations.rs`, `config_edit.rs`). The commands `search`, `ls`, `describe`, `run`, `ask` and `python-module` are an MCP client of a running hub (`client.rs`), and `python-module` prints the Python module `fronde.py`. |
+| `crates/server` (`fronde`) | The `fronde` binary and library: the HTTP server with `/mcp`, the sign-in and the chat WebSocket (`lib.rs`, `web.rs`, `ws.rs`), the commands `serve`, `init`, `check`, `healthcheck`, `service` and `secret`, what the hub needs from the process (`stdio.rs`, `thread_control.rs`, `integrations.rs`, `config_edit.rs`), and on Linux no core dumps and no tracing (`hardening.rs`, `FRONDE_ALLOW_CORE_DUMPS`). The commands `search`, `ls`, `describe`, `run`, `ask` and `python-module` are an MCP client of a running hub (`client.rs`), and `python-module` prints the Python module `fronde.py`. |
 
 Components are built by `mise run components`, which builds each project listed in
 `$FRONDE_COMPONENTS` and copies the `.wasm` files to `components/dist`, each with its manifest

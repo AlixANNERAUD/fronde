@@ -163,7 +163,9 @@ within them, an agent can still spend a share of your quota you did not ask for.
   parallel, and the queue behind the agent pool.
 - **Agents at once** (`max_running`). Sub-agents share the pool's slots but one with every other
   thread you did not start, so a thread you talk to always gets one. To make room, they stop each
-  other's idle agents only. With `max_running = 1`, no slot is kept.
+  other's idle agents only, so a sub-agent may wait until a turn ends or an idle agent of yours
+  stops after `idle_stop`; lower `idle_stop` to shorten that wait. With `max_running = 1`, no slot
+  is kept, and a sub-agent may stop your idle agent.
 - **Your reserve** (`reserve`, 30 %). The share of each subscription window kept for you (see
   [What background work may spend](#what-background-work-may-spend)).
 - **Per day** (`children_per_day`, 30), only when no usage reading decides. How many sub-agents
