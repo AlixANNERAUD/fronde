@@ -1204,6 +1204,7 @@ impl Assistant {
                         work: None,
                         proposal_review: true,
                         delegated: false,
+                        by_owner: false,
                     },
                 );
                 return;

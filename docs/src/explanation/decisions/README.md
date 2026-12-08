@@ -23,5 +23,6 @@ its own file instead of being rewritten.
 - [0016](0016-services-and-gateway.md): Services and gateway, Accepted (2026-12-08)
 - [0017](0017-browser-extension.md): The browser extension, Accepted (2026-12-08)
 - [0018](0018-react-interface.md): The React interface, Accepted (2026-12-08)
+- [0019](0019-scheduling.md): Scheduling, Accepted (2026-12-08)
 - [0022](0022-skill-and-memory-proposals.md): Skill and memory proposals, Accepted (2026-12-08)
 - [0024](0024-team-policy.md): Team policy for delegated tasks, Accepted (2026-12-08)

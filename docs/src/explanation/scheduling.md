@@ -43,4 +43,5 @@ missing answer. The node sends no push notification.
 Each turn of a run, and of its sub-agents, runs at most `[threads] child_turn_timeout`
 plus the wait limit.
 
-See [Set up a recurring task](../how-to/set-up-a-recurring-task.md).
+See [Set up a recurring task](../how-to/set-up-a-recurring-task.md). The choices and
+their limits are in [ADR 0019](decisions/0019-scheduling.md).

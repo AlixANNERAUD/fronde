@@ -77,5 +77,6 @@
   - [0016. Services and gateway](explanation/decisions/0016-services-and-gateway.md)
   - [0017. The browser extension](explanation/decisions/0017-browser-extension.md)
   - [0018. The React interface](explanation/decisions/0018-react-interface.md)
+  - [0019. Scheduling](explanation/decisions/0019-scheduling.md)
   - [0022. Skill and memory proposals](explanation/decisions/0022-skill-and-memory-proposals.md)
   - [0024. Team policy for delegated tasks](explanation/decisions/0024-team-policy.md)
