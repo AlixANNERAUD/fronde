@@ -66,12 +66,10 @@ a mode switch: a new provider never inherits Claude's lists.
 
 ## Usage and quotas
 
-A subscription has two usage windows: one of 5 hours and one of a week. Fronde reads how much
-of each is used from what the Claude adapter already sends during a turn, and keeps the latest
-reading per subscription account in `fronde.db`, so that it survives a restart. It makes no request of its
-own for it: no call to an Anthropic endpoint, no `/usage` turn.
+A subscription has two usage windows, one of 5 hours and one of a week. Fronde keeps the latest
+reading for each account in `fronde.db` across restarts.
 
-What the adapter sends:
+Fronde reads Claude usage from the updates the Claude adapter sends during a turn:
 
 - A **reading only when the limits change.** Claude Code emits a `rate_limit_event` when an API
   response's rate-limit headers change (about once per percentage point); the adapter passes it
@@ -104,10 +102,11 @@ clamped, a window whose reset time does not read or lies further ahead than the 
 to spare; milliseconds, say) is refused whole, and a reading that does not parse never fails a
 turn. The log names the fields it left out, never the whole `_meta`.
 
-The Codex adapter does not send Codex's usage windows over ACP, and Fronde makes no request of its
-own for them: a Codex account has no reading. The meter shows nothing for it, `[threads] reserve`
-never decides for it, and its background work is bounded by the daily counts
-(`children_per_day`, `child_turns_per_day`) alone.
+After a Codex prompt returns, Fronde runs a separate `codex app-server` with that account's
+Codex home and the same confinement policy. It requests `account/rateLimits/read` over standard
+input and output. Fronde reads the percentage and reset time of the 5-hour and weekly windows.
+The request has a 5-second timeout and runs in the background. If the read fails, Fronde keeps
+the previous reading.
 
 Readings from several agent processes may arrive out of order. A window is replaced by one with a
 later reset time (it started again); for the same reset time, Fronde keeps the greater use and

@@ -132,9 +132,8 @@ Each says how to try again: send a message, or use `fronde account login`.
 - **Threads on one account share its Codex home**, their sessions included. Codex replaces
   `auth.json` atomically when it refreshes the sign-in; a refresh while several agents run on the
   same account is not verified.
-- **No usage reading.** The Codex adapter does not send Codex's usage windows, so the meter
-  shows nothing for a Codex account, `[threads] reserve` does not apply to it, and its background
-  work is bounded by `children_per_day` and `child_turns_per_day` alone.
+- **Usage readings follow turns.** The first successful read makes usage available for the
+  meter and the background reserve. See [Usage and quotas](../explanation/subscriptions.md#usage-and-quotas).
 - **No lasting permission.** Codex's permission options are not read yet: a card on a Codex
   thread offers no « Toujours autoriser ».
 - Not yet checked on a live subscription: the device-code sign-in and its refresh, the network

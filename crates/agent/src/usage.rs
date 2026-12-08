@@ -1,5 +1,4 @@
-//! How much of the owner's subscription windows is used, read from what a provider's agent sends
-//! during turns ([`UsageSource`]), and kept per provider in the [`UsageBook`].
+//! Subscription usage readings, kept per account in the [`UsageBook`].
 //!
 //! The Claude adapter (`@agentclientprotocol/claude-agent-acp` 0.107.0) sends a reading only
 //! after the Claude Code CLI emits a `rate_limit_event`, which it does when the limits change:
@@ -10,10 +9,12 @@
 //! the whole `_meta`), and never fails a turn.
 
 mod book;
+mod codex;
 
 pub use book::{UsageBook, read_usage};
 
 use crate::acp::AgentSpec;
+use crate::confine::Confine;
 use agent_client_protocol::v1::schema::UsageUpdate;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use fronde_protocol::usage::{LimitStatus, Window, WindowKind};
@@ -47,7 +48,7 @@ fn reset_horizon(kind: &WindowKind) -> chrono::TimeDelta {
     length + RESET_SLACK
 }
 
-/// Where a provider's agent says how much of its subscription is used.
+/// Where Fronde reads subscription usage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UsageSource {
     /// Nowhere Fronde has read: no reading.
@@ -55,6 +56,8 @@ pub enum UsageSource {
     /// The Claude adapter's `_meta["_claude/rateLimit"]` on `usage_update`, and its prompt
     /// error's `data` for a turn refused for a limit.
     ClaudeRateLimitMeta,
+    /// Codex's `account/rateLimits/read` request after a prompt.
+    CodexAppServer,
 }
 
 /// A turn refused because a usage limit is reached, as the agent's error said it.
@@ -76,7 +79,7 @@ impl UsageSource {
         as_of: DateTime<Utc>,
     ) -> Option<Vec<Window>> {
         match self {
-            Self::None => None,
+            Self::None | Self::CodexAppServer => None,
             Self::ClaudeRateLimitMeta => {
                 let info = meta?.get(CLAUDE_RATE_LIMIT)?;
                 let (windows, _) = claude_windows(info, as_of)?;
@@ -88,7 +91,7 @@ impl UsageSource {
     /// The limit a prompt error's `data` says the turn hit; `None` for any other error.
     pub fn read_error(self, data: Option<&Value>, as_of: DateTime<Utc>) -> Option<RateLimit> {
         match self {
-            Self::None => None,
+            Self::None | Self::CodexAppServer => None,
             Self::ClaudeRateLimitMeta => {
                 let data = data?.as_object()?;
                 if data.get("errorKind").and_then(Value::as_str) != Some("rate_limit") {
@@ -369,6 +372,7 @@ pub(crate) struct Capture {
     account: Option<String>,
     source: UsageSource,
     book: Option<Arc<UsageBook>>,
+    app_server: Option<Arc<codex::AppServer>>,
 }
 
 impl Capture {
@@ -378,6 +382,33 @@ impl Capture {
             account: spec.account.clone(),
             source: spec.provider.usage,
             book: spec.usage.clone(),
+            app_server: None,
+        }
+    }
+
+    pub(crate) fn set_confinement(&mut self, spec: &AgentSpec, confine: &Confine) {
+        if self.source == UsageSource::CodexAppServer
+            && self.book.is_some()
+            && self.account.is_some()
+        {
+            self.app_server = codex::AppServer::new(spec, confine).map(Arc::new);
+        }
+    }
+
+    /// Read once after the prompt returns. The Codex adapter's token updates can arrive
+    /// several times per turn and carry no subscription windows.
+    pub(crate) fn prompt_finished(&self) {
+        if let Some(app_server) = self.app_server.clone() {
+            let capture = self.clone();
+            tokio::spawn(async move {
+                match app_server.read().await {
+                    Ok(windows) if !windows.is_empty() => capture.record(windows),
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::debug!(account = ?capture.account, %error, "could not read Codex usage")
+                    }
+                }
+            });
         }
     }
 

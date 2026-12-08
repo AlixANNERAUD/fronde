@@ -1420,6 +1420,80 @@ async fn chat(spec: &AgentSpec, confine: &Confine) -> Option<fronde_agent::acp::
 }
 
 #[tokio::test]
+async fn codex_usage_uses_the_confined_account_home() {
+    use fronde_agent::{provider::Provider, usage::UsageBook};
+    use fronde_protocol::usage::WindowKind;
+    use std::os::unix::fs::PermissionsExt;
+
+    let (setup, mut spec) = acp_setup("");
+    let account_home = setup.data.join("accounts/work/codex");
+    let other_home = setup.data.join("accounts/other/codex");
+    for home in [&account_home, &other_home] {
+        std::fs::create_dir_all(home).unwrap();
+        std::fs::write(home.join("fake-sign-in"), "test\n").unwrap();
+    }
+    let app_server = spec.home.join("codex");
+    let as_of = chrono::Utc::now().timestamp();
+    let script = r#"#!/bin/sh
+set -eu
+[ "$*" = "app-server --listen stdio://" ]
+[ "$PWD" = "$HOME" ]
+IFS= read -r sign_in < "$CODEX_HOME/fake-sign-in"
+[ "$sign_in" = test ]
+if (IFS= read -r sign_in < "$CODEX_HOME/../../other/codex/fake-sign-in"); then exit 1; fi
+[ -z "${FRONDE_HUB_TOKEN-}" ]
+IFS= read -r line
+case "$line" in *'"id":1'*'"method":"initialize"'*'"clientInfo":'*) ;; *) exit 2 ;; esac
+printf '%s\n' '{"id":1,"result":{"userAgent":"fake"}}'
+IFS= read -r line
+[ "$line" = '{"method":"initialized"}' ]
+IFS= read -r line
+[ "$line" = '{"id":2,"method":"account/rateLimits/read","params":{"excludeResetCreditDetails":true}}' ]
+printf '%s\n' '{"method":"account/rateLimits/updated","params":{}}'
+printf '%s\n' '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":73,"windowDurationMins":300,"resetsAt":SESSION_RESET},"secondary":{"usedPercent":18,"windowDurationMins":10080,"resetsAt":WEEKLY_RESET}},"rateLimitsByLimitId":null}}'
+while IFS= read -r line; do :; done
+: > "$HOME/app-server-stopped"
+"#;
+    std::fs::write(
+        &app_server,
+        script
+            .replace("SESSION_RESET", &(as_of + 3600).to_string())
+            .replace("WEEKLY_RESET", &(as_of + 86_400).to_string()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&app_server, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let book = UsageBook::in_memory();
+    let mut changes = book.changes();
+    spec.provider = &Provider::CODEX;
+    spec.account = Some("work".into());
+    spec.usage = Some(book.clone());
+    spec.env.extend([
+        (
+            "PATH".into(),
+            format!("{}:/usr/bin:/bin", spec.home.display()),
+        ),
+        ("CODEX_HOME".into(), account_home.display().to_string()),
+    ]);
+    spec.write.push(account_home);
+    let Some(_client) = chat(&spec, &setup.confine).await else {
+        return;
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), changes.changed())
+        .await
+        .expect("no account usage reading")
+        .unwrap();
+    let reading = book.get("work").unwrap();
+    let session = reading.window(&WindowKind::Session).unwrap();
+    let weekly = reading.window(&WindowKind::Weekly).unwrap();
+    assert_eq!(session.used, Some(0.73));
+    assert_eq!(weekly.used, Some(0.18));
+    assert_eq!(session.resets_at.unwrap().timestamp(), as_of + 3600);
+    assert_eq!(weekly.resets_at.unwrap().timestamp(), as_of + 86_400);
+    assert!(book.get("other").is_none());
+    assert!(spec.home.join("app-server-stopped").is_file());
+}
+
+#[tokio::test]
 async fn scope_wraps_the_helper() {
     let (mut setup, spec) = acp_setup("");
     let fake = FakeSystemd::new(true);

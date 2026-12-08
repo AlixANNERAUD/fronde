@@ -246,8 +246,7 @@ impl Provider {
             // Codex reads its user configuration from the account's home, which Fronde writes.
             settings_to_remove: &[],
         }),
-        // The adapter does not send Codex's usage windows over ACP.
-        usage: UsageSource::None,
+        usage: UsageSource::CodexAppServer,
     };
 
     /// A provider Fronde knows nothing of yet, the start of a new profile: no `_meta`, no mode
@@ -461,7 +460,7 @@ mod tests {
     }
 
     /// Codex: the hub in its own configuration, no `_meta`, its sandbox off, no sign-in
-    /// variable, nothing lasting, no usage reading.
+    /// variable, nothing lasting, usage from its app server.
     #[test]
     fn codex_profile() {
         let codex = &Provider::CODEX;
@@ -471,7 +470,7 @@ mod tests {
         assert_eq!(codex.sign_in_env, None);
         assert_eq!(codex.permissions, PermissionRules::NONE);
         assert_eq!(codex.install, Install::NodeModules);
-        assert_eq!(codex.usage, UsageSource::None);
+        assert_eq!(codex.usage, UsageSource::CodexAppServer);
         let files = codex.home_files.unwrap();
         assert_eq!(files.instructions, Instructions::SystemPrompt);
         assert_eq!(files.skills, ".agents/skills");

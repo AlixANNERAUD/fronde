@@ -127,7 +127,7 @@ pub struct AgentSpec {
     /// set.
     pub oauth_token: Option<OauthToken>,
     pub system_prompt: String,
-    /// Where the usage readings the agent sends go, read with its provider's
+    /// Where the provider's usage readings go, read with its
     /// [`UsageSource`](crate::usage::UsageSource): the server's one book. `None` drops them.
     pub usage: Option<Arc<UsageBook>>,
     /// The subscription account the agent signs in with, which its readings are kept under
@@ -382,7 +382,7 @@ pub struct AgentClient {
     permissions: Arc<Permissions>,
     /// The session's config options, as the agent last gave them.
     config: Arc<Mutex<Vec<SessionConfigOption>>>,
-    /// Where the usage a refused prompt reports goes.
+    /// Where the provider's usage readings go.
     usage: Capture,
     // The connection task runs until this sender is dropped.
     _stop: oneshot::Sender<()>,
@@ -444,12 +444,14 @@ impl AgentClient {
             secrets.push((var.to_owned(), token.expose_secret().to_owned()));
         }
         let mut scope = None;
+        let mut usage = Capture::of(spec);
         let config = match confine {
             None => AcpAgentConfig::new(program)
                 .args(args.iter().cloned())
                 .envs(spec.env.iter().cloned().chain(secrets)),
             Some(confine) => {
                 let confine = confine.ready().await;
+                usage.set_confinement(spec, &confine);
                 let helper = confine.command_with(spec, secrets)?;
                 if let (Some(unit), Some(run)) = (helper.unit, &confine.scope) {
                     tracing::info!(
@@ -467,7 +469,7 @@ impl AgentClient {
                     .envs(helper.env)
             }
         };
-        let connection = Connection::start(AcpAgent::new(config), events, Capture::of(spec))
+        let connection = Connection::start(AcpAgent::new(config), events, usage)
             .await
             .with_context(|| format!("cannot start the agent ({command})"))?;
         let header = spec.provider.hub_header.value(HUB_TOKEN_VAR);
@@ -542,6 +544,7 @@ impl AgentClient {
         self.permissions.end_turn();
         let response = self.connection.send_request(request).block_task().await;
         self.permissions.end_turn();
+        self.usage.prompt_finished();
         let response = match response {
             Ok(response) => response,
             // Not chained to the agent's error, whose data holds the whole reading.
