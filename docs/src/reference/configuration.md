@@ -311,8 +311,10 @@ again at each start of an agent. A Codex account signs in by device code and kee
 its own Codex home (see [Connect a Codex account](../how-to/connect-a-codex-account.md)).
 
 The main conversation and the threads you start from the page run on Claude when a Claude account
-is configured (the legacy form always is one), else on Codex. A sub-agent runs on its
-conversation's provider, or on the one its `threads_start` names.
+is configured (the legacy form always is one), else on Codex. When the provider of the main
+conversation has no account any more, the main conversation moves to that provider at the next
+start, and continues in a new session. A sub-agent runs on its conversation's provider, or on the
+one its `threads_start` names.
 
 A provider can have several accounts, such as a personal one and one for work. One of them is its
 **default**. Each thread runs on the account picked for it, kept with the thread, else on the

@@ -38,14 +38,7 @@ const BUSY: &str = "Fronde répond encore ; attends la fin ou arrête-la.";
 const NEW_CONVERSATION: &str =
     "Nouvelle conversation avec l'agent : l'ancienne n'a pas pu être reprise.";
 const NO_START: &str = "L'agent ne répond pas au démarrage.";
-/// No account is configured on the thread's provider.
-pub const NO_ACCOUNT: &str =
-    "Aucun abonnement Claude n'est configuré : ajoute un compte dans [accounts].";
-/// The subscription is named, its token not stored yet.
-pub const NOT_CONNECTED: &str = "Ton abonnement Claude n'est pas encore connecté : enregistre son jeton avec « fronde secret set ».";
 const NOT_INSTALLED: &str = "Impossible de démarrer l'agent : lance `mise run agent` ou indique son chemin dans [agent] command.";
-const SIGNED_OUT: &str =
-    "L'agent n'est pas connecté à Claude : voir le README (claude setup-token).";
 const FAILED: &str = "L'agent a rencontré une erreur.";
 const INTERRUPTED: &str = "La réponse précédente a été interrompue.";
 const ARCHIVED: &str = "Cette conversation est archivée : elle ne reçoit plus de message.";
@@ -969,8 +962,9 @@ impl Assistant {
                 Ok(outcome) => outcome,
                 Err(error) => {
                     tracing::warn!("the turn failed: {error:#}");
+                    let account = self.signer.binding().ok().map(|binding| binding.account);
                     self.append(Event::Notice {
-                        text: notice_for(&error),
+                        text: notice_for(&error, self.spec.provider, account.as_deref()),
                     })
                     .await;
                     TurnOutcome::Error
@@ -2208,7 +2202,45 @@ fn duration_text(duration: Duration) -> String {
     }
 }
 
-fn notice_for(error: &anyhow::Error) -> String {
+/// No account is configured on the thread's provider.
+pub fn no_account(provider: &Provider) -> String {
+    format!(
+        "Aucun abonnement {} n'est configuré : ajoute un compte dans [accounts].",
+        provider.name
+    )
+}
+
+/// The account is configured, its sign-in not there yet: a token to store, or for a provider
+/// without one, a device code sign-in to run.
+pub fn not_connected(provider: &Provider, account: &str) -> String {
+    let name = provider.name;
+    match provider.sign_in_env {
+        Some(_) => format!(
+            "Ton abonnement {name} n'est pas encore connecté : enregistre son jeton avec « fronde \
+             secret set »."
+        ),
+        None => format!(
+            "Ton abonnement {name} n'est pas encore connecté : lance « fronde account login \
+             {account} »."
+        ),
+    }
+}
+
+/// The agent started and says that it is signed out.
+pub fn signed_out(provider: &Provider, account: &str) -> String {
+    if provider.id == Provider::CLAUDE.id {
+        return "L'agent n'est pas connecté à Claude : voir le README (claude setup-token).".into();
+    }
+    format!(
+        "L'agent n'est pas connecté à ton abonnement {} : lance « fronde account login {account} ».",
+        provider.name
+    )
+}
+
+/// The notice of a turn that failed with `error`, on `provider` and `account` (`None` when the
+/// thread has none).
+fn notice_for(error: &anyhow::Error, provider: &Provider, account: Option<&str>) -> String {
+    let account = account.unwrap_or("<compte>");
     // Added as the login's error's context, which only anyhow's own downcast finds.
     if let Some(failed) = error.downcast_ref::<SignInFailed>() {
         return failed.notice();
@@ -2224,24 +2256,23 @@ fn notice_for(error: &anyhow::Error) -> String {
         .chain()
         .any(|cause| cause.is::<crate::acp::NoAccount>())
     {
-        return NO_ACCOUNT.into();
+        return no_account(provider);
     }
-    if error
+    if let Some(missing) = error
         .chain()
-        .any(|cause| cause.is::<crate::acp::SignInMissing>())
+        .find_map(|cause| cause.downcast_ref::<crate::acp::SignInMissing>())
     {
-        return NOT_CONNECTED.into();
+        return not_connected(provider, &missing.account);
     }
     // A limit says when turns run again.
     if let Some(limited) = error.downcast_ref::<crate::usage::RateLimited>() {
         return limited.notice();
     }
     match Failure::of(error) {
-        Failure::NotInstalled => NOT_INSTALLED,
-        Failure::SignedOut => SIGNED_OUT,
-        Failure::Other => FAILED,
+        Failure::NotInstalled => NOT_INSTALLED.into(),
+        Failure::SignedOut => signed_out(provider, account),
+        Failure::Other => FAILED.into(),
     }
-    .into()
 }
 
 /// How the last turn of `entries` ended, if one did and none started since.

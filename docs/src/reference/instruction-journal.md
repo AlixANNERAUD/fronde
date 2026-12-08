@@ -304,6 +304,18 @@ the history gives no reason, the entry says so.
   Evaluation: `a_sub_agent_runs_on_codex` checks the refusal;
   `a_failed_or_refused_sign_in_says_how_to_retry` checks the notices.
 
+- 2026-12-08, commit `fix(agent): name the thread's provider in start notices`. Surface:
+  `assistant.rs` `no_account`, `not_connected` and `signed_out`, which replace the constants
+  `NO_ACCOUNT`, `NOT_CONNECTED` and `SIGNED_OUT`. Change: the notices name the thread's provider
+  instead of Claude: « Aucun abonnement Codex n'est configuré : ajoute un compte dans
+  [accounts]. ». For a provider that signs in by device code, « Ton abonnement Codex n'est pas
+  encore connecté : lance « fronde account login `<name>` ». » and « L'agent n'est pas connecté à
+  ton abonnement Codex : lance « fronde account login `<name>` ». ». The Claude texts do not
+  change. Rationale: a Codex thread said that Claude was not configured or not connected.
+  Expected: a parent agent tells the user which subscription to fix and how. Observed: to
+  observe. Scope: general (only Claude Code has read it). Evaluation:
+  `start_notices_name_the_thread_provider` checks the texts.
+
 ## Agent's identity and tone
 
 - 2026-11-16, `ed1d969`. Surface: `server/src/lib.rs` `system_prompt`. Change: "You are Jarvis,
@@ -448,7 +460,7 @@ the history gives no reason, the entry says so.
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
-| Turn start notices | `crates/agent/src/assistant.rs` `NO_ACCOUNT`, `NOT_CONNECTED`, `SignInFailed::notice` | 2026-12-08 |
+| Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `SignInFailed::notice` | 2026-12-08 |
 | Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |
 
 | Turn start notices | `crates/agent/src/assistant.rs` `NO_ACCOUNT`, `NOT_CONNECTED` | 2026-12-08 |

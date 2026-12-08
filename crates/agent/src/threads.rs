@@ -28,8 +28,8 @@ use fronde_protocol::{Card, Outcome, RequestId, ThreadStatus, ThreadSummary};
 use fronde_requests::{Ask, Caller, Journal, LateAnswer, Requests, Waiter};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect,
 };
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 
@@ -719,12 +719,23 @@ impl Threads {
             account: None,
             ..spec
         };
-        let main_row = threads::Entity::find_by_id(ThreadId::MAIN.0)
+        let mut main_row = threads::Entity::find_by_id(ThreadId::MAIN.0)
             .one(&db)
             .await?
             .context("the main thread was just made")?;
-        // A main thread made for a provider no longer configured has no account either: its
-        // start says so.
+        // A main thread made for a provider no longer configured moves to the base's provider,
+        // the configured default, without the other provider's account, model or session.
+        if provider_spec(&spec, &accounts, &main_row.provider).is_none() {
+            let mut row: threads::ActiveModel = main_row.into();
+            row.provider = Set(spec.provider.id.to_owned());
+            row.account = Set(None);
+            row.model = Set(None);
+            row.session_id = Set(None);
+            main_row = row
+                .update(&db)
+                .await
+                .context("cannot move the main thread to the configured provider")?;
+        }
         let main_base =
             provider_spec(&spec, &accounts, &main_row.provider).unwrap_or_else(|| spec.clone());
         let main_spec = bound_spec(&main_base, ThreadId::MAIN, false, None);

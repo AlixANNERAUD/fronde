@@ -1875,3 +1875,31 @@ async fn turn_end_closes_the_agents_form() {
         ))]
     );
 }
+
+#[test]
+fn start_notices_name_the_thread_provider() {
+    use fronde_agent::assistant::{no_account, not_connected, signed_out};
+    use fronde_agent::provider::Provider;
+
+    assert_eq!(
+        no_account(&Provider::CLAUDE),
+        "Aucun abonnement Claude n'est configuré : ajoute un compte dans [accounts]."
+    );
+    assert_eq!(
+        not_connected(&Provider::CLAUDE, "perso"),
+        "Ton abonnement Claude n'est pas encore connecté : enregistre son jeton avec « fronde \
+         secret set »."
+    );
+    assert_eq!(signed_out(&Provider::CLAUDE, "perso"), SIGNED_OUT);
+    let codex = [
+        no_account(&Provider::CODEX),
+        not_connected(&Provider::CODEX, "travail"),
+        signed_out(&Provider::CODEX, "travail"),
+    ];
+    for text in &codex {
+        assert!(text.contains("Codex") && !text.contains("Claude"), "{text}");
+    }
+    for text in &codex[1..] {
+        assert!(text.contains("« fronde account login travail »"), "{text}");
+    }
+}

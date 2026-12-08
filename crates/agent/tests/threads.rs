@@ -1,5 +1,5 @@
 use fronde_agent::acp::{AgentClient, AgentSpec};
-use fronde_agent::assistant::{Assistant, Connector, NO_ACCOUNT, TOPIC};
+use fronde_agent::assistant::{Assistant, Connector, TOPIC, no_account};
 use fronde_agent::fake::{
     FAKE_MODEL_OPTION, FAKE_MODELS, FAKE_SESSION_ID, FakeHandle, FakeScript, fake_agent, text_chunk,
 };
@@ -746,7 +746,7 @@ async fn a_provider_without_an_account_starts_no_agent() {
     let shown = wait_for_turns(&main, 1).await;
     assert!(
         shown.contains(&Event::Notice {
-            text: NO_ACCOUNT.into()
+            text: no_account(&fronde_agent::provider::Provider::CLAUDE)
         }),
         "{shown:?}"
     );

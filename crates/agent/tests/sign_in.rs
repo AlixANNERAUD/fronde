@@ -284,6 +284,42 @@ async fn a_sub_agent_runs_on_codex() {
     assert_eq!(spec.account.as_deref(), Some("work"));
 }
 
+/// A main thread made on Claude moves to Codex once only Codex accounts are configured, and
+/// its agent starts there.
+#[tokio::test]
+async fn the_main_thread_follows_the_configured_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut accounts = Accounts::default();
+        accounts.insert(binding("alix", "claude"));
+        accounts.add_provider(&Provider::CLAUDE, vec!["claude-agent-acp".into()]);
+        let db = fronde_db::open(dir.path()).await.unwrap();
+        let (connector, _) = connector(0);
+        Threads::open_accounts(
+            db,
+            dir.path(),
+            spec(&Provider::CLAUDE),
+            connector,
+            accounts,
+            Budget::default(),
+        )
+        .await
+        .unwrap();
+    }
+    let scripted = Scripted::new(dir.path());
+    scripted.release("signed");
+    let (connector, seen) = connector(0);
+    let (threads, _requests) = codex_threads(dir.path(), connector, scripted).await;
+    let main = threads.main();
+    main.send("Salut".into()).await;
+    let events = until(&main, |events| turn_ended(events).is_some()).await;
+    assert_eq!(turn_ended(&events), Some(TurnOutcome::Done), "{events:?}");
+    let seen = seen.lock().unwrap();
+    let spec = seen.last().unwrap();
+    assert_eq!(spec.provider.id, "codex");
+    assert_eq!(spec.account.as_deref(), Some("work"));
+}
+
 /// An account not signed in shows the login's page and code on a card of the turn; the login's
 /// end closes the card, says so, and the agent starts.
 #[tokio::test]
