@@ -4,25 +4,69 @@ use anyhow::{Context, ensure};
 use fronde_agent::acp::AgentSpec;
 use fronde_agent::assistant::Connector;
 use fronde_hub::memory::Core;
+use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub(crate) fn connector(start: Connector, data: PathBuf) -> Connector {
-    Arc::new(move |spec, resume, events| {
-        let (start, data, spec) = (start.clone(), data.clone(), spec.clone());
+pub(crate) fn connector(
+    start: Connector,
+    data: PathBuf,
+    executable: &Path,
+    path: Option<OsString>,
+) -> anyhow::Result<Connector> {
+    let directory = executable
+        .parent()
+        .context("the fronde executable has no directory")?;
+    let path = prepend_path("PATH", directory, path.as_deref())?;
+    Ok(Arc::new(move |spec, resume, events| {
+        let (start, data, mut spec, path) =
+            (start.clone(), data.clone(), spec.clone(), path.clone());
         Box::pin(async move {
-            prepare(&spec, &data).with_context(|| {
+            prepare(&mut spec, &data, path).with_context(|| {
                 format!("cannot prepare the agent's home {}", spec.home.display())
             })?;
             start(&spec, resume, events).await
         })
-    })
+    }))
 }
 
-fn prepare(spec: &AgentSpec, data: &Path) -> anyhow::Result<()> {
+fn prepare(spec: &mut AgentSpec, data: &Path, path: String) -> anyhow::Result<()> {
+    prepare_provider_files(spec, data)?;
+    let python = spec.home.join(".fronde");
+    private_directory(&python)?;
+    fronde_fs::write_atomic(python.join("fronde.py"), crate::PYTHON_MODULE)?;
+    let hub = spec
+        .hub_url
+        .strip_suffix("/mcp")
+        .context("the hub URL must end in /mcp")?;
+    let python_path = spec
+        .env
+        .iter()
+        .find(|(name, _)| name == "PYTHONPATH")
+        .map(|(_, value)| OsStr::new(value));
+    let python_path = prepend_path("PYTHONPATH", &python, python_path)?;
+    spec.env
+        .retain(|(name, _)| !matches!(name.as_str(), "FRONDE_URL" | "PATH" | "PYTHONPATH"));
+    spec.env.extend([
+        ("FRONDE_URL".to_owned(), hub.to_owned()),
+        ("PATH".to_owned(), path),
+        ("PYTHONPATH".to_owned(), python_path),
+    ]);
+    Ok(())
+}
+
+fn prepend_path(name: &str, directory: &Path, previous: Option<&OsStr>) -> anyhow::Result<String> {
+    let previous = previous.into_iter().flat_map(std::env::split_paths);
+    std::env::join_paths(std::iter::once(directory.to_path_buf()).chain(previous))
+        .with_context(|| format!("cannot set the agent's {name}"))?
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("the agent's {name} must be valid UTF-8"))
+}
+
+fn prepare_provider_files(spec: &AgentSpec, data: &Path) -> anyhow::Result<()> {
     let Some(files) = spec.provider.home_files else {
         return Ok(());
     };

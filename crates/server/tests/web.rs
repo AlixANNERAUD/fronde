@@ -499,7 +499,23 @@ async fn ws_send_runs_a_turn() {
 
     let spec = seen.lock().unwrap().clone().unwrap();
     assert_eq!(spec.command, ["claude-agent-acp"]);
-    assert_eq!(spec.env, [("FRONDE_TEST".to_owned(), "1".to_owned())]);
+    let environment: std::collections::BTreeMap<_, _> = spec
+        .env
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    assert_eq!(environment["FRONDE_TEST"], "1");
+    assert_eq!(environment["FRONDE_URL"], format!("http://{addr}"));
+    assert_eq!(
+        std::env::split_paths(environment["PATH"]).next().as_deref(),
+        std::env::current_exe().unwrap().parent()
+    );
+    let python = Path::new(environment["PYTHONPATH"]);
+    assert_eq!(python, spec.home.join(".fronde"));
+    assert_eq!(
+        std::fs::read(python.join("fronde.py")).unwrap(),
+        fronde::PYTHON_MODULE
+    );
     assert_eq!(
         spec.hub_url,
         format!("http://127.0.0.1:{}/mcp", addr.port())
@@ -560,6 +576,9 @@ async fn thread_home_refreshes_at_agent_start() {
     let first = until_turn_ended(&mut socket).await;
     let main = seen.lock().unwrap().clone().unwrap();
     let instructions = main.home.join(".claude/CLAUDE.md");
+    let module = main.home.join(".fronde/fronde.py");
+    assert_eq!(fs::read(&module).unwrap(), fronde::PYTHON_MODULE);
+    fs::write(&module, "Changed by the thread").unwrap();
     let copied = main.home.join(".claude/skills/travel");
     assert_eq!(
         fs::read_to_string(&instructions).unwrap(),
@@ -617,6 +636,7 @@ async fn thread_home_refreshes_at_agent_start() {
         "Find a direct route"
     );
     assert!(!copied.join("extra").exists());
+    assert_eq!(fs::read(&module).unwrap(), fronde::PYTHON_MODULE);
 }
 
 #[tokio::test]

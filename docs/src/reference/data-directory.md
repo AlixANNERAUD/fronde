@@ -62,6 +62,9 @@ stored secret (`fronde secret remove`).
 The memory files are plain Markdown: you can read and edit them by hand. An edit by hand is
 indexed at the next start, and committed with the next change Fronde makes.
 
-The agent's home is `home/` everywhere: natively, and in the container image, where `HOME` is
+Fronde replaces `.fronde/fronde.py` in each thread's home at each agent start. It adds
+`.fronde/` to the agent's `PYTHONPATH`.
+
+The main thread's home is `home/` everywhere: natively, and in the container image, where `HOME` is
 `/data/home` already. Its `~/.claude` (its sign-in and session files) lives with the rest of the
 data.

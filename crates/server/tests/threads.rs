@@ -544,6 +544,33 @@ async fn thread_identity_comes_from_the_token_only() {
 }
 
 #[tokio::test]
+async fn command_line_calls_as_its_thread() {
+    let bench = Bench::held().await;
+    let thread = bench.new_thread().await;
+    let token = bench.start(thread).await;
+    let turn = bench.assistant(thread).await.current_turn().await.unwrap();
+
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"));
+    command
+        .args(["run", "test_whoami", "--json-output"])
+        .env("FRONDE_URL", format!("http://{}", bench.addr))
+        .env("FRONDE_HUB_TOKEN", token)
+        .env_remove("FRONDE_LOG")
+        .kill_on_drop(true);
+    let output = timeout(WAIT, command.output()).await.unwrap().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!({"caller": format!("thread:{thread}"), "topic": format!("thread:{thread}"), "turn": turn})
+    );
+    bench.gate.notify_waiters();
+}
+
+#[tokio::test]
 async fn outside_token_is_no_thread() {
     let bench = Bench::held().await;
     let second = bench.new_thread().await;

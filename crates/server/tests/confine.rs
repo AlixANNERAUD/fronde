@@ -266,6 +266,40 @@ fn agent_read_is_granted() {
 }
 
 #[test]
+fn the_agent_can_run_fronde_without_reading_its_directory() {
+    if !landlock() {
+        return;
+    }
+    let mut setup = setup(r#"command = ["/bin/sh"]"#);
+    let program = Path::new(env!("CARGO_BIN_EXE_fronde"));
+    let executable = setup.config_dir.join("fronde");
+    std::fs::hard_link(program, &executable)
+        .or_else(|_| std::fs::copy(program, &executable).map(|_| ()))
+        .unwrap();
+    setup.confine = fronde::agent_confine(&setup.config, &executable).unwrap();
+    let path = std::env::join_paths([setup.config_dir.as_path(), Path::new("/usr/bin")]).unwrap();
+    let python = setup.data.join("home/.fronde");
+    let spec = setup.spec(
+        &shell(
+            r#"
+            test "$FRONDE_URL" = http://127.0.0.1:8484 || exit 1
+            test "$PYTHONPATH" = "$HOME/.fronde" || exit 1
+            if cat "$HOME/../../config/fronde.toml" >/dev/null 2>&1; then exit 1; fi
+            exec fronde python-module
+        "#,
+        ),
+        &[
+            ("PATH", path.to_str().unwrap()),
+            ("FRONDE_URL", "http://127.0.0.1:8484"),
+            ("PYTHONPATH", python.to_str().unwrap()),
+        ],
+    );
+    let output = setup.run(&spec, &[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, fronde::PYTHON_MODULE);
+}
+
+#[test]
 fn agent_environment_is_explicit() {
     check_environment(true);
     // Without the sandbox, the environment is the same.

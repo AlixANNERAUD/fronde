@@ -122,7 +122,7 @@ impl Command {
             Self::Ask { connection, .. } => (connection, None),
             Self::PythonModule => {
                 let mut output = io::stdout();
-                output.write_all(include_bytes!("../fronde.py"))?;
+                output.write_all(fronde::PYTHON_MODULE)?;
                 output.flush()?;
                 return Ok(());
             }

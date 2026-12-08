@@ -50,6 +50,9 @@ use tracing_subscriber::filter::{FilterExt as _, filter_fn};
 use tracing_subscriber::layer::Filter;
 use tracing_subscriber::registry::LookupSpan;
 
+/// The Python module installed in each thread's home and printed by `fronde python-module`.
+pub const PYTHON_MODULE: &[u8] = include_bytes!("../fronde.py");
+
 /// Log targets never written, whatever `RUST_LOG` says: tungstenite writes every WebSocket
 /// message at TRACE, and a page's message may carry a secret typed in a card.
 pub const SILENCED_LOG_TARGETS: [&str; 2] = ["tungstenite", "tokio_tungstenite"];
@@ -491,7 +494,7 @@ pub async fn start_with_helper(
         } else {
             None
         };
-    start_with_stdio(config, connector, &site_root(), launcher).await
+    start_with_stdio(config, connector, &site_root(), launcher, helper).await
 }
 
 /// How agents are started through `helper`, the `fronde` binary: each in its thread's
@@ -519,7 +522,7 @@ pub fn agent_confine(config: &Config, helper: &Path) -> anyhow::Result<Confine> 
         for dir in [&main.work, &main.home] {
             write_grant(dir, &protected)?;
         }
-        Some(agent_sandbox(config, &[], &config.agent.read)?)
+        Some(agent_sandbox(config, helper)?)
     } else {
         tracing::warn!(
             "[agent] sandbox = false: the agent runs unconfined, with access to every file your \
@@ -827,7 +830,18 @@ fn protected_paths(config: &Config) -> Vec<PathBuf> {
     protected
 }
 
-fn agent_sandbox(config: &Config, write: &[PathBuf], extra: &[PathBuf]) -> anyhow::Result<Sandbox> {
+fn agent_sandbox(config: &Config, executable: &Path) -> anyhow::Result<Sandbox> {
+    let executable = executable
+        .canonicalize()
+        .with_context(|| format!("cannot find the fronde executable {}", executable.display()))?;
+    anyhow::ensure!(
+        executable.is_file(),
+        "the fronde executable must be a file: {}",
+        executable.display()
+    );
+    // The executable may live beside files that must stay outside the sandbox.
+    let mut extra = config.agent.read.clone();
+    extra.push(executable);
     let system = SYSTEM_READ.map(PathBuf::from);
     let path = agent_variable(config, "PATH");
     let program = config.agent.command.first().map_or("", String::as_str);
@@ -839,26 +853,23 @@ fn agent_sandbox(config: &Config, write: &[PathBuf], extra: &[PathBuf]) -> anyho
         program,
         // `[agent]` is Claude's, the only provider so far.
         install: fronde_agent::provider::Provider::CLAUDE.install,
-        extra,
-        write,
+        extra: &extra,
+        write: &[],
         protected: &protected,
         home: home.as_deref(),
     })?;
     for skipped in &granted.skipped {
         tracing::warn!("agent sandbox: {skipped}");
     }
-    // One line, not one per directory: a mise PATH alone holds a dozen of them.
     if !granted.under_home.is_empty() {
-        let dirs: Vec<String> = granted
+        let paths: Vec<String> = granted
             .under_home
             .iter()
-            .map(|dir| dir.display().to_string())
+            .map(|path| path.display().to_string())
             .collect();
         tracing::warn!(
-            "agent sandbox: the agent may read {} directories inside your home (its PATH and \
-             install); keep secrets out of them: {}",
-            dirs.len(),
-            dirs.join(", ")
+            "agent sandbox: the agent may read these paths inside your home: {}",
+            paths.join(", ")
         );
     }
     let mut connect_ports = CONNECT_PORTS.to_vec();
@@ -1054,7 +1065,8 @@ pub async fn start_with(
     connector: Connector,
     site_root: &Path,
 ) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
-    start_with_stdio(config, connector, site_root, None).await
+    let executable = std::env::current_exe().context("cannot find the running executable")?;
+    start_with_stdio(config, connector, site_root, None, &executable).await
 }
 
 async fn start_with_stdio(
@@ -1062,6 +1074,7 @@ async fn start_with_stdio(
     connector: Connector,
     site_root: &Path,
     launcher: Option<Arc<dyn fronde_hub::upstream::StdioLauncher>>,
+    executable: &Path,
 ) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
     let token = config.server.token.resolve().context("server.token")?;
     check_token(&token)?;
@@ -1138,6 +1151,24 @@ async fn start_with_stdio(
         .await
         .with_context(|| format!("cannot listen on {listen}"))?;
     let addr = listener.local_addr()?;
+    let mut agent_address = reachable(addr);
+    let agent_listener = if sign_in.is_some() && !agent_address.ip().is_loopback() {
+        let loopback = if agent_address.is_ipv4() {
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        } else {
+            IpAddr::V6(Ipv6Addr::LOCALHOST)
+        };
+        agent_address.set_ip(loopback);
+        Some(
+            tokio::net::TcpListener::bind(agent_address)
+                .await
+                .with_context(|| {
+                    format!("cannot listen for the thread client on {agent_address}")
+                })?,
+        )
+    } else {
+        None
+    };
     // The chat's assistant and its requests come first: the hub's tools ask through them.
     let chat = match sign_in {
         Some((sign_in, secure_cookie)) => {
@@ -1178,7 +1209,7 @@ async fn start_with_stdio(
                 env: agent.env.into_iter().collect(),
                 cwd: main.work,
                 home: main.home,
-                hub_url: format!("http://{}/mcp", reachable(addr)),
+                hub_url: format!("http://{agent_address}/mcp"),
                 hub_token: SecretString::from(String::new()),
                 // Each thread's is its account's: see `Threads::open_accounts`.
                 oauth_token: None,
@@ -1201,7 +1232,9 @@ async fn start_with_stdio(
                     );
                 }
             }
-            let connector = agent_home::connector(connector, data_dir.clone());
+            let path = agent_variable(&config, "PATH")
+                .filter(|_| !config.secret_env_names().iter().any(|name| name == "PATH"));
+            let connector = agent_home::connector(connector, data_dir.clone(), executable, path)?;
             let threads =
                 Threads::open_accounts(db.clone(), &data_dir, spec, connector, bindings, budget)
                     .await?;
@@ -1247,6 +1280,7 @@ async fn start_with_stdio(
     );
     let threads = chat.as_ref().map(|(threads, ..)| threads.clone());
     let mut app = router(hub, token, threads);
+    let agent_router = agent_listener.map(|listener| (listener, app.clone()));
     if let Some((threads, requests, sign_in, secure_cookie)) = chat {
         app = app.merge(web::router(
             web::Web {
@@ -1267,6 +1301,13 @@ async fn start_with_stdio(
         // server's task, so that it stops with the server. A panic restarts it.
         let mut background = tokio::task::JoinSet::new();
         background.spawn(purge);
+        if let Some((listener, router)) = agent_router {
+            background.spawn(async move {
+                if let Err(error) = axum::serve(listener, router).await {
+                    tracing::error!("thread client listener stopped: {error}");
+                }
+            });
+        }
         if let Err(e) = axum::serve(listener, app).await {
             tracing::error!("http server stopped: {e}");
         }

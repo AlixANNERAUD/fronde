@@ -356,6 +356,9 @@ At each start, Fronde writes the thread's persona, `USER.md` and `MEMORY.md` to
 Fronde discards changes to the home copies at the next start. Verify on a live thread that
 Claude Code loads `.claude/CLAUDE.md` through the adapter before you rely on it.
 
+Shell calls through `fronde` and the Python module use the process's thread token. The Linux
+sandbox grants read and execute access to the `fronde` executable itself.
+
 Fronde sets the required permission mode when it opens or resumes a session. If the adapter
 cannot set the mode, Fronde reports the failure and sends no prompt. Tool calls that still ask
 for permission open a card in the chat (see [Requests and cards](requests.md#permission-cards)).

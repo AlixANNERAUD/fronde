@@ -1,5 +1,14 @@
 # Call tools from a script
 
+## From a thread
+
+Fronde sets `FRONDE_URL` to the node's loopback address and gives each process its thread's
+`FRONDE_HUB_TOKEN`. Run `fronde` from the shell or `import fronde` in Python 3.8 or later.
+Fronde puts the executable on `PATH` and the module on `PYTHONPATH`. Calls use the same
+thread identity and tool permissions as calls from the conversation.
+
+## From outside a thread
+
 Put the `fronde` executable on `PATH`. Set the hub URL and read the bearer token from
 the private file that `server.token` names. The `fronde init` command writes this file as
 `fronde_token` next to the configuration file. Use the path to that file in the command below.
@@ -10,6 +19,8 @@ FRONDE_HUB_TOKEN="$(cat ./fronde_token)"
 export FRONDE_HUB_TOKEN
 ```
 
+## Call tools
+
 List tools and inspect a tool's parameters before you call it.
 
 ```sh
@@ -18,7 +29,7 @@ fronde describe memory_search
 fronde run memory_search --json '{"query":"train"}'
 ```
 
-For Python 3.8 or later, write the bundled module beside your script or into a directory on
+Outside a thread, write the bundled Python module beside your script or into a directory on
 `PYTHONPATH`.
 
 ```sh
