@@ -1,1 +1,125 @@
-export {};
+// The popup: pairing, connection state, the requests that wait, the allowed sites.
+import type { Pending } from "../approvals.ts";
+import { browser } from "../browser.ts";
+import { hostPattern } from "../gate.ts";
+import type { PopupMessage, PopupState } from "../popup_messages.ts";
+
+const element = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
+let shown = "";
+
+function send(message: PopupMessage): Promise<void> {
+  return browser.runtime.sendMessage<PopupMessage, PopupState>(message).then(render);
+}
+
+function button(label: string, click: () => void, secondary = false): HTMLButtonElement {
+  const result = document.createElement("button");
+  result.type = "button";
+  result.textContent = label;
+  if (secondary) result.className = "secondary";
+  result.addEventListener("click", click);
+  return result;
+}
+
+function texts(pending: Pending): { text: string; accept: string } {
+  const sites = pending.origins.join(", ");
+  switch (pending.kind) {
+    case "permission":
+      return { text: `${pending.service} demande l'accès à ${sites}.`, accept: "Autoriser" };
+    case "sign_in":
+      return pending.stage === "confirm"
+        ? { text: `Identifie-toi à ${pending.service} dans l'onglet Fronde, puis confirme.`, accept: "C'est fait" }
+        : { text: `Connecter ${pending.service} : ouvrir ${pending.url} et t'identifier.`, accept: "Ouvrir la page" };
+    case "export_cookies":
+      return {
+        text:
+          `Copier les cookies de ${pending.service} (${sites}) vers ton nœud, pour travailler quand le navigateur ` +
+          "est fermé. Un site, surtout une banque, peut refuser ces cookies depuis une autre adresse.",
+        accept: "Copier",
+      };
+    case "screenshot":
+      return {
+        text:
+          "Autoriser les captures d'écran ? Le navigateur demande alors l'accès à tous les sites. Fronde n'agit " +
+          "toujours que sur les sites autorisés, dans ses propres onglets.",
+        accept: "Autoriser",
+      };
+  }
+}
+
+function accept(pending: Pending): void {
+  if (!pending.patterns.length) {
+    void send({ kind: "answer", id: pending.id, accepted: true });
+    return;
+  }
+  // `permissions.request` must run in the click itself: nothing may be awaited before it.
+  void browser.runtime.sendMessage<PopupMessage>({ kind: "approving", id: pending.id });
+  void browser.permissions
+    .request({ origins: pending.patterns })
+    .then((granted) => send({ kind: "answer", id: pending.id, accepted: granted }));
+}
+
+function render(state: PopupState): void {
+  // The same state again would take the focus away from a button.
+  const next = JSON.stringify(state);
+  if (next === shown) return;
+  shown = next;
+  const statuses = {
+    unpaired: "Non appairé",
+    connecting: "Connexion…",
+    connected: `Connecté à ${state.nodeUrl}`,
+    disconnected: "Déconnecté, nouvel essai en cours",
+  };
+  element("status").textContent = statuses[state.status];
+  element("error").textContent = state.error ?? "";
+  element("error").hidden = !state.error;
+  element("pairing").hidden = state.paired;
+  element("paired").hidden = !state.paired;
+  const nodeUrl = element<HTMLInputElement>("node-url");
+  if (!nodeUrl.value) nodeUrl.value = state.nodeUrl;
+
+  element("pending").replaceChildren(
+    ...state.pending.map((pending) => {
+      const { text, accept: label } = texts(pending);
+      const item = document.createElement("li");
+      const paragraph = document.createElement("p");
+      paragraph.textContent = text;
+      item.append(
+        paragraph,
+        button(label, () => accept(pending)),
+        button("Refuser", () => void send({ kind: "answer", id: pending.id, accepted: false }), true),
+      );
+      return item;
+    }),
+  );
+  element("sites").hidden = !state.origins.length;
+  element("origins").replaceChildren(
+    ...state.origins.map((origin) => {
+      const item = document.createElement("li");
+      const label = document.createElement("span");
+      label.textContent = origin;
+      const remove = (): void => {
+        // The host permission stays while another allowed origin uses the same host.
+        const shared = state.origins.some((other) => other !== origin && hostPattern(other) === hostPattern(origin));
+        if (!shared) void browser.permissions.remove({ origins: [hostPattern(origin)] });
+        void send({ kind: "forget_origin", origin });
+      };
+      item.append(label, button("Retirer", remove, true));
+      return item;
+    }),
+  );
+}
+
+element("pairing").addEventListener("submit", (event) => {
+  event.preventDefault();
+  element("status").textContent = "Appairage…";
+  shown = "";
+  void send({
+    kind: "pair",
+    nodeUrl: element<HTMLInputElement>("node-url").value,
+    code: element<HTMLInputElement>("code").value,
+  });
+});
+element("unpair").addEventListener("click", () => void send({ kind: "unpair" }));
+
+void send({ kind: "state" });
+setInterval(() => void send({ kind: "state" }), 1000);

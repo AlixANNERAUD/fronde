@@ -1,3 +1,78 @@
+:root {
+  color-scheme: light dark;
+  font: 14px/1.4 system-ui, sans-serif;
+}
+
 body {
   width: 320px;
+  margin: 0;
+  padding: 12px 16px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 16px;
+}
+
+header p {
+  margin: 0 0 12px;
+  opacity: 0.75;
+}
+
+label {
+  display: block;
+  margin-bottom: 8px;
+}
+
+input {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin-top: 2px;
+  padding: 6px;
+  font: inherit;
+}
+
+button {
+  padding: 6px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+
+ul {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+#pending li {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid GrayText;
+  border-radius: 8px;
+}
+
+#pending p {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+#pending button + button {
+  margin-left: 8px;
+}
+
+#origins li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+#sites {
+  margin-bottom: 12px;
+}
+
+#error {
+  color: #dc2626;
 }

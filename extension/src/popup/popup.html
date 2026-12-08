@@ -6,6 +6,27 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
+    <header>
+      <h1>Fronde</h1>
+      <p id="status" role="status"></p>
+    </header>
+    <p id="error" role="alert" hidden></p>
+
+    <form id="pairing" hidden>
+      <label>Adresse de ton nœud <input id="node-url" type="url" required /></label>
+      <label>Code d'appairage <input id="code" autocomplete="off" required /></label>
+      <button type="submit">Appairer</button>
+    </form>
+
+    <section id="paired" hidden>
+      <ul id="pending"></ul>
+      <details id="sites">
+        <summary>Sites autorisés</summary>
+        <ul id="origins"></ul>
+      </details>
+      <button id="unpair" class="secondary" type="button">Dissocier ce navigateur</button>
+    </section>
+
     <script src="popup.js"></script>
   </body>
 </html>

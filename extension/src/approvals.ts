@@ -1,0 +1,55 @@
+// The requests that wait for the person. The popup lists them.
+
+export interface Pending {
+  id: string;
+  kind: "permission" | "sign_in" | "export_cookies" | "screenshot";
+  service: string;
+  /** The origins that accepting allows. */
+  origins: string[];
+  /** The host permissions that the popup asks the browser for. */
+  patterns: string[];
+  url?: string;
+  /** A sign-in waits twice: before the page opens, then until the person is signed in. */
+  stage?: "open" | "confirm";
+}
+
+/** `undefined`: the node cancelled the request. */
+export type Answer = boolean | undefined;
+
+export class Approvals {
+  private readonly waiting = new Map<string, { pending: Pending; answer: (answer: Answer) => void }>();
+  private readonly changed: (added?: Pending) => void;
+
+  constructor(changed: (added?: Pending) => void) {
+    this.changed = changed;
+  }
+
+  ask(pending: Pending): Promise<Answer> {
+    return new Promise((answer) => {
+      this.waiting.set(pending.id, { pending, answer });
+      this.changed(pending);
+    });
+  }
+
+  list(): Pending[] {
+    return [...this.waiting.values()].map(({ pending }) => pending);
+  }
+
+  get(id: string): Pending | undefined {
+    return this.waiting.get(id)?.pending;
+  }
+
+  answer(id: string, answer: Answer): void {
+    const waiting = this.waiting.get(id);
+    if (!waiting) return;
+    this.waiting.delete(id);
+    this.changed();
+    waiting.answer(answer);
+  }
+
+  /** The connection dropped: nothing will take these answers. */
+  clear(): void {
+    this.waiting.clear();
+    this.changed();
+  }
+}
