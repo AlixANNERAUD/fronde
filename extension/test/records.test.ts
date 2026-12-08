@@ -1,7 +1,13 @@
 import { describe, expect, test } from "vitest";
 import { Vault } from "../src/placeholders.ts";
 import { pageReport } from "../src/recorder.ts";
-import { MAX_RECORDED_CHARACTERS, MAX_RECORDS, type PageReport, RecordStore } from "../src/records.ts";
+import {
+  MAX_RECORDED_CHARACTERS,
+  MAX_RECORDS,
+  MAX_TOTAL_CHARACTERS,
+  type PageReport,
+  RecordStore,
+} from "../src/records.ts";
 
 const origin = "https://api.example";
 const url = `${origin}/v1/accounts?access_token=s3cret`;
@@ -58,6 +64,23 @@ describe("network record", () => {
     expect(entry!.request_body!.text).not.toContain("abcdef");
     for (let index = 0; index < MAX_RECORDS; index++) store.begin(String(index), 1, "GET", url);
     expect(store.query(undefined, 0, 1000).records).toHaveLength(MAX_RECORDS);
+  });
+
+  test("bounds the size of the whole record, and keeps the newest requests", () => {
+    const store = new RecordStore(new Vault());
+    for (let index = 0; index < 100; index++) {
+      store.begin(String(index), 1, "POST", url, "x".repeat(MAX_RECORDED_CHARACTERS));
+    }
+    const kept: number[] = [];
+    for (let after = 0; ; ) {
+      const { records, next } = store.query(undefined, after);
+      if (!records.length) break;
+      kept.push(...records.map((entry) => JSON.stringify(entry).length));
+      after = next;
+    }
+    expect(kept.reduce((sum, size) => sum + size)).toBeLessThanOrEqual(MAX_TOTAL_CHARACTERS);
+    expect(kept.length).toBeGreaterThan(50);
+    expect(store.query(undefined, 99).records.map((entry) => entry.seq)).toEqual([100]);
   });
 
   test("keeps one answer under the frame limit", () => {

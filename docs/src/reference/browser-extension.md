@@ -35,7 +35,7 @@ The node side of the protocol, the endpoint `/ws/browser`, is not implemented ye
 | --- | --- | --- |
 | `storage.local` | Node address, device identifier and token, allowed origins | Until unpaired |
 | `storage.session` | Owned tabs, the secret values behind placeholders | Until the browser closes |
-| Memory | The network record (last 500 requests) | Until the browser stops the extension |
+| Memory | The network record (last 500 requests, at most 16 Mi characters) | Until the browser stops the extension |
 
 ## Limits
 

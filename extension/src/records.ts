@@ -5,6 +5,8 @@ import type { HeaderList } from "./protocol.ts";
 
 export const MAX_RECORDS = 500;
 export const MAX_RECORDED_CHARACTERS = 256 * 1024;
+/** The whole record: 500 requests with long bodies would take hundreds of megabytes. */
+export const MAX_TOTAL_CHARACTERS = 16 * 1024 * 1024;
 /** One `requests` answer stays well under the frame limit. */
 const MAX_ANSWER_CHARACTERS = 6 * 1024 * 1024;
 /** Redacts and keeps no value. */
@@ -47,11 +49,13 @@ interface Kept {
   address: string;
   requestId?: string;
   reported: boolean;
+  size: number;
 }
 
 export class RecordStore {
   private kept: Kept[] = [];
   private seq = 0;
+  private total = 0;
   private readonly vault: Vault;
 
   constructor(vault: Vault) {
@@ -76,15 +80,17 @@ export class RecordStore {
       request_headers: [],
     };
     if (body) entry.request_body = this.body(origin, body, keeper);
-    const kept: Kept = { entry, address: url, reported: false };
+    const kept: Kept = { entry, address: url, reported: false, size: 0 };
     if (requestId !== undefined) kept.requestId = requestId;
     this.kept.push(kept);
-    if (this.kept.length > MAX_RECORDS) this.kept.shift();
+    this.measure(kept);
   }
 
   requestHeaders(requestId: string, headers: HeaderList): void {
     const kept = this.find(requestId);
-    if (kept) kept.entry.request_headers = redactHeaders(new URL(kept.address).origin, headers, this.vault);
+    if (!kept) return;
+    kept.entry.request_headers = redactHeaders(new URL(kept.address).origin, headers, this.vault);
+    this.measure(kept);
   }
 
   response(requestId: string, status: number, headers: HeaderList): void {
@@ -92,6 +98,7 @@ export class RecordStore {
     if (!kept) return;
     kept.entry.status = status;
     kept.entry.response_headers = redactHeaders(new URL(kept.address).origin, headers, this.vault);
+    this.measure(kept);
   }
 
   /**
@@ -125,6 +132,7 @@ export class RecordStore {
       entry.response_body = this.body(origin, report.response_body, keeper);
       entry.response_body.truncated ||= report.response_truncated === true;
     }
+    this.measure(kept);
   }
 
   query(tab?: number, after = 0, limit = 100): { records: Entry[]; next: number } {
@@ -142,6 +150,17 @@ export class RecordStore {
 
   clear(): void {
     this.kept = [];
+    this.total = 0;
+  }
+
+  /** Counts a request that changed, then drops the oldest ones over a limit. */
+  private measure(kept: Kept): void {
+    const size = JSON.stringify(kept.entry).length;
+    this.total += size - kept.size;
+    kept.size = size;
+    while (this.kept.length > MAX_RECORDS || (this.total > MAX_TOTAL_CHARACTERS && this.kept.length > 1)) {
+      this.total -= this.kept.shift()!.size;
+    }
   }
 
   private find(requestId: string): Kept | undefined {

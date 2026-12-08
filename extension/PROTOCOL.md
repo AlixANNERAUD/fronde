@@ -348,8 +348,8 @@ Limits:
   Binary bodies are absent.
 - A request that the wrapper cannot see has no `response_body`: page loads, form posts, requests
   from a service worker or a worker, WebSockets, and requests made before the wrapper started.
-- The record holds the last 500 requests, in memory. It is lost when the browser stops the
-  extension.
+- The record holds the last 500 requests, and at most 16 Mi characters in all, in memory. It
+  drops the oldest request first. It is lost when the browser stops the extension.
 - Data from a page is not trusted: a page can write false entries in its own record. A page can
   also make the browser send a request of its choice to another allowed site, from a tab that the
   extension drives. The extension records it like any other request, values included.
