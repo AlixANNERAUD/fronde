@@ -12,6 +12,7 @@ pub mod kv;
 pub mod master_key;
 pub mod running;
 pub mod secrets;
+pub mod services;
 
 use anyhow::Context as _;
 use fronde_migration::{Migrator, MigratorTrait};

@@ -18,6 +18,7 @@ mod m20261117_000007_requests_retry_index;
 mod m20261117_000008_threads;
 mod m20261117_000009_stream_entries_at;
 mod m20261120_000010_threads_account;
+mod m20261208_000011_services;
 
 /// Every migration of Fronde, in the order they apply.
 pub struct Migrator;
@@ -36,6 +37,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261117_000008_threads::Migration),
             Box::new(m20261117_000009_stream_entries_at::Migration),
             Box::new(m20261120_000010_threads_account::Migration),
+            Box::new(m20261208_000011_services::Migration),
         ]
     }
 }

@@ -68,3 +68,14 @@ Fronde replaces `.fronde/fronde.py` in each thread's home at each agent start. I
 The main thread's home is `home/` everywhere: natively, and in the container image, where `HOME` is
 `/data/home` already. Its `~/.claude` (its sign-in and session files) lives with the rest of the
 data.
+
+## Services
+
+`fronde.db` stores service names, write policies and connection methods in `services`.
+`service_origins` stores the allowed origins. The `secrets` table holds their credentials in
+separate service scopes, sealed with the same master key as source credentials.
+
+`service_leases` stores each thread's remaining writes and expiry for a service.
+`service_journal` stores write records and capped body text. The journal is part of the node's
+backup and can contain private service data. A backup of the database preserves the registered
+services and their sealed credentials.

@@ -427,6 +427,24 @@ pub async fn set(
     origin: &str,
     value: &SecretString,
 ) -> anyhow::Result<()> {
+    let transaction = crate::begin_write(db)
+        .await
+        .context("cannot write to the database")?;
+    set_in(&transaction, key, scope, name, origin, value).await?;
+    transaction
+        .commit()
+        .await
+        .context("cannot store the secret")
+}
+
+pub(crate) async fn set_in(
+    transaction: &sea_orm::DatabaseTransaction,
+    key: &MasterKey,
+    scope: &str,
+    name: &str,
+    origin: &str,
+    value: &SecretString,
+) -> anyhow::Result<()> {
     check_name(name)?;
     let plain = value.expose_secret().as_bytes();
     if plain.is_empty() {
@@ -444,27 +462,24 @@ pub async fn set(
         &associated_data(VERSION, scope, name, origin),
     )?;
 
-    let transaction = crate::begin_write(db)
-        .await
-        .context("cannot write to the database")?;
     // The real guard against sealing under a key that is not the stored secrets' one: inside the
     // write transaction, so no other writer can store a first secret under another key between
     // this check and this write.
-    match stored_check(&transaction).await? {
+    match stored_check(transaction).await? {
         Some(check) => {
             if opens(key, &check)? {
-                write_check(&transaction, seal_check(&cipher)?).await?;
+                write_check(transaction, seal_check(&cipher)?).await?;
             }
         }
         None => {
-            check_key(&transaction, key).await?;
-            write_check(&transaction, seal_check(&cipher)?).await?;
+            check_key(transaction, key).await?;
+            write_check(transaction, seal_check(&cipher)?).await?;
         }
     }
-    record_backend(&transaction, key).await?;
+    record_backend(transaction, key).await?;
     let now = Utc::now();
     let created_at = secrets::Entity::find_by_id((scope.to_owned(), name.to_owned()))
-        .one(&transaction)
+        .one(transaction)
         .await
         .context("cannot read the stored secrets")?
         .map_or(now, |row| row.created_at);
@@ -493,13 +508,10 @@ pub async fn set(
             ])
             .to_owned(),
         )
-        .exec(&transaction)
+        .exec(transaction)
         .await
         .context("cannot store the secret")?;
-    transaction
-        .commit()
-        .await
-        .context("cannot store the secret")
+    Ok(())
 }
 
 /// [`set`] with the key from `backends`, made there when nothing is sealed yet
