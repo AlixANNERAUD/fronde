@@ -14,6 +14,10 @@ const executable = [process.env["FRONDE_CHROMIUM"], "/usr/bin/chromium", "/usr/b
   .find((path) => path && existsSync(path));
 if (!executable) console.warn("Chromium is missing: the end-to-end test is skipped (set FRONDE_CHROMIUM).");
 
+// A browser on a busy machine is slow: these limits only stop a test that hangs.
+const LIMIT = 90_000;
+const PATIENT = { timeout: 30_000 };
+
 const dist = fileURLToPath(new URL("../dist", import.meta.url));
 const work = `${dist}/end-to-end`;
 
@@ -33,7 +37,7 @@ const APPLICATION = `<!doctype html><title>Test bank</title>
     old.open("POST", "/api/echo");
     old.setRequestHeader("x-csrf-token", "csrf-secret");
     old.send("password=body-secret");
-  }, 800);
+  }, 2000);
 </script>`;
 
 interface Result {
@@ -115,7 +119,7 @@ function site(): Server {
 
 const decoded = (base64: string): string => Buffer.from(base64, "base64").toString("utf8");
 
-describe.skipIf(!executable)("the extension in Chromium", () => {
+describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, () => {
   const node = new FakeNode();
   const server = site();
   let origin: string;
@@ -151,7 +155,7 @@ describe.skipIf(!executable)("the extension in Chromium", () => {
     const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
     popup = await context.newPage();
     await popup.goto(`chrome-extension://${new URL(worker.url()).host}/popup.html`);
-  }, 60_000);
+  }, LIMIT);
 
   afterAll(async () => {
     await context?.close();
@@ -159,7 +163,7 @@ describe.skipIf(!executable)("the extension in Chromium", () => {
     server.close();
     node.server.close();
     await rm(work, { recursive: true, force: true });
-  });
+  }, LIMIT);
 
   test("pairs with the code", async () => {
     await popup.getByLabel("Adresse de ton nœud").fill(node.url);
@@ -182,7 +186,10 @@ describe.skipIf(!executable)("the extension in Chromium", () => {
     await click("Ouvrir la page");
     await popup.getByRole("button", { name: "C'est fait" }).waitFor();
     // The Fronde window has the sign-in page now.
-    await vi.waitFor(() => expect(context.pages().some((page) => page.url() === `${origin}/login`)).toBe(true));
+    await vi.waitFor(
+      () => expect(context.pages().some((page) => page.url() === `${origin}/login`)).toBe(true),
+      PATIENT,
+    );
     await click("C'est fait");
     expect(await signedIn).toMatchObject({ url: `${origin}/login`, tab: expect.any(Number) });
   });
@@ -218,13 +225,10 @@ describe.skipIf(!executable)("the extension in Chromium", () => {
   test("records the page's requests, without their secrets", async () => {
     const read = async () => (await node.value({ type: "requests", tab })).records as any[];
     let records: any[] = [];
-    await vi.waitFor(
-      async () => {
-        records = await read();
-        expect(records.find((r) => r.url === `${origin}/api/echo`)?.response_body).toBeDefined();
-      },
-      { timeout: 10_000 },
-    );
+    await vi.waitFor(async () => {
+      records = await read();
+      expect(records.find((r) => r.url === `${origin}/api/echo`)?.response_body).toBeDefined();
+    }, PATIENT);
     const me = records.find((r) => r.url === `${origin}/api/me`);
     expect(me.status).toBe(200);
     expect(me.request_headers).toContainEqual(["authorization", "Bearer {{fronde:authorization}}"]);
@@ -282,6 +286,6 @@ describe.skipIf(!executable)("the extension in Chromium", () => {
   test("forgets everything when the person unpairs", async () => {
     await click("Dissocier ce navigateur");
     await popup.getByText("Non appairé").waitFor();
-    await vi.waitFor(() => expect(node.received.at(-1)).toEqual({ type: "unpair" }));
+    await vi.waitFor(() => expect(node.received.at(-1)).toEqual({ type: "unpair" }), PATIENT);
   });
 });
