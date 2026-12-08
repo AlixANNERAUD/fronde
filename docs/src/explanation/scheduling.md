@@ -40,8 +40,8 @@ open at the wait limit, the scheduler closes it. If the turn that asked still ru
 scheduler stops the run and its sub-agents. A notice in the thread of the run names the
 missing answer. The node sends no push notification.
 
-Each turn of a run, and of its sub-agents, runs at most `[threads] child_turn_timeout`
-plus the wait limit.
+Each turn in the thread of a run, your replies included, and each turn of its sub-agents,
+runs at most `[threads] child_turn_timeout` plus the wait limit.
 
 See [Set up a recurring task](../how-to/set-up-a-recurring-task.md). The choices and
 their limits are in [ADR 0019](decisions/0019-scheduling.md).
