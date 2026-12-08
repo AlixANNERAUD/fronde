@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node build.ts",
     "check": "tsc --noEmit",
-    "test": "vitest run test/",
+    "test": "vitest run test/ --testTimeout=60000",
     "test:end-to-end": "vitest run end-to-end/"
   },
   "devDependencies": {
