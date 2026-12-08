@@ -121,25 +121,34 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
                     .into_response(),
             }
         };
+    let (parts, body) = request.into_parts();
     match gateway
-        .prepare(target, request, thread, capture.as_ref())
+        .prepare(target, &parts, thread, capture.is_some())
         .await
     {
-        Ok((outbound, redaction)) => match outbound.send().await {
-            Ok(response) if response.status() != StatusCode::SWITCHING_PROTOCOLS => {
-                relay(response, redaction, capture).await
+        Ok((outbound, redaction)) => {
+            let outbound = stream_request(outbound, body, capture.as_ref(), &redaction);
+            match outbound.send().await {
+                Ok(response) if response.status() != StatusCode::SWITCHING_PROTOCOLS => {
+                    relay(response, redaction, capture).await
+                }
+                _ => {
+                    refusal(
+                        capture,
+                        StatusCode::BAD_GATEWAY,
+                        UNAVAILABLE,
+                        Some(&redaction),
+                    )
+                    .await
+                }
             }
-            _ => {
-                refusal(
-                    capture,
-                    StatusCode::BAD_GATEWAY,
-                    UNAVAILABLE,
-                    Some(&redaction),
-                )
-                .await
+        }
+        Err((status, message)) => {
+            if let Some(capture) = &capture {
+                capture.read_refused_body(body).await;
             }
-        },
-        Err((status, message)) => refusal(capture, status, message, None).await,
+            refusal(capture, status, message, None).await
+        }
     }
 }
 
@@ -165,9 +174,9 @@ impl Gateway {
     async fn prepare(
         &self,
         target: Target<'_>,
-        request: Request,
+        request: &axum::http::request::Parts,
         thread: Option<i64>,
-        capture: Option<&WriteJournal>,
+        write: bool,
     ) -> Result<(reqwest::RequestBuilder, Redaction), Refusal> {
         let database_error = (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -194,7 +203,7 @@ impl Gateway {
         if settings.via == "browser" {
             return Err((StatusCode::SERVICE_UNAVAILABLE, BROWSER_REQUIRED));
         }
-        if capture.is_some() && settings.policy == "read_only" {
+        if write && settings.policy == "read_only" {
             return Err((
                 StatusCode::FORBIDDEN,
                 "This service permits GET, HEAD and OPTIONS. Use a read method.",
@@ -205,9 +214,9 @@ impl Gateway {
             Origin::parse(&allowed.origin).map_err(|_| (StatusCode::BAD_GATEWAY, UNAVAILABLE))?;
         let mut url = Url::parse(&format!("{origin}{}", target.path))
             .map_err(|_| (StatusCode::BAD_REQUEST, "Use a valid path for the service."))?;
-        url.set_query(request.uri().query());
+        url.set_query(request.uri.query());
 
-        if capture.is_some() {
+        if write {
             use journal::WriteAccess;
             match journal::authorize_write(&self.database, target.service, thread, Utc::now())
                 .await
@@ -248,8 +257,7 @@ impl Gateway {
             .await
             .map_err(|_| (StatusCode::BAD_GATEWAY, UNAVAILABLE))?;
 
-        let (parts, body) = request.into_parts();
-        let mut headers = parts.headers;
+        let mut headers = request.headers.clone();
         strip_hop_headers(&mut headers);
         retain_headers(&mut headers, |name, _| {
             !matches!(
@@ -270,33 +278,41 @@ impl Gateway {
             header::ACCEPT_ENCODING,
             HeaderValue::from_static("identity"),
         );
-        let mut outbound = client.request(parts.method, url).headers(headers);
-        if !body.is_end_stream() {
-            let captured = capture.map(|capture| {
-                // A credential can start just before the journal's limit.
-                capture
-                    .request
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .limit += redaction.lookahead();
-                capture.request.clone()
-            });
-            let body = body.into_data_stream().map(move |part| {
-                if let Some(capture) = &captured {
-                    let mut capture = capture
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    match &part {
-                        Ok(bytes) => capture.append(bytes),
-                        Err(_) => capture.incomplete = true,
-                    }
-                }
-                part
-            });
-            outbound = outbound.body(reqwest::Body::wrap_stream(body));
-        }
+        let outbound = client.request(request.method.clone(), url).headers(headers);
         Ok((outbound, redaction))
     }
+}
+
+fn stream_request(
+    outbound: reqwest::RequestBuilder,
+    body: Body,
+    journal: Option<&WriteJournal>,
+    redaction: &Redaction,
+) -> reqwest::RequestBuilder {
+    if body.is_end_stream() {
+        return outbound;
+    }
+    let captured = journal.map(|journal| {
+        // A credential can start just before the journal's limit.
+        journal
+            .request
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .limit += redaction.lookahead();
+        journal.request.clone()
+    });
+    let body = body.into_data_stream().inspect(move |part| {
+        if let Some(capture) = &captured {
+            let mut capture = capture
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match part {
+                Ok(bytes) => capture.append(bytes),
+                Err(_) => capture.incomplete = true,
+            }
+        }
+    });
+    outbound.body(reqwest::Body::wrap_stream(body))
 }
 
 fn strip_hop_headers(headers: &mut HeaderMap) {
@@ -363,6 +379,25 @@ struct WriteJournal {
 }
 
 impl WriteJournal {
+    async fn read_refused_body(&self, body: Body) {
+        // Preserve the request that was refused without waiting for a full upload.
+        let mut body = body.into_data_stream();
+        let mut captured = Capture::default();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while let Some(Ok(bytes)) = body.next().await {
+                captured.append(&bytes);
+                if captured.bytes.len() == captured.limit {
+                    break;
+                }
+            }
+        })
+        .await;
+        *self
+            .request
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = captured;
+    }
+
     async fn finish(&self, status: StatusCode, response: String, redaction: Option<&Redaction>) {
         let request = {
             let mut request = self
@@ -376,8 +411,7 @@ impl WriteJournal {
                 capped.append(&redacted);
                 capped.text()
             } else {
-                // A failed send may have captured data before losing the response and its redactor.
-                String::new()
+                request.text()
             }
         };
         if journal::finish(&self.database, self.id, status.as_u16(), request, response)

@@ -70,6 +70,8 @@ impl Bench {
 token = { env = "UNUSED" }
 [data]
 dir = "data"
+timezone = "UTC"
+user = "Test"
 [memory]
 git = false
 [secrets]
@@ -79,6 +81,7 @@ master_key = { file = "master.key" }
         )
         .unwrap();
         let configuration = config::load(&configuration).unwrap();
+        fronde_hub::private::prepare_data_dir(&configuration.data.dir).unwrap();
         let database = fronde_db::open(&configuration.data.dir).await.unwrap();
         let (send, cards) = mpsc::unbounded_channel();
         let requests = Requests::open(database.clone(), Arc::new(Cards(send)))
@@ -380,6 +383,7 @@ async fn service_gateway_refuses_unlisted_origins_metadata_and_writes_without_pe
         let response = client
             .post(bench.url(&format!("/s/{service}/{host}/list")))
             .bearer_auth(HUB_TOKEN)
+            .body("request refused before forwarding")
             .send()
             .await
             .unwrap();
@@ -400,6 +404,11 @@ async fn service_gateway_refuses_unlisted_origins_metadata_and_writes_without_pe
         .unwrap();
     assert_eq!(entries.len(), 2);
     assert!(entries.iter().all(|entry| entry.status == Some(403)));
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry.request_body == "request refused before forwarding")
+    );
 }
 
 #[tokio::test]

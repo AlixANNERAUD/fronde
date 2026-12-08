@@ -1,7 +1,8 @@
 # Service gateway and writes
 
 A service groups one or more HTTP origins under one name. An origin is a scheme, host and
-optional port. The owner approves each origin in a setup card. Fronde sends the saved
+optional port. The owner approves each origin in a setup card. Each host and optional port in a service must identify one
+origin. Fronde sends the saved
 credentials only to that origin. Each setup card replaces the credentials for one origin.
 An API token and a copied browser request are two ways to fill that card.
 
@@ -45,7 +46,8 @@ The journal records the time, thread, service, method, host, path and status of 
 write attempts with a valid gateway route. It records the initial 16 KiB of each streamed
 body. UTF-8 bodies use plain text. Other bodies start with `base64:` and use Base64.
 A UTF-8 body that starts with `base64:` or `text:` gains a `text:` prefix. Bodies that the
-gateway did not read are empty. A status of `null`
+gateway did not read are empty. Fronde reads at most one second of a refused upload.
+A status of `null`
 indicates that Fronde did not finish the journal entry. An outside client's thread is
 `null`. Headers and query strings have no journal fields. The gateway masks literal echoes
 of configured credentials and requires identity response encoding when credentials are set.
