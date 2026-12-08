@@ -319,6 +319,7 @@ mod linux {
                 tracing::warn!("{}: {warning}", cfg.name);
             }
             Ok(Sandbox {
+                bind_ephemeral_ports: false,
                 read: grants.read,
                 write: grants.write,
                 connect_ports: cfg

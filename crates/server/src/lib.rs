@@ -1000,6 +1000,7 @@ fn agent_sandbox(config: &Config, executable: &Path) -> anyhow::Result<Sandbox> 
         read: granted.read,
         write: granted.write,
         connect_ports,
+        bind_ephemeral_ports: false,
     })
 }
 

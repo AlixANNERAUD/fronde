@@ -95,8 +95,11 @@ pub struct Sandbox {
     pub read: Vec<PathBuf>,
     /// Read, run, write, create and remove, canonical paths.
     pub write: Vec<PathBuf>,
-    /// TCP ports it may connect to; it may bind none.
+    /// TCP ports it may connect to.
     pub connect_ports: Vec<u16>,
+    /// Whether the process can ask the kernel to choose a TCP port to bind.
+    #[serde(default)]
+    pub bind_ephemeral_ports: bool,
 }
 
 impl Policy {
@@ -860,6 +863,9 @@ mod landlock_rules {
         for port in &sandbox.connect_ports {
             ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::ConnectTcp))?;
         }
+        if sandbox.bind_ephemeral_ports {
+            ruleset = ruleset.add_rule(NetPort::new(0, AccessNet::BindTcp))?;
+        }
         let status = ruleset
             .restrict_self()
             .context("cannot confine the agent")?;
@@ -1080,6 +1086,7 @@ mod tests {
                     read: vec!["/usr".into()],
                     write: vec!["/dev/null".into()],
                     connect_ports: CONNECT_PORTS.to_vec(),
+                    bind_ephemeral_ports: false,
                 }),
             },
             protected: Vec::new(),
