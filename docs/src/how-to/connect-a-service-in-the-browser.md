@@ -7,7 +7,7 @@
 4. Ask Fronde to connect the service, or run this command from a thread:
 
    ```sh
-   fronde service connect inventory --start https://inventory.example.org/sign-in
+   fronde services connect inventory --start https://inventory.example.org/sign-in
    ```
 
 5. Open **Connecter inventory** in the extension. Allow the site and sign in in the Fronde

@@ -16,8 +16,9 @@ sending the request. Fronde does not repeat a request after it sends it.
 
 Browser requests and response bodies have an 8 MiB limit. A partial response carries
 `Fronde-Response-Truncated: true`. The extension follows redirects within its own list of
-approved sites. Fronde checks the response's final origin against the service's origins
-before returning it. The check occurs after the browser has sent the redirected request.
+approved sites. Fronde checks the final response origin against the service's origins.
+The check occurs after the browser has sent the redirected request. If the response includes
+a same-origin `Location` header, Fronde rewrites it to a gateway path.
 
 If the extension is offline, Fronde displays a card in the chat and its request tray.
 The gateway returns `503` unless it has an exported cookie that matches the request.
@@ -25,7 +26,7 @@ An explicit device selection requires that device
 to be connected. Exported cookies are sealed for each service origin. Fronde checks domain,
 path, expiry and the Secure attribute before it sends a cookie. Exported session cookies
 expire after 24 hours. Fronde cannot renew exported cookies and does not apply browser
-SameSite rules to direct requests.
+SameSite rules to direct requests. Removing the service also removes its exported cookies.
 
 ## Page actions
 

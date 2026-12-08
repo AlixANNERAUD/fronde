@@ -126,6 +126,13 @@ struct Connect {
     device: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct SignInResult {
+    tab: u64,
+    #[serde(rename = "url")]
+    _url: String,
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Export {
@@ -378,18 +385,27 @@ impl Browser {
         let id = waiter.id();
         let request = json!({"type": "sign_in", "service": args.service, "url": url.as_str(), "origins": origins});
         let signed_in = tokio::select! {
-            result = connection.call(request, APPROVAL_TIME) => result.map_err(|error| error.hint()),
+            result = connection.call(request, APPROVAL_TIME) => {
+                result
+                    .map_err(|error| error.hint())
+                    .and_then(|value| {
+                        serde_json::from_value::<SignInResult>(value)
+                            .map(|result| Some(result.tab))
+                            .map_err(|_| Failure::Invalid.hint())
+                    })
+            },
             response = waiter.wait() => {
                 match response {
-                    Resolution::Answered(Response::Form { .. }) => Ok(json!({})),
+                    // Dropping the outstanding call sends cancel. The extension sends no result.
+                    Resolution::Answered(Response::Form { .. }) => Ok(None),
                     _ => Err("The connection card closed. Ask again if the user still needs it."),
                 }
             },
             () = context.cancelled.cancelled() => Err("The call ended. Ask again during an active turn."),
         };
         cards.close(id).await;
-        let result = match signed_in {
-            Ok(result) => result,
+        let tab = match signed_in {
+            Ok(tab) => tab,
             Err(error) => return ToolOutput::error(error),
         };
         let policy = args.bank.then_some("read_only");
@@ -404,7 +420,7 @@ impl Browser {
         .await
         {
             Ok(()) => ToolOutput::ok(json!({
-                "service": args.service, "via": "browser", "origin": origin.to_string(), "tab": result["tab"]
+                "service": args.service, "via": "browser", "origin": origin.to_string(), "tab": tab
             })),
             Err(_) => ToolOutput::error(DATABASE_HINT),
         }

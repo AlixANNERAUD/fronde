@@ -117,9 +117,9 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
             .into_response();
     }
     let route = if bearer_authenticated {
-        format!("/s/{service}/{authority}")
+        format!("/s/{service}")
     } else {
-        format!("/s/{path_token}/{service}/{authority}")
+        format!("/s/{path_token}/{service}")
     };
     let mut path = format!("/{}", parts.next().unwrap_or_default());
     if let Some(query) = request.uri().query() {
@@ -179,7 +179,7 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
                     }
                     (StatusCode::BAD_GATEWAY, UNAVAILABLE).into_response()
                 }
-                Ok(response) => relay(response, &route, capture),
+                Ok(response) => relay(response, &format!("{route}/{authority}"), capture),
                 Err(_) => refusal(capture, StatusCode::BAD_GATEWAY, UNAVAILABLE).await,
             }
         }
@@ -188,8 +188,7 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
                 Ok(bytes) => bytes,
                 Err((status, message)) => return refusal(capture, status, message).await,
             };
-            let origin = outbound.url.origin().ascii_serialization();
-            if let Err(error) = outbound.connection.permission(service, &origin).await {
+            if let Err(error) = outbound.permission().await {
                 if matches!(error, Failure::Disconnected) {
                     gateway
                         .cards
@@ -203,7 +202,7 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
             {
                 return refusal(capture, status, message).await;
             }
-            match outbound.fetch(bytes).await {
+            match outbound.fetch(bytes, &route).await {
                 Ok((status, headers, bytes)) => {
                     browser::reply(status, headers, bytes, capture).await
                 }
@@ -533,14 +532,13 @@ fn gateway_location(url: &Url, route: &str, location: &HeaderValue) -> Option<He
 fn response_headers(
     status: StatusCode,
     mut headers: HeaderMap,
-    gateway_route: Option<(&Url, &str)>,
+    url: &Url,
+    route: &str,
 ) -> HeaderMap {
     strip_hop_headers(&mut headers);
-    let location = gateway_route.and_then(|(url, route)| {
-        headers
-            .get(header::LOCATION)
-            .and_then(|location| gateway_location(url, route, location))
-    });
+    let location = headers
+        .get(header::LOCATION)
+        .and_then(|location| gateway_location(url, route, location));
     retain_headers(&mut headers, |name, _| {
         !matches!(
             name.as_str(),
@@ -585,11 +583,7 @@ fn response_headers(
 
 fn relay(upstream: reqwest::Response, route: &str, journal: Option<WriteJournal>) -> Response {
     let status = upstream.status();
-    let headers = response_headers(
-        status,
-        upstream.headers().clone(),
-        Some((upstream.url(), route)),
-    );
+    let headers = response_headers(status, upstream.headers().clone(), upstream.url(), route);
     let (send, receive) = mpsc::channel::<Result<Bytes, io::Error>>(1);
     tokio::spawn(async move {
         let mut upstream = upstream.bytes_stream();

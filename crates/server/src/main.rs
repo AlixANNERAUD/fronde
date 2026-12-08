@@ -58,7 +58,7 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
-    /// Manage the systemd user service or connect a site in the browser.
+    /// Manage the systemd user service.
     Service {
         #[command(subcommand)]
         action: ServiceCommand,
@@ -165,8 +165,6 @@ enum ServiceCommand {
     Uninstall,
     /// Show the status of the systemd user service.
     Status,
-    /// Ask the owner to sign in to a service in the paired browser.
-    Connect(client::BrowserConnect),
 }
 
 /// A warning, not an error: the agent only starts at the first chat message.
@@ -321,14 +319,7 @@ fn main() -> ExitCode {
         return confine(policy, command);
     }
     // The MCP initialization response includes the hub's instructions and memory.
-    let log = if matches!(
-        &cli.command,
-        Command::Client(_)
-            | Command::Services { .. }
-            | Command::Service {
-                action: ServiceCommand::Connect(_)
-            }
-    ) {
+    let log = if matches!(&cli.command, Command::Client(_) | Command::Services { .. }) {
         Some(std::env::var("FRONDE_LOG").unwrap_or_else(|_| "off".to_owned()))
     } else {
         std::env::var("RUST_LOG").ok()
@@ -388,12 +379,6 @@ async fn run(command: &Command) -> anyhow::Result<ExitCode> {
             .map(|()| ExitCode::SUCCESS),
             ServiceCommand::Uninstall => fronde::service::uninstall().map(|()| ExitCode::SUCCESS),
             ServiceCommand::Status => fronde::service::status(),
-            ServiceCommand::Connect(arguments) => {
-                client::Command::Service(client::ServiceCommand::Connect(arguments.clone()))
-                    .run()
-                    .await
-                    .map(|()| ExitCode::SUCCESS)
-            }
         },
         Command::Services {
             action:

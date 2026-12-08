@@ -5,6 +5,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use fronde_hub::origin::Origin;
 use futures::StreamExt as _;
 use reqwest::Url;
 use serde::Deserialize;
@@ -65,6 +66,7 @@ impl BrowserRequest {
     pub(super) async fn fetch(
         self,
         bytes: Bytes,
+        route: &str,
     ) -> Result<(StatusCode, HeaderMap, Vec<u8>), Failure> {
         let headers: Result<Vec<_>, _> = self
             .headers
@@ -87,23 +89,22 @@ impl BrowserRequest {
                 }),
                 Duration::from_secs(65),
             )
-            .await?;
+            .await;
+        let result = match result {
+            Err(Failure::OriginNotPermitted(Some(origin))) if !self.allows(&origin).await? => {
+                return Err(Failure::RedirectOutsideService);
+            }
+            result => result?,
+        };
         let result: FetchResult = serde_json::from_value(result).map_err(|_| Failure::Invalid)?;
         let status = StatusCode::from_u16(result.status).map_err(|_| Failure::Invalid)?;
         if status.is_informational() {
             return Err(Failure::Invalid);
         }
         let final_url = Url::parse(&result.url).map_err(|_| Failure::Invalid)?;
-        let origin =
-            fronde_hub::origin::Origin::of_url(&final_url).map_err(|_| Failure::Invalid)?;
-        let allowed =
-            fronde_db::services::origin(&self.database, &self.service, &origin.authority())
-                .await
-                .map_err(|_| Failure::Invalid)?;
-        if !allowed.is_some_and(|allowed| allowed.origin == origin.to_string()) {
-            return Err(Failure::Rejected {
-                code: "redirect_outside_service".into(),
-            });
+        let origin = Origin::of_url(&final_url).map_err(|_| Failure::Invalid)?;
+        if !self.allows(&origin).await? {
+            return Err(Failure::RedirectOutsideService);
         }
         let bytes = STANDARD.decode(result.body).map_err(|_| Failure::Invalid)?;
         if bytes.len() > BODY_LIMIT {
@@ -120,11 +121,12 @@ impl BrowserRequest {
                 headers.append(name, value);
             }
         }
-        let mut headers = response_headers(status, headers, None);
+        let route = format!("{route}/{}", origin.authority());
+        let mut headers = response_headers(status, headers, &final_url, &route);
         if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
             headers.insert(
                 "fronde-service-hint",
-                HeaderValue::from_static("Run fronde service connect to sign in again."),
+                HeaderValue::from_static("Run fronde services connect to sign in again."),
             );
         }
         if result.truncated {
@@ -134,6 +136,19 @@ impl BrowserRequest {
             );
         }
         Ok((status, headers, bytes))
+    }
+
+    pub(super) async fn permission(&self) -> Result<(), Failure> {
+        self.connection
+            .permission(&self.service, &self.url.origin().ascii_serialization())
+            .await
+    }
+
+    async fn allows(&self, origin: &Origin) -> Result<bool, Failure> {
+        fronde_db::services::origin(&self.database, &self.service, &origin.authority())
+            .await
+            .map(|allowed| allowed.is_some_and(|allowed| allowed.origin == origin.to_string()))
+            .map_err(|_| Failure::Invalid)
     }
 }
 
@@ -155,11 +170,9 @@ pub(super) fn refusal_status(error: &Failure) -> StatusCode {
     match error {
         Failure::Disconnected | Failure::Ambiguous => StatusCode::SERVICE_UNAVAILABLE,
         Failure::Timeout => StatusCode::GATEWAY_TIMEOUT,
-        Failure::Rejected { code }
-            if matches!(code.as_str(), "origin_not_permitted" | "declined") =>
-        {
-            StatusCode::FORBIDDEN
-        }
+        Failure::OriginNotPermitted(_) => StatusCode::FORBIDDEN,
+        Failure::Rejected { code } if code == "declined" => StatusCode::FORBIDDEN,
+        Failure::Rejected { code } if code == "timeout" => StatusCode::GATEWAY_TIMEOUT,
         _ => StatusCode::BAD_GATEWAY,
     }
 }

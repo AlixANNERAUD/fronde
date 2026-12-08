@@ -34,7 +34,7 @@ Use a database transaction to spend each write before forwarding it.
 Record write attempts in the same database. Keep their method, destination including
 the query, status and capped bodies. Export the journal as JSON Lines. Keep backup and undo
 procedures in service-specific skills. Remove a service, its origins, leases and sealed
-credentials in one transaction. Keep its write journal.
+credentials, including exported browser cookies, in one transaction. Keep its write journal.
 
 ## Consequences
 
@@ -60,7 +60,8 @@ use a connected device or an exported cookie.
 Use the same gateway and write policy for browser requests. Ask the extension for site
 permission before sending a request. Spend the write immediately before dispatch.
 The extension controls redirects with its list of approved sites. The gateway checks
-the final response origin against the service after the request.
+the final response origin against the service after the request. Rewrite a same-origin
+`Location` header relative to the final URL.
 
 Use the existing sealed credential store for optional cookie export. Keep the cookie's
 domain, path, expiry and Secure attribute. A session cookie expires after 24 hours

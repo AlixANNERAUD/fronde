@@ -361,8 +361,8 @@ See [Set up a recurring task](../how-to/set-up-a-recurring-task.md).
 
 ## Browser
 
-- `fronde service connect <service> --start <url>` opens a sign-in card. You can also use
-  `fronde services connect`. Add `--bank` for the read-only policy.
+- `fronde services connect <service> --start <url>` opens a sign-in card. Add `--bank` for
+  the read-only policy.
 - `fronde services export-cookies <service>` asks the owner to approve offline access.
 - `fronde browser requests [--tab <number>] [--after <sequence>] [--limit <count>]` reads
   the browser network record. Use `next` as the next `--after` value.

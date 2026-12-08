@@ -16,6 +16,7 @@ use axum::routing::get;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fronde_db::{DatabaseConnection, browser_devices};
+use fronde_hub::origin::Origin;
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -83,6 +84,8 @@ pub(super) enum Failure {
     Timeout,
     TooLarge,
     Invalid,
+    OriginNotPermitted(Option<Origin>),
+    RedirectOutsideService,
     Rejected { code: String },
 }
 
@@ -98,8 +101,11 @@ impl Failure {
             Self::Invalid => {
                 "The browser returned an invalid answer. Update the extension and retry."
             }
+            Self::OriginNotPermitted(_) => "Approve the site in the Fronde extension and retry.",
+            Self::RedirectOutsideService => {
+                "Use a service origin that stays within the configured origin list."
+            }
             Self::Rejected { code } => match code.as_str() {
-                "origin_not_permitted" => "Approve the site in the Fronde extension and retry.",
                 "declined" => "The user declined in the browser. Continue without this action.",
                 "no_such_tab" => "Open a tab with browser_open and use its tab number.",
                 "no_such_element" => "Read a fresh browser snapshot and choose a visible element.",
@@ -109,9 +115,6 @@ impl Failure {
                 }
                 "too_large" => "The browser action exceeded its size limit. Use a smaller request.",
                 "invalid_request" => "Check the browser tool arguments and try again.",
-                "redirect_outside_service" => {
-                    "Use a service origin that stays within the configured origin list."
-                }
                 "unsupported" => "Update the Fronde browser extension and try again.",
                 _ => "The browser action failed. Check the site in the browser before retrying.",
             },
@@ -185,6 +188,14 @@ impl Connection {
         };
         let answer = match (ok, value, error) {
             (true, Some(value), _) => Ok(value),
+            (false, _, Some(error)) if error.code == "origin_not_permitted" => {
+                Err(Failure::OriginNotPermitted(
+                    error
+                        .origin
+                        .as_deref()
+                        .and_then(|origin| Origin::parse(origin).ok()),
+                ))
+            }
             (false, _, Some(error)) => Err(Failure::Rejected { code: error.code }),
             _ => Err(Failure::Invalid),
         };
@@ -208,6 +219,7 @@ struct Identity {
 #[derive(Deserialize)]
 struct BrowserError {
     code: String,
+    origin: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -222,6 +234,8 @@ enum Incoming {
         protocol: u32,
         device_id: String,
         device_token: String,
+        #[serde(rename = "device")]
+        _device: Identity,
     },
     Unpair,
     Ping,
@@ -341,6 +355,7 @@ impl Browser {
                 protocol: 1,
                 device_id,
                 device_token,
+                ..
             } => {
                 let token: SecretString = device_token.into();
                 let hash = Sha256::digest(token.expose_secret().as_bytes());

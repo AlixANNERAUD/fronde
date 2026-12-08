@@ -501,6 +501,13 @@ the history gives no reason, the entry says so.
   Expected effect: callers use the approved browser session and follow the service write
   policy. Observed: to observe. Evaluation: `crates/server/src/browser/tests.rs`.
 
+- 2026-12-08, `fix: align browser routing with the service gateway`. Surfaces: thread
+  home instructions and gateway refusals. Change: use `fronde services connect` and
+  distinguish a blocked redirect outside the service from a missing browser permission.
+  Expected: callers use the Services command and check the service origins before
+  retrying a blocked redirect. Observed: to observe. Evaluation:
+  `crates/server/src/browser/tests.rs`.
+
 ## Agent cannot recover from a failed browser request
 
 - 2026-12-08, commit `feat: run gateway requests, drive pages and record the network in the

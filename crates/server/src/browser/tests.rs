@@ -27,6 +27,7 @@ async fn browser_protocol_pairs_once_routes_results_and_revokes() {
     );
 
     let (mut socket, _) = connect_async(&address).await.unwrap();
+    write_frame(&mut socket, json!({"type": "future_message"})).await;
     let pair = json!({
         "type": "pair", "protocol": 1, "code": code,
         "device": {"name": "Fake browser", "browser": "firefox", "extension_version": "0.1.0"}
@@ -75,10 +76,36 @@ async fn browser_protocol_pairs_once_routes_results_and_revokes() {
         json!({"type": "cancel", "id": screenshot["id"]})
     );
 
+    let connection = browser.connection(Some(id)).await.unwrap();
+    let request = tokio::spawn(async move {
+        connection
+            .call(
+                json!({"type": "fetch", "service": "shop", "method": "GET", "url": "https://shop.example/"}),
+                Duration::from_secs(2),
+            )
+            .await
+    });
+    let fetch = read_frame(&mut socket).await;
+    write_frame(
+        &mut socket,
+        json!({"type": "result", "id": fetch["id"], "ok": false, "error": {
+            "code": "origin_not_permitted",
+            "origin": "https://account.example",
+            "message": "Approve the account site."
+        }}),
+    )
+    .await;
+    let Err(Failure::OriginNotPermitted(Some(origin))) = request.await.unwrap() else {
+        panic!("Expected the origin from the browser's refusal.");
+    };
+    assert_eq!(origin.to_string(), "https://account.example");
+
     let hello = json!({"type": "hello", "protocol": 1, "device_id": id, "device_token": token, "device": pair["device"]});
     let (mut reconnect, _) = connect_async(&address).await.unwrap();
     write_frame(&mut reconnect, hello.clone()).await;
     assert_eq!(read_frame(&mut reconnect).await["type"], "welcome");
+    write_frame(&mut reconnect, json!({"type": "ping"})).await;
+    assert_eq!(read_frame(&mut reconnect).await, json!({"type": "pong"}));
     browser.revoke(id).await.unwrap();
     assert_eq!(read_frame(&mut reconnect).await["type"], "revoked");
     let (mut revoked, _) = connect_async(&address).await.unwrap();
@@ -241,9 +268,16 @@ master_key = { file = "master.key" }
         .unwrap();
     assert_eq!(cookie, "session=test-cookie");
 
-    services::save(&database, &backends, allowed, Some("allow"), None, None)
-        .await
-        .unwrap();
+    services::save(
+        &database,
+        &backends,
+        allowed.clone(),
+        Some("allow"),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
     let write = tokio::spawn(async move {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
@@ -286,7 +320,11 @@ master_key = { file = "master.key" }
         json!({
             "type": "result", "id": fetch["id"], "ok": true, "value": {
                 "status": 201, "url": fetch["url"],
-                "headers": [["content-type", "text/plain"], ["set-cookie", "hidden=true"]],
+                "headers": [
+                    ["content-type", "text/plain"],
+                    ["set-cookie", "hidden=true"],
+                    ["location", "orders/42?detail=yes#summary"]
+                ],
                 "body": STANDARD.encode("order updated"), "truncated": false,
             },
         }),
@@ -295,12 +333,32 @@ master_key = { file = "master.key" }
     let response = write.await.unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
     assert!(!response.headers().contains_key(header::SET_COOKIE));
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "/s/shop/shop.example/orders/42?detail=yes#summary"
+    );
     assert_eq!(response.text().await.unwrap(), "order updated");
     let entries = journal::page(&database, "shop", None, 0).await.unwrap();
     assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].path, "/orders?page=2");
     assert_eq!(entries[0].status, Some(201));
     assert_eq!(entries[0].request_body, "update order");
     assert_eq!(entries[0].response_body, "order updated");
+
+    assert!(services::remove(&database, "shop").await.unwrap());
+    assert!(
+        imported_header(&database, Some(&backends), &allowed, &address_url)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        journal::page(&database, "shop", None, 0)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
 }
