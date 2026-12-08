@@ -145,6 +145,15 @@ pub enum ServiceCommand {
         #[arg(long)]
         bank: bool,
     },
+    /// Remove a service and its credentials.
+    Remove {
+        #[command(flatten)]
+        connection: Connection,
+        name: String,
+        /// Remove directly from this node's database while the node is stopped.
+        #[arg(long, conflicts_with = "url")]
+        config: Option<PathBuf>,
+    },
     /// Index a published API schema for a service origin.
     Schema {
         #[command(flatten)]
@@ -206,7 +215,9 @@ impl Command {
             ) => (&options.connection, Some(options.timeout)),
             Self::Ask { connection, .. }
             | Self::Lease { connection, .. }
-            | Self::Service(ServiceCommand::Add { connection, .. }) => (connection, None),
+            | Self::Service(
+                ServiceCommand::Add { connection, .. } | ServiceCommand::Remove { connection, .. },
+            ) => (connection, None),
             Self::PythonModule => {
                 let mut output = io::stdout();
                 output.write_all(fronde::PYTHON_MODULE)?;
@@ -246,6 +257,9 @@ impl Command {
                         "header": header, "policy": policy, "bank": bank
                     }))?,
                 ))
+            }
+            Self::Service(ServiceCommand::Remove { name, .. }) => {
+                Some(("services_remove", object(json!({"name": name}))?))
             }
             Self::Service(ServiceCommand::Schema {
                 service,

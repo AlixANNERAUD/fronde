@@ -38,6 +38,12 @@ struct Add {
     header: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Remove {
+    name: String,
+}
+
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum Policy {
@@ -194,6 +200,20 @@ pub(crate) fn service_tools(
                 }
             },
         ));
+        tools.push(typed_tool_with_context(
+            "services_remove",
+            "Ask to remove a service and its credentials.",
+            false,
+            {
+                let db = db.clone();
+                let asking = asking.clone();
+                move |context, args| {
+                    let db = db.clone();
+                    let asking = asking.clone();
+                    async move { remove(&db, &asking, context, args).await }
+                }
+            },
+        ));
         if let Some(backends) = backends {
             let db = db.clone();
             tools.push(typed_tool_with_context(
@@ -214,7 +234,7 @@ pub(crate) fn service_tools(
 
 fn failed(error: anyhow::Error) -> ToolOutput {
     tracing::error!("The service operation failed: {error:#}");
-    ToolOutput::error("The service operation failed. Check the node log, then retry.")
+    ToolOutput::error("The service operation failed. Retry or ask the owner to check the node.")
 }
 
 async fn save_schema(db: &DatabaseConnection, args: Schema) -> ToolOutput {
@@ -301,7 +321,9 @@ async fn answer(
                 NotShown::TurnOver => {
                     "Your turn ended. Ask again during an active turn.".to_owned()
                 }
-                _ => "The card could not open. Check the node log before trying again.".to_owned(),
+                _ => {
+                    "The card could not open. Retry or ask the owner to check the node.".to_owned()
+                }
             };
             ToolOutput::error(message)
         })?;
@@ -398,6 +420,47 @@ fn permission(title: String, body: String) -> Card {
         ],
         truncated: false,
         replaced: false,
+    }
+}
+
+async fn remove(
+    db: &DatabaseConnection,
+    asking: &Asking,
+    context: CallContext,
+    args: Remove,
+) -> ToolOutput {
+    const MISSING: &str = "Choose a service from fronde services ls.";
+    if !matches!(context.caller, Caller::Thread(_) | Caller::Mcp(_)) {
+        return ToolOutput::error("Ask from a conversation or an authenticated client.");
+    }
+    if !is_valid_name(&args.name) {
+        return ToolOutput::error(MISSING);
+    }
+    match services::find(db, &args.name).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return ToolOutput::error(MISSING),
+        Err(error) => return failed(error),
+    }
+    let card = Card::Form {
+        message: format!(
+            "Supprimer le service {} ? Les origines, les identifiants et les autorisations seront supprimés. Le journal sera conservé.",
+            args.name
+        ),
+        fields: Vec::new(),
+        submit: Some("Supprimer".to_owned()),
+        truncated: false,
+        replaced: false,
+        during: Vec::new(),
+    };
+    match answer(asking, &context, card, true, false).await {
+        Ok(Response::Form { .. }) => {}
+        Ok(_) => return ToolOutput::error("The user declined. Keep the service."),
+        Err(error) => return error,
+    }
+    match services::remove(db, &args.name).await {
+        Ok(true) => ToolOutput::ok(json!({"removed": args.name})),
+        Ok(false) => ToolOutput::error(MISSING),
+        Err(error) => failed(error),
     }
 }
 

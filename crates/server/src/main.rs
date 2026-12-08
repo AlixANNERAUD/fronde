@@ -358,6 +358,16 @@ async fn run(command: &Command) -> anyhow::Result<ExitCode> {
             ServiceCommand::Uninstall => fronde::service::uninstall().map(|()| ExitCode::SUCCESS),
             ServiceCommand::Status => fronde::service::status(),
         },
+        Command::Services {
+            action:
+                client::ServiceCommand::Remove {
+                    name,
+                    config: Some(config),
+                    ..
+                },
+        } => fronde::secret::remove_service(&fronde_hub::config::load(config)?, name)
+            .await
+            .map(|()| ExitCode::SUCCESS),
         Command::Services { action } => client::Command::Service(action.clone())
             .run()
             .await

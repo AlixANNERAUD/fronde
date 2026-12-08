@@ -59,6 +59,41 @@ pub async fn save_operations(
     Ok(updated.rows_affected == 1)
 }
 
+/// Remove a service and its credentials without opening the master key. Keep the write journal.
+pub async fn remove(db: &DatabaseConnection, name: &str) -> anyhow::Result<bool> {
+    use fronde_entity::secrets as sealed_secrets;
+
+    let transaction = begin_write(db).await?;
+    let origins = service_origins::Entity::find()
+        .filter(service_origins::Column::Service.eq(name))
+        .all(&transaction)
+        .await?;
+    for origin in origins {
+        sealed_secrets::Entity::delete_many()
+            .filter(sealed_secrets::Column::Scope.eq(scope(name, &origin.authority)))
+            .exec(&transaction)
+            .await?;
+    }
+    service_leases::Entity::delete_many()
+        .filter(service_leases::Column::Service.eq(name))
+        .exec(&transaction)
+        .await?;
+    service_origins::Entity::delete_many()
+        .filter(service_origins::Column::Service.eq(name))
+        .exec(&transaction)
+        .await?;
+    let removed = services::Entity::delete_by_id(name)
+        .exec(&transaction)
+        .await?
+        .rows_affected
+        > 0;
+    if removed {
+        secrets::clear_key_check_if_empty(&transaction).await?;
+    }
+    transaction.commit().await?;
+    Ok(removed)
+}
+
 pub async fn credential(
     db: &DatabaseConnection,
     backends: Option<&Backends>,

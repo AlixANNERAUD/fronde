@@ -56,8 +56,14 @@ key alone opens nothing. Back the key up once, apart from those copies, in a pas
 for instance, and keep it out of copies you send elsewhere. To restore, put both back. Fronde
 checks the key when it starts: with a `fronde.db` restored beside a different key file, it
 refuses to start and says the key is wrong; with no key file while secrets are stored, it
-refuses to start and does not create a replacement. Restore the right key. If the database
-holds source credentials only, `fronde secret remove` can remove those credentials.
+refuses to start and does not create a replacement. Restore the right key if you have it.
+
+If the master key is lost, stop the node and use the node's configuration file in both commands.
+List and remove sealed source credentials with `fronde secret list --config <file>` and
+`fronde secret remove <name> --config <file>`. Remove each service with sealed credentials
+using `fronde services remove <name> --config <file>`. This also removes the origins and
+leases for that service. It keeps the write journal. After you remove all sealed credentials,
+start the node and register them again. Fronde can seal them with a replacement key.
 
 The memory files are plain Markdown: you can read and edit them by hand. An edit by hand is
 indexed at the next start, and committed with the next change Fronde makes.

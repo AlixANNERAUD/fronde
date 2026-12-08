@@ -348,6 +348,12 @@ the history gives no reason, the entry says so.
   callers can construct a gateway request and request the right approval. Observed: to observe.
   Evaluation: `crates/server/tests/services.rs` and the thread home test.
 
+- 2026-12-08, `feat: remove services and their credentials`. Surfaces: service tools.
+  Change: add `services_remove` with an owner confirmation card. Ask callers to retry
+  failed operations or ask the owner to check the node. Expected: callers can ask to remove
+  a service and handle a failure without access to the node log. Observed: to observe.
+  Evaluation: `crates/server/tests/services.rs`.
+
 ## Agent cannot recover from a failed browser request
 
 - 2026-12-08, commit `feat: run gateway requests, drive pages and record the network in the

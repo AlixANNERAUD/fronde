@@ -813,3 +813,119 @@ async fn service_gateway_rewrites_same_origin_redirects_and_relays_encoded_respo
     assert_eq!(response.headers()["content-encoding"], "gzip");
     assert_eq!(response.bytes().await.unwrap().as_ref(), ENCODED);
 }
+
+#[tokio::test]
+async fn services_remove_recovers_from_a_missing_key_and_preserves_the_journal() {
+    let mut bench = Bench::new().await;
+    bench
+        .add("other", "https://example.org", "lease", "direct")
+        .await;
+    let removal = bench.call(
+        Bench::outside(),
+        "services_remove",
+        json!({"name": "other"}),
+    );
+    let (id, card, _) = bench.card().await;
+    assert!(matches!(card, Card::Form { submit: Some(label), .. } if label == "Supprimer"));
+    bench
+        .requests
+        .answer(
+            id,
+            Response::Form {
+                values: BTreeMap::new(),
+            },
+            "owner",
+        )
+        .await
+        .unwrap();
+    let result = output(removal).await;
+    assert!(!result.is_error, "{}", result.to_text());
+    assert!(
+        services::find(&bench.hub.db, "other")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let backends = bench.hub.config.master_key_backends().unwrap();
+    for host in ["api.example.org", "files.example.org"] {
+        services::save(
+            &bench.hub.db,
+            &backends,
+            AllowedOrigin {
+                service: "inventory".into(),
+                origin: format!("https://{host}"),
+                authority: host.into(),
+                operations: None,
+            },
+            None,
+            None,
+            Some(&r#"{"client-token":"1"}"#.into()),
+        )
+        .await
+        .unwrap();
+    }
+    journal::open_lease(&bench.hub.db, "inventory", 21, 2, Utc::now())
+        .await
+        .unwrap();
+    journal::start(
+        &bench.hub.db,
+        Some(21),
+        "inventory",
+        "POST",
+        "api.example.org",
+        "/items",
+    )
+    .await
+    .unwrap();
+
+    std::fs::remove_file(bench._directory.path().join("master.key")).unwrap();
+    assert!(backends.load(&bench.hub.db).await.is_err());
+    let configuration = bench._directory.path().join("fronde.toml");
+    // The test server does not hold a data directory lock. Stop it before using the offline command.
+    bench.server.abort();
+    bench
+        .command(&[
+            "services",
+            "remove",
+            "inventory",
+            "--config",
+            configuration.to_str().unwrap(),
+        ])
+        .await;
+    assert!(
+        services::find(&bench.hub.db, "inventory")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        fronde_entity::service_origins::Entity::find()
+            .all(&bench.hub.db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        fronde_entity::service_leases::Entity::find()
+            .all(&bench.hub.db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        fronde_entity::secrets::Entity::find()
+            .all(&bench.hub.db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        journal::page(&bench.hub.db, "inventory", None, 0)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(backends.load(&bench.hub.db).await.unwrap().is_none());
+}

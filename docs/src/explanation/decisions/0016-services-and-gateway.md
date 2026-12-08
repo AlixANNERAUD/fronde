@@ -33,8 +33,9 @@ expires after 30 minutes. Approve a plan and a maximum number of writes on one c
 Use a database transaction to spend each write before forwarding it.
 
 Record write attempts in the same database. Keep their method, destination including
-the query, status and capped bodies. Export the journal as JSON Lines. Keep backup and undo procedures in
-service-specific skills.
+the query, status and capped bodies. Export the journal as JSON Lines. Keep backup and undo
+procedures in service-specific skills. Remove a service, its origins, leases and sealed
+credentials in one transaction. Keep its write journal.
 
 ## Consequences
 

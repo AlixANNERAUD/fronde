@@ -125,6 +125,20 @@ pub async fn remove(config: &Config, name: &str, out: &mut impl Write) -> anyhow
     Ok(())
 }
 
+/// Remove a service offline, including credentials that the master key can no longer open.
+pub async fn remove_service(config: &Config, name: &str) -> anyhow::Result<()> {
+    fronde_hub::private::prepare_data_dir(&config.data.dir)?;
+    let _running = fronde_db::running::claim(&config.data.dir, "fronde services remove")?;
+    let db = open(config).await?;
+    let removed = fronde_db::services::remove(&db, name).await;
+    db.close().await?;
+    if !removed? {
+        bail!("No service is named {name}. Check the service name before retrying.");
+    }
+    println!("removed service {name}");
+    Ok(())
+}
+
 /// Replace the master key with a new one and seal every stored secret again with it, in the
 /// backend that keeps the key now. Refused while Fronde is running on the same data directory.
 pub async fn rotate_key(config: &Config, out: &mut impl Write) -> anyhow::Result<()> {

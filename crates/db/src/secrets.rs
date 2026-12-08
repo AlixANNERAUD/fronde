@@ -597,20 +597,27 @@ pub async fn remove(db: &DatabaseConnection, scope: &str, name: &str) -> anyhow:
         .context("cannot remove the secret")?
         .rows_affected
         > 0;
-    let left = secrets::Entity::find()
-        .count(&transaction)
-        .await
-        .context("cannot read the stored secrets")?;
-    if left == 0 {
-        crate::kv::delete(&transaction, CHECK_SCOPE, CHECK_KEY)
-            .await
-            .context("cannot remove the master key's check")?;
-    }
+    clear_key_check_if_empty(&transaction).await?;
     transaction
         .commit()
         .await
         .context("cannot remove the secret")?;
     Ok(removed)
+}
+
+pub(crate) async fn clear_key_check_if_empty(
+    transaction: &sea_orm::DatabaseTransaction,
+) -> anyhow::Result<()> {
+    let left = secrets::Entity::find()
+        .count(transaction)
+        .await
+        .context("cannot read the stored secrets")?;
+    if left == 0 {
+        crate::kv::delete(transaction, CHECK_SCOPE, CHECK_KEY)
+            .await
+            .context("cannot remove the master key's check")?;
+    }
+    Ok(())
 }
 
 /// The secrets under `scope`, by name: names, origins and times, never values.

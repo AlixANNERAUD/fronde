@@ -245,13 +245,14 @@ See [Call tools from a script](../how-to/call-tools-from-a-script.md) for exampl
 
 ## `fronde services`
 
-These commands use `FRONDE_URL` and `FRONDE_HUB_TOKEN` like the tool commands above.
+The online commands use `FRONDE_URL` and `FRONDE_HUB_TOKEN` like the tool commands above.
 
 ```text
 fronde services ls
 fronde services add <name> --origin <origin> [--credential token|curl|none]
                     [--header <name>] [--policy read_only|lease|allow] [--bank]
 fronde services schema <service> <host[:port]> <file> [--path <path>]
+fronde services remove <name> [--config <file>]
 fronde lease <service> --plan <file> --max <writes>
 fronde journal <service> [--since <timestamp>]
 ```
@@ -268,6 +269,10 @@ fronde journal <service> [--since <timestamp>]
 - `services schema` reads an OpenAPI 3 document or a GraphQL introspection result in JSON.
   It replaces the searchable operations for the selected origin. See
   [Index service operations](../how-to/index-service-operations.md).
+- `services remove` opens a confirmation card. On approval, Fronde removes the service,
+  its origins, leases and credentials. It keeps the write journal. To remove a service
+  while the node is stopped, specify `--config` with the node's configuration file.
+  This form uses the local database and works without the master key.
 - `lease` shows the plan file in the chat. Use UTF-8 text with at most 4000 characters
   and at most 300 characters per line. Only the calling thread can use the approved lease.
 - `journal` prints one JSON record per line in journal entry order. `--since` uses an

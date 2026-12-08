@@ -46,12 +46,13 @@ API operation matches have `operation` and `description` fields. Pass the operat
 | --- | --- | --- |
 | `services_list` | None | List names, origins, policies and connection methods. |
 | `services_add` | `name`, `origin`, optional `credential` (`token`, `curl`, or `none`), `header`, `policy` (`read_only`, `lease`, or `allow`), and `bank` (boolean) | Open a setup card. The default credential method is `token`. If policy is absent, `bank: true` selects `read_only`. Otherwise the policy stays the same or defaults to `lease` for a new service. |
+| `services_remove` | `name` | Ask the owner to remove a service, its origins, leases and credentials. Keep the write journal. |
 | `services_lease` | `service`, `plan` (text), `max` (positive integer) | Ask for a 30-minute lease for the calling thread. Approval replaces that thread's previous lease for the service. |
 | `services_journal` | `service`, optional `since` (RFC 3339), optional `after` (entry number) | Return up to 25 `entries` in entry order and an `after` cursor. Continue while `after` is a number. |
 | `services_schema` | `service`, `authority` (host and optional port), `document` (JSON object), optional `path` | Index published API operations for the origin. |
 | `services_describe` | `name` (operation name) | Return the gateway path, HTTP method and operation details. |
 
-Setup and lease cards require the chat. Setup credentials stay on the node. Results include
+Setup, removal and lease cards require the chat. Setup credentials stay on the node. Results include
 only the service and origin after setup. See [Service gateway and writes](../explanation/services.md).
 
 ## Memory
