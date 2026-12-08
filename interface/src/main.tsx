@@ -11,3 +11,8 @@ if (root) {
     </StrictMode>,
   );
 }
+
+// The service worker keeps the page's files. Browsers offer it over https and on localhost only.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  addEventListener("load", () => void navigator.serviceWorker.register("/sw.js"));
+}

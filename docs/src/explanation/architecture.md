@@ -168,6 +168,11 @@ no Dioxus dependency: it serves the built files from `FRONDE_SITE_ROOT`. The cha
 to show for each event and when to reconnect, lives in `crates/client`, which has no framework
 and is tested natively.
 
+A React and TypeScript progressive web app in `interface/` replaces it
+([decision 0007](decisions/0007-react-pwa.md)); the node serves it when `FRONDE_SITE_ROOT` names
+its build ([choose the web interface](../how-to/choose-the-web-interface.md)). Its types come from
+`crates/protocol`, so the messages cannot drift from the server's.
+
 ## Wasm components
 
 `crates/wasm` runs WebAssembly components that bring tools, sandboxed and with a deny-by-default

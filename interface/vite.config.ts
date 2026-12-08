@@ -1,12 +1,46 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { VitePWA } from "vite-plugin-pwa";
 import { defineConfig } from "vitest/config";
 
 // The server of `mise run dev`.
 const NODE = "http://127.0.0.1:8484";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    VitePWA({
+      // `main.tsx` registers the worker itself: a new build is taken at the next load, instead of
+      // reloading the page under the user's fingers.
+      injectRegister: false,
+      registerType: "autoUpdate",
+      manifest: {
+        name: "Fronde",
+        short_name: "Fronde",
+        description: "Le chat de ton nœud Fronde.",
+        lang: "fr",
+        start_url: "/",
+        display: "standalone",
+        background_color: "#171717",
+        theme_color: "#171717",
+        icons: [
+          { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+          { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+          // The drawing stays within the circle a mask keeps.
+          { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+        ],
+      },
+      workbox: {
+        // The page's own files, so that it opens at once; the conversation comes over `/ws`.
+        globPatterns: ["**/*.{js,css,html,svg,png}"],
+        dontCacheBustURLsMatching: /^assets\//,
+        navigateFallback: "index.html",
+        // Only the pages the node serves with it: anything else goes to the node.
+        navigateFallbackAllowlist: [/^\/(?:sign-in|threads|new|t\/\d+)?(?:\?.*)?$/],
+      },
+    }),
+  ],
   server: {
     host: "127.0.0.1",
     port: 5173,

@@ -62,11 +62,15 @@ through mr-boxington.
 | `mise run test` | The test suite (nextest), after `components` and `python` |
 | `mise run agent` | Installs the locked Claude ACP adapter (`agent/package-lock.json`) into `agent/node_modules`; Node.js comes from mise, which puts the adapter on `PATH` |
 | `mise run deny` | cargo-deny: advisories, licences, bans, sources, for the root workspace and the components |
-| `mise run check` | What CI runs: lint, tests, cargo-deny |
+| `mise run check` | What CI runs: lint, tests, cargo-deny, `interface-test` |
 | `mise run dev` | The server on http://127.0.0.1:8484 for `web-dev` (password `fronde`; config and data in `target/dev`) |
 | `mise run web-dev` | The Dioxus interface with hot reload on http://127.0.0.1:8080 (dx serve); `/ws` and `/auth` go to `mise run dev` |
 | `mise run web-build` | Release build of the Dioxus interface into `target/dx/fronde-web/release/web/public` |
 | `mise run build` | Release build: `web-build`, `components` and `python`, then `target/release/fronde` |
+| `mise run interface-dev` | The React interface with hot reload on http://127.0.0.1:5173; `/ws` and `/auth` go to `mise run dev` |
+| `mise run interface-build` | Release build of the React interface into `interface/dist` |
+| `mise run interface-test` | Type check and Vitest tests of the React interface |
+| `mise run interface-types` | Writes `interface/src/protocol/` (types and check vectors) from `fronde-protocol` |
 | `mise run docs` | Builds the user guide (mdBook, `docs/`) into `docs/book` |
 | `mise run extension-build` | Builds the browser extension into `extension/dist` (Chromium and Firefox) |
 | `mise run extension-test` | Type check, unit tests and the headless Chromium test of the extension; not part of `test` or `check` |
@@ -94,6 +98,18 @@ Pinned in `Cargo.toml`; `crates/web` is the app, `crates/client` its framework-f
 - Tailwind is built by `mise run web-css`, not by `dx`; `dx` only bundles the wasm.
 - Dev: `mise run web-dev` for the UI (proxies `/ws` and `/auth` to the backend), plus `mise run dev` for the backend
   in another terminal. Release: `mise run web-build`.
+
+## React interface
+
+`interface/` replaces the Dioxus interface once parity is confirmed; until then both exist, and a
+change of behaviour goes to both.
+
+- `src/model/` is the port of `crates/client` and `src/protocol/check.ts` of
+  `fronde_protocol::request::check`: no React, tested with Vitest.
+- `src/protocol/generated.ts` and `vectors.json` are written by `mise run interface-types`: never
+  edit them by hand.
+- npm versions are exact, with `package-lock.json`.
+- The node serves `interface/dist` with `FRONDE_SITE_ROOT=interface/dist`.
 
 ## Rules
 

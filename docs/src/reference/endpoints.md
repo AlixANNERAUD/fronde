@@ -44,7 +44,7 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `GET /assets/…` | The interface's files, cached for a year: their names change with their content. |
 | Other paths | Files of the built interface, else `404`. |
 
-These pages and `/sign-in` serve the same page, the Dioxus app, which shows the right screen. When the
+These pages and `/sign-in` serve the same page, the [web interface](../how-to/choose-the-web-interface.md), which shows the right screen. When the
 interface is not built, they answer `503` and say to run `mise run web-build`. Files are sent
 compressed with Brotli or gzip when the browser accepts it.
 
