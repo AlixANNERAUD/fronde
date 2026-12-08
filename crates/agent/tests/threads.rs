@@ -3966,7 +3966,7 @@ async fn team_routes_using_headroom_and_active_turns() {
 
 #[tokio::test]
 async fn team_escalates_after_two_rejections_and_delivers_one_result() {
-    use agent_client_protocol::{SessionUpdate, ToolCall, ToolCallStatus};
+    use agent_client_protocol::v1::schema::{SessionUpdate, ToolCall, ToolCallStatus};
     use fronde_protocol::team::{TaskKind, TeamPolicy};
 
     let directory = tempfile::tempdir().unwrap();
