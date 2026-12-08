@@ -112,8 +112,10 @@ pub struct AgentSpec {
     pub provider: &'static Provider,
     pub command: Vec<String>,
     pub env: Vec<(String, String)>,
-    /// The agent's working directory, which its sandbox lets it write.
+    /// The agent's working directory.
     pub cwd: PathBuf,
+    /// The sandbox grants read access to the working directory for a review.
+    pub read_only_workspace: bool,
     /// The agent's `HOME`, its `tmp` the agent's `TMPDIR`, which its sandbox lets it write.
     pub home: PathBuf,
     /// Directories its sandbox lets it write besides its thread's two: its account's Codex

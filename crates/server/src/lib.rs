@@ -1327,6 +1327,7 @@ async fn start_with_stdio(
                 command: home_command,
                 env: agent.env.into_iter().collect(),
                 cwd: main.work,
+                read_only_workspace: false,
                 home: main.home,
                 hub_url: format!("http://{agent_address}/mcp"),
                 hub_token: SecretString::from(String::new()),

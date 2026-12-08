@@ -149,6 +149,7 @@ async fn bench_with(script: FakeScript, child: Option<FakeScript>, budget: Budge
         command: vec!["claude-agent-acp".into()],
         env: Vec::new(),
         cwd: main.work,
+        read_only_workspace: false,
         home: main.home,
         hub_url: "http://127.0.0.1:1/mcp".into(),
         hub_token: SecretString::from(String::new()),

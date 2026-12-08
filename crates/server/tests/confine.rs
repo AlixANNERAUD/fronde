@@ -95,6 +95,7 @@ impl Setup {
                 .map(|(n, v)| (n.to_string(), v.to_string()))
                 .collect(),
             cwd: self.data.join("agent"),
+            read_only_workspace: false,
             home: self.data.join("home"),
             hub_url: format!("http://127.0.0.1:{hub_port}/mcp"),
             hub_token: SecretString::from("unused"),
@@ -751,6 +752,7 @@ impl Probe {
         let spec = AgentSpec {
             thread,
             cwd: dirs.work.clone(),
+            read_only_workspace: false,
             home: dirs.home,
             ..self.setup.spec_with_hub(
                 &[

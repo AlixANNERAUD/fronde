@@ -29,6 +29,7 @@ fn spec() -> AgentSpec {
         command: vec!["claude-agent-acp".into()],
         env: Vec::new(),
         cwd: "/srv/fronde/agent".into(),
+        read_only_workspace: false,
         home: "/srv/fronde/home".into(),
         hub_url: "http://127.0.0.1:7878/mcp".into(),
         hub_token: "hub-token".into(),

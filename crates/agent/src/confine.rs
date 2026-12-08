@@ -224,8 +224,14 @@ impl Confine {
         // The agent writes its thread's directories, and no other thread's, and its account's
         // Codex home, and no other account's.
         if let Some(sandbox) = &mut policy.sandbox {
-            for dir in [&spec.cwd, &spec.home].into_iter().chain(&spec.write) {
+            for dir in [&spec.home].into_iter().chain(&spec.write) {
                 push(&mut sandbox.write, write_grant(dir, &self.protected)?);
+            }
+            let workspace = write_grant(&spec.cwd, &self.protected)?;
+            if spec.read_only_workspace {
+                push(&mut sandbox.read, workspace);
+            } else {
+                push(&mut sandbox.write, workspace);
             }
         }
         for (name, _) in &env {
@@ -1034,6 +1040,7 @@ mod tests {
             command: vec!["claude-agent-acp".into(), "--flag".into()],
             env,
             cwd: data.path().join("agent"),
+            read_only_workspace: false,
             home: data.path().join("home"),
             hub_url: "http://127.0.0.1:8484/mcp".into(),
             hub_token: SecretString::from("token-value-never-on-the-command-line"),
@@ -1153,6 +1160,25 @@ mod tests {
         let tmp = home.join("tmp");
         assert!(env.contains(&("HOME", home.to_str().unwrap())));
         assert!(env.contains(&("TMPDIR", tmp.to_str().unwrap())));
+    }
+
+    #[test]
+    fn team_review_has_read_access_to_the_workspace_and_write_access_to_its_home() {
+        let data = data();
+        let spec = AgentSpec {
+            read_only_workspace: true,
+            ..spec(&data, Vec::new())
+        };
+        let sandbox = confine(true)
+            .command(&spec)
+            .unwrap()
+            .policy
+            .sandbox
+            .unwrap();
+        let workspace = spec.cwd.canonicalize().unwrap();
+        assert!(sandbox.read.contains(&workspace));
+        assert!(!sandbox.write.contains(&workspace));
+        assert!(sandbox.write.contains(&spec.home.canonicalize().unwrap()));
     }
 
     #[test]
