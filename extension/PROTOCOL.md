@@ -295,7 +295,9 @@ The extension records the requests of the tabs that it drives. The node reads th
 ```
 
 Records come oldest first. Send `next` as `after` to read the following records. The answer holds
-fewer than `limit` records when they would make the frame too large.
+fewer than `limit` records when they would make the frame too large. A record gets its status and
+its response body when they arrive: read again from an earlier `seq` to see a request that was
+still running. Fields that are not known are absent.
 
 Sources:
 
@@ -317,8 +319,8 @@ Replacement is by name and by shape. A secret under another name stays visible.
 
 Limits:
 
-- A body is kept as text, at most 256 KiB. `truncated` is true when it was longer. Binary bodies
-  are absent.
+- A body is kept as text, at most 262,144 characters. `truncated` is true when it was longer.
+  Binary bodies are absent.
 - A request that the wrapper cannot see has no `response_body`: page loads, form posts, requests
   from a service worker or a worker, WebSockets, and requests made before the wrapper started.
 - The record holds the last 500 requests, in memory. It is lost when the browser stops the

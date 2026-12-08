@@ -1,0 +1,76 @@
+// Which origins the extension may act on. The browser's host permission alone is not enough: the
+// permission for screenshots covers all sites, and the person approved only some of them.
+import { RequestError } from "./protocol.ts";
+
+export function originOf(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new RequestError("invalid_request", `Send an absolute http or https address, not "${url}".`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new RequestError("invalid_request", `Send an http or https address, not "${parsed.protocol}".`);
+  }
+  return parsed.origin;
+}
+
+/** The match pattern of an origin's host. Match patterns carry no port. */
+export function hostPattern(origin: string): string {
+  const url = new URL(origin);
+  return `${url.protocol}//${url.hostname}/*`;
+}
+
+export interface GateStore {
+  load(): Promise<string[]>;
+  save(origins: string[]): Promise<void>;
+  /** True when the browser holds the host permission for this pattern. */
+  contains(pattern: string): Promise<boolean>;
+}
+
+export class Gate {
+  private readonly store: GateStore;
+  // Changes run one after the other: two approvals at once must both be kept.
+  private changes: Promise<unknown> = Promise.resolve();
+
+  constructor(store: GateStore) {
+    this.store = store;
+  }
+
+  async approved(): Promise<string[]> {
+    await this.changes;
+    return this.store.load();
+  }
+
+  approve(origin: string): Promise<void> {
+    return this.change((origins) => [...new Set([...origins, origin])].sort());
+  }
+
+  forget(origin: string): Promise<void> {
+    return this.change((origins) => origins.filter((other) => other !== origin));
+  }
+
+  clear(): Promise<void> {
+    return this.change(() => []);
+  }
+
+  async allows(origin: string): Promise<boolean> {
+    return (await this.approved()).includes(origin) && this.store.contains(hostPattern(origin));
+  }
+
+  async require(origin: string): Promise<void> {
+    if (!(await this.allows(origin))) {
+      throw new RequestError(
+        "origin_not_permitted",
+        `The person did not allow ${origin}. Send a "permission" request for it, then try again.`,
+        origin,
+      );
+    }
+  }
+
+  private change(edit: (origins: string[]) => string[]): Promise<void> {
+    const next = this.changes.then(async () => this.store.save(edit(await this.store.load())));
+    this.changes = next.catch(() => undefined);
+    return next;
+  }
+}

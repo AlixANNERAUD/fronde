@@ -1,0 +1,220 @@
+// The `page` requests.
+import { browser } from "./browser.ts";
+import { type Gate, originOf } from "./gate.ts";
+import type { PageCommand, PageOutcome } from "./page_command.ts";
+import { MAX_BODY_BYTES, type PageRequest, RequestError } from "./protocol.ts";
+import { type FetchValue, runFetch, type RunnerDependencies } from "./runner.ts";
+import { delay, type Tabs } from "./tabs.ts";
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+export interface PageDependencies {
+  tabs: Tabs;
+  gate: Gate;
+  runner: RunnerDependencies;
+  /** Asks the person for the permission that screenshots need. */
+  allowScreenshots(request: PageRequest): Promise<void>;
+}
+
+function required(value: string | undefined, field: string): string {
+  if (!value) throw new RequestError("invalid_request", `Send "${field}".`);
+  return value;
+}
+
+/** An owned tab whose current origin the person allowed. */
+async function allowedTab(request: PageRequest, { tabs, gate }: PageDependencies) {
+  const tab = await tabs.get(request.tab);
+  await gate.require(originOf(tab.url));
+  return tab;
+}
+
+async function inPage(tab: number, command: PageCommand): Promise<Record<string, unknown>> {
+  const target = { tabId: tab };
+  await browser.scripting.executeScript({ target, files: ["page.js"] });
+  const [injected] = await browser.scripting.executeScript({
+    target,
+    func: (given: PageCommand) =>
+      (globalThis as unknown as { frondePage(c: PageCommand): PageOutcome }).frondePage(given),
+    args: [command],
+  });
+  const outcome = injected?.result as PageOutcome | undefined;
+  if (!outcome) throw new RequestError("failed", "The page did not answer: it may be loading. Wait, then try again.");
+  if (!outcome.ok) throw new RequestError(outcome.code, outcome.message);
+  return outcome.value;
+}
+
+async function landed(tab: number, { tabs, gate }: PageDependencies) {
+  await tabs.loaded(tab);
+  const { url, title } = await tabs.get(tab);
+  await gate.require(originOf(url));
+  return { tab, url, title: title ?? "" };
+}
+
+async function wait(request: PageRequest, dependencies: PageDependencies) {
+  const timeout = request.timeout_ms ?? DEFAULT_TIMEOUT_MS;
+  const end = Date.now() + timeout;
+  const late = new RequestError("timeout", `Nothing appeared in ${timeout} ms: take a snapshot to see the page.`);
+  if (!request.selector && !request.text) {
+    const tab = await allowedTab(request, dependencies);
+    if (!(await dependencies.tabs.loaded(tab.id, timeout))) throw late;
+    return {};
+  }
+  for (;;) {
+    try {
+      const tab = await allowedTab(request, dependencies);
+      const command: PageCommand = { action: "wait" };
+      if (request.selector) command.selector = request.selector;
+      if (request.text) command.text = request.text;
+      if ((await inPage(tab.id, command))["found"]) return {};
+    } catch (error) {
+      // A page that is loading takes no script, and a sign-in may pass through another site.
+      const transient = !(error instanceof RequestError) || ["failed", "origin_not_permitted"].includes(error.code);
+      if (!transient || Date.now() >= end) throw error;
+    }
+    if (Date.now() >= end) throw late;
+    await delay(250);
+  }
+}
+
+async function screenshot(request: PageRequest, dependencies: PageDependencies) {
+  let tab = await allowedTab(request, dependencies);
+  if (!(await browser.permissions.contains({ origins: ["<all_urls>"] }))) {
+    await dependencies.allowScreenshots(request);
+    tab = await allowedTab(request, dependencies);
+  }
+  await browser.tabs.update(tab.id, { active: true });
+  await delay(300);
+  const image = await browser.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  const body = image.slice(image.indexOf(",") + 1);
+  if (body.length > (MAX_BODY_BYTES * 4) / 3) {
+    throw new RequestError("too_large", "The screenshot is too large: make the window smaller.");
+  }
+  return { mime: "image/png", body };
+}
+
+function fileName(value: FetchValue): string {
+  const disposition = value.headers.find(([name]) => name.toLowerCase() === "content-disposition")?.[1] ?? "";
+  const named = /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(disposition)?.[1];
+  const last = new URL(value.url).pathname.split("/").pop();
+  const name = named || last || "download";
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
+/** The address of the download that a click starts. The browser's own copy is cancelled. */
+async function downloadStarted(tab: string, click: () => Promise<unknown>, timeout: number): Promise<string> {
+  const origin = originOf(tab);
+  let found: (url: string) => void = () => undefined;
+  const started = new Promise<string>((resolve) => (found = resolve));
+  const listener = (item: chrome.downloads.DownloadItem): void => {
+    const url = item.finalUrl || item.url;
+    // Not a download that the person started on another site at the same time.
+    const ours = [url, item.url, item.referrer ?? ""].some(
+      (address) => address.startsWith(`${origin}/`) || address.startsWith(`blob:${origin}/`),
+    );
+    if (!ours && !url.startsWith("data:")) return;
+    void browser.downloads
+      .cancel(item.id)
+      .then(() => browser.downloads.erase({ id: item.id }))
+      .catch(() => undefined);
+    found(url);
+  };
+  browser.downloads.onCreated.addListener(listener);
+  try {
+    await click();
+    const late = delay(timeout).then(() => {
+      throw new RequestError("timeout", "The click started no download: take a snapshot to see the page.");
+    });
+    return await Promise.race([started, late]);
+  } finally {
+    browser.downloads.onCreated.removeListener(listener);
+  }
+}
+
+/** Reads a `blob:` or `data:` address, which only the page itself can reach. */
+async function readInPage(tab: number, url: string) {
+  const [injected] = await browser.scripting.executeScript({
+    target: { tabId: tab },
+    func: async (address: string, limit: number) => {
+      const blob = await (await fetch(address)).blob();
+      const reader = new FileReader();
+      const encoded = await new Promise<string>((resolve, reject) => {
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob.slice(0, limit));
+      });
+      return { mime: blob.type, body: encoded.slice(encoded.indexOf(",") + 1), truncated: blob.size > limit };
+    },
+    args: [url, MAX_BODY_BYTES],
+  });
+  const result = injected?.result as { mime: string; body: string; truncated: boolean } | undefined;
+  if (!result) throw new RequestError("failed", "The page could not read its own download.");
+  return result;
+}
+
+async function download(request: PageRequest, dependencies: PageDependencies) {
+  const tab = await allowedTab(request, dependencies);
+  let url = request.url;
+  if (!url) {
+    const command: PageCommand = { action: "click" };
+    if (request.ref) command.ref = request.ref;
+    if (request.selector) command.selector = request.selector;
+    url = await downloadStarted(tab.url, () => inPage(tab.id, command), request.timeout_ms ?? DEFAULT_TIMEOUT_MS);
+  }
+  if (url.startsWith("blob:") || url.startsWith("data:")) {
+    return { url: url.slice(0, 200), filename: "download", ...(await readInPage(tab.id, url)) };
+  }
+  const value = await runFetch({ method: "GET", url }, dependencies.runner);
+  if (value.status >= 400) throw new RequestError("failed", `The site answered ${value.status} to the download.`);
+  const mime = value.headers.find(([name]) => name.toLowerCase() === "content-type")?.[1] ?? "";
+  return { url: value.url, mime, filename: fileName(value), body: value.body, truncated: value.truncated };
+}
+
+export async function runPage(request: PageRequest, dependencies: PageDependencies): Promise<unknown> {
+  const { tabs, gate } = dependencies;
+  switch (request.action) {
+    case "tabs":
+      return { tabs: (await tabs.list()).map(({ id, url, title }) => ({ tab: id, url, title: title ?? "" })) };
+    case "open": {
+      const url = required(request.url, "url");
+      await gate.require(originOf(url));
+      return landed(await tabs.open(url, { focus: false, recorded: true }), dependencies);
+    }
+    case "navigate": {
+      const url = required(request.url, "url");
+      await gate.require(originOf(url));
+      const tab = await tabs.get(request.tab);
+      await browser.tabs.update(tab.id, { url });
+      return landed(tab.id, dependencies);
+    }
+    case "close":
+      await browser.tabs.remove((await tabs.get(request.tab)).id);
+      return {};
+    case "wait":
+      return wait(request, dependencies);
+    case "screenshot":
+      return screenshot(request, dependencies);
+    case "download":
+      return download(request, dependencies);
+    case "snapshot":
+    case "click":
+    case "type": {
+      const tab = await allowedTab(request, dependencies);
+      const command: PageCommand = { action: request.action };
+      if (request.mode) command.mode = request.mode;
+      if (request.ref) command.ref = request.ref;
+      if (request.selector) command.selector = request.selector;
+      if (request.action === "type") {
+        if (request.text === undefined) throw new RequestError("invalid_request", 'Send "text".');
+        command.text = request.text;
+        command.submit = request.submit === true;
+      }
+      return inPage(tab.id, command);
+    }
+    default:
+      throw new RequestError("unsupported", `Unknown page action "${request.action}": update the extension.`);
+  }
+}

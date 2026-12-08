@@ -1,0 +1,117 @@
+// Secrets that a page sends are replaced by placeholders in the network record. The extension keeps
+// the values and puts them back in a `fetch` request to the same origin, so the node can replay a
+// site's private API without ever reading its tokens.
+import { type HeaderList, RequestError } from "./protocol.ts";
+
+export class Vault {
+  private readonly values: Map<string, string>;
+  private readonly changed: (entries: [string, string][]) => void;
+
+  constructor(changed: (entries: [string, string][]) => void = () => undefined) {
+    this.values = new Map();
+    this.changed = changed;
+  }
+
+  load(entries: [string, string][]): void {
+    // A value seen since the start is newer than a stored one.
+    for (const [key, value] of entries) if (!this.values.has(key)) this.values.set(key, value);
+  }
+
+  remember(origin: string, name: string, value: string): void {
+    const key = `${origin} ${name}`;
+    if (!value || value.includes("{{fronde:") || this.values.get(key) === value) return;
+    this.values.set(key, value);
+    this.changed([...this.values]);
+  }
+
+  lookup(origin: string, name: string): string | undefined {
+    return this.values.get(`${origin} ${name}`);
+  }
+
+  clear(): void {
+    this.values.clear();
+    this.changed([]);
+  }
+}
+
+const SECRET_NAME = /token|secret|passw(or)?d|session|csrf|xsrf|api[-_]?key|credential|authorization/i;
+const SECRET_HEADERS = new Set(["authorization", "proxy-authorization"]);
+const COOKIE_HEADERS = new Set(["cookie", "set-cookie"]);
+
+// A JSON string member. The closing quote is optional, so a truncated body leaks nothing.
+const JSON_MEMBER = /("([^"\\\n]*(?:\\.[^"\\\n]*)*)"\s*:\s*)"([^"\\]*(?:\\.[^"\\]*)*)("|\\?$)/g;
+const PAIR = /(^|[?&#;])([^=&#?;\s"'<>]+)=([^&#;\s"'<>]+)/g;
+const JSON_WEB_TOKEN = /eyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g;
+
+function nameOf(raw: string): string {
+  return raw.toLowerCase().replace(/[^a-z0-9_.-]/g, "-");
+}
+
+function decoded(value: string): string {
+  try {
+    return decodeURIComponent(value.replace(/\+/g, " "));
+  } catch {
+    return value;
+  }
+}
+
+/** Replaces a credential and keeps its scheme, such as `Bearer`. */
+function hide(origin: string, name: string, value: string, vault: Vault): string {
+  if (!value || value.includes("{{fronde:")) return value;
+  const [, scheme = "", credential = value] = /^((?:Bearer|Basic|Token|ApiKey)\s+)(.+)$/i.exec(value) ?? [];
+  vault.remember(origin, name, credential);
+  return `${scheme}{{fronde:${name}}}`;
+}
+
+/** Replaces the secrets of a URL or of a text body. */
+export function redactText(origin: string, text: string, vault: Vault): string {
+  return text
+    .replace(JSON_MEMBER, (whole, start: string, key: string, value: string, end: string) => {
+      if (!SECRET_NAME.test(key) || !value) return whole;
+      let plain = value;
+      try {
+        plain = JSON.parse(`"${value}"`) as string;
+      } catch {
+        // A truncated escape: keep the raw characters.
+      }
+      return `${start}"${hide(origin, nameOf(key), plain, vault)}${end === '"' ? '"' : ""}`;
+    })
+    .replace(PAIR, (whole, separator: string, key: string, value: string) => {
+      const name = nameOf(decoded(key));
+      if (!SECRET_NAME.test(name) || value.startsWith("{{fronde:")) return whole;
+      return `${separator}${key}=${hide(origin, name, decoded(value), vault)}`;
+    })
+    .replace(JSON_WEB_TOKEN, (token) => hide(origin, "jwt", token, vault));
+}
+
+export function redactHeaders(origin: string, headers: HeaderList, vault: Vault): HeaderList {
+  return headers.map(([header, value]) => {
+    const name = header.toLowerCase();
+    // The browser sends its own cookies, so their values are not kept at all.
+    if (COOKIE_HEADERS.has(name)) return [name, "{{fronde:cookie}}"];
+    if (SECRET_HEADERS.has(name) || SECRET_NAME.test(name)) return [name, hide(origin, nameOf(name), value, vault)];
+    return [name, redactText(origin, value, vault)];
+  });
+}
+
+// Libraries percent-encode braces in URLs and form bodies, so both spellings count.
+const PLACEHOLDER = /(?:\{\{|%7B%7B)fronde(?::|%3A)([a-z0-9_.-]+?)(?:\}\}|%7D%7D)/gi;
+
+export function hasPlaceholder(text: string): boolean {
+  return text.search(PLACEHOLDER) >= 0;
+}
+
+/** Puts back the values recorded for `origin`. `encode` percent-encodes them, for a URL. */
+export function substitute(origin: string, text: string, vault: Vault, encode = false): string {
+  return text.replace(PLACEHOLDER, (whole, name: string) => {
+    const value = vault.lookup(origin, name.toLowerCase());
+    if (value === undefined) {
+      throw new RequestError(
+        "unknown_placeholder",
+        `No value is recorded for {{fronde:${name}}} at ${origin}. Open the site in a tab with "page", ` +
+          "let it make its requests, then try again.",
+      );
+    }
+    return encode || whole.startsWith("%") ? encodeURIComponent(value) : value;
+  });
+}
