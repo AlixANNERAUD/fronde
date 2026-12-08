@@ -80,8 +80,16 @@ describe("bodies and addresses", () => {
     expect(redactText(origin, other, vault)).toBe(other);
   });
 
-  test("replaces web tokens under any name", () => {
-    expect(redactText(origin, `{"data":"${token}"}`, new Vault())).toBe('{"data":"{{fronde:jwt}}"}');
+  test("replaces web tokens under any name, each one under its own", () => {
+    const vault = new Vault();
+    const other = `${token}b3RoZXI`;
+    const redacted = redactText(origin, `{"data":"${token}","more":"${other}","again":"${token}"}`, vault);
+    const [, first, second, third] = /^\{"data":"\{\{fronde:(jwt-[0-9a-f]{8})\}\}","more":"\{\{fronde:(jwt-[0-9a-f]{8})\}\}","again":"\{\{fronde:(jwt-[0-9a-f]{8})\}\}"\}$/.exec(
+      redacted,
+    )!;
+    expect(second).not.toBe(first);
+    expect(third).toBe(first);
+    expect([vault.lookup(origin, first!), vault.lookup(origin, second!)]).toEqual([token, other]);
   });
 });
 

@@ -73,6 +73,13 @@ function decoded(value: string): string {
   }
 }
 
+/** Two web tokens of one site must not share a name. A hash (FNV-1a) of the token tells them apart. */
+function webTokenName(token: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < token.length; index++) hash = Math.imul(hash ^ token.charCodeAt(index), 0x01000193);
+  return `jwt-${(hash >>> 0).toString(16).padStart(8, "0")}`;
+}
+
 /** Replaces a credential and keeps its scheme, such as `Bearer`. */
 function hide(origin: string, name: string, value: string, vault: Keeper): string {
   if (!value || value.includes("{{fronde:")) return value;
@@ -99,7 +106,7 @@ export function redactText(origin: string, text: string, vault: Keeper): string 
       if (!SECRET_NAME.test(name) || value.startsWith("{{fronde:")) return whole;
       return `${separator}${key}=${hide(origin, name, decoded(value), vault)}`;
     })
-    .replace(JSON_WEB_TOKEN, (token) => hide(origin, "jwt", token, vault));
+    .replace(JSON_WEB_TOKEN, (token) => hide(origin, webTokenName(token), token, vault));
 }
 
 export function redactHeaders(origin: string, headers: HeaderList, vault: Keeper): HeaderList {

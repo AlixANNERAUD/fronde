@@ -340,7 +340,8 @@ Placeholders replace:
 - the values of headers, query parameters, form fields and JSON members whose name contains
   `token`, `secret`, `password`, `passwd`, `session`, `csrf`, `xsrf`, `apikey`, `api_key`,
   `api-key`, `credential` or `authorization`, or is exactly `pass`, `pwd`, `pin` or `otp`;
-- JSON Web Tokens anywhere in a URL or a body.
+- JSON Web Tokens anywhere in a URL or a body. Each token gets its own name, `jwt-` and eight
+  hexadecimal characters. A new token gets a new name: read the record again.
 
 Replacement is by name and by shape. A secret under another name stays visible. A JSON member
 whose value is a number, such as a PIN, stays visible too.
