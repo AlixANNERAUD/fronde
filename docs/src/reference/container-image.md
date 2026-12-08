@@ -11,7 +11,7 @@ The `Dockerfile` at the root of the repository builds the image. See
 | `/app/site` | The built web interface (`FRONDE_SITE_ROOT`). |
 | `/app/components` | Tool components with their manifests: `calendar.wasm` and `calendar.toml`. A `[[sources]]` entry enables one; `/app/fronde` approves them without hashes in the entry, being built from the same files. |
 | `/app/python` | CPython 3.15 for WASI (`python.wasm`) and its byte-compiled standard library (`lib/`), with the `tzdata` time zone database, for `code_run_python`. Licences: `LICENSE` (PSF License, CPython) and `LICENSE.tzdata` (Apache-2.0). Fronde refuses a `python.wasm` other than the build it pins. |
-| `/opt/agent` | The Claude ACP adapter, installed from `agent/package-lock.json`. It brings its own Claude Code. |
+| `/opt/agent` | The Claude and Codex ACP adapters, installed from `agent/package-lock.json`. They bring their own Claude Code and Codex CLI. |
 | `/usr/local/bin/node` | Node.js 22, for the adapter. |
 
 The image is based on Debian trixie-slim, with `ca-certificates`, `git` (to version the memory)
@@ -27,7 +27,7 @@ and `tini`.
 | Volume | `/data`, owned by 65532. Use it as `[data] dir`. |
 | Port | `8484` |
 | `HOME` | `/data/home`, so the agent's sign-in and settings survive restarts. |
-| `PATH` | Starts with `/opt/agent/node_modules/.bin`, where `claude-agent-acp` is. |
+| `PATH` | Starts with `/opt/agent/node_modules/.bin`, where `claude-agent-acp`, `codex-acp` and `codex` are. |
 | Health check | `fronde healthcheck --config /config/fronde.toml` every 30 seconds, 6 second timeout, 20 second start period, 3 retries. |
 
 ## Mounts and variables to provide

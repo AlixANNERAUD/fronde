@@ -33,11 +33,11 @@ FRONDE_KEYCHAIN = "off"
 # wasm32-wasip2 against the guest SDK, which stands alone too.
 FRONDE_COMPONENTS = "components/echo components/calendar"
 FRONDE_COMPONENT_SDK = "crates/component-sdk"
-# The Claude ACP adapter installed by `mise run agent` (agent/package-lock.json).
+# The Claude and Codex ACP adapters installed by `mise run agent` (agent/package-lock.json).
 _.path = ["{{config_root}}/agent/node_modules/.bin"]
 
 [tasks.agent]
-description = "Install the Claude ACP adapter from agent/package-lock.json into agent/node_modules"
+description = "Install the Claude and Codex ACP adapters from agent/package-lock.json into agent/node_modules"
 run = "npm ci --prefix agent --omit=dev"
 
 [tasks.format]

@@ -60,7 +60,7 @@ through mr-boxington.
 | `mise run components` | Release build of the components for wasm32-wasip2 into `components/dist` |
 | `mise run python` | Fetches the pinned CPython WASI build (and tzdata) into `python/`, checks its hashes and byte-compiles the stdlib |
 | `mise run test` | The test suite (nextest), after `components` and `python` |
-| `mise run agent` | Installs the locked Claude ACP adapter (`agent/package-lock.json`) into `agent/node_modules`; Node.js comes from mise, which puts the adapter on `PATH` |
+| `mise run agent` | Installs the locked Claude and Codex ACP adapters (`agent/package-lock.json`) into `agent/node_modules`; Node.js comes from mise, which puts the adapters on `PATH` |
 | `mise run deny` | cargo-deny: advisories, licences, bans, sources, for the root workspace and the components |
 | `mise run check` | What CI runs: lint, tests, cargo-deny, `interface-test` |
 | `mise run cross-check` | Checks the server packages for Windows GNU and Apple Silicon macOS from Linux |

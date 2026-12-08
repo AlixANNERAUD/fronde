@@ -57,11 +57,11 @@ RUN --mount=type=cache,target=/opt/cargo/registry \
     && cp components/dist/calendar.wasm components/dist/calendar.toml /out/components/ \
     && cp -r python /out/python
 
-# The Claude ACP adapter needs Node.js 22 or later, newer than Debian's. It brings its own Claude
-# Code.
+# The Claude and Codex ACP adapters need Node.js 22 or later, newer than Debian's. They bring
+# their own Claude Code and Codex CLI.
 FROM node:22-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64 AS agent
 
-# The adapter and its dependencies are locked in agent/package-lock.json, as for `mise run agent`.
+# The adapters and their dependencies are locked in agent/package-lock.json, as for `mise run agent`.
 WORKDIR /opt/agent
 COPY agent/package.json agent/package-lock.json ./
 RUN npm ci --omit=dev
