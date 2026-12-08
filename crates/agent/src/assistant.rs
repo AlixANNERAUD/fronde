@@ -13,7 +13,7 @@ use crate::sign_in::{self, Challenge, Login, LoginFailure};
 use crate::threads::team::{self, TurnWork};
 use crate::threads::wakes::{self, Opened, Queue, Wake};
 use crate::threads::{
-    self, AccountActivity, Changes, Delegation, Handoff, Limits, Pause, Pool, Registry, Signer,
+    self, AccountTurnState, Changes, Delegation, Handoff, Limits, Pause, Pool, Registry, Signer,
     Slot, StartedBy, ThreadId, TurnResult,
 };
 use crate::tokens::{TokenLease, Tokens};
@@ -2186,19 +2186,24 @@ impl Assistant {
     }
 
     /// The account and state that contribute to the live load.
-    pub(crate) fn account_activity(&self) -> Option<(String, AccountActivity)> {
+    pub(crate) fn account_activity(&self) -> Option<(String, AccountTurnState)> {
         let activity = lock(&self.activity);
         if activity.queued {
-            return Some((self.signer.account()?, AccountActivity::Queued));
+            return Some((self.signer.account()?, AccountTurnState::Queued));
         }
-        let session = self.session_slot();
-        let account = session.as_ref()?.account.to_string();
-        let status = if activity.running {
-            AccountActivity::Running
+        let account = self
+            .session_slot()
+            .as_ref()
+            .map(|session| session.account.to_string());
+        if activity.running {
+            // A turn contributes to the account's load before a session connects.
+            Some((
+                account.or_else(|| self.signer.account())?,
+                AccountTurnState::Running,
+            ))
         } else {
-            AccountActivity::Idle
-        };
-        Some((account, status))
+            Some((account?, AccountTurnState::Idle))
+        }
     }
 
     /// Whether the thread's agent process is running, as far as Fronde knows.

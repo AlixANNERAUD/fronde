@@ -109,14 +109,14 @@ impl ThreadControl for ThreadBridge {
                     other => background_text(&other),
                 };
                 AccountStatus {
-                    name: load.account,
-                    provider: load.provider,
+                    name: load.activity.account,
+                    provider: load.activity.provider,
                     default: load.default,
                     windows,
                     background,
-                    running: load.running,
-                    idle: load.idle,
-                    queued: load.queued,
+                    running: load.activity.running,
+                    idle: load.activity.idle,
+                    queued: load.activity.queued,
                 }
             })
             .collect()

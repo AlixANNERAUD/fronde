@@ -58,7 +58,7 @@ pub use children::{
     StartedChild, TurnResult, final_answer, may_access,
 };
 pub use fronde_protocol::usage::Background;
-use fronde_protocol::usage::{AccountUsage, background};
+use fronde_protocol::usage::{AccountActivity, AccountUsage, background};
 
 /// The main thread's title.
 const MAIN_TITLE: &str = "Fronde";
@@ -657,7 +657,7 @@ impl Accounts {
     }
 }
 
-pub(crate) enum AccountActivity {
+pub(crate) enum AccountTurnState {
     Running,
     Idle,
     Queued,
@@ -666,14 +666,10 @@ pub(crate) enum AccountActivity {
 /// A subscription account's usage and the current load on its agent processes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AccountLoad {
-    pub account: String,
-    pub provider: String,
+    pub activity: AccountActivity,
     pub default: bool,
     pub usage: Option<AccountUsage>,
     pub background: Background,
-    pub running: usize,
-    pub idle: usize,
-    pub queued: usize,
 }
 
 /// The registry as every thread's assistant reaches it: set once it is made; weak, since it
@@ -1361,17 +1357,17 @@ impl Threads {
         self.changes.0.subscribe()
     }
 
-    /// Every configured account, in name order. Count only connected processes and turns
-    /// waiting for a pool slot. These counts use the same watch as the thread list.
+    /// Every configured account, in name order. Count running turns, idle connected agent
+    /// processes and turns waiting for a pool slot. Use the same watch as the thread list.
     pub fn loads(&self) -> Vec<AccountLoad> {
         let mut counts = HashMap::<_, (usize, usize, usize)>::new();
         for assistant in lock(&self.pool.members).iter().filter_map(Weak::upgrade) {
             if let Some((account, status)) = assistant.account_activity() {
                 let (running, idle, queued) = counts.entry(account).or_default();
                 match status {
-                    AccountActivity::Running => *running += 1,
-                    AccountActivity::Idle => *idle += 1,
-                    AccountActivity::Queued => *queued += 1,
+                    AccountTurnState::Running => *running += 1,
+                    AccountTurnState::Idle => *idle += 1,
+                    AccountTurnState::Queued => *queued += 1,
                 }
             }
         }
@@ -1387,17 +1383,19 @@ impl Threads {
                     .as_ref()
                     .and_then(|book| book.get(&binding.account));
                 AccountLoad {
-                    account: binding.account.clone(),
-                    provider: binding.provider.clone(),
+                    activity: AccountActivity {
+                        account: binding.account.clone(),
+                        provider: binding.provider.clone(),
+                        running,
+                        idle,
+                        queued,
+                    },
                     default: self
                         .accounts
                         .default_of(&binding.provider)
                         .is_some_and(|default| default.account == binding.account),
                     background: background(usage.as_ref(), self.limits().reserve, now),
                     usage,
-                    running,
-                    idle,
-                    queued,
                 }
             })
             .collect()

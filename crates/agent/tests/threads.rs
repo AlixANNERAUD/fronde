@@ -565,7 +565,7 @@ async fn wait_for_load(threads: &Threads, expected: (usize, usize, usize)) {
     timeout(WAIT, async {
         loop {
             let loads = threads.loads();
-            let load = &loads[0];
+            let load = &loads[0].activity;
             if (load.running, load.idle, load.queued) == expected {
                 return;
             }

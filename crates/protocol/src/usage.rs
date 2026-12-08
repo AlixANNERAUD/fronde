@@ -13,9 +13,11 @@ use std::str::FromStr;
 pub struct AccountActivity {
     pub account: String,
     pub provider: String,
+    #[serde(default)]
     pub running: usize,
     #[serde(default)]
     pub idle: usize,
+    #[serde(default)]
     pub queued: usize,
 }
 

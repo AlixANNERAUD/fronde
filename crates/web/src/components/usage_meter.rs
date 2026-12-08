@@ -93,7 +93,7 @@ pub fn UsageMeter(usage: Usage) -> Element {
                 div {
                     id: PANEL,
                     role: "group",
-                    aria_label: "Utilisation de l'abonnement",
+                    aria_label: "Utilisation des abonnements",
                     class: "bg-popover text-popover-foreground absolute top-full right-0 z-20 mt-1 flex max-h-[70dvh] w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto rounded-md border p-3 text-sm shadow-md",
                     if usage.accounts.is_empty() {
                         if let Some(details) = summary {

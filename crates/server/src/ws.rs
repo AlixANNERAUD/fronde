@@ -172,13 +172,7 @@ pub fn usage_message(threads: &Threads) -> Option<ServerMsg> {
         .into_iter()
         .map(|load| {
             usage.extend(load.usage);
-            fronde_protocol::usage::AccountActivity {
-                account: load.account,
-                provider: load.provider,
-                running: load.running,
-                idle: load.idle,
-                queued: load.queued,
-            }
+            load.activity
         })
         .collect();
     Some(ServerMsg::Usage {

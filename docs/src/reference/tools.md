@@ -403,8 +403,9 @@ and `resets_at` in UTC. An unknown value is `null`. `background` is `allowed (he
 time is unknown, or `unknown` if no reading decides. Headroom is the smallest distance from
 current usage to the reserve limit across the guarded windows.
 
-`running` counts connected processes in a turn, `idle` counts connected processes between
-turns, and `queued` counts turns waiting for a pool slot.
+`running` counts active turns, including those whose agent process is connecting. `idle`
+counts agent processes that stay connected between turns. `queued` counts turns waiting
+for a pool slot.
 
 ## Threads
 
