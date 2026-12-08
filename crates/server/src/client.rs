@@ -122,6 +122,27 @@ pub enum Command {
         #[arg(long)]
         title: String,
     },
+    /// Propose a change for the owner to approve.
+    Propose {
+        #[command(flatten)]
+        connection: Connection,
+        #[command(subcommand)]
+        target: ProposalTarget,
+    },
+    /// Propose changes to the shared skills.
+    Skill {
+        #[command(flatten)]
+        connection: Connection,
+        #[command(subcommand)]
+        action: SkillCommand,
+    },
+    /// Propose changes to memory.
+    Memory {
+        #[command(flatten)]
+        connection: Connection,
+        #[command(subcommand)]
+        action: MemoryCommand,
+    },
     /// Print the bundled Python module.
     PythonModule,
 }
@@ -192,6 +213,75 @@ pub enum Policy {
     Allow,
 }
 
+#[derive(Subcommand)]
+pub enum ProposalTarget {
+    Skill(SkillProposal),
+    Memory(MemoryProposal),
+}
+
+#[derive(Subcommand)]
+pub enum SkillCommand {
+    /// Propose a new or revised skill.
+    Propose(SkillProposal),
+}
+
+#[derive(Subcommand)]
+pub enum MemoryCommand {
+    /// Propose a memory change.
+    Propose(MemoryProposal),
+}
+
+#[derive(Args)]
+pub struct SkillProposal {
+    /// Local directory containing SKILL.md. Its name becomes the skill name.
+    directory: PathBuf,
+}
+
+impl SkillProposal {
+    fn arguments(&self) -> Result<Map<String, Value>> {
+        let directory = self.directory.canonicalize().with_context(|| {
+            format!(
+                "cannot open the skill directory {}",
+                self.directory.display()
+            )
+        })?;
+        let name = directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .context("pass a named skill directory with a UTF-8 name")?;
+        let path = directory.join("SKILL.md");
+        let content = std::fs::read_to_string(&path).with_context(|| {
+            format!(
+                "cannot read {}. Pass a directory with a UTF-8 SKILL.md",
+                path.display()
+            )
+        })?;
+        object(json!({"name": name, "content": content}))
+    }
+}
+
+#[derive(Args)]
+pub struct MemoryProposal {
+    #[arg(value_parser = ["user", "memory", "journal"])]
+    file: String,
+    /// Text to add or the replacement text. Use an empty string to remove a line.
+    text: String,
+    /// Exact text to replace. Omit to add a line.
+    #[arg(long)]
+    old: Option<String>,
+}
+
+impl MemoryProposal {
+    fn arguments(&self) -> Result<Map<String, Value>> {
+        object(match &self.old {
+            Some(old) => {
+                json!({"file": self.file, "operation": "replace", "old": old, "new": self.text})
+            }
+            None => json!({"file": self.file, "operation": "add", "text": self.text}),
+        })
+    }
+}
+
 type Client = RunningService<RoleClient, ClientConfig>;
 
 impl Command {
@@ -223,6 +313,9 @@ impl Command {
             ) => (&options.connection, Some(options.timeout)),
             Self::Ask { connection, .. }
             | Self::Lease { connection, .. }
+            | Self::Propose { connection, .. }
+            | Self::Skill { connection, .. }
+            | Self::Memory { connection, .. }
             | Self::Service(
                 ServiceCommand::Add { connection, .. } | ServiceCommand::Remove { connection, .. },
             ) => (connection, None),
@@ -302,6 +395,22 @@ impl Command {
                     }))?,
                 ))
             }
+            Self::Propose {
+                target: ProposalTarget::Skill(proposal),
+                ..
+            }
+            | Self::Skill {
+                action: SkillCommand::Propose(proposal),
+                ..
+            } => Some(("skill_propose", proposal.arguments()?)),
+            Self::Propose {
+                target: ProposalTarget::Memory(proposal),
+                ..
+            }
+            | Self::Memory {
+                action: MemoryCommand::Propose(proposal),
+                ..
+            } => Some(("memory_propose", proposal.arguments()?)),
             _ => None,
         };
         let mut client = connect(connection.url.as_deref()).await?;
@@ -466,7 +575,11 @@ impl Command {
                 write_services(out, &service_entries(services)?)?;
                 next
             }
-            Self::Lease { .. } | Self::Service(_) => {
+            Self::Lease { .. }
+            | Self::Service(_)
+            | Self::Propose { .. }
+            | Self::Skill { .. }
+            | Self::Memory { .. } => {
                 let (name, arguments) = call.expect("tool call prepared before connecting");
                 let (result, next) = call_tool(client, name, arguments).await?;
                 write_json(out, &result)?;

@@ -3566,3 +3566,156 @@ async fn report_publishes_to_the_thread_and_requires_sign_in_to_read() {
         "{stderr}"
     );
 }
+
+#[tokio::test]
+async fn proposals_require_approval_and_reach_the_next_home() {
+    use serde_json::{Value, json};
+    use std::fs;
+
+    async fn proposal_card(socket: &mut Socket) -> (u64, String) {
+        use fronde_protocol::Card;
+        loop {
+            if let Event::Request {
+                id,
+                card: Card::Form {
+                    message, submit, ..
+                },
+                ..
+            } = next_entry(socket).await.event
+            {
+                assert_eq!(submit.as_deref(), Some("Approuver"));
+                return (id, message);
+            }
+        }
+    }
+
+    fn result(output: std::process::Output) -> Value {
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let (address, seen) = start(directory.path()).await;
+    let cookie = sign_in(address).await;
+    let mut socket = open_chat(address, &cookie).await;
+    hello(&mut socket, 0, None).await;
+
+    let data = directory.path().join("data");
+    let memory = data.join("memory/MEMORY.md");
+    let draft = directory.path().join("monthly-review");
+    fs::create_dir(&draft).unwrap();
+    let draft_file = draft.join("SKILL.md");
+    let skills = data.join("skills");
+    let skill = skills.join("monthly-review/SKILL.md");
+    let command = |arguments: Vec<std::ffi::OsString>| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"));
+        command
+            .args(arguments)
+            .env("FRONDE_URL", format!("http://{address}"))
+            .env("FRONDE_HUB_TOKEN", TOKEN)
+            .env_remove("FRONDE_LOG")
+            .kill_on_drop(true);
+        tokio::spawn(async move { timeout(WAIT, command.output()).await.unwrap().unwrap() })
+    };
+
+    let approve = || Response::Form {
+        values: Default::default(),
+    };
+    let memory_proposal = || {
+        command(
+            ["memory", "propose", "memory", "Review monthly"]
+                .map(Into::into)
+                .into(),
+        )
+    };
+    for (response, status) in [(Response::Decline, "declined"), (approve(), "applied")] {
+        let output = memory_proposal();
+        let (id, message) = proposal_card(&mut socket).await;
+        assert!(message.contains("+- Review monthly"), "{message}");
+        assert_eq!(fs::read_to_string(&memory).unwrap(), "");
+        say(&mut socket, ClientMsg::Answer { id, response }).await;
+        assert_eq!(result(output.await.unwrap())["status"], status);
+    }
+    assert_eq!(fs::read_to_string(&memory).unwrap(), "- Review monthly\n");
+
+    let stale = memory_proposal();
+    let (id, _) = proposal_card(&mut socket).await;
+    fs::write(&memory, "- Review monthly\n- Keep receipts\n").unwrap();
+    say(
+        &mut socket,
+        ClientMsg::Answer {
+            id,
+            response: approve(),
+        },
+    )
+    .await;
+    let stale = stale.await.unwrap();
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("memory changed during review"));
+
+    for (before, after) in [
+        (None, "Check the balance"),
+        (Some("Check the balance"), "Check every receipt"),
+    ] {
+        fs::write(&draft_file, format!("# Monthly review\n{after}\n")).unwrap();
+        let output = command(vec![
+            "propose".into(),
+            "skill".into(),
+            draft.clone().into_os_string(),
+        ]);
+        let (id, message) = proposal_card(&mut socket).await;
+        assert!(message.contains(&format!("+{after}")), "{message}");
+        if let Some(before) = before {
+            assert!(message.contains(&format!("-{before}")), "{message}");
+            assert!(fs::read_to_string(&skill).unwrap().contains(before));
+        } else {
+            assert!(!skill.exists());
+        }
+        say(
+            &mut socket,
+            ClientMsg::Answer {
+                id,
+                response: approve(),
+            },
+        )
+        .await;
+        assert_eq!(
+            result(output.await.unwrap()),
+            json!({
+                "status": "applied", "file": "skills/monthly-review/SKILL.md"
+            })
+        );
+    }
+    let history = Command::new("git")
+        .current_dir(&skills)
+        .args(["log", "--format=%s"])
+        .output()
+        .unwrap();
+    assert!(history.status.success());
+    assert_eq!(
+        String::from_utf8(history.stdout).unwrap().lines().count(),
+        2
+    );
+
+    say(
+        &mut socket,
+        ClientMsg::Send {
+            text: "Hello".into(),
+            thread: None,
+        },
+    )
+    .await;
+    until_turn_ended(&mut socket).await;
+    let home = seen.lock().unwrap().as_ref().unwrap().home.clone();
+    assert_eq!(
+        fs::read_to_string(home.join(".claude/skills/monthly-review/SKILL.md")).unwrap(),
+        "# Monthly review\nCheck every receipt\n"
+    );
+    assert!(!home.join(".claude/skills/.git").exists());
+    let instructions = fs::read_to_string(home.join(".claude/CLAUDE.md")).unwrap();
+    assert!(instructions.contains("- Review monthly\n- Keep receipts"));
+}

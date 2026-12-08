@@ -1,7 +1,14 @@
 # Review proposals
 
 Ask Fronde to propose a reusable procedure as a skill or a fact from a task as a memory entry.
-Git must be on the node's `PATH` for the
+You can also submit a proposal from a shell that is connected to the hub.
+
+```sh
+fronde propose skill ./monthly-review
+fronde propose memory memory "Review the account at the end of each month."
+```
+
+The skill command reads `monthly-review/SKILL.md`. Git must be on the node's `PATH` for the
 node to apply a skill proposal.
 
 1. Open the proposal card in the chat. It appears in the calling thread, or in the main thread

@@ -479,6 +479,11 @@ the history gives no reason, the entry says so.
   writes for facts the owner states or confirms and edits that add no new facts. Expected:
   durable changes derived from work go through a card. Observed: to observe.
 
+- 2026-12-08, `feat(cli): submit skill and memory proposals`. Surface: proposal command help
+  and results. Change: accept a local skill draft or a memory edit and report the decision.
+  Expected: scripts use the same approval as tool calls. Observed: to observe. Evaluation:
+  `proposals_require_approval_and_reach_the_next_home` checks the card and the resulting files.
+
 ## Publish a report
 
 - 2026-12-09. Surface: `crates/server/src/client.rs` `publish_report` and
