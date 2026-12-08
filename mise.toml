@@ -40,6 +40,11 @@ _.path = ["{{config_root}}/agent/node_modules/.bin"]
 description = "Install the Claude and Codex ACP adapters from agent/package-lock.json into agent/node_modules"
 run = "npm ci --prefix agent --omit=dev"
 
+[tasks.agent-antigravity]
+description = "Install the pinned Antigravity CLI and print its path"
+tools = { "aqua:google-antigravity/antigravity-cli" = "1.5.21" }
+run = "command -v agy"
+
 [tasks.format]
 description = "Format the code"
 run = [
