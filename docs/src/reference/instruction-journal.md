@@ -346,6 +346,11 @@ the history gives no reason, the entry says so.
   `moved`. Change: add "The tab left <origin>: take a new snapshot, then try again." Rationale:
   say why the command did nothing. Expected: the agent reads the page again before it acts.
   Observed: to observe. Scope: general. Evaluation: `extension/test/pages.test.ts`.
+- 2026-12-08, commit `fix: check the time limit and the header rule of a gateway request`.
+  Surface: `runner.ts` `runFetch`. Change: add "Send a whole timeout_ms from 1 to 600000, or leave
+  it out." Rationale: a value out of range gave an unclear browser error. Expected: the agent
+  sends a value in range. Observed: to observe. Scope: general. Evaluation:
+  `extension/test/runner.test.ts`.
 
 ## Surfaces
 

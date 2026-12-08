@@ -4,7 +4,7 @@ import type { HeaderList } from "./protocol.ts";
 
 // Above the identifiers of the rules of `redirects.ts`.
 let nextRule = 1_000_000;
-// One request at a time for one address, so that two rules never match the same request.
+// One request at a time for one address, so that two rules never set headers on the same request.
 const busy = new Map<string, Promise<void>>();
 
 /** Removes the rules that an earlier background page left. */
@@ -15,7 +15,18 @@ export async function clearRules(): Promise<void> {
   });
 }
 
+/**
+ * A rule's `urlFilter` has no escape: `*` matches any text, `^` a separator and `|` an end. A
+ * request whose headers a rule sets carries them percent-encoded, which means the same address.
+ */
+export function literalAddress(url: string): string {
+  return url.replace(/[*^|]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+/** `url` comes from `literalAddress`. */
 export async function forceHeaders(url: string, headers: HeaderList): Promise<() => Promise<void>> {
+  // Nothing to set, so nothing to wait for.
+  if (headers.length === 0) return async () => undefined;
   while (busy.has(url)) await busy.get(url);
   let done = (): void => undefined;
   busy.set(url, new Promise((resolve) => (done = resolve)));
@@ -25,7 +36,6 @@ export async function forceHeaders(url: string, headers: HeaderList): Promise<()
     busy.delete(url);
     done();
   };
-  if (headers.length === 0) return release;
   try {
     await browser.declarativeNetRequest.updateSessionRules({
       addRules: [
@@ -39,6 +49,7 @@ export async function forceHeaders(url: string, headers: HeaderList): Promise<()
           },
           condition: {
             urlFilter: `|${url}|`,
+            isUrlFilterCaseSensitive: true,
             initiatorDomains: [new URL(browser.runtime.getURL("")).hostname],
             resourceTypes: ["xmlhttprequest"],
           },

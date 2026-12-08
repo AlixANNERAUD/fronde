@@ -140,6 +140,23 @@ describe("request runner", () => {
     });
   });
 
+  test("refuses a time limit out of range, before it sets a header rule", async () => {
+    const run = dependencies();
+    for (const timeout_ms of [0, -1, 1.5, 600_001, Number.NaN]) {
+      await expect(runFetch({ method: "POST", url: origin, timeout_ms }, run.result)).rejects.toMatchObject({
+        code: "invalid_request",
+      });
+    }
+    expect([run.forced, run.calls]).toEqual([[], []]);
+  });
+
+  test("keeps the pattern characters of an address literal when a rule matches it", async () => {
+    const run = dependencies();
+    await runFetch({ method: "POST", url: `${origin}/a?q=*|^` }, run.result);
+    await runFetch({ method: "GET", url: `${origin}/a?q=*` }, run.result);
+    expect(run.calls.map((call) => call.url)).toEqual([`${origin}/a?q=%2A%7C%5E`, `${origin}/a?q=*`]);
+  });
+
   test("reports a browser failure and releases the header rule", async () => {
     const run = dependencies(() => {
       throw new TypeError("Failed to fetch");

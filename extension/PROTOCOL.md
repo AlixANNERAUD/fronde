@@ -159,8 +159,9 @@ at once.
  "body": "eyJ9", "max_response_bytes": 1048576, "timeout_ms": 30000}
 ```
 
-`headers`, `body`, `max_response_bytes` and `timeout_ms` are optional. The extension runs `fetch`
-with `credentials: "include"`, so the browser adds its own cookies.
+`headers`, `body`, `max_response_bytes` and `timeout_ms` are optional. `timeout_ms` is a whole
+number from 1 to 600000, and 60000 by default. The extension runs `fetch` with
+`credentials: "include"`, so the browser adds its own cookies.
 
 Request headers:
 
@@ -170,6 +171,8 @@ Request headers:
   `proxy-`, `sec-` or `access-control-request-`.
 - The extension sets `origin` and `referer` to the given values. Without an `origin` header, a
   request other than `GET` and `HEAD` carries the origin of `url`.
+- When the extension sets `origin` or `referer`, it sends `*`, `^` and `|` of `url`
+  percent-encoded.
 
 Result value:
 

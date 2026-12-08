@@ -115,7 +115,7 @@ function site(hosts: string[]): Server {
         "content-disposition": 'attachment; filename="export.csv"',
       });
     }
-    if (request.url === "/api/echo") {
+    if (request.url?.split("?")[0] === "/api/echo") {
       const { authorization, cookie, origin, referer } = request.headers;
       const body = await bodyOf(request);
       return send("application/json", JSON.stringify({ authorization, cookie, origin, referer, body }));
@@ -255,7 +255,8 @@ describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, ()
       type: "fetch",
       service: "bank",
       method: "POST",
-      url: `${origin}/api/echo`,
+      // The characters that mean something in a rule's pattern.
+      url: `${origin}/api/echo?q=A*b|c^d`,
       headers: [
         ["authorization", "Bearer {{fronde:authorization}}"],
         ["referer", `${origin}/application`],

@@ -1,4 +1,5 @@
 // Runs a gateway request with the browser's cookies.
+import { literalAddress } from "./force_headers.ts";
 import { type Gate, originOf } from "./gate.ts";
 import { hasPlaceholder, substitute, type Vault } from "./placeholders.ts";
 import {
@@ -36,6 +37,7 @@ const FORCED = new Set(["origin", "referer"]);
 /** `body` is already decoded, and the browser keeps the cookies. */
 const HIDDEN_RESPONSE = new Set(["content-encoding", "content-length", "set-cookie", "transfer-encoding"]);
 const DEFAULT_TIMEOUT_MS = 60_000;
+const MAX_TIMEOUT_MS = 600_000;
 
 export interface RunnerDependencies {
   fetch: typeof fetch;
@@ -130,11 +132,16 @@ export async function runFetch(
     forced.push(["origin", origin]);
   }
   const limit = Math.max(0, Math.min(request.max_response_bytes ?? MAX_BODY_BYTES, MAX_BODY_BYTES));
-  const release = await dependencies.forceHeaders(url.href, forced);
-  const signal = AbortSignal.timeout(request.timeout_ms ?? DEFAULT_TIMEOUT_MS);
-  const redirects = dependencies.watchRedirects(url.href);
+  const timeout = request.timeout_ms ?? DEFAULT_TIMEOUT_MS;
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > MAX_TIMEOUT_MS) {
+    throw new RequestError("invalid_request", `Send a whole timeout_ms from 1 to ${MAX_TIMEOUT_MS}, or leave it out.`);
+  }
+  const address = forced.length ? literalAddress(url.href) : url.href;
+  const release = await dependencies.forceHeaders(address, forced);
+  const signal = AbortSignal.timeout(timeout);
+  const redirects = dependencies.watchRedirects(address);
   try {
-    const response = await dependencies.fetch(url.href, {
+    const response = await dependencies.fetch(address, {
       method,
       headers,
       body: body ?? null,
@@ -143,7 +150,7 @@ export async function runFetch(
       cache: "no-store",
       signal,
     });
-    const finalUrl = response.url || url.href;
+    const finalUrl = response.url || address;
     // The session rules stop a redirect to a site that is not allowed. Check the result too.
     await gate.require(originOf(finalUrl));
     const { bytes, truncated } = await readCapped(response, limit);
