@@ -1,10 +1,10 @@
 //! Files Fronde installs before it starts a thread's agent: its instructions and skills, the
-//! Python module, and for a Codex account its Codex home.
+//! Python module, and the shared directories of Codex and Antigravity accounts.
 
 use anyhow::{Context, ensure};
 use fronde_agent::acp::AgentSpec;
 use fronde_agent::assistant::Connector;
-use fronde_agent::provider::{Instructions, Provider};
+use fronde_agent::provider::{Instructions, Provider, Skills};
 use fronde_hub::memory::Core;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
@@ -13,7 +13,9 @@ use std::io::{self, ErrorKind};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+static ANTIGRAVITY_FILES: Mutex<()> = Mutex::new(());
 
 pub(crate) fn connector(
     start: Connector,
@@ -43,7 +45,18 @@ pub(crate) fn connector(
 }
 
 fn prepare(spec: &mut AgentSpec, data: &Path, path: String) -> anyhow::Result<()> {
-    prepare_provider_files(spec, data)?;
+    if spec.provider.id == Provider::AGY.id {
+        let account = spec
+            .account
+            .clone()
+            .context("an Antigravity agent starts on an account")?;
+        // Threads on the same account replace the same skills directory.
+        let _files = ANTIGRAVITY_FILES.lock().expect("Antigravity file lock");
+        let account_home = crate::antigravity::prepare_agent(spec, data, &account)?;
+        prepare_provider_files(spec, data, Some(&account_home))?;
+    } else {
+        prepare_provider_files(spec, data, None)?;
+    }
     if spec.provider.id == Provider::CODEX.id {
         let account = spec
             .account
@@ -93,7 +106,11 @@ fn join_paths(name: &str, paths: impl IntoIterator<Item = PathBuf>) -> anyhow::R
         .map_err(|_| anyhow::anyhow!("the agent's {name} must be valid UTF-8"))
 }
 
-fn prepare_provider_files(spec: &mut AgentSpec, data: &Path) -> anyhow::Result<()> {
+fn prepare_provider_files(
+    spec: &mut AgentSpec,
+    data: &Path,
+    account_home: Option<&Path>,
+) -> anyhow::Result<()> {
     let Some(files) = spec.provider.home_files else {
         return Ok(());
     };
@@ -144,13 +161,42 @@ fn prepare_provider_files(spec: &mut AgentSpec, data: &Path) -> anyhow::Result<(
 
     let _skills = fronde_hub::skills::lock();
     let source = data.join("skills");
-    let skills = spec.home.join(files.skills);
+    let skills = match files.skills {
+        Skills::ThreadHome(path) => spec.home.join(path),
+        Skills::AccountHome(path) => account_home
+            .context("the account has no home directory")?
+            .join(path),
+    };
     private_directory(skills.parent().expect("skills are in the home"))?;
     replace_skills(&source, &skills)
         .with_context(|| format!("cannot copy {} to {}", source.display(), skills.display()))
 }
 
-fn private_directory(path: &Path) -> anyhow::Result<()> {
+/// Locks `<data>/accounts/<account>/login.lock`, which no agent can write: one login of an
+/// account at a time across server and terminal processes. Keep the file so all processes
+/// lock the same file.
+pub(crate) fn lock_login(account_directory: &Path) -> anyhow::Result<std::fs::File> {
+    let path = account_directory.join("login.lock");
+    let file = fronde_fs::private_options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .with_context(|| format!("cannot open the lock file {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err(anyhow::Error::new(fronde_agent::sign_in::LoginBusy)
+                .context(format!("cannot lock {}", path.display())))
+        }
+        Err(std::fs::TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("cannot lock {}", path.display()))
+        }
+    }
+}
+
+pub(crate) fn private_directory(path: &Path) -> anyhow::Result<()> {
     fronde_fs::create_dir_all(path)?;
     // The agent can edit its home. A redirected path could point outside it.
     ensure!(
@@ -176,7 +222,7 @@ fn replace_skills(source: &Path, destination: &Path) -> io::Result<()> {
     }
 }
 
-fn is_directory_entry(metadata: &fs::Metadata) -> bool {
+pub(crate) fn is_directory_entry(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::FileTypeExt as _;

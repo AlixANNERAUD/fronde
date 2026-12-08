@@ -273,8 +273,7 @@ pub struct AccountConfig {
     #[serde(default)]
     pub default: bool,
     /// The token `claude setup-token` printed; a stored one is stored for [`CLAUDE_ORIGIN`].
-    /// Required on Claude: an `Option` so that its absence is refused with how to fix it, and
-    /// refused on Codex, whose accounts sign in by device code (`fronde account login`).
+    /// Required for Claude. Codex and Antigravity use `fronde account login`.
     pub oauth_token: Option<Secret>,
 }
 
@@ -294,8 +293,7 @@ pub struct Account {
     pub provider: String,
     /// Whether it is its provider's default.
     pub default: bool,
-    /// Where its token comes from; `None` for the legacy form without a token, and for a Codex
-    /// account, whose sign-in is a file in its Codex home.
+    /// Where its token comes from. Codex and Antigravity keep credentials in account files.
     pub token: Option<Secret>,
     /// Which part of the file it was read from.
     pub form: AccountForm,
@@ -326,6 +324,11 @@ pub fn sign_in_vars(provider: &str) -> &'static [&'static str] {
             "AWS_BEARER_TOKEN_BEDROCK",
         ],
         "codex" => &["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"],
+        "agy" => &[
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+        ],
         _ => &[],
     }
 }
@@ -342,6 +345,15 @@ pub fn sign_in_prefixes(provider: &str) -> &'static [&'static str] {
             "CLAUDE_CODE_OAUTH_",
             "CLAUDE_CODE_API_KEY_",
             "CLAUDE_CODE_CLIENT_",
+        ],
+        "agy" => &[
+            "GEMINI_",
+            "GOOGLE_",
+            "AGY_",
+            "ANTIGRAVITY_",
+            "JETSKI_",
+            "CLOUDSDK_",
+            "CLOUD_CODE_",
         ],
         // Fronde sets CODEX_HOME itself: an exact name it sets wins over a dropped prefix.
         "codex" => &[
@@ -863,25 +875,18 @@ fn tasks_limit<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D:
 /// The origin a stored `[agent] oauth_token` is stored for: Claude's API, which it opens.
 pub const CLAUDE_ORIGIN: &str = "https://api.anthropic.com";
 
-/// The providers a thread may run on: `[agent]` holds the settings they share and Claude's
-/// command; Codex runs `codex-acp` from the agent's `PATH`.
-pub const PROVIDERS: [&str; 2] = ["claude", "codex"];
-
-/// Providers named in the plans but not built: refused with a word saying so.
-const PLANNED_PROVIDERS: [&str; 3] = ["gemini", "antigravity", "agy"];
+/// The providers a thread may run on. `[agent]` holds their shared settings and Claude's command.
+pub const PROVIDERS: [&str; 3] = ["claude", "codex", "agy"];
 
 /// Checks that a thread may run on `provider`: one of [`PROVIDERS`].
 pub fn check_provider(provider: &str) -> anyhow::Result<()> {
     if PROVIDERS.contains(&provider) {
         return Ok(());
     }
-    if PLANNED_PROVIDERS.contains(&provider.to_ascii_lowercase().as_str()) {
-        bail!("only claude and codex are configured; Gemini/Antigravity is planned");
-    }
-    bail!("unknown provider {provider:?}; use claude or codex");
+    bail!("unknown provider {provider:?}; use claude, codex or agy");
 }
 
-/// The provider whose accounts sign in by device code, with no token in the configuration.
+/// The provider whose accounts sign in by device code.
 pub const CODEX: &str = "codex";
 
 impl Default for AgentConfig {
@@ -1604,12 +1609,12 @@ fn check_accounts(config: &Config) -> anyhow::Result<()> {
         }
         check_provider(&account.provider)
             .with_context(|| format!("[accounts.{name}] provider = {:?}", account.provider))?;
-        if account.provider == CODEX {
+        if account.provider != LEGACY_PROVIDER {
             if account.oauth_token.is_some() {
                 bail!(
-                    "[accounts.{name}] is a Codex account, which signs in by device code and \
-                     takes no oauth_token: remove the line, then run `fronde account login \
-                     {name}` or send a message in a thread on it"
+                    "[accounts.{name}] takes no oauth_token for {}: remove the line, then run \
+                     `fronde account login {name}` or send a message in a thread on it",
+                    account.provider
                 );
             }
             continue;

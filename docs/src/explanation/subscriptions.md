@@ -21,8 +21,7 @@ requests. Claude Code speaks it through its
 
 - Fronde runs the official client on its official sign-in, not an imitation of it.
 - Fronde gets the agent's own loop: tool use, context management, web search, resumable sessions.
-- The same client code drives other agents that speak ACP: Claude and Codex today, Antigravity
-  **planned** (see [Other providers](#other-providers)).
+- The same client code drives Claude, Codex and Antigravity. Antigravity speaks ACP directly.
 
 The adapters are locked in `agent/package-lock.json` and installed with `mise run agent`, or into
 the container image, so an update of an adapter is a reviewed change.
@@ -53,13 +52,11 @@ that an agent planted there would act outside the sandbox too (see
   session's developer instructions: Codex reads its global `AGENTS.md` from the Codex home, which
   the account's threads share. Its skills go to `.agents/skills` in the thread's home. It lists
   its models as a config option of category `model`, as Claude does.
-- **Gemini** means **Antigravity** (`agy acp`), **planned**: on a personal subscription, Gemini
-  CLI was replaced by Antigravity in June 2026. It is a closed-source native binary (its sandbox
-  grant is its directory). Its sign-in is a cached interactive login (`agy acp --login`); whether
-  it takes MCP servers from the client, with which headers, and how it lists models, is not
-  documented and must be checked first. Third-party bridges warn of a terms-of-service risk and
-  are not used. It needs a sign-in design of its own, and a `[providers.<id>]` table if its
-  settings differ.
+- **Antigravity** runs through `agy acp`. The owner signs in through a Google page and pastes
+  an authorization code. Each account keeps its sign-in and sessions in its own Gemini
+  directory. Fronde sends the thread's instructions with the session's system prompt and
+  declares the hub as an MCP server over ACP. Antigravity runs only on turns the owner starts.
+  See [Connect an Antigravity account](../how-to/connect-an-antigravity-account.md).
 
 Until a provider's permission options are read, its profile offers no lasting option and none on
 a mode switch: a new provider never inherits Claude's lists.
@@ -156,3 +153,5 @@ terminal.
 A subscription is meant for a person using their own agent, and comes with usage limits. Fronde
 is built for exactly that: one owner, one conversation, the owner's own machine. It is not a way
 to serve other people from one subscription.
+
+Antigravity sends no subscription quota readings over ACP. Fronde makes no separate quota request.

@@ -172,6 +172,16 @@ fn account_line(
             crate::codex::home(data, name),
         ));
     }
+    if account.provider == fronde_agent::provider::Provider::AGY.id {
+        let home = crate::antigravity::home(data, name);
+        return Ok(if crate::antigravity::signed_in(&home) {
+            format!("{head}: signed in (credential file exists)")
+        } else {
+            format!(
+                "{head}: run `fronde account login {name} --config <your fronde.toml>`, or send a message and paste the authorization code into the card"
+            )
+        });
+    }
     let token = match &account.token {
         None => {
             return Ok(format!(

@@ -1620,7 +1620,7 @@ async fn threads_list_shows_children_and_models() {
     .await
     .expect("the models were never learnt");
 
-    // A model the provider does not offer, an unknown provider, a planned one and one without an
+    // A model the provider does not offer, an unknown provider and ones without an
     // account are refused, saying what may be chosen.
     for (arguments, expected) in [
         (
@@ -1629,9 +1629,12 @@ async fn threads_list_shows_children_and_models() {
         ),
         (
             json!({"task": TASK, "provider": "mistral"}),
-            "use claude or codex",
+            "use claude, codex or agy",
         ),
-        (json!({"task": TASK, "provider": "gemini"}), "planned"),
+        (
+            json!({"task": TASK, "provider": "gemini"}),
+            "unknown provider",
+        ),
         (
             json!({"task": TASK, "provider": "codex"}),
             "choose one of: claude",

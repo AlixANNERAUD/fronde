@@ -106,7 +106,7 @@ impl PasteLogin {
         let status = tokio::time::timeout(CODE_LIFETIME, child.wait())
             .await
             .context("the sign-in expired; start it again")??;
-        check_status(status)?;
+        check_status(status).context(LoginFailure::NotCompleted)?;
         (self.install)()
     }
 }
@@ -303,10 +303,7 @@ fn output(child: &mut tokio::process::Child) -> anyhow::Result<mpsc::UnboundedRe
 }
 
 fn check_status(status: std::process::ExitStatus) -> anyhow::Result<()> {
-    ensure!(
-        status.success(),
-        "the sign-in did not complete ({status}): the code expired or was refused; start it again"
-    );
+    ensure!(status.success(), "the login program ended with {status}");
     Ok(())
 }
 

@@ -361,7 +361,7 @@ impl Assistant {
             late: Mutex::new(Vec::new()),
             answer_pause: Mutex::new(None),
         });
-        let budget = limits.wakes_without_owner;
+        let budget = assistant.wake_budget();
         let wakes::Replay {
             open,
             mut queue,
@@ -384,9 +384,11 @@ impl Assistant {
                 wake,
                 after,
                 delivered: false,
-            }) if late.is_empty() => resume = Some((wake, after)),
-            // The late answers go first: this wake, whose prompt never went out, is held with
-            // those waiting, and goes with them.
+            }) if assistant.spec.provider.background_turns && late.is_empty() => {
+                resume = Some((wake, after));
+            }
+            // Hold the undelivered wake when the provider needs an owner turn or a late answer
+            // takes precedence.
             Some(Opened::Wake {
                 wake,
                 delivered: false,
@@ -833,6 +835,14 @@ impl Assistant {
         );
     }
 
+    fn wake_budget(&self) -> usize {
+        if self.spec.provider.background_turns {
+            self.limits.wakes_without_owner
+        } else {
+            0
+        }
+    }
+
     /// Logs `event`, the `ChildEnded` entry of a sub-agent of this thread, and wakes the thread
     /// with it: at once when no turn runs, else once the running turn and the wakes before it
     /// have ended; or holds it for the next message, past the wake budget or once results are
@@ -884,7 +894,7 @@ impl Assistant {
         let held = {
             let mut queue = lock(&self.wakes);
             // Named the reserve's only when nothing else would hold it.
-            let other = unsure || queue.holds(self.limits.wakes_without_owner);
+            let other = unsure || queue.holds(self.wake_budget());
             if other || reserve.is_some() {
                 let reason = match reserve {
                     Some(reserve) if !other => reserve,
@@ -1123,8 +1133,7 @@ impl Assistant {
                     // The message never reached the agent: the results it carried are held
                     // again, for the next one.
                     let returned = if delivered { Vec::new() } else { carried };
-                    let budget =
-                        late || queue.hold_at_end || queue.holds(self.limits.wakes_without_owner);
+                    let budget = late || queue.hold_at_end || queue.holds(self.wake_budget());
                     let hold_waiting = stopped || budget || reserve.is_some();
                     queue.hold_at_end = false;
                     let again = !returned.is_empty();
@@ -1899,6 +1908,7 @@ impl Assistant {
             };
             error.context(failed(kind))
         })?;
+        let paste = matches!(login, Login::Paste(_));
         let (codes, mut code) = mpsc::unbounded_channel();
         let (submit, input) = tokio::sync::oneshot::channel();
         let mut submit = Some(submit);
@@ -1935,8 +1945,8 @@ impl Assistant {
                                     let _ = submit.send(code);
                                 }
                             }
-                            Resolution::Expired | Resolution::Cancelled => {
-                                break Some(Err(anyhow::anyhow!("the sign-in card closed; start sign-in again")
+                            Resolution::Expired | Resolution::Cancelled if paste => {
+                                break Some(Err(anyhow!("the sign-in card closed; start sign-in again")
                                     .context(LoginFailure::NotCompleted)));
                             }
                             _ => {}
@@ -2622,6 +2632,9 @@ pub fn not_installed(provider: &Provider) -> String {
              agent` ou installe `@agentclientprotocol/codex-acp`.",
             crate::provider::CODEX_COMMAND
         );
+    }
+    if provider.id == Provider::AGY.id {
+        return "Impossible de trouver agy : lance `mise run agent-antigravity` et ajoute son dossier au PATH de l'agent.".into();
     }
     "Impossible de démarrer l'agent : lance `mise run agent` ou indique son chemin dans [agent] \
      command."

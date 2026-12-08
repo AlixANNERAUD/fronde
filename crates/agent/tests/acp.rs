@@ -102,7 +102,7 @@ fn expected_meta() -> serde_json::Value {
     serde_json::Value::Object(
         fronde_agent::provider::Provider::CLAUDE
             .session_meta
-            .build()
+            .build("")
             .unwrap(),
     )
 }
@@ -896,4 +896,51 @@ async fn counted_sessions_get_distinct_ids() {
     let (second, ..) = connect(script, None).await;
     assert_eq!(first.session_id(), "fake-session-1");
     assert_eq!(second.session_id(), "fake-session-2");
+}
+
+#[tokio::test]
+async fn antigravity_receives_the_literal_hub_header_and_vendor_prompt() {
+    let mut specification = spec();
+    specification.provider = &fronde_agent::provider::Provider::AGY;
+    assert_eq!(
+        specification.provider.hub_header,
+        fronde_agent::provider::HubHeader::Literal
+    );
+    for resume in [None, Some("earlier-session")] {
+        let (_client, handle, _events) = connect_with(
+            &specification,
+            FakeScript {
+                resume: true,
+                ..FakeScript::default()
+            },
+            resume,
+        )
+        .await;
+        let record = handle.record();
+        let (servers, metadata, has_standard_prompt) = if resume.is_some() {
+            let request = &record.resumes[0];
+            (
+                &request.mcp_servers,
+                request.meta.as_ref(),
+                request.system_prompt.is_some(),
+            )
+        } else {
+            let request = &record.new_sessions[0];
+            (
+                &request.mcp_servers,
+                request.meta.as_ref(),
+                request.system_prompt.is_some(),
+            )
+        };
+        let [McpServer::Http(hub)] = servers.as_slice() else {
+            panic!("expected the hub");
+        };
+        assert_eq!(hub.headers[0].value, "Bearer hub-token");
+        assert_eq!(
+            metadata.unwrap()["antigravity"]["systemPrompt"]["append"],
+            specification.system_prompt
+        );
+        assert!(!has_standard_prompt);
+        assert_eq!(record.modes, ["default"]);
+    }
 }

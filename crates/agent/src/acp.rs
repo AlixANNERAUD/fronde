@@ -1,7 +1,7 @@
 //! ACP client: starts the agent, opens Fronde's session and runs prompt turns.
 
 use crate::confine::Confine;
-use crate::provider::Provider;
+use crate::provider::{ANTIGRAVITY_COMMAND, HubHeader, Provider, SessionMeta};
 use crate::scope::ScopeStop;
 use crate::usage::{Capture, UsageBook};
 use agent_client_protocol::schema::ProtocolVersion;
@@ -32,10 +32,8 @@ use tokio_util::sync::CancellationToken;
 
 pub use crate::provider::ASK_USER_QUESTION;
 
-/// The variable that carries the hub's token to an agent Fronde starts, and that the session's
-/// MCP header names as its provider's [`HubHeader`](crate::provider::HubHeader) says: the header
-/// itself then holds no secret, since the Claude adapter passes it to Claude Code on a command
-/// line, which every user can read.
+/// The variable that carries the hub token to the shell client. Providers that expand MCP
+/// headers also read the token from this variable.
 pub const HUB_TOKEN_VAR: &str = "FRONDE_HUB_TOKEN";
 
 /// The agent's Claude sign-in token, its account's `oauth_token`: read again at each start, so
@@ -340,6 +338,11 @@ struct NotInstalled(String);
 
 impl std::fmt::Display for NotInstalled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0 == ANTIGRAVITY_COMMAND {
+            return f.write_str(
+                "cannot find agy on PATH; run `mise run agent-antigravity` and add its installation directory to the agent's PATH",
+            );
+        }
         write!(
             f,
             "cannot start the agent: {} is not installed or not on PATH; run `mise run agent` in the Fronde checkout and start Fronde with `mise exec -- fronde serve …`, or set [agent] command to the adapter's full path",
@@ -430,11 +433,10 @@ impl AgentClient {
         if !installed(program, &spec.env) {
             return Err(NotInstalled(program.clone()).into());
         }
-        // The secrets the agent gets, through its environment only: never on a command line.
-        let mut secrets = vec![(
-            HUB_TOKEN_VAR.to_owned(),
-            spec.hub_token.expose_secret().to_owned(),
-        )];
+        // The hub token goes in the environment and, for literal headers, over ACP.
+        let token = spec.hub_token.expose_secret();
+        let header = spec.provider.hub_header.value(HUB_TOKEN_VAR, token);
+        let mut secrets = vec![(HUB_TOKEN_VAR.to_owned(), token.to_owned())];
         if let Some(read) = &spec.oauth_token {
             let var = spec.provider.sign_in_env.with_context(|| {
                 format!(
@@ -474,7 +476,6 @@ impl AgentClient {
         let connection = Connection::start(AcpAgent::new(config), events, usage)
             .await
             .with_context(|| format!("cannot start the agent ({command})"))?;
-        let header = spec.provider.hub_header.value(HUB_TOKEN_VAR);
         let mut client = connection.open_session(spec, header, resume).await?;
         client._scope = scope;
         Ok(client)
@@ -487,12 +488,12 @@ impl AgentClient {
         resume: Option<String>,
         events: mpsc::UnboundedSender<AgentEvent>,
     ) -> anyhow::Result<Self> {
-        // In this process: the header may hold the token itself.
-        let header = spec
-            .provider
-            .hub_header
-            .value(HUB_TOKEN_VAR)
-            .map(|_| format!("Bearer {}", spec.hub_token.expose_secret()));
+        // An in-process agent cannot expand the spawned process's environment.
+        let header = match spec.provider.hub_header {
+            HubHeader::Expanded => HubHeader::Literal,
+            header => header,
+        };
+        let header = header.value(HUB_TOKEN_VAR, spec.hub_token.expose_secret());
         Connection::start(transport, events, Capture::of(spec))
             .await?
             .open_session(spec, header, resume)
@@ -915,13 +916,15 @@ impl Connection {
             })
             .into_iter()
             .collect();
-        let system_prompt =
-            (capabilities.system_prompt.is_some() && !spec.system_prompt.is_empty()).then(|| {
-                SystemPrompt::new(vec![ContentBlock::from(spec.system_prompt.as_str())])
-                    .mode(SystemPromptMode::Append)
-            });
+        let system_prompt = (capabilities.system_prompt.is_some()
+            && spec.provider.session_meta != SessionMeta::Antigravity
+            && !spec.system_prompt.is_empty())
+        .then(|| {
+            SystemPrompt::new(vec![ContentBlock::from(spec.system_prompt.as_str())])
+                .mode(SystemPromptMode::Append)
+        });
 
-        let meta = spec.provider.session_meta.build();
+        let meta = spec.provider.session_meta.build(&spec.system_prompt);
         let mut resumed = None;
         if let Some(id) = resume.filter(|_| capabilities.resume.is_some()) {
             let request = ResumeSessionRequest::new(id.clone(), spec.cwd.clone())

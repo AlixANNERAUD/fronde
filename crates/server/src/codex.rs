@@ -9,7 +9,7 @@
 use anyhow::{Context, ensure};
 use fronde_agent::confine::KEEP_ENV;
 use fronde_agent::provider::{CODEX_MODE, Provider};
-use fronde_agent::sign_in::{DeviceLogin, Login, LoginBusy, SignIn};
+use fronde_agent::sign_in::{DeviceLogin, Login, SignIn};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -197,8 +197,8 @@ pub(crate) fn login_environment(config: &fronde_hub::config::Config) -> Vec<(Str
 
 /// The login of the Codex account `account`: `codex login --device-auth`, found on `path`, in a
 /// fresh staging home with only Fronde's `config.toml`, and `kept` from the agent's
-/// environment ([`login_environment`]). It holds the account's login lock ([`lock_login`]):
-/// fails with [`LoginBusy`] while another login of the account runs.
+/// environment ([`login_environment`]). It holds the account's login lock ([`crate::agent_home::lock_login`]):
+/// fails with [`fronde_agent::sign_in::LoginBusy`] while another login of the account runs.
 pub(crate) fn device_login(
     data: &Path,
     account: &str,
@@ -213,7 +213,7 @@ pub(crate) fn device_login(
         )
     })?;
     account_directories(data, account)?;
-    let lock = lock_login(data, account)?;
+    let lock = crate::agent_home::lock_login(&account_dir(data, account))?;
     // Fresh each time: nothing an earlier login left reaches this one.
     let staging = staging(data, account);
     remove(&staging)?;
@@ -250,29 +250,6 @@ pub(crate) fn device_login(
     })
 }
 
-/// Locks `<data>/accounts/<account>/login.lock`, which no agent can write: one login of an
-/// account at a time, in every process, since each login makes the staging home again. Logins
-/// of different accounts run at the same time. The file stays: deleting a lock file would let
-/// two processes lock two different files.
-fn lock_login(data: &Path, account: &str) -> anyhow::Result<std::fs::File> {
-    let path = account_dir(data, account).join("login.lock");
-    let file = fronde_fs::private_options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
-        .with_context(|| format!("cannot open the lock file {}", path.display()))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => Err(anyhow::Error::new(LoginBusy)
-            .context(format!("cannot sign the Codex account {account} in"))),
-        Err(std::fs::TryLockError::Error(error)) => {
-            Err(error).with_context(|| format!("cannot lock {}", path.display()))
-        }
-    }
-}
-
 /// Moves the sign-in a completed login wrote in its staging home to the account's Codex home,
 /// then removes the staging home. The account's directories must be real directories: a rename
 /// replaces a link at its target, but follows a link on the way to it.
@@ -298,11 +275,10 @@ pub(crate) fn keep_sign_in(data: &Path, account: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// How the server signs Codex accounts in: by device code, when the account's Codex home has no
-/// sign-in, or when its agent said it is signed out.
+/// How the server signs in Codex and Antigravity accounts that need a credential.
 pub(crate) struct Logins {
     pub(crate) data: PathBuf,
-    /// The agent's `PATH`, where the Codex CLI is.
+    /// The agent's `PATH`, where the provider's executable is.
     pub(crate) path: Option<OsString>,
     /// What the login takes from the agent's environment: [`login_environment`].
     pub(crate) env: Vec<(String, String)>,
@@ -315,16 +291,24 @@ impl SignIn for Logins {
         account: &str,
         again: bool,
     ) -> anyhow::Result<bool> {
-        Ok(provider.id == Provider::CODEX.id && (again || !signed_in(&home(&self.data, account))))
+        let signed_in = match provider.id {
+            "codex" => signed_in(&home(&self.data, account)),
+            "agy" => crate::antigravity::signed_in(&crate::antigravity::home(&self.data, account)),
+            _ => return Ok(false),
+        };
+        Ok(again || !signed_in)
     }
 
     fn login(&self, provider: &'static Provider, account: &str) -> anyhow::Result<Login> {
-        ensure!(
-            provider.id == Provider::CODEX.id,
-            "{} accounts do not sign in by device code",
-            provider.name
-        );
-        device_login(&self.data, account, self.path.as_deref(), &self.env).map(Login::Device)
+        match provider.id {
+            "codex" => device_login(&self.data, account, self.path.as_deref(), &self.env)
+                .map(Login::Device),
+            "agy" => {
+                crate::antigravity::login(&self.data, account, self.path.as_deref(), &self.env)
+                    .map(Login::Paste)
+            }
+            _ => anyhow::bail!("{} accounts do not use interactive sign-in", provider.name),
+        }
     }
 
     fn keep(&self, _provider: &'static Provider, account: &str) -> anyhow::Result<()> {
@@ -332,8 +316,7 @@ impl SignIn for Logins {
     }
 }
 
-/// `fronde account login <name>`: signs the Codex account `name` in by device code in the
-/// terminal, printing the page and the code.
+/// `fronde account login <name>`: sign in to a Codex or Antigravity account in a terminal.
 pub async fn login_in_terminal(
     config: &fronde_hub::config::Config,
     name: &str,
@@ -344,16 +327,23 @@ pub async fn login_in_terminal(
         .into_iter()
         .find(|account| account.name == name)
         .with_context(|| format!("no account {name} in [accounts]"))?;
+    let data = &config.data.dir;
+    let path = crate::agent_path(config);
+    if account.provider == Provider::AGY.id {
+        crate::antigravity::login(data, name, path.as_deref(), &login_environment(config))?
+            .run_in_terminal()
+            .await?;
+        writeln!(out, "The Antigravity account {name} is signed in.")?;
+        return Ok(());
+    }
     ensure!(
         account.provider == Provider::CODEX.id,
-        "the account {name} is on {}, which does not sign in by device code; only Codex \
-         accounts do",
+        "the account {name} is on {}, which does not sign in by device code; use this command \
+         for Codex or Antigravity accounts",
         account.provider
     );
-    let data = &config.data.dir;
     // No hub yet: `fronde serve` adds it at each start of an agent.
     prepare(data, name, None)?;
-    let path = crate::agent_path(config);
     let login = device_login(data, name, path.as_deref(), &login_environment(config))?;
     let mut shown = Ok(());
     fronde_agent::sign_in::run(&login, |code| {
@@ -462,7 +452,7 @@ mod tests {
         let marker = first.cwd.join("codex").join("auth.json");
         std::fs::write(&marker, "{}").unwrap();
         let error = device_login(data.path(), "work", Some(&path), &[]).unwrap_err();
-        assert!(error.is::<LoginBusy>(), "{error:#}");
+        assert!(error.is::<fronde_agent::sign_in::LoginBusy>(), "{error:#}");
         assert!(format!("{error:#}").contains("work"), "{error:#}");
         assert!(
             marker.exists(),

@@ -4538,3 +4538,82 @@ async fn proposal_review_skips_delegated_task_when_threshold_is_zero() {
             .any(|event| matches!(event, Event::ProposalReview))
     );
 }
+
+#[tokio::test]
+async fn antigravity_holds_results_for_the_owner_and_cannot_run_as_a_sub_agent() {
+    use fronde_agent::provider::Provider;
+
+    let directory = tempfile::tempdir().unwrap();
+    let data = directory.path();
+    let database = fronde_db::open(data).await.unwrap();
+    let mut specification = spec();
+    specification.provider = &Provider::AGY;
+    specification.account = Some("google".into());
+    let mut accounts = Accounts::default();
+    for (provider, account) in [(&Provider::AGY, "google"), (&Provider::CLAUDE, "claude")] {
+        accounts.add_provider(provider, vec![provider.id.to_owned()]);
+        accounts.insert(Binding {
+            account: account.into(),
+            provider: provider.id.into(),
+            token: None,
+        });
+        accounts.set_default(provider.id, account);
+    }
+    let (connector, handles) = fake_connector(FakeScript::default());
+    let threads = Threads::open_accounts(
+        database,
+        data,
+        specification,
+        connector,
+        accounts,
+        Budget::default(),
+    )
+    .await
+    .unwrap();
+    let error = threads
+        .start_child(
+            ThreadId::MAIN,
+            None,
+            ChildTask {
+                task: "Delegate".into(),
+                ..ChildTask::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<Delegation>(),
+        Some(&Delegation::OwnerOnly {
+            provider: "Antigravity"
+        })
+    );
+
+    let main = threads.main();
+    let child = threads
+        .start_child(
+            ThreadId::MAIN,
+            None,
+            ChildTask {
+                task: "Delegate".into(),
+                provider: Some("claude".into()),
+                ..ChildTask::default()
+            },
+        )
+        .await
+        .unwrap();
+    let assistant = threads.assistant(child.row.id).await.unwrap().unwrap();
+    wait_for_turns(&assistant, 1).await;
+    wait_until(&main, "the result was not held", |events| {
+        events.contains(&held(1))
+    })
+    .await;
+    assert_eq!(handles.lock().unwrap().len(), 1);
+    assert_eq!(woken_count(&events(&main)), 0);
+
+    main.send("Show the result".into()).await;
+    wait_for_turns(&main, 1).await;
+    let record = handles.lock().unwrap()[1].record();
+    let text = &record.prompts[0];
+    assert!(text.contains("Show the result"));
+    assert!(text.contains("sub-agent result(s) came"));
+}

@@ -640,6 +640,10 @@ fn probe_child() {
             parent.as_raw_pid()
         ))),
     );
+    report.insert(
+        "ephemeral tcp bind".to_owned(),
+        outcome(std::net::TcpListener::bind("127.0.0.1:0")),
+    );
     for (name, port) in [
         ("open port", plan.open_port),
         ("closed port", plan.closed_port),
@@ -746,20 +750,30 @@ impl Probe {
     /// Runs the probe as the agent of `thread`, in that thread's directories, as Fronde's
     /// threads start their agents.
     fn run_as(&self, thread: ThreadId) -> Option<Report> {
+        self.run_with_provider(thread, &fronde_agent::provider::Provider::CLAUDE)
+    }
+
+    fn run_with_provider(
+        &self,
+        thread: ThreadId,
+        provider: &'static fronde_agent::provider::Provider,
+    ) -> Option<Report> {
         let exe = std::env::current_exe().unwrap();
         let plan = serde_json::to_string(&self.plan).unwrap();
         let dirs = thread_dirs(&self.setup.data, thread);
         let spec = AgentSpec {
             thread,
+            provider,
             cwd: dirs.work.clone(),
             read_only_workspace: false,
             home: dirs.home,
             ..self.setup.spec_with_hub(
                 &[
+                    "/bin/sh",
+                    "-c",
+                    r#"exec "$1" --exact probe_child --nocapture"#,
+                    "probe",
                     exe.to_str().unwrap(),
-                    "--exact",
-                    "probe_child",
-                    "--nocapture",
                 ],
                 &[("FRONDE_PROBE", &plan)],
                 self.plan.open_port,
@@ -946,6 +960,12 @@ fn agent_tcp_is_limited_to_its_ports() {
     assert_eq!(report["open port"], "ok", "{report:#?}");
     if Support::probe().tcp_ports() {
         assert_eq!(report["closed port"], "denied", "{report:#?}");
+        assert_eq!(report["ephemeral tcp bind"], "denied", "{report:#?}");
+        let antigravity = probe
+            .run_with_provider(ThreadId::MAIN, &fronde_agent::provider::Provider::AGY)
+            .unwrap();
+        assert_eq!(antigravity["ephemeral tcp bind"], "ok", "{antigravity:#?}");
+        assert_eq!(antigravity["closed port"], "denied", "{antigravity:#?}");
     } else {
         eprintln!("this kernel has no Landlock TCP rules (Linux 6.7): ports not checked");
     }

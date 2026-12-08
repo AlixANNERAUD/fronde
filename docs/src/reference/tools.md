@@ -434,11 +434,12 @@ start sub-agents and follow them; see [Threads and sub-agents](../explanation/th
   through [the team policy](configuration.md#threadsteam). A requested wait covers the review and
   any retries. Use the original thread for follow-up messages.
 - **Provider and model.** A call without `kind` uses the parent's provider and account and the
-  provider's default model unless it specifies a provider or model. `provider` is one of
-  `threads_list`'s: `claude` or `codex`, each when an account of it is configured (`gemini` is
-  refused as planned; another is refused with the list). `model` is one of the models the
-  provider's agent offered, as `threads_list` shows them; another is refused with the list.
-  These calls do not use the team policy.
+  provider's default model unless it specifies a provider or model. `provider` is `claude` or
+  `codex`, each when an account of it is configured; another is refused with the list.
+  Antigravity runs only on turns the owner starts: from an Antigravity thread, set `provider`
+  to `claude` or `codex`, or set `kind`. `model` is one of the models the provider's agent
+  offered, as `threads_list` shows them; another is refused with the list. These calls do not
+  use the team policy.
 - **Waiting.** Without `wait`, the call returns at once and the sub-agent works on its own: its
   answer wakes you when its turn ends (see below), and `threads_read` reads it at any time. With
   `wait`, the call returns when its turn ends, with
@@ -459,7 +460,8 @@ start sub-agents and follow them; see [Threads and sub-agents](../explanation/th
   not woken, and a result reaches the thread at most once, a restart included. After
   `wakes_without_owner` woken turns since the user's last message, after the user's Stop while
   results waited, or once the user's reserve of the subscription is reached, the results are held and come with the user's next message, before its text,
-  as data. A woken turn may use `threads_start` and `threads_send` (what they return wakes it
+  as data. An Antigravity thread always holds the results for the owner's next message.
+  A woken turn may use `threads_start` and `threads_send` (what they return wakes it
   again, within that budget), but not `user_secret`, which refuses it; its cards name the
   sub-agent, and so do those of the sub-agent turns it starts or sends, which get the same limits
   (see [Wakes](../explanation/threads.md#wakes)). A `threads_start` or `threads_send` that comes

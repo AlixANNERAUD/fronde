@@ -374,6 +374,10 @@ and Fronde's confinement already bounds what the agent reaches; capability comes
 here (see [decision 0005](decisions/0005-priorities.md)). Its form questions still open cards.
 Its permission options are not read yet: a card on a Codex thread offers no lasting option.
 
+Antigravity uses Fronde's sandbox on Linux. Inside it, Antigravity skips tool permission
+prompts. Outside it, Fronde leaves Antigravity's permission prompts on. Fronde installs
+a provider hook that returns a denial for native delegation, workflow and scheduling tools.
+
 Fronde sets the required permission mode when it opens or resumes a session. If the adapter
 cannot set the mode, Fronde reports the failure and sends no prompt. Tool calls that still ask
 for permission open a card in the chat (see [Requests and cards](requests.md#permission-cards)).
@@ -425,7 +429,12 @@ Two secrets reach the agent through its environment:
   Fronde sends holds only `Bearer ${FRONDE_HUB_TOKEN}`, which Claude Code expands from its
   environment. A Codex session declares no MCP server: the account's `config.toml` declares the
   hub with `bearer_token_env_var = "FRONDE_HUB_TOKEN"`, so that Codex reads the token from its
-  environment and the token never travels in an ACP message.
+  environment and the token never travels in an ACP message. Antigravity receives a literal bearer
+  token in the ACP session's MCP declaration because it sends the header as given.
+
+Antigravity reads and writes its account's Gemini directory. The credential carries the Google
+`cloud-platform` scope, and the account's processes can read it. Fronde uses a fresh directory
+for sign-in and moves the credential into the account only after successful sign-in.
 
 A Codex agent reads and writes its account's Codex home, `<data>/accounts/<name>/codex`, and no
 other account's: Codex refreshes the sign-in it keeps there, `auth.json`, and replaces the file
@@ -514,15 +523,14 @@ thread's first message, with its own directories, its own sandbox and its own hu
   thread's account; a wake turn runs in its parent's own thread, on the parent's. The account is
   resolved again at each start, before anything starts: when there is no account for the
   provider, or the account's stored token is not stored yet, no
-  hub token is made, no process starts, the thread says why and the turn fails. Only the legacy
-  form's account may lack a token, and its agent then starts unsigned as before. The agent never
-  inherits a sign-in variable from Fronde's environment (see
-  [The agent's environment](#the-agents-environment)): the account's token is the only
-  `CLAUDE_CODE_OAUTH_TOKEN` it gets. Usage readings, the reserve and the daily counts of
+  hub token is made, no process starts, the thread says why and the turn fails. A legacy Claude
+  account can start signed out. Codex and Antigravity use the credential files described above.
+  The agent never inherits a sign-in variable from Fronde's environment. Fronde sets
+  `CLAUDE_CODE_OAUTH_TOKEN` from the account it selected. See
+  [The agent's environment](#the-agents-environment). Usage readings, the reserve and the daily counts of
   sub-agents are kept per account; a reading from an agent without an account is kept nowhere.
-  Threads on one account share its token and nothing else: each thread keeps its own home and
-  working directory, which its sandbox alone writes; the token reaches the agent through its
-  environment only, and Fronde writes no credential file.
+  Each thread has its own home and working directory. Codex and Antigravity threads on the same
+  account also share its account directory.
 - **Unconfined agents.** `[agent] sandbox = false` is refused with a second account: an
   unconfined agent signed in with one could read the other's token.
 - **Unknown askers.** A request whose stored asker this version does not know (neither a thread,
@@ -596,11 +604,15 @@ The agent may:
   and `<data>/threads/<id>/home` for another thread. A team follow-up uses the original
   task's working directory and its own home. The sandbox grants a review process only read
   and run access to that working directory. On a Codex account, it can also use that
-  account's Codex home, `<data>/accounts/<name>/codex`, and no other account's;
+  account's Codex home, `<data>/accounts/<name>/codex`, and no other account's. An
+  Antigravity process can also read and write its account's Gemini directory,
+  `<data>/accounts/<name>/gemini`;
 - connect over TCP to ports 443 (https: Claude's API, `chatgpt.com` and `auth.openai.com` for
   Codex, and `WebFetch`), 53 (DNS over TCP), the
-  hub's own port, for `/mcp`, and the port of an `HTTPS_PROXY` or `HTTP_PROXY` it is given. It may
-  not listen on any TCP port;
+  hub's own port, for `/mcp`, and the port of an `HTTPS_PROXY` or `HTTP_PROXY` it is given.
+  Only Antigravity processes can bind TCP sockets. Antigravity needs two ephemeral ports
+  for its loopback listeners. Landlock grants bind on port zero and cannot restrict the
+  bind to loopback. Code run by Antigravity can also request an ephemeral port on other interfaces;
 - open IPv4, IPv6 and netlink route sockets (read-only for your user: glibc reads the network
   interfaces through them when it resolves a name), and connected pairs of Unix stream sockets,
   which reach nothing but each other and carry the standard streams of the processes Node

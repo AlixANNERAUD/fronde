@@ -1,6 +1,7 @@
 //! HTTP front: /mcp behind a bearer token, /health, and the chat with Fronde when `[web]` is set.
 
 mod agent_home;
+mod antigravity;
 pub mod check;
 pub mod codex;
 pub mod config_edit;
@@ -832,9 +833,8 @@ pub(crate) fn agent_path(config: &Config) -> Option<std::ffi::OsString> {
         .filter(|_| !config.secret_env_names().iter().any(|name| name == "PATH"))
 }
 
-/// The providers with an account, each with its agent's command: `[agent] command` for
-/// Claude, the Codex adapter for Codex. Claude's first: the main thread and the threads made
-/// from the chat run on the first one.
+/// The providers with an account and their commands. The main thread and new threads from the
+/// chat use the first provider available in this order: Claude, Codex, Antigravity.
 fn configured_providers(config: &Config) -> Vec<(&'static Provider, Vec<String>)> {
     let accounts = config.accounts();
     Provider::ALL
@@ -847,6 +847,10 @@ fn configured_providers(config: &Config) -> Vec<(&'static Provider, Vec<String>)
         .map(|provider| {
             let command = match provider.id {
                 "codex" => vec![fronde_agent::provider::CODEX_COMMAND.to_owned()],
+                "agy" => vec![
+                    fronde_agent::provider::ANTIGRAVITY_COMMAND.to_owned(),
+                    "acp".to_owned(),
+                ],
                 _ => config.agent.command.clone(),
             };
             (provider, command)
@@ -855,8 +859,8 @@ fn configured_providers(config: &Config) -> Vec<(&'static Provider, Vec<String>)
 }
 
 /// What is missing to start the agent of each provider with an account, one line each: Claude's
-/// `[agent] command`, and for Codex the adapter and the CLI that signs its accounts in. Empty
-/// without a web chat, which is what starts agents.
+/// `[agent] command`, the Codex adapter and CLI, or the Antigravity CLI. Returns no warnings
+/// when web chat is disabled.
 pub fn missing_agent_programs(config: &Config) -> Vec<String> {
     if config.web.is_none() {
         return Vec::new();
@@ -880,6 +884,14 @@ pub fn missing_agent_programs(config: &Config) -> Vec<String> {
                 missing.push(
                     "codex was not found on PATH: Codex accounts cannot sign in; run `mise run \
                      agent` in the Fronde checkout, or install @openai/codex"
+                        .to_owned(),
+                );
+            }
+        } else if provider.id == Provider::AGY.id {
+            if antigravity::find_cli(agent_path(config).as_deref()).is_none() {
+                missing.push(
+                    "agy was not found on PATH: Antigravity accounts cannot start or sign in; run \
+                     `mise run agent-antigravity` and add its installation directory to the agent's PATH"
                         .to_owned(),
                 );
             }
@@ -1318,8 +1330,8 @@ async fn start_with_stdio(
                 })?;
             }
             // The main thread's agent; another thread's has its own directories. Each start of
-            // an agent process gets its own hub token from the threads, only ever in memory and
-            // in that process's environment: the hub tells a thread's calls by it.
+            // an agent process gets its own hub token from the threads. It identifies the
+            // thread's calls and reaches the process through its environment and ACP.
             // The legacy form always has a Claude account: there is a first provider.
             let (home_provider, home_command) = providers
                 .first()

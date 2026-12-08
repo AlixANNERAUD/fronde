@@ -309,14 +309,17 @@ agent Fronde starts for a thread (your threads, their sub-agents, the turns a su
 wakes) signs in with an account. A Claude account signs in with its token, which Fronde reads
 again at each start of an agent. A Codex account signs in by device code and keeps its sign-in in
 its own Codex home (see [Connect a Codex account](../how-to/connect-a-codex-account.md)).
+An Antigravity account signs in with an authorization code from Google and keeps its
+sign-in in its own Gemini directory. See
+[Connect an Antigravity account](../how-to/connect-an-antigravity-account.md).
 
-The **default provider** is Claude when a Claude account is configured (the legacy form always is
-one), else Codex. The threads you start from the page run on it. The main conversation keeps its
-provider while that provider has at least one account in the file. When its provider has no
-account any more, the main conversation moves to the default provider at the next start of
-Fronde: it loses its account pick, its model and its agent session, and its next message starts a
-new session. A sub-agent runs on its conversation's provider, or on the one its `threads_start`
-names.
+The **default provider** is the first configured provider in this order: Claude, Codex,
+Antigravity. The legacy form supplies a Claude account. The threads you start from the page use
+the default provider. The main conversation keeps its provider while that provider has an
+account. If its provider has no account when Fronde starts, it moves to the default provider and
+loses its account pick, model and agent session. The next message starts a new session.
+A sub-agent runs on its parent's provider or on the one `threads_start` names. Antigravity runs
+only on turns you start.
 
 A provider can have several accounts, such as a personal one and one for work. One of them is its
 **default**. Each thread runs on the account picked for it, kept with the thread, else on the
@@ -327,9 +330,9 @@ account no longer in the file runs on the default. Picking an account from the p
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `provider` | string | required | The provider the subscription is for: `"claude"` or `"codex"` (a ChatGPT subscription). Gemini/Antigravity is refused as planned. |
+| `provider` | string | required | The provider of the subscription. Use `"claude"`, `"codex"` or `"agy"` (Antigravity). |
 | `default` | boolean | `false` | Whether the account is its provider's default. The only account of a provider is its default, whatever this key says. |
-| `oauth_token` | secret | required on Claude, refused on Codex | The token `claude setup-token` prints, run in your own home and signed in with the Claude account of the subscription: `{ stored = "…" }` (stored with `fronde secret set <name> --origin https://api.anthropic.com`), `{ file = "…" }` or `{ env = "…" }`. Fronde reads it at each start of an agent that runs on the account and gives it as `CLAUDE_CODE_OAUTH_TOKEN`, through the environment only. A Codex account takes none: it signs in with `fronde account login <name>` or on a card in the chat. |
+| `oauth_token` | secret | required on Claude | The token `claude setup-token` prints, run in your own home and signed in with the Claude account of the subscription: `{ stored = "…" }` (stored with `fronde secret set <name> --origin https://api.anthropic.com`), `{ file = "…" }` or `{ env = "…" }`. Fronde reads it at each start of an agent that runs on the account and gives it as `CLAUDE_CODE_OAUTH_TOKEN`, through the environment only. Codex and Antigravity accounts sign in with `fronde account login <name>` or on a card in the chat. Omit this setting for those accounts. |
 
 The name matches `^[a-z][a-z0-9_]{0,63}$`. Fronde refuses, naming the keys:
 
@@ -337,7 +340,7 @@ The name matches `^[a-z][a-z0-9_]{0,63}$`. Fronde refuses, naming the keys:
 - two or more accounts of one provider with none marked `default = true`;
 - a source reading the secret of an account, of `server.token`, of `[web] password` or of the
   master key: each of those is Fronde's own, and `[agent] env` sets none of their variables;
-- a Claude account without `oauth_token`, and a Codex account with one;
+- a Claude account without `oauth_token`, or a Codex or Antigravity account with one;
 - `[agent] oauth_token` with `[accounts]`: move the token to an account;
 - `owner`, `users` or `default_for`, which earlier versions used to share accounts: remove them,
   and mark one account of each provider `default = true`.
@@ -372,8 +375,7 @@ saying which, never its value. Whatever the form, no agent inherits these variab
 `ANTHROPIC_*` or `CLAUDE_CODE_USE_*`: an agent's token is only its account's, given by Fronde.
 Nor does any agent inherit Codex's (`OPENAI_*`, `CODEX_*`, `DEFAULT_AUTH_REQUEST`,
 `MODEL_PROVIDER`, `APP_SERVER_LOGS`): Fronde never uses an API key, and sets `CODEX_HOME` itself.
-Fronde does not refuse to start when its environment holds one of these. Only this account and
-Codex accounts lack a token. `fronde check` says which it read (see
+Fronde does not refuse to start when its environment holds one of these. This legacy account and accounts on Codex or Antigravity can omit `oauth_token`. `fronde check` says which it read (see
 [Command line](command-line.md#fronde-check)).
 
 ## `[agent]`
@@ -381,18 +383,21 @@ Codex accounts lack a token. `fronde check` says which it read (see
 Optional. The agent Fronde runs for the chat, over ACP on standard input and output. It is
 started on the first message, and only when `[web]` is set. These settings apply to every
 provider, except `command` and `oauth_token`, which are Claude's. Codex runs `codex-acp`, found on
-the agent's `PATH` (`mise run agent` and the container image put it there). A `[providers]`
-table is refused, and so is a sub-agent asked to run on `gemini` (the `provider` of
-[`threads_start`](tools.md#threads)): "only claude and codex are configured; Gemini/Antigravity
-is planned".
+the agent's `PATH` (`mise run agent` and the container image put it there). Antigravity runs
+`agy acp` from the agent's `PATH`. Install it with `mise run agent-antigravity`. Fronde
+refuses a `[providers]` table and refuses `agy` in [`threads_start`](tools.md#threads).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `command` | array of strings | `["claude-agent-acp"]` | Program and arguments. A bare name is looked up on the `PATH`, which does not include `agent/node_modules/.bin` outside `mise exec`: use the adapter's full path (`fronde init` writes it when it finds it). `fronde check` warns when the program is not found. |
 | `env` | table of strings | `{}` | Extra environment variables, in plain text: never a secret. The agent does not inherit Fronde's environment: it gets `PATH`, the locale (`LANG`, `LANGUAGE`, `LC_*`), `TZ`, the proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, in either case) and CA variables (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) when set, these, and `HOME` and `TMPDIR`, which Fronde sets to its own home (see [Data directory](data-directory.md)). Fronde prepends the executable directory to `PATH` and sets `FRONDE_URL` and `PYTHONPATH` for the thread. Never a `{ env = "…" }` secret's value, even when the variable name matches. No `CLAUDE_*` variable is inherited: set the ones the agent needs here (`CLAUDE_CODE_EXECUTABLE`). `HOME`, `TMPDIR`, `CREDENTIALS_DIRECTORY`, `CLAUDE_CONFIG_DIR` (one Claude directory would sign every thread in alike), `XDG_*` and `DBUS_*` cannot be set here, nor the variables that decide how an agent signs in (`CLAUDE_CODE_OAUTH_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, any `ANTHROPIC_*`, `CLAUDE_CODE_USE_*`, `CLAUDE_CODE_OAUTH_*`, `CLAUDE_CODE_API_KEY_*` or `CLAUDE_CODE_CLIENT_*`, and for Codex any `OPENAI_*` or `CODEX_*`, `DEFAULT_AUTH_REQUEST`, `MODEL_PROVIDER` and `APP_SERVER_LOGS`): only an account signs an agent in. An agent on a Codex account also gets `CODEX_HOME` (its account's Codex home), `NO_BROWSER=1` and `INITIAL_AGENT_MODE=agent-full-access`. |
-| `sandbox` | boolean | `true` | On Linux, confine the agent with Landlock and seccomp (see [Where the agent runs](../explanation/security.md#where-the-agent-runs)). On a kernel that cannot (no Landlock, or ABI 1 or 2, before Linux 6.2), the agent does not start. `false` runs it unconfined, with access to everything your user can read and write, and Fronde logs a warning at every start; it is refused once `[accounts]` has a second account: an unconfined agent signed in with one could read the other's token or Codex sign-in. |
+| `sandbox` | boolean | `true` | On Linux, confine the agent with Landlock and seccomp (see [Where the agent runs](../explanation/security.md#where-the-agent-runs)). On a kernel that cannot (no Landlock, or ABI 1 or 2, before Linux 6.2), the agent does not start. `false` runs it unconfined, with access to everything your user can read and write, and Fronde logs a warning at every start; it is refused once `[accounts]` has a second account: an unconfined agent signed in with one could read the other's credential. |
 | `read` | array of paths | `[]` | More directories the confined agent may read and run programs from, besides the system's, its `PATH` and the adapter's install. A relative path is read from the configuration file's directory. One that equals or contains the data directory, the configuration's directory, a secret file or systemd's credentials is an error. Use it for a Claude Code installed elsewhere (`CLAUDE_CODE_EXECUTABLE`) or a Node.js outside the `PATH`. |
 | `oauth_token` | secret | none | The legacy form of the account (see [The legacy form](#the-legacy-form)): the token `claude setup-token` prints, as `{ file = "…" }`, `{ env = "…" }` or `{ stored = "…" }` (stored with `fronde secret set <name> --origin https://api.anthropic.com`). Fronde reads it at each start of the agent and gives it as `CLAUDE_CODE_OAUTH_TOKEN`, through its environment only. Refused with `[accounts]`. See [Sign Fronde in to Claude](../how-to/sign-in-to-claude.md). |
+
+Fronde also drops the `GEMINI_`, `GOOGLE_`, `AGY_`, `ANTIGRAVITY_`, `JETSKI_`,
+`CLOUDSDK_` and `CLOUD_CODE_` variables and refuses them in `[agent] env`. For Antigravity,
+Fronde sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` and disables the D-Bus keyring.
 
 On other systems, the agent runs unconfined. On Windows, Fronde also sets `USERPROFILE` to the thread's home.
 

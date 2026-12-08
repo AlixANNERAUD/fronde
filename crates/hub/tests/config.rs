@@ -1183,24 +1183,17 @@ fn agent_limits_refuse_bad_values() {
     }
 }
 
-/// Claude and Codex are the providers; the planned ones are named as such, and
-/// `[providers.<id>]` is not read.
 #[test]
-fn claude_and_codex_are_the_configured_providers() {
+fn configured_providers_use_their_identifiers() {
     use fronde_hub::config::{PROVIDERS, check_provider};
-    assert_eq!(PROVIDERS, ["claude", "codex"]);
-    check_provider("claude").unwrap();
-    check_provider("codex").unwrap();
-    for planned in ["gemini", "antigravity", "Gemini"] {
-        let e = check_provider(planned).unwrap_err().to_string();
-        assert_eq!(
-            e, "only claude and codex are configured; Gemini/Antigravity is planned",
-            "{planned}"
-        );
+    assert_eq!(PROVIDERS, ["claude", "codex", "agy"]);
+    for provider in PROVIDERS {
+        check_provider(provider).unwrap();
     }
-    let e = check_provider("mistral").unwrap_err().to_string();
-    assert!(e.contains("unknown provider \"mistral\""), "{e}");
-    assert!(e.contains("use claude or codex"), "{e}");
+    for name in ["gemini", "antigravity", "Gemini", "mistral"] {
+        let error = check_provider(name).unwrap_err().to_string();
+        assert!(error.contains("use claude, codex or agy"), "{error}");
+    }
     let e = refused(&format!(
         "{MIN}\n[providers.codex]\ncommand = [\"codex-acp\"]\n"
     ));
@@ -1451,7 +1444,7 @@ fn unknown_provider_refused() {
         "{e}"
     );
     let e = account("gemini");
-    assert!(e.contains("Gemini/Antigravity is planned"), "{e}");
+    assert!(e.contains("unknown provider"), "{e}");
 }
 
 /// A Codex account signs in by device code: it takes no token, and one given is refused with
@@ -1475,7 +1468,8 @@ fn codex_accounts_take_no_token() {
         "{MIN}[accounts.work]\nprovider = \"codex\"\noauth_token = {{ file = \"t\" }}\n"
     ));
     assert!(
-        e.contains("[accounts.work] is a Codex account") && e.contains("fronde account login work"),
+        e.contains("[accounts.work] takes no oauth_token")
+            && e.contains("fronde account login work"),
         "{e}"
     );
     for name in [
@@ -1807,5 +1801,23 @@ fn team_policy_rejects_invalid_settings_with_a_fix() {
     ] {
         let error = refused(&format!("{MIN}\n[threads.team]\n{setting}\n"));
         assert!(error.contains(message), "{error}");
+    }
+}
+
+#[test]
+fn antigravity_accounts_sign_in_without_a_configuration_token() {
+    let source = format!("{MIN}[accounts.personal]\nprovider = \"agy\"\n");
+    let configuration = load_str(&source).unwrap();
+    let accounts = configuration.accounts();
+    assert_eq!(accounts.len(), 1);
+    assert!(accounts[0].default);
+    assert!(accounts[0].token.is_none());
+    let error = refused(&format!(
+        "{source}oauth_token = {{ env = \"SIGN_IN_TOKEN\" }}\n"
+    ));
+    assert!(error.contains("fronde account login personal"), "{error}");
+    for name in ["GOOGLE_API_KEY", "GEMINI_API_KEY", "AGY_LLM_GATEWAY_URL"] {
+        let error = refused(&format!("{MIN}[agent]\nenv = {{ {name} = \"x\" }}\n"));
+        assert!(error.contains(name), "{error}");
     }
 }

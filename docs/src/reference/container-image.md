@@ -38,6 +38,7 @@ and `tini`.
 | Secrets | Any path, such as `/run/secrets/…`, named in the configuration. |
 | Data | A volume on `/data`. |
 | Claude sign-in | `CLAUDE_CODE_OAUTH_TOKEN`, or a Claude directory on `/data/home/.claude`. See [Sign Fronde in to Claude](../how-to/sign-in-to-claude.md). |
+| Antigravity CLI | Mount a dedicated directory with the Linux `agy` executable for the container architecture. Add its container path to the agent's `PATH`. See [Connect an Antigravity account](../how-to/connect-an-antigravity-account.md). |
 
 ## Build
 

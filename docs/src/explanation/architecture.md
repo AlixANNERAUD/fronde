@@ -75,16 +75,16 @@ options a card may offer (the lasting ones Fronde knows and those allowed on a m
 run (the adapter's `node_modules`), and where its agent says how much of the subscription is used
 (Claude's: the rate limit in a `usage_update`'s `_meta`, see
 [Usage and quotas](subscriptions.md#usage-and-quotas)), and where the thread's instructions and
-skills go in its home. Claude and Codex have a profile; `[agent]` holds the settings they share
+skills go. Claude, Codex and Antigravity each have a profile. `[agent]` holds shared settings
 and Claude's command. Codex's differs in each point: no `_meta`, the mode `agent-full-access`, no
 sign-in variable (its sign-in is a file in the account's Codex home, made by device code), no MCP
 server in the session (the account's `config.toml` declares the hub), no lasting permission
 option, no usage reading, and the instructions sent as the session's system prompt. Each thread
-keeps its provider in its row. The threads you start run on the default provider: Claude when it
-has an account, else Codex. The main conversation keeps its provider while that provider has an
-account; otherwise it moves to the default provider at the next start of Fronde, in a new session.
-A sub-agent runs on its parent's provider, or on the one `threads_start` names.
-Antigravity is planned (see [Why subscriptions and ACP](subscriptions.md#other-providers)).
+keeps its provider in its row. The threads you start use the first configured provider in this
+order: Claude, Codex, Antigravity. The main conversation keeps its provider while that provider
+has an account. Otherwise it moves to the default provider at the next start of Fronde, in a new
+session. A sub-agent runs on its parent's provider or on the one `threads_start` names.
+Antigravity runs only on turns you start. See [Why subscriptions and ACP](subscriptions.md#other-providers).
 
 A thread may run on a chosen **model**, kept in its row; without one, the agent's default. Fronde
 chooses it through the session's config options, stable in ACP v1: the agent lists them when the
@@ -218,6 +218,3 @@ These are designed but **not built yet**:
   outgoing WebSocket over TLS (`wss://`) to the main instance, which reaches the node's tools over
   MCP inside that socket. TLS is mandatory between instances, with a self-signed certificate
   generated at first start and trusted by pinning its SHA-256 fingerprint, exchanged when pairing.
-- **More agents.** Codex through `@agentclientprotocol/codex-acp` and Antigravity through
-  `agy acp`, on their own subscriptions, each with a provider profile of its own (see
-  [Why subscriptions and ACP](subscriptions.md#other-providers)).

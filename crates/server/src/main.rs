@@ -124,8 +124,7 @@ enum SecretCommand {
 
 #[derive(Subcommand)]
 enum AccountCommand {
-    /// Sign a Codex account in by device code: prints a page to open and a code to enter, then
-    /// waits until the sign-in completes or the code expires.
+    /// Sign in to a Codex or Antigravity account.
     Login {
         /// The account's name, as in [accounts.<name>].
         name: String,

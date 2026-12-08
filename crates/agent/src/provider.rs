@@ -5,11 +5,8 @@
 //! how much of the subscription is used.
 //!
 //! Claude ([`Provider::CLAUDE`], through `@agentclientprotocol/claude-agent-acp`) and Codex
-//! ([`Provider::CODEX`], through `@agentclientprotocol/codex-acp`) have a profile; `[agent]`
-//! holds the settings they share and Claude's command. Another provider gets a profile of its
-//! own, started from [`Provider::bare`], which grants nothing lasting and asks nothing the
-//! adapter may not understand; what Antigravity would need is in the user guide
-//! (`explanation/subscriptions.md`).
+//! ([`Provider::CODEX`]) and Antigravity ([`Provider::AGY`]) each have a profile.
+//! `[agent]` holds the settings they share and Claude's command.
 
 use crate::usage::UsageSource;
 use serde_json::json;
@@ -22,6 +19,8 @@ pub const ASK_USER_QUESTION: &str = "AskUserQuestion";
 /// The Codex adapter's program, looked up on the agent's `PATH`: `mise run agent` and the
 /// container image put it there.
 pub const CODEX_COMMAND: &str = "codex-acp";
+
+pub const ANTIGRAVITY_COMMAND: &str = "agy";
 
 /// One provider's profile. Data, not a trait: a provider differs from another in what it is told
 /// and what Fronde accepts from it, not in how the ACP client works.
@@ -55,6 +54,8 @@ pub struct Provider {
     pub home_files: Option<HomeFiles>,
     /// Where its agent says how much of the subscription's windows is used.
     pub usage: UsageSource,
+    /// Whether work can start without an owner message.
+    pub background_turns: bool,
 }
 
 /// What Fronde writes for a thread's agent at each start: the instructions (the persona,
@@ -62,8 +63,15 @@ pub struct Provider {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HomeFiles {
     pub instructions: Instructions,
-    pub skills: &'static str,
+    pub skills: Skills,
     pub settings_to_remove: &'static [&'static str],
+}
+
+/// Where Fronde installs skills.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skills {
+    ThreadHome(&'static str),
+    AccountHome(&'static str),
 }
 
 /// Where a thread's instructions go.
@@ -77,8 +85,7 @@ pub enum Instructions {
     SystemPrompt,
 }
 
-/// How a spawned agent is told the hub's token in its session's MCP header. The token itself
-/// reaches the agent only through its environment (`FRONDE_HUB_TOKEN`).
+/// How a spawned agent receives the hub token in its session's MCP header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HubHeader {
     /// `Bearer ${VAR}`, which the agent expands from its environment: Claude Code does, and the
@@ -88,15 +95,18 @@ pub enum HubHeader {
     /// the token from its environment. The Codex adapter would send a header given over ACP to
     /// Codex as it is, and Codex does not expand it.
     Configured,
+    /// A literal bearer token over ACP.
+    Literal,
 }
 
 impl HubHeader {
     /// The `Authorization` header's value for an agent whose environment holds the token in
     /// `var`; `None` when the session declares no hub.
-    pub fn value(self, var: &str) -> Option<String> {
+    pub fn value(self, var: &str, token: &str) -> Option<String> {
         match self {
             Self::Expanded => Some(format!("Bearer ${{{var}}}")),
             Self::Configured => None,
+            Self::Literal => Some(format!("Bearer {token}")),
         }
     }
 }
@@ -108,14 +118,19 @@ pub enum SessionMeta {
     None,
     /// The Claude adapter's options: see [`claude_session_meta`].
     Claude,
+    Antigravity,
 }
 
 impl SessionMeta {
     /// The options to send when a session opens or resumes.
-    pub fn build(self) -> Option<serde_json::Map<String, serde_json::Value>> {
+    pub fn build(self, system_prompt: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
         match self {
             Self::None => None,
             Self::Claude => Some(claude_session_meta()),
+            Self::Antigravity => {
+                let value = json!({"systemPrompt": {"append": system_prompt}});
+                Some([("antigravity".to_owned(), value)].into_iter().collect())
+            }
         }
     }
 }
@@ -212,10 +227,11 @@ impl Provider {
         install: Install::NodeModules,
         home_files: Some(HomeFiles {
             instructions: Instructions::File(".claude/CLAUDE.md"),
-            skills: ".claude/skills",
+            skills: Skills::ThreadHome(".claude/skills"),
             settings_to_remove: &[".claude/settings.json", ".claude/settings.local.json"],
         }),
         usage: UsageSource::ClaudeRateLimitMeta,
+        background_turns: true,
     };
 
     /// Codex through `@agentclientprotocol/codex-acp` (2.13.0, with `@openai/codex` 0.172.0,
@@ -242,11 +258,44 @@ impl Provider {
         install: Install::NodeModules,
         home_files: Some(HomeFiles {
             instructions: Instructions::SystemPrompt,
-            skills: ".agents/skills",
+            skills: Skills::ThreadHome(".agents/skills"),
             // Codex reads its user configuration from the account's home, which Fronde writes.
             settings_to_remove: &[],
         }),
         usage: UsageSource::CodexAppServer,
+        background_turns: true,
+    };
+
+    pub const AGY: Self = Self {
+        id: "agy",
+        name: "Antigravity",
+        hub_header: HubHeader::Literal,
+        session_meta: SessionMeta::Antigravity,
+        mode_after_open: Some("default"),
+        sign_in_env: None,
+        sign_in_vars: &[
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+        ],
+        sign_in_prefixes: &[
+            "GEMINI_",
+            "GOOGLE_",
+            "AGY_",
+            "ANTIGRAVITY_",
+            "JETSKI_",
+            "CLOUDSDK_",
+            "CLOUD_CODE_",
+        ],
+        permissions: PermissionRules::NONE,
+        install: Install::Directory,
+        home_files: Some(HomeFiles {
+            instructions: Instructions::SystemPrompt,
+            skills: Skills::AccountHome("config/skills"),
+            settings_to_remove: &[],
+        }),
+        usage: UsageSource::None,
+        background_turns: false,
     };
 
     /// A provider Fronde knows nothing of yet, the start of a new profile: no `_meta`, no mode
@@ -266,11 +315,12 @@ impl Provider {
             install: Install::Directory,
             home_files: None,
             usage: UsageSource::None,
+            background_turns: true,
         }
     }
 
     /// The providers a thread may run on.
-    pub const ALL: [&'static Provider; 2] = [&Self::CLAUDE, &Self::CODEX];
+    pub const ALL: [&'static Provider; 3] = [&Self::CLAUDE, &Self::CODEX, &Self::AGY];
 
     /// The configured provider named `id`.
     pub fn named(id: &str) -> Option<&'static Provider> {
@@ -366,7 +416,7 @@ mod tests {
 
     #[test]
     fn claude_session_meta_is_unchanged() {
-        let meta = Provider::CLAUDE.session_meta.build().unwrap();
+        let meta = Provider::CLAUDE.session_meta.build("").unwrap();
         assert_eq!(
             serde_json::to_string(&meta).unwrap(),
             r#"{"claudeCode":{"options":{"tools":["Bash","Read","Write","Edit","NotebookEdit","Glob","Grep","WebFetch","WebSearch","TaskStop","Monitor","ToolSearch","TodoWrite","TaskCreate","TaskGet","TaskList","TaskUpdate","Skill","AskUserQuestion"],"allowedTools":["mcp__fronde","Bash","Read","Write","Edit","NotebookEdit","Glob","Grep","WebFetch","WebSearch","TaskStop","Monitor","ToolSearch","TodoWrite","TaskCreate","TaskGet","TaskList","TaskUpdate","Skill"],"disallowedTools":["Agent","Task"],"settingSources":["user"],"strictMcpConfig":true,"allowDangerouslySkipPermissions":false}}}"#
@@ -379,7 +429,7 @@ mod tests {
         let claude = &Provider::CLAUDE;
         assert_eq!(claude.id, "claude");
         assert_eq!(
-            claude.hub_header.value("FRONDE_HUB_TOKEN").as_deref(),
+            claude.hub_header.value("FRONDE_HUB_TOKEN", "").as_deref(),
             Some("Bearer ${FRONDE_HUB_TOKEN}")
         );
         assert_eq!(claude.mode_after_open, Some("default"));
@@ -443,7 +493,7 @@ mod tests {
                 "{tool:?} {id}"
             );
         }
-        assert_eq!(unknown.session_meta.build(), None);
+        assert_eq!(unknown.session_meta.build(""), None);
         assert_eq!(unknown.mode_after_open, None);
         assert_eq!(unknown.sign_in_env, None);
         assert_eq!(unknown.install, Install::Directory);
@@ -451,9 +501,10 @@ mod tests {
     }
 
     #[test]
-    fn claude_and_codex_are_configured() {
+    fn providers_are_configured() {
         assert_eq!(Provider::named("claude"), Some(&Provider::CLAUDE));
         assert_eq!(Provider::named("codex"), Some(&Provider::CODEX));
+        assert_eq!(Provider::named("agy"), Some(&Provider::AGY));
         for id in ["gemini", "antigravity", "", "Claude", "Codex"] {
             assert_eq!(Provider::named(id), None, "{id}");
         }
@@ -464,8 +515,8 @@ mod tests {
     #[test]
     fn codex_profile() {
         let codex = &Provider::CODEX;
-        assert_eq!(codex.hub_header.value("FRONDE_HUB_TOKEN"), None);
-        assert_eq!(codex.session_meta.build(), None);
+        assert_eq!(codex.hub_header.value("FRONDE_HUB_TOKEN", ""), None);
+        assert_eq!(codex.session_meta.build(""), None);
         assert_eq!(codex.mode_after_open, Some("agent-full-access"));
         assert_eq!(codex.sign_in_env, None);
         assert_eq!(codex.permissions, PermissionRules::NONE);
@@ -473,7 +524,7 @@ mod tests {
         assert_eq!(codex.usage, UsageSource::CodexAppServer);
         let files = codex.home_files.unwrap();
         assert_eq!(files.instructions, Instructions::SystemPrompt);
-        assert_eq!(files.skills, ".agents/skills");
+        assert_eq!(files.skills, Skills::ThreadHome(".agents/skills"));
         for name in ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] {
             assert!(codex.sign_in_vars.contains(&name), "{name}");
         }

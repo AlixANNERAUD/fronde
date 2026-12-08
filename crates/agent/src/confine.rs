@@ -6,7 +6,7 @@
 //! Fronde's own.
 
 use crate::acp::AgentSpec;
-use crate::provider::Install;
+use crate::provider::{Install, Provider};
 use crate::scope::{MANAGER_ENV, Scope, Unavailable};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
@@ -282,6 +282,7 @@ impl Confine {
             }
         }
         if let Some(sandbox) = &mut policy.sandbox {
+            sandbox.bind_ephemeral_ports = spec.provider.id == Provider::AGY.id;
             let port = url_port(&spec.hub_url)
                 .with_context(|| format!("no port in the hub's URL {}", spec.hub_url))?;
             if !sandbox.connect_ports.contains(&port) {
@@ -296,6 +297,9 @@ impl Confine {
             program.clone(),
         ];
         helper_args.extend(args.iter().cloned());
+        if spec.provider.id == Provider::AGY.id && policy.sandbox.is_some() {
+            helper_args.push("--dangerously-skip-permissions".to_owned());
+        }
         let Some(scope) = &self.scope else {
             return Ok(HelperCommand {
                 program: self.helper.clone(),
@@ -1151,6 +1155,32 @@ mod tests {
             assert!(command.policy.keeps(name), "{name}");
             assert!(command.env.contains(&(name.to_owned(), value.to_owned())));
         }
+    }
+
+    #[test]
+    fn antigravity_can_bind_ephemeral_ports_and_skips_prompts_only_in_the_sandbox() {
+        let data = data();
+        let mut specification = spec(&data, Vec::new());
+        specification.provider = &Provider::AGY;
+        let command = confine(true).command(&specification).unwrap();
+        assert!(command.policy.sandbox.unwrap().bind_ephemeral_ports);
+        assert_eq!(
+            command.args.last().unwrap(),
+            "--dangerously-skip-permissions"
+        );
+
+        let command = confine(false).command(&specification).unwrap();
+        assert!(command.policy.sandbox.is_none());
+        assert!(
+            !command
+                .args
+                .iter()
+                .any(|arg| arg == "--dangerously-skip-permissions")
+        );
+
+        specification.provider = &Provider::CLAUDE;
+        let command = confine(true).command(&specification).unwrap();
+        assert!(!command.policy.sandbox.unwrap().bind_ephemeral_ports);
     }
 
     #[test]

@@ -556,6 +556,10 @@ pub enum Delegation {
         given: String,
         configured: String,
     },
+    /// This provider only runs turns started by the owner.
+    OwnerOnly {
+        provider: &'static str,
+    },
     /// The caller's turn that made the call ended before it went through.
     TurnOver,
     /// No account is configured for the provider: no sub-agent runs on it.
@@ -571,6 +575,17 @@ pub enum Delegation {
         reserve: u8,
         resets_at: Option<DateTime<Utc>>,
     },
+}
+
+fn check_background_provider(id: &str) -> anyhow::Result<()> {
+    if let Some(provider) = crate::provider::Provider::named(id)
+        && !provider.background_turns
+    {
+        bail!(Delegation::OwnerOnly {
+            provider: provider.name
+        });
+    }
+    Ok(())
 }
 
 impl Delegation {
@@ -594,6 +609,10 @@ impl std::fmt::Display for Delegation {
             Self::NoTeamRoute => write!(f, "No model and account can run this kind now. Ask the owner to check the team ladder and usage, or do the task in this thread."),
             Self::TeamFollowUpDelegation => f.write_str("Complete this team follow-up yourself. Give any remaining work to the parent in your result."),
             Self::TeamFollowUp => write!(f, "This thread records a team follow-up. Send the message to the original task thread."),
+            Self::OwnerOnly { provider } => write!(
+                f,
+                "{provider} only runs turns started by the owner. Set provider to claude or codex, or do the task yourself."
+            ),
             Self::NoSuchThread => f.write_str(
                 "no such thread among the sub-agents you started; threads_list shows them",
             ),
@@ -636,6 +655,10 @@ impl std::fmt::Display for Delegation {
             } => write!(
                 f,
                 "client_request_id {client_request_id:?} already started sub-agent {child}, in another turn or for another task; give a new client_request_id for a new task, or retry with exactly the same arguments in the same turn"
+            ),
+            Self::Provider { given, configured } if configured.is_empty() => write!(
+                f,
+                "provider {given:?} cannot run sub-agents here. Do the task yourself."
             ),
             Self::Provider { given, configured } => write!(
                 f,
@@ -1058,14 +1081,19 @@ impl Threads {
         // A team route takes its provider from the team policy, and `team_route` skips every
         // provider that `providers()` does not list. A follow-up also takes its route from
         // `team_route`.
-        if child.kind.is_none()
-            && follow_up.is_none()
-            && !self.providers().contains(&requested_provider)
-        {
-            bail!(Delegation::Provider {
-                given: requested_provider.into(),
-                configured: self.providers().join(", "),
-            });
+        if child.kind.is_none() && follow_up.is_none() {
+            check_background_provider(requested_provider)?;
+            let providers = self.providers();
+            if !providers.contains(&requested_provider) {
+                bail!(Delegation::Provider {
+                    given: requested_provider.into(),
+                    configured: providers
+                        .into_iter()
+                        .filter(|id| check_background_provider(id).is_ok())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                });
+            }
         }
         let title = child
             .title
@@ -1318,6 +1346,7 @@ impl Threads {
         if row.team_workspace.is_some() {
             bail!(Delegation::TeamFollowUp);
         }
+        check_background_provider(&row.provider)?;
         let account = self.account_or_refuse(&row.provider, row.account.as_deref())?;
         let counts = self.check_reserve(&account)?;
         let kept = self.kept_children(caller).await?;

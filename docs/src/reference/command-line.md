@@ -202,10 +202,17 @@ It runs in a fresh staging home, `<data>/accounts/<name>/login`, with `CODEX_HOM
 When the sign-in completes, Fronde moves the new `auth.json` into the account's Codex home and
 removes the staging home. The login stops after 16 minutes. The command prints
 `Open <page> and enter the code <code>: it expires in 15 minutes.`, waits until the sign-in
-completes, then prints `The Codex account <name> is signed in.`. It fails for an account that is
-not in `[accounts]` or not on Codex, when the code expires or is refused, and while another
-sign-in of the account runs (the lock file `<data>/accounts/<name>/login.lock`). Fronde may run at
-the same time: the agents read the new sign-in at their next start.
+completes, then prints `The Codex account <name> is signed in.`.
+
+For Antigravity, the command runs `agy acp --login` in a private staging directory. Open
+the page it prints and paste the authorization code or complete callback address at its
+prompt. A successful sign-in replaces the account's credential file. See
+[Connect an Antigravity account](../how-to/connect-an-antigravity-account.md).
+
+Use the name of a Codex or Antigravity account in `[accounts]`. The command fails when the
+code expires or is refused, or when another sign-in of the account holds
+`<data>/accounts/<name>/login.lock`. Fronde may run at the same time. Agents read the new
+sign-in at their next start.
 
 ## `fronde healthcheck`
 

@@ -142,9 +142,8 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// `expose_secret` is allowed only at these sites, each justified. A new use is added here on
 /// purpose and reviewed (AGENTS.md).
 const ALLOWED: &[(&str, usize)] = &[
-    // The hub's token: in the agent's environment for a spawned agent (its MCP header names the
-    // variable), in the header itself for an agent in this process; and the agent's Claude
-    // token, in its environment.
+    // The hub token goes in the agent's environment and in literal ACP headers.
+    // Claude's sign-in token goes in its environment.
     ("crates/agent/src/acp.rs", 3),
     // Send the authorization code from the secret card to the login program's input.
     ("crates/agent/src/sign_in.rs", 1),

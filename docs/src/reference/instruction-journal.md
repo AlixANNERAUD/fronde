@@ -1,6 +1,6 @@
 # Instruction journal
 
-Fronde drives agents (today Claude Code, later maybe Codex or Gemini) and the agents read text
+Fronde drives Claude Code, Codex and Antigravity. These agents read text
 that Fronde writes. This page keeps a journal of every change to that text. When we change
 models, it tells us which wording works around a quirk of one model and which is general.
 
@@ -395,6 +395,16 @@ the history gives no reason, the entry says so.
   observe. Scope: model-specific: Codex. Evaluation: `a_codex_thread_signs_in_on_a_card` checks
   the system prompt and the skills copy. A live check must confirm that Codex follows the
   instructions and loads the skills.
+- 2026-12-08, `feat(agent): add the Antigravity provider`. Surface: Antigravity session
+  metadata, the `PreToolUse` hook, `threads_start` and `threads_send` refusals and
+  `check_provider`. Fronde appends the persona, core memory and shell client instructions
+  using Antigravity's system prompt metadata. The hook directs the agent to use
+  `threads_start` with `claude` or `codex`. The thread tools refuse Antigravity as a
+  sub-agent and tell the caller to choose a supported provider or do the task itself.
+  Unknown provider errors list `agy` as a provider identifier. A missing executable
+  notice names the Antigravity installation task. Expected: the agent uses
+  Fronde tools for delegation on supported providers. Observed: the fake provider received
+  the system prompt on open and resume. Hook execution needs a live turn.
 
 - 2026-12-08, team policy. Surface: `threads_start` and the hub instructions. Change: ask
   the parent to give the task kind. Refuse mixed legacy and policy arguments. Explain when no
@@ -590,6 +600,7 @@ the history gives no reason, the entry says so.
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
 | Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `not_installed`, `SignInFailed::notice` | 2026-12-08 |
 | Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |
+| Antigravity instructions | `crates/agent/src/provider.rs` `SessionMeta::Antigravity`, `crates/server/src/antigravity.rs` `prepare_agent` | 2026-12-08 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-08 |
 | `fronde report` help and refusals | `crates/server/src/client.rs` `Command::Report`, `publish_report` | 2026-12-09 |
 | Report publish refusals | `crates/server/src/reports.rs` `publish` | 2026-12-09 |

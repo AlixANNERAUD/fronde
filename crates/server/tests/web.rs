@@ -3772,3 +3772,115 @@ async fn proposals_require_approval_and_reach_the_next_home() {
     let instructions = fs::read_to_string(home.join(".claude/CLAUDE.md")).unwrap();
     assert!(instructions.contains("- Review monthly\n- Keep receipts"));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agy_thread_signs_in_with_a_secret_card() {
+    use fronde_protocol::request::{Keep, SecretValue};
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let directory = tempfile::tempdir().unwrap();
+    let bin = directory.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let program = bin.join("agy");
+    fs::write(
+        &program,
+        "#!/bin/sh\n\
+         test \"$1\" = acp && test \"$3\" = --login || exit 1\n\
+         test \"$DBUS_SESSION_BUS_ADDRESS\" = unix:path=/nonexistent || exit 2\n\
+         test \"$HOME\" = \"$PWD\" && test \"$TMPDIR\" = \"$PWD\" || exit 6\n\
+         echo 'Help: https://example.com/help | Sign in: https://accounts.google.com/o/oauth2/auth?fake=1' >&2\n\
+         IFS= read -r code || exit 3\n\
+         state=\"${2#--gemini-dir=}/antigravity-cli\"\n\
+         /bin/mkdir -p \"$state\" || exit 5\n\
+         echo 'fake-credential' > \"$state/antigravity-oauth-token\"\n\
+         test \"$code\" = 'one-use-authorization-code' || exit 4\n",
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let mut configuration = config(directory.path(), true);
+    configuration.accounts.insert(
+        "personal".into(),
+        toml::from_str("provider = \"agy\"").unwrap(),
+    );
+    configuration
+        .agent
+        .env
+        .insert("PATH".into(), bin.display().to_string());
+    let data = configuration.data.dir.clone();
+    fs::create_dir_all(data.join("skills/travel")).unwrap();
+    fs::write(data.join("skills/travel/SKILL.md"), "Find a route").unwrap();
+    let (connector, seen) = fake_connector();
+    let address = start_with(configuration, connector, &site(directory.path())).await;
+    let cookie = sign_in(address).await;
+    let mut socket = open_chat(address, &cookie).await;
+    hello_thread(&mut socket, ThreadId::MAIN, 0, None).await;
+    let home = data.join("accounts/personal/gemini");
+    let credential = home.join("antigravity-cli/antigravity-oauth-token");
+    for (code, expected) in [
+        ("invalid-authorization-code", TurnOutcome::Error),
+        ("one-use-authorization-code", TurnOutcome::Done),
+    ] {
+        say(
+            &mut socket,
+            ClientMsg::Send {
+                text: "Bonjour".into(),
+                thread: Some(ThreadId::MAIN),
+            },
+        )
+        .await;
+        let (id, card) = loop {
+            if let Event::Request { id, card, .. } = next_entry(&mut socket).await.event {
+                break (id, card);
+            }
+        };
+        assert!(seen.lock().unwrap().is_none());
+        assert!(matches!(
+            card,
+            fronde_protocol::Card::Secret { url: Some(url), remember: None, .. }
+                if url == "https://accounts.google.com/o/oauth2/auth?fake=1"
+        ));
+        say(
+            &mut socket,
+            ClientMsg::Answer {
+                id,
+                response: Response::Secret {
+                    value: SecretValue::new(code.into()),
+                    keep: Keep::Conversation,
+                },
+            },
+        )
+        .await;
+        let entries = until_turn_ended(&mut socket).await;
+        assert!(
+            matches!(
+                entries.last().map(|entry| &entry.event),
+                Some(Event::TurnEnded { outcome }) if *outcome == expected
+            ),
+            "{entries:?}"
+        );
+        assert!(!format!("{entries:?}").contains(code));
+        assert_eq!(credential.is_file(), expected == TurnOutcome::Done);
+        let mut account_entries: Vec<_> = fs::read_dir(home.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        account_entries.sort();
+        assert_eq!(account_entries, ["gemini", "login.lock"]);
+    }
+    let specification = seen.lock().unwrap().clone().unwrap();
+    assert_eq!(specification.provider.id, "agy");
+    assert_eq!(specification.write, std::slice::from_ref(&home));
+    assert!(
+        specification
+            .command
+            .contains(&format!("--gemini-dir={}", home.display()))
+    );
+    assert!(home.join("config/skills/travel/SKILL.md").is_file());
+    assert_eq!(
+        fs::read_to_string(credential).unwrap().trim(),
+        "fake-credential"
+    );
+}

@@ -1,0 +1,303 @@
+//! Antigravity keeps its credential and sessions in a Gemini directory per account.
+
+use crate::agent_home::{lock_login, private_directory};
+use anyhow::{Context, ensure};
+use fronde_agent::acp::AgentSpec;
+use fronde_agent::provider::ANTIGRAVITY_COMMAND;
+use fronde_agent::sign_in::{DeviceLogin, PasteLogin};
+use serde_json::json;
+use std::ffi::OsStr;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+const STATE_DIRECTORY: &str = "antigravity-cli";
+const CREDENTIAL_NAME: &str = "antigravity-oauth-token";
+const NO_KEYRING: &str = "unix:path=/nonexistent";
+const DISABLE_UPDATE: &str = "AGY_CLI_DISABLE_AUTO_UPDATE";
+
+pub(crate) fn home(data: &Path, account: &str) -> PathBuf {
+    data.join("accounts").join(account).join("gemini")
+}
+
+fn prepare_home(data: &Path, account: &str) -> anyhow::Result<PathBuf> {
+    let accounts = data.join("accounts");
+    let account = accounts.join(account);
+    let home = account.join("gemini");
+    for directory in [&accounts, &account, &home, &home.join(STATE_DIRECTORY)] {
+        private_directory(directory)?;
+    }
+    Ok(home)
+}
+
+pub(crate) fn signed_in(home: &Path) -> bool {
+    [home.to_path_buf(), home.join(STATE_DIRECTORY)]
+        .iter()
+        .all(|path| fs::symlink_metadata(path).is_ok_and(|entry| entry.is_dir()))
+        && fs::symlink_metadata(home.join(STATE_DIRECTORY).join(CREDENTIAL_NAME))
+            .is_ok_and(|entry| entry.is_file())
+}
+
+fn directory_argument(home: &Path) -> anyhow::Result<String> {
+    ensure!(
+        home.is_absolute(),
+        "use an absolute data directory for Antigravity"
+    );
+    let home = home
+        .to_str()
+        .context("the Gemini directory must be valid UTF-8")?;
+    Ok(format!("--gemini-dir={home}"))
+}
+
+pub(crate) fn prepare_agent(
+    spec: &mut AgentSpec,
+    data: &Path,
+    account: &str,
+) -> anyhow::Result<PathBuf> {
+    let home = prepare_home(data, account)?;
+    let configuration = home.join("config");
+    private_directory(&configuration)?;
+    for customisation in [
+        "GEMINI.md",
+        "AGENTS.md",
+        "config/GEMINI.md",
+        "config/AGENTS.md",
+        "config/rules",
+        "config/plugins",
+        "config/agents",
+        "antigravity-cli/skills",
+        "skills",
+    ] {
+        let path = home.join(customisation);
+        match fs::symlink_metadata(&path) {
+            Ok(entry) if crate::agent_home::is_directory_entry(&entry) => {
+                fs::remove_dir_all(&path)?
+            }
+            Ok(_) => fs::remove_file(&path)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot inspect {}", path.display()));
+            }
+        }
+    }
+    let settings = json!({"enableTerminalSandbox": false, "useG1Credits": false});
+    let hooks = json!({"fronde": {"enabled": true, "PreToolUse": [{
+        "matcher": "invoke_subagent|define_subagent|manage_subagents|send_message|run_workflow|schedule|browser_subagent",
+        "hooks": [{
+            "type": "command",
+            "command": r#"cat >/dev/null; echo '{"decision":"deny","reason":"Use the threads_start tool of the fronde server with provider claude or codex to delegate."}'"#
+        }]
+    }]}});
+    for (path, value) in [
+        (home.join(STATE_DIRECTORY).join("settings.json"), settings),
+        (configuration.join("hooks.json"), hooks),
+        (configuration.join("mcp_config.json"), json!({})),
+    ] {
+        fronde_fs::write_atomic(&path, serde_json::to_vec(&value)?)
+            .with_context(|| format!("cannot write {}", path.display()))?;
+    }
+    spec.command
+        .extend([directory_argument(&home)?, "--disable-telemetry".to_owned()]);
+    spec.env
+        .retain(|(name, _)| name != "DBUS_SESSION_BUS_ADDRESS" && name != DISABLE_UPDATE);
+    spec.env.extend([
+        ("DBUS_SESSION_BUS_ADDRESS".to_owned(), NO_KEYRING.to_owned()),
+        (DISABLE_UPDATE.to_owned(), "true".to_owned()),
+    ]);
+    spec.write.push(home.clone());
+    Ok(home)
+}
+
+pub(crate) fn find_cli(path: Option<&OsStr>) -> Option<PathBuf> {
+    path.into_iter()
+        .flat_map(std::env::split_paths)
+        .map(|dir| {
+            dir.join(format!(
+                "{ANTIGRAVITY_COMMAND}{}",
+                std::env::consts::EXE_SUFFIX
+            ))
+        })
+        .find(|candidate| fronde_agent::acp::installed(&candidate.to_string_lossy(), &[]))
+}
+
+pub(crate) fn login(
+    data: &Path,
+    account: &str,
+    path: Option<&OsStr>,
+    kept: &[(String, String)],
+) -> anyhow::Result<PasteLogin> {
+    let home = prepare_home(data, account)?;
+    let program = find_cli(path)
+        .context("cannot find agy on the agent's PATH; run `mise run agent-antigravity` and add its installation directory to the agent's PATH")?
+        .canonicalize()?;
+
+    let account_directory = home
+        .parent()
+        .expect("the Gemini directory is in the account directory");
+    let lock = lock_login(account_directory)?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let staging = builder
+        .prefix("antigravity-sign-in-")
+        .tempdir_in(account_directory)?;
+    let scratch = staging.path();
+    let gemini = scratch.join("gemini");
+    private_directory(&gemini)?;
+    let scratch_text = scratch
+        .to_str()
+        .context("the sign-in directory must be valid UTF-8")?;
+    let mut env = vec![
+        ("HOME".to_owned(), scratch_text.to_owned()),
+        ("TMPDIR".to_owned(), scratch_text.to_owned()),
+        ("DBUS_SESSION_BUS_ADDRESS".to_owned(), NO_KEYRING.to_owned()),
+        (DISABLE_UPDATE.to_owned(), "true".to_owned()),
+        // The program tries xdg-open. The owner opens the link on their own device.
+        ("PATH".to_owned(), scratch_text.to_owned()),
+    ];
+    env.extend(
+        kept.iter()
+            .filter(|(name, _)| {
+                matches!(name.as_str(), "LANG" | "LANGUAGE" | "TZ") || name.starts_with("LC_")
+            })
+            .cloned(),
+    );
+    let command = DeviceLogin {
+        program,
+        args: vec![
+            "acp".to_owned(),
+            directory_argument(&gemini)?,
+            "--login".to_owned(),
+            "--disable-telemetry".to_owned(),
+        ],
+        env,
+        cwd: scratch.to_path_buf(),
+        lock: Some(lock),
+    };
+    Ok(PasteLogin {
+        command,
+        install: Box::new(move || {
+            let _staging = staging;
+            install_credential(&gemini, &home)
+        }),
+    })
+}
+
+fn install_credential(staging: &Path, home: &Path) -> anyhow::Result<()> {
+    for directory in [
+        staging,
+        home,
+        &staging.join(STATE_DIRECTORY),
+        &home.join(STATE_DIRECTORY),
+    ] {
+        ensure!(
+            fs::symlink_metadata(directory)?.is_dir(),
+            "replace {} with a directory and sign in again",
+            directory.display()
+        );
+    }
+    let from = staging.join(STATE_DIRECTORY).join(CREDENTIAL_NAME);
+    let to = home.join(STATE_DIRECTORY).join(CREDENTIAL_NAME);
+    ensure!(
+        fs::symlink_metadata(&from).is_ok_and(|entry| entry.is_file()),
+        "Antigravity did not save a regular credential file; sign in again"
+    );
+    match fs::symlink_metadata(&to) {
+        Ok(entry) => ensure!(entry.is_file(), "remove {} and sign in again", to.display()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    fronde_fs::restrict_file(&from)?;
+    rename_credential(&from, &to)
+        .context("cannot move the Antigravity credential into the account directory")
+}
+
+#[cfg(unix)]
+fn rename_credential(from: &Path, to: &Path) -> std::io::Result<()> {
+    use rustix::fs::{Mode, OFlags, open, openat, renameat};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let state = to
+        .parent()
+        .expect("the credential is in the state directory");
+    let gemini = open(
+        state
+            .parent()
+            .expect("the state directory is in the Gemini directory"),
+        flags,
+        Mode::empty(),
+    )?;
+    let destination = openat(&gemini, STATE_DIRECTORY, flags, Mode::empty())?;
+    renameat(rustix::fs::CWD, from, &destination, CREDENTIAL_NAME)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn rename_credential(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::rename(from, to)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn agy_sign_in_locks_the_account_and_stages_outside_its_home() {
+        let data = tempfile::tempdir().unwrap();
+        let executable = data.path().join(ANTIGRAVITY_COMMAND);
+        fs::write(&executable, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = Some(data.path().as_os_str());
+
+        let first = login(data.path(), "personal", path, &[]).unwrap();
+        let staging = first.command.cwd.clone();
+        let account_home = home(data.path(), "personal");
+        assert_eq!(staging.parent(), account_home.parent());
+        assert!(!staging.starts_with(account_home));
+
+        let error = login(data.path(), "personal", path, &[]).err().unwrap();
+        assert!(error.is::<fronde_agent::sign_in::LoginBusy>(), "{error:#}");
+        assert!(staging.is_dir());
+        assert!(login(data.path(), "other", path, &[]).is_ok());
+
+        drop(first);
+        assert!(!staging.exists());
+        assert!(login(data.path(), "personal", path, &[]).is_ok());
+    }
+
+    #[test]
+    fn replaces_only_a_regular_credential() {
+        let data = tempfile::tempdir().unwrap();
+        let staging = prepare_home(data.path(), "staging").unwrap();
+        let home = prepare_home(data.path(), "signed").unwrap();
+        let from = staging.join(STATE_DIRECTORY).join(CREDENTIAL_NAME);
+        let to = home.join(STATE_DIRECTORY).join(CREDENTIAL_NAME);
+        let untouched = data.path().join("untouched");
+        fs::write(&untouched, "keep").unwrap();
+
+        symlink(&untouched, &from).unwrap();
+        assert!(install_credential(&staging, &home).is_err());
+        fs::remove_file(&from).unwrap();
+        fs::write(&from, "new").unwrap();
+
+        symlink(&untouched, &to).unwrap();
+        assert!(!signed_in(&home));
+        assert!(install_credential(&staging, &home).is_err());
+        assert!(from.is_file());
+        assert_eq!(fs::read_to_string(&untouched).unwrap(), "keep");
+        fs::remove_file(&to).unwrap();
+
+        fs::write(&to, "old").unwrap();
+        install_credential(&staging, &home).unwrap();
+        assert!(!from.exists());
+        assert!(signed_in(&home));
+        assert_eq!(fs::read_to_string(&to).unwrap(), "new");
+        assert_eq!(
+            fs::metadata(&to).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}

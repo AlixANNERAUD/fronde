@@ -2019,16 +2019,16 @@ async fn codex_login_runs_in_a_home_no_agent_can_write() {
     assert!(!data.join("accounts/work/login").exists());
 }
 
-/// `fronde check` looks for the programs of every provider with an account: for Codex, the
-/// adapter that runs its agents and the CLI that signs its accounts in, on the agent's `PATH`.
+/// `fronde check` looks for the programs of each configured provider on the agent's `PATH`.
 #[tokio::test]
-async fn check_warns_about_missing_codex_programs() {
+async fn check_warns_about_missing_codex_and_agy_programs() {
     let dir = tempfile::tempdir().unwrap();
     let (path, _data) = with_web(dir.path());
     let empty = dir.path().join("empty");
     std::fs::create_dir(&empty).unwrap();
     let text = format!(
-        "{}[agent]\nenv = {{ PATH = {:?} }}\n[accounts.work]\nprovider = \"codex\"\n",
+        "{}[agent]\nenv = {{ PATH = {:?} }}\n[accounts.work]\nprovider = \"codex\"\n\
+         [accounts.personal]\nprovider = \"agy\"\n",
         std::fs::read_to_string(&path).unwrap(),
         empty.display().to_string()
     );
@@ -2039,6 +2039,10 @@ async fn check_warns_about_missing_codex_programs() {
     );
     assert!(
         shown.contains("codex was not found on PATH: Codex accounts cannot sign in"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("agy was not found on PATH: Antigravity accounts cannot start or sign in"),
         "{shown}"
     );
     assert!(!shown.contains("[agent] command"), "{shown}");
