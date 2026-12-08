@@ -1261,6 +1261,7 @@ fn parse(text: &str, base: &Path, name: &str) -> anyhow::Result<Config> {
         password.not_stored("web.password")?;
     }
     config.check_web()?;
+    check_team(&config.threads.team)?;
     for source in &mut config.sources {
         match source {
             SourceConfig::Mcp(m) => {
@@ -1522,6 +1523,30 @@ fn check_shared_secrets(config: &Config) -> anyhow::Result<()> {
                 "[agent] env sets {name}, the variable {key} is read from: the agent would get a \
                  value under a secret's name; remove {name} from env"
             );
+        }
+    }
+    Ok(())
+}
+
+fn check_team(team: &fronde_protocol::team::TeamPolicy) -> anyhow::Result<()> {
+    for (name, ladder) in [
+        ("lookup", &team.lookup),
+        ("mechanical", &team.mechanical),
+        ("implement", &team.implement),
+        ("hard", &team.hard),
+        ("review", &team.review),
+    ] {
+        for choice in ladder.iter().flatten() {
+            if !PROVIDERS.contains(&choice.provider.as_str()) {
+                bail!(
+                    "[threads.team] {name}: unknown provider {:?}; set provider to one of: {}",
+                    choice.provider,
+                    PROVIDERS.join(", ")
+                );
+            }
+            if choice.model.trim().is_empty() {
+                bail!("[threads.team] {name}: empty model; set model to a model identifier");
+            }
         }
     }
     Ok(())

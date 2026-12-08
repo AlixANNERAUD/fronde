@@ -1,6 +1,8 @@
 //! Settings for delegated work.
 
-use serde::Deserialize;
+use std::num::NonZeroU8;
+
+use serde::{Deserialize, Deserializer, de::Error};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskKind {
@@ -14,8 +16,8 @@ pub enum TaskKind {
 impl TaskKind {
     pub fn parse(name: &str) -> Option<Self> {
         match name {
-            "lookup" | "research" => Some(Self::Lookup),
-            "mechanical" | "quick" => Some(Self::Mechanical),
+            "lookup" => Some(Self::Lookup),
+            "mechanical" => Some(Self::Mechanical),
             "implement" => Some(Self::Implement),
             "hard" => Some(Self::Hard),
             "review" => Some(Self::Review),
@@ -48,7 +50,8 @@ pub struct TeamPolicy {
     pub review: Vec<Vec<ModelChoice>>,
     pub cross_review: bool,
     pub escalate: bool,
-    pub review_rejections: std::num::NonZeroU8,
+    #[serde(deserialize_with = "review_rejections")]
+    pub review_rejections: NonZeroU8,
 }
 
 impl TeamPolicy {
@@ -80,7 +83,12 @@ impl Default for TeamPolicy {
             review: vec![claude("sonnet"), claude("opus")],
             cross_review: true,
             escalate: true,
-            review_rejections: std::num::NonZeroU8::new(2).unwrap(),
+            review_rejections: NonZeroU8::new(2).unwrap(),
         }
     }
+}
+
+fn review_rejections<'de, D: Deserializer<'de>>(deserializer: D) -> Result<NonZeroU8, D::Error> {
+    NonZeroU8::deserialize(deserializer)
+        .map_err(|_| D::Error::custom("set review_rejections to an integer from 1 to 255"))
 }

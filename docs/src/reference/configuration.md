@@ -522,6 +522,9 @@ implement = [
 ]
 ```
 
+The configuration loader rejects unknown providers, blank model identifiers and a rejection
+threshold outside 1 to 255.
+
 Set only the values you want to change. Restart Fronde to apply the policy.
 
 ## Environment variables

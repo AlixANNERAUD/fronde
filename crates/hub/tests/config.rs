@@ -1786,5 +1786,25 @@ fn team_policy_overrides_only_the_settings_given() {
         team.lookup,
         fronde_protocol::team::TeamPolicy::default().lookup
     );
-    assert!(load_str(&source.replace("review_rejections = 1", "review_rejections = 0")).is_err());
+}
+
+#[test]
+fn team_policy_rejects_invalid_settings_with_a_fix() {
+    for (setting, message) in [
+        (
+            "review_rejections = 0",
+            "set review_rejections to an integer from 1 to 255",
+        ),
+        (
+            "hard = [[{ provider = \"unknown\", model = \"opus\" }]]",
+            "set provider to one of: claude",
+        ),
+        (
+            "review = [[{ provider = \"claude\", model = \" \" }]]",
+            "set model to a model identifier",
+        ),
+    ] {
+        let error = refused(&format!("{MIN}\n[threads.team]\n{setting}\n"));
+        assert!(error.contains(message), "{error}");
+    }
 }
