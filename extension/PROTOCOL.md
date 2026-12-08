@@ -22,6 +22,17 @@ authenticates, the node sends requests and the extension answers each one.
 - An optional field can be absent or `null`.
 - Binary data is base64 (standard alphabet, with padding).
 
+## Limits of the protocol
+
+- The extension does not authenticate a node on loopback. A process of this computer that listens
+  on the node's port, while the node does not run, receives the device token and can send requests
+  for the origins that the person approved.
+- The device token is in `storage.local`. The content scripts of the extension can read it. They
+  run only in the extension's own tabs, but in the renderer process of a web page.
+- Placeholders keep recorded secrets out of the record. They do not hide a secret from the node:
+  the extension does not redact the result of a `fetch` or a snapshot, and the node chooses where
+  in a request to the same origin a placeholder goes.
+
 ## Pairing and connection
 
 ### Pair

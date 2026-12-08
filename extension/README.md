@@ -6,6 +6,10 @@ Chrome and Edge (116 or later), Firefox (140 or later) and Zen.
 The node uses it to reach a site as you: with your cookies, from your computer, on the sites that
 you allow. [PROTOCOL.md](PROTOCOL.md) defines the messages between the node and the extension.
 
+The node side of the protocol is not implemented yet: no node can pair the extension. For checks
+by hand, `npm run stand-in-node` stands in for the node (see
+[Browser extension](../docs/src/reference/browser-extension.md)).
+
 This is a standalone project. It shares no code with the Rust crates.
 
 ## Build and test
@@ -20,6 +24,8 @@ mise run extension-test    # type check, unit tests, end-to-end test
 The end-to-end test loads the built extension in headless Chromium with a new profile under
 `dist/`. It uses `/usr/bin/chromium`, or the program named by `FRONDE_CHROMIUM`. It is skipped
 when there is no Chromium. Firefox has no automated test: Playwright cannot load extensions in it.
+The repository has no continuous integration workflow, so run `mise run extension-test` by hand
+before you push a change to the extension.
 
 Chromium refuses a long `TMPDIR` ("Socket path too long").
 
@@ -53,9 +59,10 @@ package: see [Publish the browser extension](../docs/src/how-to/publish-the-brow
 | `src/connection.ts`, `src/protocol.ts` | The WebSocket to the node: pairing, reconnection, messages |
 | `src/requests.ts`, `src/approvals.ts` | Carries out a request; the requests that wait for the person |
 | `src/gate.ts` | The origins that the person allowed |
-| `src/runner.ts`, `src/force_headers.ts` | The gateway `fetch` |
+| `src/runner.ts`, `src/force_headers.ts`, `src/redirects.ts` | The gateway `fetch`, kept on the allowed origins |
 | `src/pages.ts`, `src/tabs.ts`, `src/content/page.ts` | Page driving, in the extension's own tabs |
 | `src/records.ts`, `src/recorder.ts`, `src/content/wrapper.ts`, `src/content/relay.ts` | The network record |
 | `src/placeholders.ts` | Replaces secrets, and puts them back for the same origin |
 | `src/popup/` | The popup, in French like the rest of the interface |
 | `manifest.ts`, `build.ts` | The two manifests and the build |
+| `stand_in_node.ts` | A stand-in for the node, for checks by hand |

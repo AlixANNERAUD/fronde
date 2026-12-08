@@ -6,6 +6,8 @@ pairing, the gateway `fetch`, site permissions, sign-in, cookie export, page dri
 network record.
 
 The node side of the protocol, the endpoint `/ws/browser`, is not implemented yet.
+[Limits of the protocol](https://github.com/AlixANNERAUD/fronde/blob/main/extension/PROTOCOL.md#limits-of-the-protocol)
+lists what the extension does not protect.
 
 ## Browsers
 
@@ -36,6 +38,56 @@ The node side of the protocol, the endpoint `/ws/browser`, is not implemented ye
 | `storage.local` | Node address, device identifier and token, allowed origins | Until unpaired |
 | `storage.session` | Owned tabs, the secret values behind placeholders | Until the browser closes |
 | Memory | The network record (last 500 requests, at most 16 Mi characters) | Until the browser stops the extension |
+
+## Checks in Firefox and Zen
+
+No automated test runs the extension in Firefox. On 2026-12-08, a run by hand drove the build in
+headless Firefox ESR 153 with a new profile, a stand-in node and a local `http` site. The
+extension's manifest granted the access to all sites. These three points held there. They are not
+verified on a real site, with the browser's own permission prompt, or in Zen:
+
+1. A `declarativeNetRequest` rule with `initiatorDomains` set to the host of the `moz-extension`
+   address matches the extension's own requests. The gateway then sets `Origin` and `Referer`,
+   and blocks a redirect to a site that is not allowed.
+2. A gateway request with `credentials: "include"` sends the cookies of the site, with Total
+   Cookie Protection on.
+3. The event page stays alive while its WebSocket is open (100 seconds in the run).
+
+To check them, from the root of the repository:
+
+1. Run `mise run extension-build`.
+2. In a first terminal, run `npm run --prefix extension stand-in-node`.
+3. In a second terminal, run `npx web-ext@10.9.0 run --source-dir extension/dist/firefox`.
+   Firefox starts with a temporary profile and loads the extension. For Zen, add
+   `--firefox=<path of the Zen program>`.
+4. Open the extension, keep the address `http://127.0.0.1:8484`, type any code and select
+   **Appairer**.
+5. For point 1, type each line in the first terminal. After the first line, select **Autoriser**
+   in the extension.
+
+   ```json
+   {"type":"permission","service":"check","origin":"https://httpbin.org"}
+   {"type":"fetch","service":"check","method":"POST","url":"https://httpbin.org/anything"}
+   {"type":"fetch","service":"check","method":"GET","url":"https://httpbin.org/redirect-to?url=https://example.com/"}
+   ```
+
+   The second answer shows `"Origin": "https://httpbin.org"`. The third answer is
+   `origin_not_permitted` with the origin `https://example.com`.
+6. For point 2, send a `sign_in` request for a site where you have an account. Sign in, then
+   select **C'est fait**. Send a `fetch` request for an address of that site that needs the
+   session. The answer shows your data, not a sign-in page. The first terminal prints it.
+
+   ```json
+   {"type":"sign_in","service":"check","url":"https://<site>/<sign-in page>"}
+   {"type":"fetch","service":"check","method":"GET","url":"https://<site>/<private address>"}
+   ```
+
+7. For point 3, close the extension and wait 5 minutes. The first terminal shows no new
+   connection. Then this request gets an answer at once:
+
+   ```json
+   {"type":"page","action":"tabs"}
+   ```
 
 ## Limits
 

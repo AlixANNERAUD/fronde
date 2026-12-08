@@ -28,7 +28,7 @@ mise run agent   # the Claude adapter, to chat with a real agent
 | `mise run build` | Release build: `web-build`, `components` and `python`, then `target/release/fronde`, which approves the components of `components/dist` it was built with |
 | `mise run docs` | Builds this guide into `docs/book` |
 | `mise run extension-build` | Builds the [browser extension](install-the-browser-extension.md) into `extension/dist` |
-| `mise run extension-test` | Type check and tests of the browser extension. `test` and `check` leave it out |
+| `mise run extension-test` | Type check and tests of the browser extension. `test` and `check` leave it out, and no continuous integration job runs it: run it by hand after a change in `extension/` |
 | `mise run entities` | Regenerates the database entities (`crates/entity`) from the migrations |
 
 Builds are heavy: run one Cargo command at a time, through a task or `mise exec -- cargo …`.
