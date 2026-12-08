@@ -103,3 +103,6 @@ separate service scopes, sealed with the same master key as source credentials.
 `service_journal` stores write records and capped body text. The journal is part of the node's
 backup and can contain private service data. A backup of the database preserves the registered
 services and their sealed credentials.
+
+The database keeps paired browser device details and token digests. Exported browser
+cookies use the sealed secret store for the service origin.

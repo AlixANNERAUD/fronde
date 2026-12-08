@@ -1,5 +1,6 @@
 //! Services and their origin-bound credentials.
 
+pub mod browser_cookies;
 pub mod journal;
 
 use crate::master_key::Backends;
@@ -99,8 +100,17 @@ pub async fn credential(
     backends: Option<&Backends>,
     allowed: &AllowedOrigin,
 ) -> anyhow::Result<Option<SecretString>> {
+    load_credential(db, backends, allowed, CREDENTIALS).await
+}
+
+async fn load_credential(
+    db: &DatabaseConnection,
+    backends: Option<&Backends>,
+    allowed: &AllowedOrigin,
+    name: &str,
+) -> anyhow::Result<Option<SecretString>> {
     let sealed = secrets::load_sealed(db, &scope(&allowed.service, &allowed.authority)).await?;
-    let Some(sealed) = sealed.into_iter().find(|row| row.name == CREDENTIALS) else {
+    let Some(sealed) = sealed.into_iter().find(|row| row.name == name) else {
         return Ok(None);
     };
     ensure!(
