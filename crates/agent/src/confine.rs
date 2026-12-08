@@ -1413,6 +1413,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn policy_refuses_grants_over_protected_paths() {
         let (root, data, config) = tree();
@@ -1533,6 +1534,7 @@ mod tests {
         assert!(blanked > 0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_adapter_is_granted_from_its_topmost_node_modules() {
         let (root, ..) = tree();
@@ -1560,6 +1562,7 @@ mod tests {
 
     /// Only an npm adapter's profile grants its whole `node_modules`; a native binary's grants
     /// its directory alone, wherever it is.
+    #[cfg(unix)]
     #[test]
     fn the_install_grant_follows_the_provider() {
         let (root, ..) = tree();

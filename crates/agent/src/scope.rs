@@ -426,8 +426,11 @@ mod tests {
         assert_eq!(bytes_text(1000), "1000 bytes");
     }
 
+    #[cfg(unix)]
     #[test]
     fn scope_needs_systemd_run_on_the_path() {
+        use std::os::unix::fs::PermissionsExt;
+
         let dir = tempfile::tempdir().unwrap();
         let path = std::env::join_paths([dir.path()]).unwrap();
         assert!(Scope::find(Some(&path), "p".into(), DEFAULTS).is_none());
@@ -436,7 +439,6 @@ mod tests {
         std::fs::write(&run, "#!/bin/sh\n").unwrap();
         // Not executable: not there.
         assert!(Scope::find(Some(&path), "p".into(), DEFAULTS).is_none());
-        use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
         let found = Scope::find(Some(&path), "p".into(), DEFAULTS).unwrap();
         assert_eq!(found.run, run);

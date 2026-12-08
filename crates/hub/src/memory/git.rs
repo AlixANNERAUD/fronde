@@ -55,7 +55,7 @@ pub fn commit_all(dir: &Path, message: &str) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -70,6 +70,8 @@ mod tests {
 
     #[test]
     fn commits_despite_user_signing_and_hooks() {
+        use std::os::unix::fs::PermissionsExt;
+
         if Command::new("git").arg("--version").output().is_err() {
             return;
         }
@@ -88,8 +90,7 @@ mod tests {
         }
         let hook = dir.path().join(".git/hooks/pre-commit");
         std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(dir.path().join("MEMORY.md"), "- a\n").unwrap();
         commit_all(dir.path(), "memory: add MEMORY.md");
         assert_eq!(count(dir.path()), 1);
