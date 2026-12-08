@@ -42,7 +42,9 @@ An address other than this computer must use `https`. Behind a
 
 ## Answer its requests
 
-The extension has no access to any site after the installation. When your node needs something, a
+The extension has no access to any site after the installation. At installation, the browser says
+that the extension can block content on any page: it uses this to keep its own requests on the
+sites that you allowed. When your node needs something, a
 number appears on the extension's icon and the browser shows a notification. Open the extension:
 
 | Request | What your click does |
