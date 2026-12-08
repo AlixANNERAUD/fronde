@@ -156,6 +156,7 @@ async fn bench_with(script: FakeScript, child: Option<FakeScript>, budget: Budge
         system_prompt: String::new(),
         usage: Some(usage.clone()),
         account: Some("claude".into()),
+        write: Vec::new(),
     };
     // The default account keeps the legacy name, which the usage readings stored before
     // accounts have.
@@ -1618,8 +1619,8 @@ async fn threads_list_shows_children_and_models() {
     .await
     .expect("the models were never learnt");
 
-    // A model the provider does not offer, an unknown provider and a planned one are refused,
-    // saying what may be chosen.
+    // A model the provider does not offer, an unknown provider, a planned one and one without an
+    // account are refused, saying what may be chosen.
     for (arguments, expected) in [
         (
             json!({"task": TASK, "model": "gpt-9"}),
@@ -1627,9 +1628,13 @@ async fn threads_list_shows_children_and_models() {
         ),
         (
             json!({"task": TASK, "provider": "mistral"}),
-            "only claude is configured",
+            "use claude or codex",
         ),
-        (json!({"task": TASK, "provider": "codex"}), "planned"),
+        (json!({"task": TASK, "provider": "gemini"}), "planned"),
+        (
+            json!({"task": TASK, "provider": "codex"}),
+            "choose one of: claude",
+        ),
         (
             json!({"task": TASK, "provider": "claude", "model": "fake-huge"}),
             "fake-small, fake-large",

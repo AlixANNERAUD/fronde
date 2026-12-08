@@ -594,7 +594,7 @@ impl std::fmt::Display for Delegation {
             ),
             Self::Provider { given, configured } => write!(
                 f,
-                "provider {given:?} cannot run sub-agents here; only {configured} is configured"
+                "provider {given:?} cannot run sub-agents here; choose one of: {configured}"
             ),
             Self::TurnOver => f.write_str(
                 "your turn ended before this call went through: nothing was started or sent",
@@ -894,11 +894,6 @@ impl Threads {
             .count()
     }
 
-    /// The providers a sub-agent may run on: the configured one.
-    pub fn providers(&self) -> Vec<&'static str> {
-        vec![self.spec.provider.id]
-    }
-
     /// For each child of `parent`, the seq of the message of the last turn whose result a
     /// waiting call took: that result reached the parent already.
     pub fn delivered(&self, child: ThreadId) -> Option<u64> {
@@ -970,10 +965,10 @@ impl Threads {
             .provider
             .clone()
             .unwrap_or_else(|| parent_row.provider.clone());
-        if provider != self.spec.provider.id {
+        if !self.providers().contains(&provider.as_str()) {
             bail!(Delegation::Provider {
                 given: provider,
-                configured: self.spec.provider.id.into(),
+                configured: self.providers().join(", "),
             });
         }
         let title = child
@@ -1047,6 +1042,7 @@ impl Threads {
                 &transaction,
                 started_by,
                 Some(parent),
+                Some(&provider),
                 &title,
                 child.client_request_id.as_deref(),
             )

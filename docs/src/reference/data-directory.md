@@ -22,6 +22,8 @@ and, separately, a key file.
 | `home/` | The main thread's agent's home (`HOME`): Claude's sign-in and settings (`.claude.json`, `.claude/`), its sessions' transcripts, and `tmp/`, its `TMPDIR`. Your own `~/.claude` is never used. See [Sign Fronde in to Claude](../how-to/sign-in-to-claude.md). |
 | `threads/<id>/work/` | Thread `<id>`'s agent's working directory, for every thread but the main one. Created private (0700) when that thread's agent first starts. |
 | `threads/<id>/home/` | Thread `<id>`'s agent's home, with its `tmp/`: its own Claude settings and transcripts, never another thread's. Fronde installs the thread's instructions and skills here at each agent start. |
+| `accounts/<name>/codex/` | The Codex account `<name>`'s Codex home (`CODEX_HOME`), private (0700): its sign-in, `auth.json`, which Codex writes and refreshes, its sessions, and `config.toml`, which Fronde writes again at each agent start. Every thread on the account shares it. Fronde never reads `auth.json`. See [Connect a Codex account](../how-to/connect-a-codex-account.md). |
+| `accounts/<name>/login/` | The home of the Codex CLI while it signs the account in (`fronde account login`, or the card in the chat). |
 | `threads/<id>.old-<time>/` | A thread directory a new thread found already there (from a database restored from a backup, or made anew), moved aside so that the new thread starts clean. Fronde never reads it: keep it or delete it. |
 | `reports/<id>.md` | Published Markdown reports. The list of reports is in `fronde.db` (`reports` in the key-value table); Fronde does not serve a file that has no entry there. |
 
@@ -34,7 +36,8 @@ and when it was archived) and a stream of numbered entries, with the log id
 pages use to notice a new conversation. The chat is thread 1, over the stream `conversation`.
 Each thread's agent has its own working directory and home: `agent/` and `home/` for the main
 thread, and `threads/<id>/work/` and `threads/<id>/home/` for the others. Its sandbox lets it
-read and write those two and no other thread's (see [Security](../explanation/security.md#threads)).
+read and write those two and no other thread's, and on a Codex account that account's Codex home
+and no other account's (see [Security](../explanation/security.md#threads)).
 
 To start a new conversation, stop Fronde, delete `fronde.db`, `fronde.db-wal` and `fronde.db-shm`,
 and start it again. This also drops the memory's search index, rebuilt at the start, signs every

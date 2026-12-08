@@ -1,8 +1,10 @@
-//! Files Fronde installs before it starts a thread's agent.
+//! Files Fronde installs before it starts a thread's agent: its instructions and skills, the
+//! Python module, and for a Codex account its Codex home.
 
 use anyhow::{Context, ensure};
 use fronde_agent::acp::AgentSpec;
 use fronde_agent::assistant::Connector;
+use fronde_agent::provider::{Instructions, Provider};
 use fronde_hub::memory::Core;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
@@ -38,6 +40,17 @@ pub(crate) fn connector(
 
 fn prepare(spec: &mut AgentSpec, data: &Path, path: String) -> anyhow::Result<()> {
     prepare_provider_files(spec, data)?;
+    if spec.provider.id == Provider::CODEX.id {
+        let account = spec
+            .account
+            .clone()
+            .context("a Codex agent starts on an account")?;
+        let (home, env) = crate::codex::agent_environment(data, &account, &spec.hub_url)?;
+        spec.env
+            .retain(|(name, _)| !env.iter().any(|(set, _)| set == name));
+        spec.env.extend(env);
+        spec.write.push(home);
+    }
     let python = spec.home.join(".fronde");
     private_directory(&python)?;
     let module = python.join("fronde.py");
@@ -76,13 +89,11 @@ fn join_paths(name: &str, paths: impl IntoIterator<Item = PathBuf>) -> anyhow::R
         .map_err(|_| anyhow::anyhow!("the agent's {name} must be valid UTF-8"))
 }
 
-fn prepare_provider_files(spec: &AgentSpec, data: &Path) -> anyhow::Result<()> {
+fn prepare_provider_files(spec: &mut AgentSpec, data: &Path) -> anyhow::Result<()> {
     let Some(files) = spec.provider.home_files else {
         return Ok(());
     };
 
-    let instructions = spec.home.join(files.instructions);
-    private_directory(instructions.parent().expect("instructions are in the home"))?;
     for setting in files.settings_to_remove {
         let path = spec.home.join(setting);
         match fs::remove_file(&path) {
@@ -94,7 +105,11 @@ fn prepare_provider_files(spec: &AgentSpec, data: &Path) -> anyhow::Result<()> {
         }
     }
 
-    let mut text = String::new();
+    // The system prompt holds the persona: Codex gets the rest appended to it, Claude in a file.
+    let mut text = match files.instructions {
+        Instructions::SystemPrompt => format!("{}\n\n", spec.system_prompt.trim_end()),
+        Instructions::File(_) => String::new(),
+    };
     let core = Core::read(&data.join("memory"));
     for (name, content) in [("USER.md", core.user), ("MEMORY.md", core.memory)] {
         if !content.trim().is_empty() {
@@ -113,8 +128,15 @@ fn prepare_provider_files(spec: &AgentSpec, data: &Path) -> anyhow::Result<()> {
         text,
         "To give the person a document, write a Markdown file and run `fronde report <file> --title <title>`; it appears in the chat and in Documents."
     )?;
-    fronde_fs::write_atomic(&instructions, text)
-        .with_context(|| format!("cannot write {}", instructions.display()))?;
+    match files.instructions {
+        Instructions::File(file) => {
+            let instructions = spec.home.join(file);
+            private_directory(instructions.parent().expect("instructions are in the home"))?;
+            fronde_fs::write_atomic(&instructions, text)
+                .with_context(|| format!("cannot write {}", instructions.display()))?;
+        }
+        Instructions::SystemPrompt => spec.system_prompt = text,
+    }
 
     let source = data.join("skills");
     let skills = spec.home.join(files.skills);

@@ -42,6 +42,7 @@ fn spec() -> AgentSpec {
         system_prompt: "You are Fronde.".into(),
         usage: None,
         account: Some("claude".into()),
+        write: Vec::new(),
     }
 }
 

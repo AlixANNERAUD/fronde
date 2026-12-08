@@ -367,6 +367,13 @@ could replace that directory with a link between the check and the writes.
 Shell calls through `fronde` and the Python module use the process's thread token. The Linux
 sandbox grants read and execute access to the `fronde` executable itself.
 
+A Codex agent keeps Codex's own shell and file tools too. Fronde opens its session in the
+adapter's `agent-full-access` mode: Codex's sandbox is off and Codex asks no approval. Codex's
+sandbox nested in Fronde's confinement needs what the confinement denies (a terminal, namespaces),
+and Fronde's confinement already bounds what the agent reaches; capability comes before security
+here (see [decision 0005](decisions/0005-priorities.md)). Its form questions still open cards.
+Its permission options are not read yet: a card on a Codex thread offers no lasting option.
+
 Fronde sets the required permission mode when it opens or resumes a session. If the adapter
 cannot set the mode, Fronde reports the failure and sends no prompt. Tool calls that still ask
 for permission open a card in the chat (see [Requests and cards](requests.md#permission-cards)).
@@ -402,18 +409,37 @@ Fronde sets `FRONDE_URL` to the node's loopback address, adds the directory with
 `fronde.py` to the start of `PYTHONPATH`, and adds the executable's directory to the end of
 `PATH`.
 
+On a Codex account the agent never inherits Codex's sign-in variables either: `OPENAI_*` (an API
+key, another address), `CODEX_*` and the adapter's `DEFAULT_AUTH_REQUEST`, `MODEL_PROVIDER` and
+`APP_SERVER_LOGS`. Fronde sets `CODEX_HOME` to the account's Codex home, `NO_BROWSER=1` and
+`INITIAL_AGENT_MODE`.
+
 Two secrets reach the agent through its environment:
 
 - its account's token (see [`[accounts.<name>]`](../reference/configuration.md#accountsname)),
-  its Claude sign-in, as `CLAUDE_CODE_OAUTH_TOKEN`, read again at each start;
+  its Claude sign-in, as `CLAUDE_CODE_OAUTH_TOKEN`, read again at each start. A Codex account has
+  no token in the environment: see below;
 - the token it calls the hub's `/mcp` with, as `FRONDE_HUB_TOKEN`: its own, made for this agent
   process (see [Threads](#threads)). The ACP adapter hands the session's MCP servers to Claude
   Code on its command line, which every user of the machine can read in `/proc`, so the header
   Fronde sends holds only `Bearer ${FRONDE_HUB_TOKEN}`, which Claude Code expands from its
-  environment.
+  environment. A Codex session declares no MCP server: the account's `config.toml` declares the
+  hub with `bearer_token_env_var = "FRONDE_HUB_TOKEN"`, so that Codex reads the token from its
+  environment and the token never travels in an ACP message.
 
-The shell can read both `CLAUDE_CODE_OAUTH_TOKEN` and `FRONDE_HUB_TOKEN`. Text that steers
-the agent can cause it to read these tokens and send them out through its web tools.
+A Codex agent reads and writes its account's Codex home, `<data>/accounts/<name>/codex`, and no
+other account's: Codex refreshes the sign-in it keeps there, `auth.json`, and replaces the file
+to do so. The agent can therefore read its own account's ChatGPT sign-in. Keeping that file out
+of the agent's reach would need a broker that refreshes the sign-in for it, a mechanism for
+security alone, which [decision 0005](decisions/0005-priorities.md) rules out. Every thread on
+the account shares that home, its sessions included. Fronde never reads `auth.json`. The sign-in
+itself runs outside the sandbox, as Fronde's own process: `codex login --device-auth` with that
+Codex home and a home of its own, `<data>/accounts/<name>/login`, which no agent can write (see
+[Connect a Codex account](../how-to/connect-a-codex-account.md)).
+
+The shell can read both `CLAUDE_CODE_OAUTH_TOKEN` and `FRONDE_HUB_TOKEN`, and a Codex agent's
+shell can read `auth.json`. Text that steers the agent can cause it to read these tokens and send
+them out through its web tools.
 
 The agent has its own home rather than yours, so that it never reads or writes your
 `~/.claude`: a hook it wrote there would run in your own terminal. For the same reason, never run
@@ -545,14 +571,16 @@ The agent may:
 
 - read and run files under the system's directories (`/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`,
   `/lib64`, `/etc`, `/proc`, `/sys`), each directory on its `PATH`, the adapter's install
-  (for Claude's npm adapter, the topmost `node_modules` above the program, or else its directory;
+  (for the Claude and Codex npm adapters, the topmost `node_modules` above the program, or else its directory;
   for a native program, its directory), and `[agent] read`;
 - read `/dev/zero`, `/dev/random` and `/dev/urandom`, and write `/dev/null` and `/dev/full`: no
   other device, so no terminal (`/dev/tty`, `/dev/pts`) and no shared memory (`/dev/shm`);
 - read, write, create and remove files in its thread's two directories, and no other thread's:
   its working directory and its home, `<data>/agent` and `<data>/home` for the main thread,
-  `<data>/threads/<id>/work` and `<data>/threads/<id>/home` for another;
-- connect over TCP to ports 443 (https, Claude's API and `WebFetch`), 53 (DNS over TCP), the
+  `<data>/threads/<id>/work` and `<data>/threads/<id>/home` for another; on a Codex account, also
+  that account's Codex home, `<data>/accounts/<name>/codex`, and no other account's;
+- connect over TCP to ports 443 (https: Claude's API, `chatgpt.com` and `auth.openai.com` for
+  Codex, and `WebFetch`), 53 (DNS over TCP), the
   hub's own port, for `/mcp`, and the port of an `HTTPS_PROXY` or `HTTP_PROXY` it is given. It may
   not listen on any TCP port;
 - open IPv4, IPv6 and netlink route sockets (read-only for your user: glibc reads the network

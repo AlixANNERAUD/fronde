@@ -38,6 +38,8 @@ pub use fronde_protocol::ThreadId;
 use crate::acp::{AgentSpec, Model, OauthToken};
 use crate::assistant::{self, Assistant, Connector, Shared, TOPIC};
 use crate::log::{Event, TurnOutcome, new_log_id, new_stream};
+use crate::provider::Provider;
+use crate::sign_in::{DeviceLogin, SignIn};
 use crate::tokens::Tokens;
 
 mod children;
@@ -381,6 +383,23 @@ fn bound_spec(
     }
 }
 
+/// The spec a thread on `provider` starts from: `spec`, or for another provider added to
+/// `accounts`, `spec` with that provider and its command. `None` for a provider not configured.
+fn provider_spec(spec: &AgentSpec, accounts: &Accounts, provider: &str) -> Option<AgentSpec> {
+    if let Some((profile, command)) = accounts
+        .providers
+        .iter()
+        .find(|(profile, _)| profile.id == provider)
+    {
+        return Some(AgentSpec {
+            provider: profile,
+            command: command.clone(),
+            ..spec.clone()
+        });
+    }
+    (spec.provider.id == provider).then(|| spec.clone())
+}
+
 /// How one thread's agent signs in: the account [`Accounts::for_thread`] gives for its provider
 /// and its pick, resolved again at each start, before any hub token or process. A provider
 /// without an account fails the start ([`crate::acp::NoAccount`]).
@@ -414,6 +433,16 @@ impl Signer {
     /// The thread's pick changed to `chosen`.
     pub(crate) fn set(&self, chosen: Option<String>) {
         *lock(&self.chosen) = chosen;
+    }
+
+    /// The login the agent of `provider` on `account` needs before it starts, if any.
+    pub(crate) fn login(
+        &self,
+        provider: &'static Provider,
+        account: &str,
+        again: bool,
+    ) -> anyhow::Result<Option<DeviceLogin>> {
+        self.accounts.login(provider, account, again)
     }
 }
 
@@ -460,7 +489,8 @@ pub struct Holder {
     pub topic: String,
     /// The seq of the thread's running turn's user message.
     pub turn: Option<u64>,
-    /// Whether Fronde writes core memory to the provider's home instructions.
+    /// Whether Fronde gives core memory to the thread's agent itself, in its home's instructions
+    /// or its system prompt: the hub's MCP instructions then leave it out.
     pub core_memory_in_home: bool,
 }
 
@@ -485,16 +515,62 @@ impl std::fmt::Debug for Binding {
 }
 
 /// The configured accounts by name, and each provider's default: the one lookup from a thread
-/// to the account its agent signs in with ([`Accounts::for_thread`]). Built once from the
-/// configuration.
-#[derive(Clone, Debug, Default)]
+/// to the account its agent signs in with ([`Accounts::for_thread`]). With them, the providers
+/// threads may run on besides the base spec's, and how an account signs in by device code.
+/// Built once from the configuration.
+#[derive(Clone, Default)]
 pub struct Accounts {
     by_name: std::collections::BTreeMap<String, Binding>,
     /// Provider to its default account.
     defaults: HashMap<String, String>,
+    /// Each provider a thread may run on, with its agent's command: the base spec's with
+    /// another provider and command.
+    providers: Vec<(&'static Provider, Vec<String>)>,
+    sign_in: Option<Arc<dyn SignIn>>,
+}
+
+impl std::fmt::Debug for Accounts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let providers: Vec<_> = self
+            .providers
+            .iter()
+            .map(|(provider, command)| (provider.id, command))
+            .collect();
+        f.debug_struct("Accounts")
+            .field("by_name", &self.by_name)
+            .field("defaults", &self.defaults)
+            .field("providers", &providers)
+            .field("sign_in", &self.sign_in.is_some())
+            .finish()
+    }
 }
 
 impl Accounts {
+    /// Threads may run on `provider`, whose agent starts with `command`.
+    pub fn add_provider(&mut self, provider: &'static Provider, command: Vec<String>) {
+        self.providers.retain(|(known, _)| known.id != provider.id);
+        self.providers.push((provider, command));
+    }
+
+    /// How accounts sign in by device code.
+    pub fn set_sign_in(&mut self, sign_in: Arc<dyn SignIn>) {
+        self.sign_in = Some(sign_in);
+    }
+
+    /// The login an agent of `provider` on `account` needs before it starts, if any: see
+    /// [`SignIn::login`].
+    pub(crate) fn login(
+        &self,
+        provider: &'static Provider,
+        account: &str,
+        again: bool,
+    ) -> anyhow::Result<Option<DeviceLogin>> {
+        match &self.sign_in {
+            Some(sign_in) => sign_in.login(provider, account, again),
+            None => Ok(None),
+        }
+    }
+
     /// Adds `binding`. An empty name is no account, never one that every account-less thread
     /// shares: it is left out.
     pub fn insert(&mut self, binding: Binding) {
@@ -643,11 +719,15 @@ impl Threads {
             account: None,
             ..spec
         };
-        let main_spec = bound_spec(&spec, ThreadId::MAIN, false, None);
         let main_row = threads::Entity::find_by_id(ThreadId::MAIN.0)
             .one(&db)
             .await?
             .context("the main thread was just made")?;
+        // A main thread made for a provider no longer configured has no account either: its
+        // start says so.
+        let main_base =
+            provider_spec(&spec, &accounts, &main_row.provider).unwrap_or_else(|| spec.clone());
+        let main_spec = bound_spec(&main_base, ThreadId::MAIN, false, None);
         let main_signer = Signer {
             accounts: accounts.clone(),
             provider: main_row.provider,
@@ -788,15 +868,15 @@ impl Threads {
         let Some(row) = self.get(id).await? else {
             return Ok(None);
         };
-        // Every thread's agent starts from the one configured provider's spec: a thread stored
-        // for another would get its permission rules and sign-in, so it does not open.
-        if row.provider != self.spec.provider.id {
+        // A thread stored for a provider not configured would get another's permission rules
+        // and sign-in, so it does not open.
+        let Some(spec) = self.spec_for(&row) else {
             bail!(
-                "thread {id} uses the provider {:?}, which is not configured; only {} is",
+                "thread {id} uses the provider {:?}, which is not configured; configured: {}",
                 row.provider,
-                self.spec.provider.id
+                self.providers().join(", ")
             );
-        }
+        };
         let shared = Shared {
             db: self.db.clone(),
             connector: self.connector.clone(),
@@ -821,7 +901,7 @@ impl Threads {
         let (assistant, interrupted) = Assistant::open(
             id,
             row.topic.clone(),
-            self.spec_for(&row),
+            spec,
             signer,
             shared,
             row.archived_at.is_some(),
@@ -858,12 +938,25 @@ impl Threads {
         &self.accounts
     }
 
-    /// How thread `row`'s agent starts: the base spec, with the thread's own directories (the
-    /// base's for the main thread) and scope name, and a sub-agent's own system prompt: see
-    /// [`bound_spec`]. Its account is its [`Signer`]'s.
-    fn spec_for(&self, row: &ThreadRow) -> AgentSpec {
+    /// How thread `row`'s agent starts: its provider's spec, with the thread's own directories
+    /// (the base's for the main thread) and scope name, and a sub-agent's own system prompt: see
+    /// [`bound_spec`]. Its account is its [`Signer`]'s. `None` when its provider is not
+    /// configured.
+    fn spec_for(&self, row: &ThreadRow) -> Option<AgentSpec> {
+        let base = provider_spec(&self.spec, &self.accounts, &row.provider)?;
         let dirs = (row.id != ThreadId::MAIN).then(|| thread_dirs(&self.data_dir, row.id));
-        bound_spec(&self.spec, row.id, row.parent.is_some(), dirs)
+        Some(bound_spec(&base, row.id, row.parent.is_some(), dirs))
+    }
+
+    /// The providers a thread may run on: the base spec's first, then the others added.
+    pub fn providers(&self) -> Vec<&'static str> {
+        let mut providers = vec![self.spec.provider.id];
+        for (provider, _) in &self.accounts.providers {
+            if !providers.contains(&provider.id) {
+                providers.push(provider.id);
+            }
+        }
+        providers
     }
 
     /// The thread whose agent process holds the hub token `given`, with its stream and running
@@ -877,7 +970,7 @@ impl Threads {
             thread,
             topic: assistant.topic().to_owned(),
             turn: assistant.current_turn().await,
-            core_memory_in_home: self.spec.provider.home_files.is_some(),
+            core_memory_in_home: assistant.provider().home_files.is_some(),
         })
     }
 
@@ -921,7 +1014,7 @@ impl Threads {
     ) -> anyhow::Result<ThreadRow> {
         let transaction = fronde_db::begin_write(&self.db).await?;
         let row = self
-            .insert(&transaction, started_by, parent, title, None)
+            .insert(&transaction, started_by, parent, None, title, None)
             .await?;
         transaction.commit().await?;
         self.changes.notify();
@@ -949,35 +1042,48 @@ impl Threads {
         }
         let title = fronde_protocol::first_title(text);
         let row = self
-            .insert(&transaction, StartedBy::User, None, &title, Some(client_id))
+            .insert(
+                &transaction,
+                StartedBy::User,
+                None,
+                None,
+                &title,
+                Some(client_id),
+            )
             .await?;
         transaction.commit().await?;
         self.changes.notify();
         Ok((row, true))
     }
 
-    /// Inserts a thread's stream and row within `transaction`, which holds the write lock.
+    /// Inserts a thread's stream and row within `transaction`, which holds the write lock. It
+    /// runs on `provider`, by default its parent's, or the base spec's for a thread without one.
     async fn insert(
         &self,
         transaction: &sea_orm::DatabaseTransaction,
         started_by: StartedBy,
         parent: Option<ThreadId>,
+        provider: Option<&str>,
         title: &str,
         client_request_id: Option<&str>,
     ) -> anyhow::Result<ThreadRow> {
-        let provider = self.spec.provider.id;
-        let (depth, account) = match parent {
+        let (depth, provider, account) = match parent {
             Some(parent) => {
                 let row = threads::Entity::find_by_id(parent.0)
                     .one(transaction)
                     .await?
                     .with_context(|| format!("no thread {parent}"))?;
+                let provider = provider.unwrap_or(&row.provider).to_owned();
                 // And it runs on its parent's account, read in this transaction: a whole tree
                 // runs on its root's. On another provider, the default there.
                 let account = row.account.filter(|_| row.provider == provider);
-                (row.depth + 1, account)
+                (row.depth + 1, provider, account)
             }
-            None => (0, None),
+            None => (
+                0,
+                provider.unwrap_or(self.spec.provider.id).to_owned(),
+                None,
+            ),
         };
         // The topic names the id, and must exist as a stream before the row. Threads are never
         // deleted and the write lock is held, so the next id is the greatest one plus one.
@@ -1003,7 +1109,7 @@ impl Threads {
             depth: Set(depth),
             owner: Set(OWNER.into()),
             started_by: Set(started_by.stored()),
-            provider: Set(provider.into()),
+            provider: Set(provider),
             model: Set(None),
             session_id: Set(None),
             client_request_id: Set(client_request_id.map(str::to_owned)),

@@ -221,9 +221,10 @@ impl Confine {
             .collect();
         let mut policy = self.policy.clone();
         policy.cwd = spec.cwd.clone();
-        // The agent writes its thread's directories, and no other thread's.
+        // The agent writes its thread's directories, and no other thread's, and its account's
+        // Codex home, and no other account's.
         if let Some(sandbox) = &mut policy.sandbox {
-            for dir in [&spec.cwd, &spec.home] {
+            for dir in [&spec.cwd, &spec.home].into_iter().chain(&spec.write) {
                 push(&mut sandbox.write, write_grant(dir, &self.protected)?);
             }
         }
@@ -1040,6 +1041,7 @@ mod tests {
             system_prompt: String::new(),
             usage: None,
             account: Some("claude".into()),
+            write: Vec::new(),
         }
     }
 
@@ -1195,6 +1197,23 @@ mod tests {
                 PathBuf::from("/dev/null"),
                 canonical(data.path().join("agent")),
                 canonical(data.path().join("home")),
+            ]
+        );
+        // An agent on a Codex account also writes that account's Codex home, and only its own.
+        let codex = data.path().join("accounts/work/codex");
+        std::fs::create_dir_all(&codex).unwrap();
+        let on_codex = AgentSpec {
+            write: vec![codex.clone()],
+            ..thread.clone()
+        };
+        let (write, _) = grants(&on_codex, &confine).unwrap();
+        assert_eq!(
+            write,
+            [
+                PathBuf::from("/dev/null"),
+                canonical(second.join("work")),
+                canonical(second.join("home")),
+                canonical(codex),
             ]
         );
         // A thread's directory that holds a protected path, or that is missing, is refused.

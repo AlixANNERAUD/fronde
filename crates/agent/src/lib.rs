@@ -1,4 +1,4 @@
-//! Agent: drives a coding agent (Claude Code through its ACP adapter) as an ACP client.
+//! Agent: drives a coding agent (Claude Code or Codex through its ACP adapter) as an ACP client.
 
 /// Whether this build has the `testing` feature, whose test hooks a served Fronde must not
 /// have: `fronde serve` refuses to start with it.
@@ -14,6 +14,7 @@ pub mod log;
 pub mod permission;
 pub mod provider;
 pub mod scope;
+pub mod sign_in;
 pub mod threads;
 pub mod tokens;
 pub mod usage;

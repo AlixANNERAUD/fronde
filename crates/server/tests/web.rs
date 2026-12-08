@@ -701,6 +701,154 @@ async fn thread_home_refreshes_at_agent_start() {
     assert_eq!(fs::read(&module).unwrap(), fronde::PYTHON_MODULE);
 }
 
+/// A thread on a Codex account not signed in: the login's page and code on a card, then the
+/// agent starts with the account's Codex home (its `config.toml` declaring the hub), Codex's
+/// variables, the skills in `.agents/skills` and the instructions as its system prompt.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_codex_thread_signs_in_on_a_card() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    // The login program records the names of the variables it got, then waits for `go` in its
+    // own home.
+    fs::write(
+        bin.join("codex"),
+        "#!/bin/sh\n\
+         env | cut -d= -f1 | sort > \"$HOME/names\"\n\
+         echo 'Open this link: https://auth.example.com/codex/device'\n\
+         echo '   WXYZ-1234'\n\
+         while [ ! -e \"$HOME/go\" ]; do sleep 0.05; done\n\
+         echo '{}' > \"$CODEX_HOME/auth.json\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(bin.join("codex"), fs::Permissions::from_mode(0o700)).unwrap();
+    let mut configuration = config(dir.path(), true);
+    configuration.accounts.insert(
+        "work".into(),
+        toml::from_str("provider = \"codex\"").unwrap(),
+    );
+    configuration
+        .agent
+        .env
+        .insert("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()));
+    let data = configuration.data.dir.clone();
+    fs::create_dir_all(data.join("memory")).unwrap();
+    fs::create_dir_all(data.join("skills/travel")).unwrap();
+    fs::write(data.join("memory/USER.md"), "Lives in Paris").unwrap();
+    fs::write(data.join("skills/travel/SKILL.md"), "Find a route").unwrap();
+    let (connector, seen) = fake_connector();
+    let address = start_with(configuration, connector, &site(dir.path())).await;
+    let cookie = sign_in(address).await;
+    let mut socket = open_chat(address, &cookie).await;
+    hello_thread(&mut socket, ThreadId::MAIN, 0, None).await;
+    say(
+        &mut socket,
+        ClientMsg::Send {
+            text: "Bonjour".into(),
+            thread: Some(ThreadId::MAIN),
+        },
+    )
+    .await;
+    let card = loop {
+        if let Event::Request { card, .. } = next_entry(&mut socket).await.event {
+            break card;
+        }
+    };
+    let fronde_protocol::Card::Form {
+        message,
+        url,
+        fields,
+        ..
+    } = card
+    else {
+        panic!("not a form: {card:?}")
+    };
+    assert!(fields.is_empty());
+    assert_eq!(
+        url.as_deref(),
+        Some("https://auth.example.com/codex/device")
+    );
+    assert!(
+        message.contains("Codex « work »") && message.contains("WXYZ-1234"),
+        "{message}"
+    );
+    assert!(
+        seen.lock().unwrap().is_none(),
+        "the agent started before the sign-in"
+    );
+
+    let login_home = data.join("accounts/work/login");
+    let names = fs::read_to_string(login_home.join("names")).unwrap();
+    for name in ["CODEX_HOME", "HOME", "NO_BROWSER", "PATH"] {
+        assert!(names.lines().any(|line| line == name), "{name}: {names}");
+    }
+    for name in ["FRONDE_TEST", "FRONDE_HUB_TOKEN", "CODEX_CONFIG"] {
+        assert!(!names.lines().any(|line| line == name), "{name}: {names}");
+    }
+    fs::write(login_home.join("go"), "").unwrap();
+    let entries = until_turn_ended(&mut socket).await;
+    assert!(
+        entries.iter().any(|entry| matches!(
+            &entry.event,
+            Event::Notice { text } if text == "Compte Codex « work » connecté."
+        )),
+        "{entries:?}"
+    );
+    assert!(
+        matches!(
+            entries.last().map(|entry| &entry.event),
+            Some(Event::TurnEnded {
+                outcome: TurnOutcome::Done
+            })
+        ),
+        "{entries:?}"
+    );
+
+    let spec = seen.lock().unwrap().clone().unwrap();
+    let home = data.join("accounts/work/codex");
+    assert_eq!(spec.provider.id, "codex");
+    assert_eq!(spec.command, ["codex-acp"]);
+    assert_eq!(spec.account.as_deref(), Some("work"));
+    assert_eq!(spec.write, std::slice::from_ref(&home));
+    let variable = |name: &str| {
+        spec.env
+            .iter()
+            .find(|(set, _)| set == name)
+            .map(|(_, value)| value.clone())
+    };
+    assert_eq!(variable("CODEX_HOME"), Some(home.display().to_string()));
+    assert_eq!(variable("NO_BROWSER").as_deref(), Some("1"));
+    assert_eq!(
+        variable("INITIAL_AGENT_MODE").as_deref(),
+        Some("agent-full-access")
+    );
+    assert!(
+        spec.system_prompt
+            .ends_with("\n\n## USER.md\nLives in Paris\n"),
+        "{}",
+        spec.system_prompt
+    );
+    assert!(!spec.home.join(".claude").exists());
+    assert_eq!(
+        fs::read_to_string(spec.home.join(".agents/skills/travel/SKILL.md")).unwrap(),
+        "Find a route"
+    );
+    let codex_config: toml::Table = fs::read_to_string(home.join("config.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let hub = &codex_config["mcp_servers"]["fronde"];
+    assert_eq!(hub["url"].as_str(), Some(spec.hub_url.as_str()));
+    assert_eq!(
+        hub["bearer_token_env_var"].as_str(),
+        Some("FRONDE_HUB_TOKEN")
+    );
+}
+
 #[tokio::test]
 async fn ws_hello_replays_then_streams() {
     let dir = tempfile::tempdir().unwrap();

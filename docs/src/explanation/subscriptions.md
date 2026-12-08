@@ -16,41 +16,44 @@ terminal. It does not call the Anthropic API with a key.
 The [Agent Client Protocol](https://agentclientprotocol.com) is how editors drive coding agents:
 a JSON-RPC session over standard input and output, with streamed text, tool calls and permission
 requests. Claude Code speaks it through its
-[ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp). Driving the agent this way
-means:
+[ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp), and Codex through
+[its own](https://github.com/agentclientprotocol/codex-acp). Driving the agent this way means:
 
 - Fronde runs the official client on its official sign-in, not an imitation of it.
 - Fronde gets the agent's own loop: tool use, context management, web search, resumable sessions.
-- The same client code can drive other agents that speak ACP. Codex and Antigravity are
+- The same client code drives other agents that speak ACP: Claude and Codex today, Antigravity
   **planned** (see [Other providers](#other-providers)).
 
-The adapter is locked in `agent/package-lock.json` and installed with `mise run agent`, or into
-the container image, so an update of the adapter is a reviewed change.
+The adapters are locked in `agent/package-lock.json` and installed with `mise run agent`, or into
+the container image, so an update of an adapter is a reviewed change.
 
 ## Other providers
 
-What is Claude's alone is gathered in a provider profile (see
-[How Fronde works](architecture.md#providers-and-models)); Claude is the only provider, and
-`[agent]` holds its settings. Another provider needs, besides its profile, a sign-in design of
-its own: each of these CLIs keeps its sign-in in a home it writes during an interactive login,
-and Fronde never runs a CLI in a home its agent can write (see
-[Sign Fronde in to Claude](../how-to/sign-in-to-claude.md)). Each comes with its own
-`[providers.<id>]` table.
+What is one provider's alone is gathered in a provider profile (see
+[How Fronde works](architecture.md#providers-and-models)). `[agent]` holds the settings every
+provider shares, and Claude's command.
 
-- **Codex**, **planned**, through `@agentclientprotocol/codex-acp` (Apache-2.0, an npm package
-  like Claude's adapter, so its sandbox grant is its `node_modules`). It needs: a sign-in other
-  than an API key (the ChatGPT login writes `~/.codex`); a way to carry the hub's token, since
-  custom headers on its MCP servers are not documented and it may not expand `${VAR}` (a
-  `bearer_token_env_var` setting would keep the token off its command line); its permission
-  option ids read and listed before any lasting option is offered (until then none is); its own
-  `_meta`, if any, to turn off the owner's configuration; and its environment variables kept by
-  the sandbox. It lists its models, reasoning effort, approval and sandbox as config options.
+- **Codex**, through `@agentclientprotocol/codex-acp` 2.13.0 and the Codex CLI 0.172.0 it drives
+  (Apache-2.0, npm packages like Claude's adapter, so its sandbox grant is its `node_modules`).
+  It signs in to a ChatGPT subscription by device code, never with an API key: see
+  [Connect a Codex account](../how-to/connect-a-codex-account.md). Each account has its own Codex
+  home, where Fronde writes `config.toml`: the sign-in kept in a file, hooks, plugins, analytics
+  and feedback off, and the hub as an MCP server whose token Codex reads from `FRONDE_HUB_TOKEN`,
+  so that the token never travels in an ACP message. The session runs in the adapter's
+  `agent-full-access` mode: Codex's own sandbox is off and it asks no approval, as Fronde's
+  confinement wraps the process (see [Security model](security.md#where-the-agent-runs)). Its
+  permission options are not read yet, so a card offers none of the lasting ones. The thread's
+  instructions reach it as the session's system prompt, which the adapter turns into the
+  session's developer instructions: Codex reads its global `AGENTS.md` from the Codex home, which
+  the account's threads share. Its skills go to `.agents/skills` in the thread's home. It lists
+  its models as a config option of category `model`, as Claude does.
 - **Gemini** means **Antigravity** (`agy acp`), **planned**: on a personal subscription, Gemini
   CLI was replaced by Antigravity in June 2026. It is a closed-source native binary (its sandbox
   grant is its directory). Its sign-in is a cached interactive login (`agy acp --login`); whether
   it takes MCP servers from the client, with which headers, and how it lists models, is not
   documented and must be checked first. Third-party bridges warn of a terms-of-service risk and
-  are not used.
+  are not used. It needs a sign-in design of its own, and a `[providers.<id>]` table if its
+  settings differ.
 
 Until a provider's permission options are read, its profile offers no lasting option and none on
 a mode switch: a new provider never inherits Claude's lists.
@@ -93,8 +96,12 @@ points (`42` would be a percentage) is dropped rather than rescaled, a value jus
 clamped, a window whose reset time does not read or lies further ahead than the window lasts
 (5 hours for the 5-hour window, 7 days for a weekly one, 31 days otherwise, each with 10 minutes
 to spare; milliseconds, say) is refused whole, and a reading that does not parse never fails a
-turn. The log names the fields it left out, never the whole `_meta`. Codex and Antigravity send
-no reading Fronde reads yet.
+turn. The log names the fields it left out, never the whole `_meta`.
+
+The Codex adapter does not send Codex's usage windows over ACP, and Fronde makes no request of its
+own for them: a Codex account has no reading. The meter shows nothing for it, `[threads] reserve`
+never decides for it, and its background work is bounded by the daily counts
+(`children_per_day`, `child_turns_per_day`) alone.
 
 Readings from several agent processes may arrive out of order. A window is replaced by one with a
 later reset time (it started again); for the same reset time, Fronde keeps the greater use and

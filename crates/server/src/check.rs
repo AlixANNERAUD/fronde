@@ -125,7 +125,11 @@ pub async fn check(config: &Config, out: &mut impl Write) -> anyhow::Result<()> 
             writeln!(out, "usage: {line}")?;
         }
         for account in config.accounts() {
-            writeln!(out, "{}", account_line(&account, &checks.secrets)?)?;
+            writeln!(
+                out,
+                "{}",
+                account_line(&account, &checks.secrets, &config.data.dir)?
+            )?;
         }
     }
     if let Some(python) = &config.python {
@@ -149,6 +153,7 @@ pub async fn check(config: &Config, out: &mut impl Write) -> anyhow::Result<()> 
 fn account_line(
     account: &fronde_hub::config::Account,
     stored: &fronde_wasm::StoredSecrets,
+    data: &std::path::Path,
 ) -> anyhow::Result<String> {
     use fronde_hub::config::{AccountForm, CLAUDE_ORIGIN};
     let name = &account.name;
@@ -160,6 +165,13 @@ fn account_line(
         AccountForm::AgentToken => " ([agent] oauth_token, legacy form)",
         AccountForm::Inherited | AccountForm::Unsigned => " (legacy form)",
     };
+    if account.provider == fronde_agent::provider::Provider::CODEX.id {
+        return Ok(codex_account_line(
+            &head,
+            name,
+            crate::codex::home(data, name),
+        ));
+    }
     let token = match &account.token {
         None => {
             return Ok(format!(
@@ -196,6 +208,21 @@ fn account_line(
     };
     crate::one_line(token.resolve().with_context(place)?).with_context(place)?;
     Ok(format!("{head}: token from {source}, read{legacy}"))
+}
+
+/// A Codex account's line: whether its Codex home holds a sign-in, never what it holds.
+fn codex_account_line(head: &str, name: &str, home: std::path::PathBuf) -> String {
+    if crate::codex::signed_in(&home) {
+        format!(
+            "{head}: signed in ({} exists)",
+            home.join("auth.json").display()
+        )
+    } else {
+        format!(
+            "{head}: not signed in yet: run `fronde account login {name} --config <your \
+             fronde.toml>`, or send a message in a thread on it and enter the code its card shows"
+        )
+    }
 }
 
 /// [`crate::usage_line`] of each configured account (there is always one, the legacy form's

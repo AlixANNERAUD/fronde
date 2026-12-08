@@ -116,6 +116,9 @@ pub struct AgentSpec {
     pub cwd: PathBuf,
     /// The agent's `HOME`, its `tmp` the agent's `TMPDIR`, which its sandbox lets it write.
     pub home: PathBuf,
+    /// Directories its sandbox lets it write besides its thread's two: its account's Codex
+    /// home, where Codex keeps the sign-in it refreshes.
+    pub write: Vec<PathBuf>,
     pub hub_url: String,
     /// The agent process's own hub token: a [`Threads`](crate::threads::Threads) thread's agent
     /// gets a fresh one at each start, which dies with the process.
@@ -142,6 +145,7 @@ impl fmt::Debug for AgentSpec {
             .field("env", &self.env)
             .field("cwd", &self.cwd)
             .field("home", &self.home)
+            .field("write", &self.write)
             .field("hub_url", &self.hub_url)
             .field("hub_token", &"[REDACTED]")
             .field(
@@ -480,7 +484,11 @@ impl AgentClient {
         events: mpsc::UnboundedSender<AgentEvent>,
     ) -> anyhow::Result<Self> {
         // In this process: the header may hold the token itself.
-        let header = format!("Bearer {}", spec.hub_token.expose_secret());
+        let header = spec
+            .provider
+            .hub_header
+            .value(HUB_TOKEN_VAR)
+            .map(|_| format!("Bearer {}", spec.hub_token.expose_secret()));
         Connection::start(transport, events, Capture::of(spec))
             .await?
             .open_session(spec, header, resume)
@@ -877,11 +885,12 @@ impl Connection {
         })
     }
 
-    /// `authorization`: the value of the session's MCP header towards the hub.
+    /// `authorization`: the value of the session's MCP header towards the hub; `None` declares
+    /// no hub in the session.
     async fn open_session(
         self,
         spec: &AgentSpec,
-        authorization: String,
+        authorization: Option<String>,
         resume: Option<String>,
     ) -> anyhow::Result<AgentClient> {
         let Self {
@@ -892,10 +901,15 @@ impl Connection {
             usage,
             stop,
         } = self;
-        let hub = McpServer::Http(
-            McpServerHttp::new("fronde", &spec.hub_url)
-                .headers(vec![HttpHeader::new("Authorization", authorization)]),
-        );
+        let hub: Vec<McpServer> = authorization
+            .map(|authorization| {
+                McpServer::Http(
+                    McpServerHttp::new("fronde", &spec.hub_url)
+                        .headers(vec![HttpHeader::new("Authorization", authorization)]),
+                )
+            })
+            .into_iter()
+            .collect();
         let system_prompt =
             (capabilities.system_prompt.is_some() && !spec.system_prompt.is_empty()).then(|| {
                 SystemPrompt::new(vec![ContentBlock::from(spec.system_prompt.as_str())])
@@ -906,7 +920,7 @@ impl Connection {
         let mut resumed = None;
         if let Some(id) = resume.filter(|_| capabilities.resume.is_some()) {
             let request = ResumeSessionRequest::new(id.clone(), spec.cwd.clone())
-                .mcp_servers(vec![hub.clone()])
+                .mcp_servers(hub.clone())
                 .system_prompt(system_prompt.clone())
                 .meta(meta.clone());
             match connection.send_request(request).block_task().await {
@@ -923,7 +937,7 @@ impl Connection {
             Some(id) => id,
             None => {
                 let request = NewSessionRequest::new(spec.cwd.clone())
-                    .mcp_servers(vec![hub])
+                    .mcp_servers(hub)
                     .system_prompt(system_prompt)
                     .meta(meta);
                 let response = connection
@@ -936,8 +950,7 @@ impl Connection {
             }
         };
 
-        // Claude's: the Claude Code adapter starts sessions in `auto`; `default` asks before
-        // acting.
+        // The provider's mode: Claude's asks before acting, Codex's runs without its own sandbox.
         if let Some(mode) = spec.provider.mode_after_open {
             let request = SetSessionModeRequest::new(session_id.clone(), mode);
             connection

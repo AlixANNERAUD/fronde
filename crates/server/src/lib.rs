@@ -2,6 +2,7 @@
 
 mod agent_home;
 pub mod check;
+pub mod codex;
 pub mod config_edit;
 mod gateway;
 pub mod hardening;
@@ -26,9 +27,10 @@ use axum::routing::get;
 use fronde_agent::acp::AgentSpec;
 use fronde_agent::assistant::{Connector, confined_connector};
 use fronde_agent::confine::{
-    CONNECT_PORTS, Confine, GrantRequest, KEEP_ENV, Policy, SYSTEM_READ, Sandbox, Support,
+    CONNECT_PORTS, Confine, GrantRequest, Grants, KEEP_ENV, Policy, SYSTEM_READ, Sandbox, Support,
     canonical_paths, grants, url_port, write_grant,
 };
+use fronde_agent::provider::Provider;
 use fronde_agent::scope::{Limits, SLICE, Scope, Slice, bytes_text};
 use fronde_agent::threads::{Budget, ThreadId, Threads, thread_dirs};
 use fronde_db::ephemeral::EphemeralSecrets;
@@ -821,6 +823,34 @@ fn no_scope(config: &Config, why: &str) -> String {
     )
 }
 
+/// The agent's `PATH`, unless it is a secret's variable.
+pub(crate) fn agent_path(config: &Config) -> Option<std::ffi::OsString> {
+    agent_variable(config, "PATH")
+        .filter(|_| !config.secret_env_names().iter().any(|name| name == "PATH"))
+}
+
+/// The providers with an account, each with its agent's command: `[agent] command` for
+/// Claude, the Codex adapter for Codex. Claude's first: the main thread and the threads made
+/// from the chat run on the first one.
+fn configured_providers(config: &Config) -> Vec<(&'static Provider, Vec<String>)> {
+    let accounts = config.accounts();
+    Provider::ALL
+        .into_iter()
+        .filter(|provider| {
+            accounts
+                .iter()
+                .any(|account| account.provider == provider.id)
+        })
+        .map(|provider| {
+            let command = match provider.id {
+                "codex" => vec![fronde_agent::provider::CODEX_COMMAND.to_owned()],
+                _ => config.agent.command.clone(),
+            };
+            (provider, command)
+        })
+        .collect()
+}
+
 /// A variable of the agent's environment: `[agent] env`'s, else Fronde's.
 fn agent_variable(config: &Config, name: &str) -> Option<std::ffi::OsString> {
     match config.agent.env.get(name) {
@@ -864,20 +894,40 @@ fn agent_sandbox(config: &Config, executable: &Path) -> anyhow::Result<Sandbox> 
     extra.push(executable);
     let system = SYSTEM_READ.map(PathBuf::from);
     let path = agent_variable(config, "PATH");
-    let program = config.agent.command.first().map_or("", String::as_str);
     let protected = protected_paths(config);
     let home = std::env::home_dir();
-    let granted = grants(&GrantRequest {
-        system: &system,
-        path: path.as_deref(),
-        program,
-        // `[agent]` is Claude's, the only provider so far.
-        install: fronde_agent::provider::Provider::CLAUDE.install,
-        extra: &extra,
-        write: &[],
-        protected: &protected,
-        home: home.as_deref(),
-    })?;
+    // Each provider's program and what it is installed with: the grants of one request each,
+    // merged.
+    let mut granted = Grants::default();
+    for (provider, command) in configured_providers(config) {
+        let program = command.first().map_or("", String::as_str);
+        let one = grants(&GrantRequest {
+            system: &system,
+            path: path.as_deref(),
+            program,
+            install: provider.install,
+            extra: &extra,
+            write: &[],
+            protected: &protected,
+            home: home.as_deref(),
+        })?;
+        for (list, more) in [
+            (&mut granted.read, one.read),
+            (&mut granted.write, one.write),
+            (&mut granted.under_home, one.under_home),
+        ] {
+            for path in more {
+                if !list.contains(&path) {
+                    list.push(path);
+                }
+            }
+        }
+        for skipped in one.skipped {
+            if !granted.skipped.contains(&skipped) {
+                granted.skipped.push(skipped);
+            }
+        }
+    }
     for skipped in &granted.skipped {
         tracing::warn!("agent sandbox: {skipped}");
     }
@@ -1196,6 +1246,10 @@ async fn start_with_stdio(
             // agent on it. The configuration is read once per run: a reload would have to stop
             // the agents of every thread whose account changed.
             let mut bindings = fronde_agent::threads::Accounts::default();
+            let providers = configured_providers(&config);
+            for (provider, command) in &providers {
+                bindings.add_provider(provider, command.clone());
+            }
             let configured = config.accounts();
             for account in &configured {
                 let token = account.token.clone().map(|token| {
@@ -1222,10 +1276,15 @@ async fn start_with_stdio(
             // The main thread's agent; another thread's has its own directories. Each start of
             // an agent process gets its own hub token from the threads, only ever in memory and
             // in that process's environment: the hub tells a thread's calls by it.
+            // The legacy form always has a Claude account: there is a first provider.
+            let (home_provider, home_command) = providers
+                .first()
+                .cloned()
+                .context("no provider has an account")?;
             let spec = AgentSpec {
                 thread: ThreadId::MAIN,
-                provider: &fronde_agent::provider::Provider::CLAUDE,
-                command: agent.command,
+                provider: home_provider,
+                command: home_command,
                 env: agent.env.into_iter().collect(),
                 cwd: main.work,
                 home: main.home,
@@ -1237,6 +1296,7 @@ async fn start_with_stdio(
                 // The latest usage reading per account, from every agent process.
                 usage: Some(fronde_agent::usage::UsageBook::load(db.clone(), &accounts).await),
                 account: None,
+                write: Vec::new(),
             };
             // One line per account, each its own subscription.
             if let Some(book) = &spec.usage {
@@ -1252,9 +1312,12 @@ async fn start_with_stdio(
                     );
                 }
             }
-            // Preserve the secret filter when rebuilding PATH for the shell client.
-            let path = agent_variable(&config, "PATH")
-                .filter(|_| !config.secret_env_names().iter().any(|name| name == "PATH"));
+            let path = agent_path(&config);
+            bindings.set_sign_in(Arc::new(codex::Logins {
+                data: data_dir.clone(),
+                path: path.clone(),
+                hub: spec.hub_url.clone(),
+            }));
             let connector = agent_home::connector(connector, data_dir.clone(), executable, path)?;
             let threads =
                 Threads::open_accounts(db.clone(), &data_dir, spec, connector, bindings, budget)

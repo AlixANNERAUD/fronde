@@ -270,12 +270,16 @@ pub struct AccountConfig {
     #[serde(default)]
     pub default: bool,
     /// The token `claude setup-token` printed; a stored one is stored for [`CLAUDE_ORIGIN`].
-    /// Required: an `Option` only so that its absence is refused with how to fix it.
+    /// Required on Claude: an `Option` so that its absence is refused with how to fix it, and
+    /// refused on Codex, whose accounts sign in by device code (`fronde account login`).
     pub oauth_token: Option<Secret>,
 }
 
 /// The name of the one account the legacy form stands for.
 pub const LEGACY_ACCOUNT: &str = "claude";
+
+/// The provider of the legacy form's account, and the only one whose accounts take a token.
+pub const LEGACY_PROVIDER: &str = "claude";
 
 /// The variable the legacy form's account reads when Fronde inherits it (the Docker how-to).
 pub const INHERITED_SIGN_IN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -287,7 +291,8 @@ pub struct Account {
     pub provider: String,
     /// Whether it is its provider's default.
     pub default: bool,
-    /// Where its token comes from; `None` only for the legacy form without a token.
+    /// Where its token comes from; `None` for the legacy form without a token, and for a Codex
+    /// account, whose sign-in is a file in its Codex home.
     pub token: Option<Secret>,
     /// Which part of the file it was read from.
     pub form: AccountForm,
@@ -317,6 +322,7 @@ pub fn sign_in_vars(provider: &str) -> &'static [&'static str] {
             "ANTHROPIC_AUTH_TOKEN",
             "AWS_BEARER_TOKEN_BEDROCK",
         ],
+        "codex" => &["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"],
         _ => &[],
     }
 }
@@ -333,6 +339,14 @@ pub fn sign_in_prefixes(provider: &str) -> &'static [&'static str] {
             "CLAUDE_CODE_OAUTH_",
             "CLAUDE_CODE_API_KEY_",
             "CLAUDE_CODE_CLIENT_",
+        ],
+        // Fronde sets CODEX_HOME itself: an exact name it sets wins over a dropped prefix.
+        "codex" => &[
+            "OPENAI_",
+            "CODEX_",
+            "DEFAULT_AUTH_REQUEST",
+            "MODEL_PROVIDER",
+            "APP_SERVER_LOGS",
         ],
         _ => &[],
     }
@@ -805,12 +819,12 @@ fn tasks_limit<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D:
 /// The origin a stored `[agent] oauth_token` is stored for: Claude's API, which it opens.
 pub const CLAUDE_ORIGIN: &str = "https://api.anthropic.com";
 
-/// The providers a thread may run on: `[agent]` holds Claude's settings, the only provider so
-/// far. Another one comes with its own `[providers.<id>]` table.
-pub const PROVIDERS: [&str; 1] = ["claude"];
+/// The providers a thread may run on: `[agent]` holds the settings they share and Claude's
+/// command; Codex runs `codex-acp` from the agent's `PATH`.
+pub const PROVIDERS: [&str; 2] = ["claude", "codex"];
 
 /// Providers named in the plans but not built: refused with a word saying so.
-const PLANNED_PROVIDERS: [&str; 4] = ["codex", "gemini", "antigravity", "agy"];
+const PLANNED_PROVIDERS: [&str; 3] = ["gemini", "antigravity", "agy"];
 
 /// Checks that a thread may run on `provider`: one of [`PROVIDERS`].
 pub fn check_provider(provider: &str) -> anyhow::Result<()> {
@@ -818,10 +832,13 @@ pub fn check_provider(provider: &str) -> anyhow::Result<()> {
         return Ok(());
     }
     if PLANNED_PROVIDERS.contains(&provider.to_ascii_lowercase().as_str()) {
-        bail!("only claude is configured; Codex and Gemini/Antigravity are planned");
+        bail!("only claude and codex are configured; Gemini/Antigravity is planned");
     }
-    bail!("unknown provider {provider:?}; only claude is configured");
+    bail!("unknown provider {provider:?}; use claude or codex");
 }
+
+/// The provider whose accounts sign in by device code, with no token in the configuration.
+pub const CODEX: &str = "codex";
 
 impl Default for AgentConfig {
     fn default() -> Self {
@@ -1338,10 +1355,10 @@ fn parse(text: &str, base: &Path, name: &str) -> anyhow::Result<Config> {
         }
     }
     // Read once, here: `Config::accounts` stays pure, and `serve` and `check` refuse what
-    // `check_inherited` finds.
-    config.inherited = PROVIDERS
-        .into_iter()
-        .flat_map(|provider| sign_in_vars(provider).iter())
+    // `check_inherited` finds. Only Claude's: an account may name one as its token. Codex's are
+    // never used, and every agent's environment drops them.
+    config.inherited = sign_in_vars(LEGACY_PROVIDER)
+        .iter()
         .filter(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
         .map(|name| (*name).to_owned())
         .collect();
@@ -1516,6 +1533,16 @@ fn check_accounts(config: &Config) -> anyhow::Result<()> {
         }
         check_provider(&account.provider)
             .with_context(|| format!("[accounts.{name}] provider = {:?}", account.provider))?;
+        if account.provider == CODEX {
+            if account.oauth_token.is_some() {
+                bail!(
+                    "[accounts.{name}] is a Codex account, which signs in by device code and \
+                     takes no oauth_token: remove the line, then run `fronde account login \
+                     {name}` or send a message in a thread on it"
+                );
+            }
+            continue;
+        }
         let Some(token) = &account.oauth_token else {
             bail!(
                 "[accounts.{name}] has no oauth_token: set oauth_token = {{ stored = \"…\" }}, \

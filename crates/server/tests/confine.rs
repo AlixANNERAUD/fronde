@@ -101,6 +101,7 @@ impl Setup {
             system_prompt: String::new(),
             usage: None,
             account: Some("claude".into()),
+            write: Vec::new(),
         }
     }
 

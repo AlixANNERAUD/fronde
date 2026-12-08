@@ -1181,23 +1181,24 @@ fn agent_limits_refuse_bad_values() {
     }
 }
 
-/// `[agent]` is Claude's settings and Claude the only provider; the planned ones are named as
-/// such, and `[providers.<id>]` is not read yet.
+/// Claude and Codex are the providers; the planned ones are named as such, and
+/// `[providers.<id>]` is not read.
 #[test]
-fn only_claude_is_a_configured_provider() {
+fn claude_and_codex_are_the_configured_providers() {
     use fronde_hub::config::{PROVIDERS, check_provider};
-    assert_eq!(PROVIDERS, ["claude"]);
+    assert_eq!(PROVIDERS, ["claude", "codex"]);
     check_provider("claude").unwrap();
-    for planned in ["codex", "gemini", "antigravity", "Gemini"] {
+    check_provider("codex").unwrap();
+    for planned in ["gemini", "antigravity", "Gemini"] {
         let e = check_provider(planned).unwrap_err().to_string();
         assert_eq!(
-            e, "only claude is configured; Codex and Gemini/Antigravity are planned",
+            e, "only claude and codex are configured; Gemini/Antigravity is planned",
             "{planned}"
         );
     }
     let e = check_provider("mistral").unwrap_err().to_string();
     assert!(e.contains("unknown provider \"mistral\""), "{e}");
-    assert!(e.contains("only claude is configured"), "{e}");
+    assert!(e.contains("use claude or codex"), "{e}");
     let e = refused(&format!(
         "{MIN}\n[providers.codex]\ncommand = [\"codex-acp\"]\n"
     ));
@@ -1447,11 +1448,44 @@ fn unknown_provider_refused() {
         e.contains("[accounts.me] provider = \"mistral\"") && e.contains("unknown provider"),
         "{e}"
     );
-    let e = account("codex");
+    let e = account("gemini");
+    assert!(e.contains("Gemini/Antigravity is planned"), "{e}");
+}
+
+/// A Codex account signs in by device code: it takes no token, and one given is refused with
+/// how to sign in. Codex's sign-in variables are as reserved as Claude's.
+#[test]
+fn codex_accounts_take_no_token() {
+    let c = load_str(&format!(
+        "{MIN}[accounts.work]\nprovider = \"codex\"\n[accounts.home]\nprovider = \"claude\"\n\
+         oauth_token = {{ file = \"t\" }}\n"
+    ))
+    .unwrap();
+    let accounts = c.accounts();
+    let work = accounts
+        .iter()
+        .find(|account| account.name == "work")
+        .unwrap();
+    assert_eq!(work.provider, "codex");
+    assert!(work.default);
+    assert!(work.token.is_none());
+    let e = refused(&format!(
+        "{MIN}[accounts.work]\nprovider = \"codex\"\noauth_token = {{ file = \"t\" }}\n"
+    ));
     assert!(
-        e.contains("Codex and Gemini/Antigravity are planned"),
+        e.contains("[accounts.work] is a Codex account") && e.contains("fronde account login work"),
         "{e}"
     );
+    for name in [
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "CODEX_HOME",
+        "OPENAI_BASE_URL",
+    ] {
+        assert_eq!(fronde_hub::config::signs_in(name), Some("codex"), "{name}");
+        let e = refused(&format!("{MIN}[agent]\nenv = {{ {name} = \"x\" }}\n"));
+        assert!(e.contains(name), "{name}: {e}");
+    }
 }
 
 /// A source never reads one of Fronde's own secrets (`server.token`, `web.password`, an

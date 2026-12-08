@@ -4,10 +4,11 @@
 //! may offer, where its program is installed for the sandbox to grant, and where its agent says
 //! how much of the subscription is used.
 //!
-//! Claude ([`Provider::CLAUDE`], through `@agentclientprotocol/claude-agent-acp`) is the only
-//! provider so far: `[agent]` holds its settings. Another one gets a profile of its own, started
-//! from [`Provider::bare`], which grants nothing lasting and asks nothing the adapter may not
-//! understand; what Codex and Antigravity would need is in the user guide
+//! Claude ([`Provider::CLAUDE`], through `@agentclientprotocol/claude-agent-acp`) and Codex
+//! ([`Provider::CODEX`], through `@agentclientprotocol/codex-acp`) have a profile; `[agent]`
+//! holds the settings they share and Claude's command. Another provider gets a profile of its
+//! own, started from [`Provider::bare`], which grants nothing lasting and asks nothing the
+//! adapter may not understand; what Antigravity would need is in the user guide
 //! (`explanation/subscriptions.md`).
 
 use crate::usage::UsageSource;
@@ -18,12 +19,18 @@ use serde_json::json;
 /// through the adapter's permission check, which is where it asks.
 pub const ASK_USER_QUESTION: &str = "AskUserQuestion";
 
+/// The Codex adapter's program, looked up on the agent's `PATH`: `mise run agent` and the
+/// container image put it there.
+pub const CODEX_COMMAND: &str = "codex-acp";
+
 /// One provider's profile. Data, not a trait: a provider differs from another in what it is told
 /// and what Fronde accepts from it, not in how the ACP client works.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Provider {
-    /// As `threads.provider` stores it, and as `threads_start` will name it.
+    /// As `threads.provider` stores it, and as `threads_start` names it.
     pub id: &'static str,
+    /// The product's name, as the chat shows it.
+    pub name: &'static str,
     /// How the session's MCP header towards the hub carries the token.
     pub hub_header: HubHeader,
     /// The session's `_meta` on `session/new` and `session/resume`.
@@ -50,12 +57,24 @@ pub struct Provider {
     pub usage: UsageSource,
 }
 
-/// A provider's paths relative to the thread's home.
+/// What Fronde writes for a thread's agent at each start: the instructions (the persona,
+/// `USER.md` and `MEMORY.md`) and a copy of the skills, at paths relative to the thread's home.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HomeFiles {
-    pub instructions: &'static str,
+    pub instructions: Instructions,
     pub skills: &'static str,
     pub settings_to_remove: &'static [&'static str],
+}
+
+/// Where a thread's instructions go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Instructions {
+    /// A file the agent reads at start, relative to the thread's home.
+    File(&'static str),
+    /// The session's system prompt. Codex reads its global instructions from its home, which
+    /// an account's threads share; its adapter turns the system prompt into the session's
+    /// developer instructions, which are the thread's own.
+    SystemPrompt,
 }
 
 /// How a spawned agent is told the hub's token in its session's MCP header. The token itself
@@ -65,14 +84,19 @@ pub enum HubHeader {
     /// `Bearer ${VAR}`, which the agent expands from its environment: Claude Code does, and the
     /// Claude adapter puts the header on Claude Code's command line, which every user can read.
     Expanded,
+    /// No MCP server in the session: the agent's own configuration declares the hub, and reads
+    /// the token from its environment. The Codex adapter would send a header given over ACP to
+    /// Codex as it is, and Codex does not expand it.
+    Configured,
 }
 
 impl HubHeader {
     /// The `Authorization` header's value for an agent whose environment holds the token in
-    /// `var`.
-    pub fn value(self, var: &str) -> String {
+    /// `var`; `None` when the session declares no hub.
+    pub fn value(self, var: &str) -> Option<String> {
         match self {
-            Self::Expanded => format!("Bearer ${{{var}}}"),
+            Self::Expanded => Some(format!("Bearer ${{{var}}}")),
+            Self::Configured => None,
         }
     }
 }
@@ -160,6 +184,7 @@ impl Provider {
     /// `agent/package-lock.json`).
     pub const CLAUDE: Self = Self {
         id: "claude",
+        name: "Claude",
         hub_header: HubHeader::Expanded,
         session_meta: SessionMeta::Claude,
         // The Claude Code adapter starts sessions in `auto`; `default` asks before acting.
@@ -186,11 +211,43 @@ impl Provider {
         },
         install: Install::NodeModules,
         home_files: Some(HomeFiles {
-            instructions: ".claude/CLAUDE.md",
+            instructions: Instructions::File(".claude/CLAUDE.md"),
             skills: ".claude/skills",
             settings_to_remove: &[".claude/settings.json", ".claude/settings.local.json"],
         }),
         usage: UsageSource::ClaudeRateLimitMeta,
+    };
+
+    /// Codex through `@agentclientprotocol/codex-acp` (2.13.0, with `@openai/codex` 0.172.0,
+    /// locked in `agent/package-lock.json`), signed in to a ChatGPT subscription by device code.
+    pub const CODEX: Self = Self {
+        id: "codex",
+        name: "Codex",
+        hub_header: HubHeader::Configured,
+        session_meta: SessionMeta::None,
+        // Codex's own sandbox off and no approval prompt: Fronde's confinement wraps the
+        // process, and a sandbox inside it needs what the confinement denies.
+        mode_after_open: Some(CODEX_MODE),
+        // A ChatGPT sign-in is a file in the account's Codex home, not a variable.
+        sign_in_env: None,
+        sign_in_vars: &["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"],
+        sign_in_prefixes: &[
+            "OPENAI_",
+            "CODEX_",
+            "DEFAULT_AUTH_REQUEST",
+            "MODEL_PROVIDER",
+            "APP_SERVER_LOGS",
+        ],
+        permissions: PermissionRules::NONE,
+        install: Install::NodeModules,
+        home_files: Some(HomeFiles {
+            instructions: Instructions::SystemPrompt,
+            skills: ".agents/skills",
+            // Codex reads its user configuration from the account's home, which Fronde writes.
+            settings_to_remove: &[],
+        }),
+        // The adapter does not send Codex's usage windows over ACP.
+        usage: UsageSource::None,
     };
 
     /// A provider Fronde knows nothing of yet, the start of a new profile: no `_meta`, no mode
@@ -199,6 +256,7 @@ impl Provider {
     pub const fn bare(id: &'static str) -> Self {
         Self {
             id,
+            name: id,
             hub_header: HubHeader::Expanded,
             session_meta: SessionMeta::None,
             mode_after_open: None,
@@ -212,14 +270,18 @@ impl Provider {
         }
     }
 
-    /// The providers configured: `[agent]` is Claude's.
-    pub const ALL: [&'static Provider; 1] = [&Self::CLAUDE];
+    /// The providers a thread may run on.
+    pub const ALL: [&'static Provider; 2] = [&Self::CLAUDE, &Self::CODEX];
 
     /// The configured provider named `id`.
     pub fn named(id: &str) -> Option<&'static Provider> {
         Self::ALL.into_iter().find(|provider| provider.id == id)
     }
 }
+
+/// The Codex adapter's mode with Codex's sandbox off and approvals never asked, which it also
+/// starts in when `INITIAL_AGENT_MODE` names it.
+pub const CODEX_MODE: &str = "agent-full-access";
 
 /// The prefix of the Claude adapter's options for leaving plan mode, which name the mode the
 /// session switches to.
@@ -318,8 +380,8 @@ mod tests {
         let claude = &Provider::CLAUDE;
         assert_eq!(claude.id, "claude");
         assert_eq!(
-            claude.hub_header.value("FRONDE_HUB_TOKEN"),
-            "Bearer ${FRONDE_HUB_TOKEN}"
+            claude.hub_header.value("FRONDE_HUB_TOKEN").as_deref(),
+            Some("Bearer ${FRONDE_HUB_TOKEN}")
         );
         assert_eq!(claude.mode_after_open, Some("default"));
         assert_eq!(claude.sign_in_env, Some("CLAUDE_CODE_OAUTH_TOKEN"));
@@ -367,7 +429,7 @@ mod tests {
     /// switch, whatever ids it uses, Claude's included.
     #[test]
     fn an_unknown_provider_has_empty_allowlists() {
-        let codex = Provider::bare("codex");
+        let codex = Provider::bare("gemini");
         assert_eq!(codex.permissions, PermissionRules::NONE);
         assert!(codex.permissions.mode_switch_options.is_empty());
         assert!(!codex.permissions.switches_mode("exit-plan-default"));
@@ -387,10 +449,31 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_is_configured() {
+    fn claude_and_codex_are_configured() {
         assert_eq!(Provider::named("claude"), Some(&Provider::CLAUDE));
-        for id in ["codex", "gemini", "antigravity", "", "Claude"] {
+        assert_eq!(Provider::named("codex"), Some(&Provider::CODEX));
+        for id in ["gemini", "antigravity", "", "Claude", "Codex"] {
             assert_eq!(Provider::named(id), None, "{id}");
+        }
+    }
+
+    /// Codex: the hub in its own configuration, no `_meta`, its sandbox off, no sign-in
+    /// variable, nothing lasting, no usage reading.
+    #[test]
+    fn codex_profile() {
+        let codex = &Provider::CODEX;
+        assert_eq!(codex.hub_header.value("FRONDE_HUB_TOKEN"), None);
+        assert_eq!(codex.session_meta.build(), None);
+        assert_eq!(codex.mode_after_open, Some("agent-full-access"));
+        assert_eq!(codex.sign_in_env, None);
+        assert_eq!(codex.permissions, PermissionRules::NONE);
+        assert_eq!(codex.install, Install::NodeModules);
+        assert_eq!(codex.usage, UsageSource::None);
+        let files = codex.home_files.unwrap();
+        assert_eq!(files.instructions, Instructions::SystemPrompt);
+        assert_eq!(files.skills, ".agents/skills");
+        for name in ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] {
+            assert!(codex.sign_in_vars.contains(&name), "{name}");
         }
     }
 }

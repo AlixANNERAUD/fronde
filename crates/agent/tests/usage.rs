@@ -34,6 +34,7 @@ fn spec(usage: Option<Arc<UsageBook>>) -> AgentSpec {
         system_prompt: "You are Fronde.".into(),
         usage,
         account: Some("claude".into()),
+        write: Vec::new(),
     }
 }
 

@@ -337,6 +337,7 @@ fn no_secret_in_debug() {
         system_prompt: "You are Fronde.".into(),
         usage: None,
         account: Some("claude".into()),
+        write: Vec::new(),
     };
 
     let all_canaries = [

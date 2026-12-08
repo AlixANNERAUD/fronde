@@ -107,7 +107,9 @@ agent's start opens it, from the database read-only), `account work (claude): to
 [legacy form](configuration.md#the-legacy-form), `account claude (claude, default): token from the
 file …, read ([agent] oauth_token, legacy form)`, `… token from Fronde's environment,
 CLAUDE_CODE_OAUTH_TOKEN, read (legacy form)` or `…: no token: the agent starts unsigned (legacy
-form)`. A token that does not read, or holds spaces or
+form)`; for a Codex account, `account chatgpt (codex, default): signed in (<data>/accounts/chatgpt/codex/auth.json
+exists)` or `…: not signed in yet: run fronde account login chatgpt …`, which is not an error
+(Fronde checks that the file exists and never reads it). A token that does not read, or holds spaces or
 line breaks, fails the check, and so does the default account's stored token not stored yet;
 another account's not stored yet is a warning, `warning: stored secret claude_work not stored
 yet: store it with fronde secret set …`. It also refuses a grant over Fronde's data or configuration
@@ -181,6 +183,23 @@ then, `fronde check` and `fronde secret set` say that a rotation was interrupted
 
 A component's credential names a stored secret with `{ stored = "<name>" }` (see
 [Configuration](configuration.md#kind--component)).
+
+## `fronde account login`
+
+```sh
+fronde account login <name> --config fronde.toml
+```
+
+Signs the Codex account `<name>` in by device code (see
+[Connect a Codex account](../how-to/connect-a-codex-account.md)). It makes the account's Codex
+home, `<data>/accounts/<name>/codex` (mode 0700), writes its `config.toml`, and runs the Codex
+CLI, `codex login --device-auth`, found on the agent's `PATH` (`[agent] env` `PATH`, else
+Fronde's). The CLI gets only that `CODEX_HOME`, a home of its own (`<data>/accounts/<name>/login`),
+`NO_BROWSER=1`, the `PATH`, and the locale, proxy and certificate variables. The command prints
+`Open <page> and enter the code <code>: it expires in 15 minutes.`, waits until the sign-in
+completes, then prints `The Codex account <name> is signed in.`. It fails for an account that is
+not in `[accounts]` or not on Codex, and when the code expires or is refused. Fronde may run at
+the same time: the agents read the new sign-in at their next start.
 
 ## `fronde healthcheck`
 

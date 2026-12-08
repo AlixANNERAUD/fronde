@@ -8,6 +8,8 @@ use crate::confine::Confine;
 use crate::elicitation;
 use crate::log::{ConversationLog, Event, ToolState, TurnOutcome};
 use crate::permission;
+use crate::provider::Provider;
+use crate::sign_in::{self, DeviceCode};
 use crate::threads::wakes::{self, Opened, Queue, Wake};
 use crate::threads::{
     self, Changes, Delegation, Handoff, Limits, Pause, Pool, Registry, Signer, Slot, ThreadId,
@@ -467,6 +469,11 @@ impl Assistant {
 
     pub fn thread(&self) -> ThreadId {
         self.thread
+    }
+
+    /// The provider the thread's agent runs on.
+    pub fn provider(&self) -> &'static Provider {
+        self.spec.provider
     }
 
     /// The thread's stream.
@@ -1497,24 +1504,10 @@ impl Assistant {
         let running = self.session_slot().clone();
         let session = match running {
             Some(session) => session,
-            None => {
-                // A place among the agents running at once first, as long as it takes: the
-                // start's timeout begins once the agent may start. Stop gives up the wait.
-                let slot = tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => return Ok(TurnOutcome::Cancelled),
-                    slot = self.pool.acquire(self) => slot?,
-                };
-                self.set_activity(|activity| activity.queued = false);
-                // Dropping the connect future stops an agent that is still starting.
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => return Ok(TurnOutcome::Cancelled),
-                    connected = tokio::time::timeout(START_TIMEOUT, self.connect(slot)) => {
-                        connected.map_err(|_| anyhow!(StartTimeout))??
-                    }
-                }
-            }
+            None => match self.start_signed_in(cancel).await? {
+                Some(session) => session,
+                None => return Ok(TurnOutcome::Cancelled),
+            },
         };
         if let Some(wake) = wake {
             // Before the prompt goes out: from here on the result reached the agent, and a
@@ -1580,6 +1573,162 @@ impl Assistant {
             TurnEnd::Refused => TurnOutcome::Refused,
             TurnEnd::Limit => TurnOutcome::Limit,
         })
+    }
+
+    /// Starts the agent, after signing its account in when it signs in by device code and has
+    /// not: on a card, as long as the code lives, before the start's timeout runs. An agent that
+    /// says at its start that it is signed out gets one login and one start more. `None` when
+    /// the turn was stopped meanwhile.
+    async fn start_signed_in(
+        self: &Arc<Self>,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<Option<Session>> {
+        if self.sign_in(cancel, false).await? == SignedIn::Stopped {
+            return Ok(None);
+        }
+        match self.start(cancel).await {
+            Err(error) if Failure::of(&error) == Failure::SignedOut => {
+                match self.sign_in(cancel, true).await? {
+                    SignedIn::Already => Err(error),
+                    SignedIn::Stopped => Ok(None),
+                    SignedIn::Now => self.start(cancel).await,
+                }
+            }
+            started => started,
+        }
+    }
+
+    /// Starts the agent once it has a place among the agents running at once, as long as that
+    /// takes: the start's timeout begins once the agent may start. `None` when the turn was
+    /// stopped meanwhile.
+    async fn start(
+        self: &Arc<Self>,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<Option<Session>> {
+        let slot = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Ok(None),
+            slot = self.pool.acquire(self) => slot?,
+        };
+        self.set_activity(|activity| activity.queued = false);
+        // Dropping the connect future stops an agent that is still starting.
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Ok(None),
+            connected = tokio::time::timeout(START_TIMEOUT, self.connect(slot)) => {
+                connected.map_err(|_| anyhow!(StartTimeout))?.map(Some)
+            }
+        }
+    }
+
+    /// Signs the thread's account in by device code when it needs to, `again` when its agent
+    /// said it is signed out: the login program's page and code go on a card of the running
+    /// turn, and the login runs until it ends. The person may refuse the card, which stops the
+    /// login, or answer it once the code is typed, which only closes it.
+    async fn sign_in(&self, cancel: &CancellationToken, again: bool) -> anyhow::Result<SignedIn> {
+        let account = self.signer.binding()?.account;
+        let provider = self.spec.provider;
+        let Some(login) = self.signer.login(provider, &account, again)? else {
+            return Ok(SignedIn::Already);
+        };
+        let failed = |declined| SignInFailed {
+            provider: provider.name,
+            account: account.clone(),
+            declined,
+        };
+        let (codes, mut code) = mpsc::unbounded_channel();
+        let login = sign_in::run(&login, move |shown| {
+            let _ = codes.send(shown);
+        });
+        tokio::pin!(login);
+        let mut card = None;
+        let mut answer: Option<BoxFuture<'static, Resolution>> = None;
+        let ended = loop {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => break None,
+                ended = &mut login => break Some(ended),
+                Some(shown) = code.recv(), if card.is_none() => {
+                    let waiter = self
+                        .ask_sign_in(provider, &account, shown)
+                        .await
+                        .context(failed(false))?;
+                    card = Some(waiter.id());
+                    answer = Some(Box::pin(waiter.wait()));
+                }
+                resolution = async { answer.as_mut().expect("guarded").await }, if answer.is_some() => {
+                    answer = None;
+                    if resolution == Resolution::Declined {
+                        break Some(Err(CardRefused.into()));
+                    }
+                }
+            }
+        };
+        // The card goes with the login, however it ended.
+        if let (Some(id), Some(requests)) = (card, self.requests())
+            && let Err(error) = requests.cancel(id).await
+        {
+            tracing::warn!("cannot close the sign-in card {id}: {error:#}");
+        }
+        match ended {
+            None => Ok(SignedIn::Stopped),
+            Some(Ok(())) => {
+                tracing::info!("the {} account {account} is signed in", provider.name);
+                self.append(Event::Notice {
+                    text: format!("Compte {} « {account} » connecté.", provider.name),
+                })
+                .await;
+                Ok(SignedIn::Now)
+            }
+            Some(Err(error)) => {
+                let declined = error.is::<CardRefused>();
+                Err(error.context(failed(declined)))
+            }
+        }
+    }
+
+    /// Shows the sign-in card of `account` in the running turn: the page as a button, the code
+    /// in its text. It expires with the code.
+    async fn ask_sign_in(
+        &self,
+        provider: &'static Provider,
+        account: &str,
+        shown: DeviceCode,
+    ) -> anyhow::Result<Waiter> {
+        let requests = self
+            .requests()
+            .context("the thread has no requests to show a card")?;
+        let card = Card::Form {
+            message: format!(
+                "Connecter le compte {} « {account} »\n\nOuvre la page, connecte-toi à ton \
+                 abonnement et saisis ce code, valable 15 minutes :\n\n{}",
+                provider.name, shown.code
+            ),
+            fields: Vec::new(),
+            submit: Some("J'ai saisi le code".into()),
+            truncated: false,
+            replaced: false,
+            during: Vec::new(),
+            url: Some(shown.url),
+        };
+        let turn = self.turn.lock().await;
+        let seq = running(turn.as_ref()).context("no turn runs to show the sign-in card")?;
+        let waiter = requests
+            .ask(Ask {
+                topic: self.topic.clone(),
+                turn: Some(seq),
+                caller: Caller::Thread(self.thread),
+                client_request_id: None,
+                card,
+                admin_only: false,
+                timeout: sign_in::CODE_LIFETIME,
+                // Only this start waits on it.
+                tied: true,
+                secret_fields: false,
+            })
+            .await?;
+        drop(turn);
+        Ok(waiter)
     }
 
     /// Starts the agent in `slot` and resumes the saved session, or opens a new one. Each start
@@ -1932,6 +2081,76 @@ impl std::fmt::Display for AdminFromSubAgent {
 
 impl std::error::Error for AdminFromSubAgent {}
 
+/// Whether a thread's account is signed in before its agent starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SignedIn {
+    /// It needed no login.
+    Already,
+    /// A login just signed it in.
+    Now,
+    /// The turn was stopped during the login.
+    Stopped,
+}
+
+/// The person refused the sign-in card: the login stops.
+#[derive(Debug)]
+struct CardRefused;
+
+impl std::fmt::Display for CardRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the person refused the sign-in card")
+    }
+}
+
+impl std::error::Error for CardRefused {}
+
+/// The sign-in of an account by device code did not complete.
+#[derive(Debug)]
+struct SignInFailed {
+    provider: &'static str,
+    account: String,
+    /// The person refused the card.
+    declined: bool,
+}
+
+impl std::fmt::Display for SignInFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            provider, account, ..
+        } = self;
+        write!(
+            f,
+            "the {provider} account {account} is not signed in: send a message again for a new \
+             code, or run `fronde account login {account}`"
+        )
+    }
+}
+
+impl std::error::Error for SignInFailed {}
+
+impl SignInFailed {
+    /// What the chat says, with how to try again.
+    fn notice(&self) -> String {
+        let Self {
+            provider,
+            account,
+            declined,
+        } = self;
+        if *declined {
+            format!(
+                "Connexion du compte {provider} « {account} » refusée : renvoie un message pour \
+                 recommencer."
+            )
+        } else {
+            format!(
+                "La connexion du compte {provider} « {account} » n'a pas abouti (code expiré ou \
+                 refusé) : renvoie un message pour obtenir un nouveau code, ou lance « fronde \
+                 account login {account} »."
+            )
+        }
+    }
+}
+
 /// The agent did not start within [`START_TIMEOUT`].
 #[derive(Debug)]
 struct StartTimeout;
@@ -1990,6 +2209,10 @@ fn duration_text(duration: Duration) -> String {
 }
 
 fn notice_for(error: &anyhow::Error) -> String {
+    // Added as the login's error's context, which only anyhow's own downcast finds.
+    if let Some(failed) = error.downcast_ref::<SignInFailed>() {
+        return failed.notice();
+    }
     if error.is::<crate::acp::RequiredMode>() {
         return "Impossible de démarrer l'agent : le mode d'autorisation requis n'a pas pu être activé.".into();
     }

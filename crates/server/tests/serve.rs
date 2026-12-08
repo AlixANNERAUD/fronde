@@ -1845,3 +1845,103 @@ fn check_says_who_may_run_an_unconfined_agent() {
         "{shown}"
     );
 }
+
+/// `fronde check` says whether a Codex account's home holds a sign-in, never what it holds, and
+/// `fronde account login` signs one in by device code in the terminal, with the bundled CLI
+/// found on the agent's `PATH`: here a script.
+#[cfg(unix)]
+#[tokio::test]
+async fn codex_accounts_sign_in_in_the_terminal() {
+    use std::os::unix::fs::PermissionsExt as _;
+    const CANARY: &str = "canary-codex-auth-5e6f";
+    let dir = tempfile::tempdir().unwrap();
+    let (path, data) = with_web(dir.path());
+    fronde_hub::private::write(dir.path().join("claude-token"), "token-of-alix\n").unwrap();
+    let text = format!(
+        "{}[accounts.work]\nprovider = \"codex\"\n[accounts.alix]\nprovider = \"claude\"\n\
+         oauth_token = {{ file = \"claude-token\" }}\n",
+        std::fs::read_to_string(&path).unwrap()
+    );
+    let (code, shown) = check_with(&path, &text, None);
+    assert_eq!(code, Some(0), "{shown}");
+    assert!(
+        shown.contains(
+            "account work (codex, default): not signed in yet: run `fronde account login work \
+             --config <your fronde.toml>`"
+        ),
+        "{shown}"
+    );
+
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let script = bin.join("codex");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n\
+             [ \"$1 $2\" = \"login --device-auth\" ] || exit 2\n\
+             [ -z \"$FRONDE_LOGIN_PROBE\" ] || exit 3\n\
+             [ \"$NO_BROWSER\" = 1 ] || exit 4\n\
+             grep -q 'cli_auth_credentials_store = \"file\"' \"$CODEX_HOME/config.toml\" || exit 5\n\
+             echo 'Open this link: https://auth.example.com/codex/device'\n\
+             echo '   WXYZ-1234'\n\
+             printf {CANARY} > \"$CODEX_HOME/auth.json\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let login = |name: &str| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_fronde"))
+            .args(["account", "login", name, "--config"])
+            .arg(&path)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("FRONDE_LOGIN_PROBE", "not for the login")
+            .output()
+            .unwrap()
+    };
+    let out = login("work");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains(
+            "Open https://auth.example.com/codex/device and enter the code WXYZ-1234: it \
+             expires in 15 minutes."
+        ) && stdout.contains("The Codex account work is signed in."),
+        "{stdout}"
+    );
+    let home = data.join("accounts/work/codex");
+    for directory in [
+        data.join("accounts"),
+        data.join("accounts/work"),
+        home.clone(),
+    ] {
+        let mode = std::fs::metadata(&directory).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "{}", directory.display());
+    }
+    let config = std::fs::read_to_string(home.join("config.toml")).unwrap();
+    assert!(!config.contains("mcp_servers"), "{config}");
+
+    let (code, shown) = check_with(&path, &text, None);
+    assert_eq!(code, Some(0), "{shown}");
+    assert!(
+        shown.contains(&format!(
+            "account work (codex, default): signed in ({} exists)",
+            home.join("auth.json").display()
+        )) && !shown.contains(CANARY),
+        "{shown}"
+    );
+
+    let out = login("alix");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        stderr.contains("the account alix is on claude, which does not sign in by device code"),
+        "{stderr}"
+    );
+    let out = login("nobody");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no account nobody in [accounts]"));
+}

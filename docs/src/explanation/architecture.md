@@ -74,9 +74,15 @@ options a card may offer (the lasting ones Fronde knows and those allowed on a m
 [Permission cards](requests.md#permission-cards)), and what the sandbox grants for the program to
 run (the adapter's `node_modules`), and where its agent says how much of the subscription is used
 (Claude's: the rate limit in a `usage_update`'s `_meta`, see
-[Usage and quotas](subscriptions.md#usage-and-quotas)). Claude is the only provider; `[agent]`
-holds its settings.
-Codex and Antigravity are planned (see [Why subscriptions and ACP](subscriptions.md#other-providers)).
+[Usage and quotas](subscriptions.md#usage-and-quotas)), and where the thread's instructions and
+skills go in its home. Claude and Codex have a profile; `[agent]` holds the settings they share
+and Claude's command. Codex's differs in each point: no `_meta`, the mode `agent-full-access`, no
+sign-in variable (its sign-in is a file in the account's Codex home, made by device code), no MCP
+server in the session (the account's `config.toml` declares the hub), no lasting permission
+option, no usage reading, and the instructions sent as the session's system prompt. Each thread
+keeps its provider in its row: the main conversation and the threads you start run on Claude
+when it has an account, else on Codex, and a sub-agent on the provider `threads_start` names.
+Antigravity is planned (see [Why subscriptions and ACP](subscriptions.md#other-providers)).
 
 A thread may run on a chosen **model**, kept in its row; without one, the agent's default. Fronde
 chooses it through the session's config options, stable in ACP v1: the agent lists them when the

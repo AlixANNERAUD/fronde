@@ -392,8 +392,9 @@ start sub-agents and follow them; see [Threads and sub-agents](../explanation/th
   threads together start at most 30 sub-agents in 24 hours (`children_per_day`) and at most 100
   turns of sub-agents, each task and each `threads_send` (`child_turns_per_day`) (see
   [What background work may spend](../explanation/threads.md#what-background-work-may-spend)).
-- **Provider and model.** `provider` is one of `threads_list`'s (only `claude` today; `codex` and
-  `gemini` are refused as planned). `model` is one of the models the provider's agent offered,
+- **Provider and model.** `provider` is one of `threads_list`'s: `claude` or `codex`, each when
+  an account of it is configured (`gemini` is refused as planned; another is refused with the
+  list). `model` is one of the models the provider's agent offered,
   as `threads_list` shows them; another is refused with the list. Without them, the parent's
   provider and the provider's default model.
 - **Waiting.** Without `wait`, the call returns at once and the sub-agent works on its own: its

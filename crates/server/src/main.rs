@@ -60,6 +60,11 @@ enum Command {
         #[command(subcommand)]
         action: SecretCommand,
     },
+    /// Manage the provider accounts of [accounts].
+    Account {
+        #[command(subcommand)]
+        action: AccountCommand,
+    },
     /// Internal: how Fronde starts its agent. Applies the policy to itself, then runs the command.
     #[command(name = "__confine", hide = true)]
     Confine {
@@ -112,6 +117,18 @@ enum SecretCommand {
         /// The backend to keep the key in: file, keychain or systemd (which only explains how).
         #[arg(long)]
         to: String,
+        #[arg(long)]
+        config: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum AccountCommand {
+    /// Sign a Codex account in by device code: prints a page to open and a code to enter, then
+    /// waits until the sign-in completes or the code expires.
+    Login {
+        /// The account's name, as in [accounts.<name>].
+        name: String,
         #[arg(long)]
         config: PathBuf,
     },
@@ -373,6 +390,14 @@ async fn run(command: &Command) -> anyhow::Result<ExitCode> {
             .await
             .map(|()| ExitCode::SUCCESS),
         Command::Secret { action } => secret(action).await,
+        Command::Account {
+            action: AccountCommand::Login { name, config },
+        } => {
+            let config = fronde_hub::config::load(config)?;
+            fronde::codex::login_in_terminal(&config, name, &mut std::io::stdout())
+                .await
+                .map(|()| ExitCode::SUCCESS)
+        }
         Command::Confine { .. } => unreachable!("handled before the runtime starts"),
     }
 }

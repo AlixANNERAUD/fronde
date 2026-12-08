@@ -289,6 +289,21 @@ the history gives no reason, the entry says so.
   `a_provider_without_an_account_starts_no_agent` checks that `NO_ACCOUNT` is shown; none for the
   wording's effect.
 
+- 2026-12-08, commit `feat(agent): run threads on Codex accounts`. Surface: `children.rs`
+  `Delegation::Provider`; `config.rs` `check_provider`, which `threads_start` uses; `assistant.rs`
+  `SignInFailed::notice`, a French notice a parent agent reads through `threads_read`. Change:
+  `provider <given> cannot run sub-agents here; choose one of: claude, codex` replaces "…; only
+  claude is configured"; `check_provider` says "only claude and codex are configured;
+  Gemini/Antigravity is planned" or `unknown provider <given>; use claude or codex`; a sign-in
+  by device code that does not complete ends the turn with « La connexion du compte Codex
+  « `<name>` » n'a pas abouti (code expiré ou refusé) : renvoie un message pour obtenir un nouveau
+  code, ou lance « `fronde account login <name>` ». » or « Connexion du compte Codex « `<name>` »
+  refusée : renvoie un message pour recommencer. ». Rationale: Codex is a provider a sub-agent
+  may run on. Expected: the agent picks a provider from the list, and a parent tells the user how
+  to sign the account in. Observed: to observe. Scope: general (only Claude Code has read it).
+  Evaluation: `a_sub_agent_runs_on_codex` checks the refusal;
+  `a_failed_or_refused_sign_in_says_how_to_retry` checks the notices.
+
 ## Agent's identity and tone
 
 - 2026-11-16, `ed1d969`. Surface: `server/src/lib.rs` `system_prompt`. Change: "You are Jarvis,
@@ -325,6 +340,18 @@ the history gives no reason, the entry says so.
   tools as this thread." Rationale: make the shell client and its identity explicit. Expected:
   the agent can use the shell client for tool calls. Observed: to observe. Scope: Claude Code.
   Evaluation: `thread_home_refreshes_at_agent_start` checks the sentence.
+- 2026-12-08, `feat(agent): run threads on Codex accounts`. Surface: `agent_home.rs`
+  `prepare_provider_files`, `provider.rs` `Instructions::SystemPrompt`. Change: a Codex thread
+  gets its persona, `USER.md`, `MEMORY.md` and the sentence about the shell client as the
+  session's system prompt, which the Codex adapter turns into the session's developer
+  instructions. Its skills go to `.agents/skills`. The hub's MCP instructions leave the core
+  memory out for a Codex thread too. Rationale: Codex reads its global `AGENTS.md` from the Codex
+  home, which every thread of the account shares, while the instructions differ per thread; a
+  configured instructions file (`model_instructions_file`) would replace Codex's own base
+  instructions. Expected: Codex follows the persona and knows the core memory, once. Observed: to
+  observe. Scope: model-specific: Codex. Evaluation: `a_codex_thread_signs_in_on_a_card` checks
+  the system prompt and the skills copy. A live check must confirm that Codex follows the
+  instructions and loads the skills.
 
 ## Agent cannot use a service
 
@@ -421,6 +448,9 @@ the history gives no reason, the entry says so.
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
+| Turn start notices | `crates/agent/src/assistant.rs` `NO_ACCOUNT`, `NOT_CONNECTED`, `SignInFailed::notice` | 2026-12-08 |
+| Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |
+
 | Turn start notices | `crates/agent/src/assistant.rs` `NO_ACCOUNT`, `NOT_CONNECTED` | 2026-12-08 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-08 |
 | `fronde report` help and refusals | `crates/server/src/client.rs` `Command::Report`, `publish_report` | 2026-12-09 |
