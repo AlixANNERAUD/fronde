@@ -85,7 +85,8 @@ async fn command_line_client_uses_the_mcp_endpoint() {
         command
             .env("FRONDE_URL", &url)
             .env("FRONDE_HUB_TOKEN", TOKEN)
-            .env_remove("RUST_LOG")
+            .env("RUST_LOG", "trace")
+            .env_remove("FRONDE_LOG")
             .args(arguments)
             .kill_on_drop(true);
         command
@@ -122,6 +123,49 @@ async fn command_line_client_uses_the_mcp_endpoint() {
             .unwrap(),
     );
     assert_eq!(matches[0]["name"], "echo_sleep");
+
+    let hinted = command(&[
+        "run",
+        "search_tools",
+        "--json",
+        r#"{"need":"milliseconds","limit":1}"#,
+        "--json-output",
+    ])
+    .output()
+    .await
+    .unwrap();
+    assert_eq!(
+        hinted.stderr,
+        b"next: Call use_tool with one of these names.\n"
+    );
+    assert_eq!(json(hinted), matches);
+
+    let timed_out = command(&[
+        "run",
+        "echo_sleep",
+        "--json",
+        r#"{"ms":3000}"#,
+        "--timeout",
+        "1",
+    ])
+    .output()
+    .await
+    .unwrap();
+    assert_eq!(timed_out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&timed_out.stderr).contains("hub call exceeded --timeout of 1 s"),
+        "{}",
+        String::from_utf8_lossy(&timed_out.stderr)
+    );
+
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let broken_pipe = command(&["ls", "--json"])
+        .stdout(Stdio::from(writer))
+        .output()
+        .await
+        .unwrap();
+    assert!(broken_pipe.status.success(), "{broken_pipe:?}");
 
     let described = json(
         command(&["describe", "memory_add", "--json", "--url", &url])
@@ -171,6 +215,25 @@ async fn command_line_client_uses_the_mcp_endpoint() {
         .unwrap();
     assert_eq!(invalid.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("arguments must be a JSON object"));
+
+    let remote_http = command(&["ls", "--url", "http://192.0.2.1"])
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(remote_http.status.code(), Some(1));
+    assert_eq!(
+        remote_http.stderr,
+        b"error: use https:// for a remote hub\n"
+    );
+
+    for name in ["serve", "check"] {
+        let rejected = command(&[name, "--config", "unused", "--url", &url])
+            .output()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("unexpected argument '--url'"));
+    }
 
     let missing_token = command(&["ls"])
         .env_remove("FRONDE_HUB_TOKEN")

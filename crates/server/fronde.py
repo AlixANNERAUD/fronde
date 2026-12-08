@@ -12,9 +12,13 @@ class ToolError(RuntimeError):
 def _call(*command, arguments=None):
     executable = os.environ.get("FRONDE_BIN", "fronde")
     try:
+        input_text = json.dumps(arguments) if arguments is not None else ""
+    except (TypeError, ValueError) as error:
+        raise ToolError(f"arguments must be JSON values: {error}") from error
+    try:
         completed = subprocess.run(
             [executable, *command],
-            input=json.dumps(arguments) if arguments is not None else "",
+            input=input_text,
             capture_output=True,
             encoding="utf-8",
         )
@@ -27,9 +31,8 @@ def _call(*command, arguments=None):
         raise ToolError(message or f"fronde exited with status {completed.returncode}")
     try:
         return json.loads(completed.stdout)
-    except ValueError:
-        text = completed.stdout
-        return text[:-1] if text.endswith("\n") else text
+    except json.JSONDecodeError as error:
+        raise ToolError(f"fronde returned invalid JSON: {error}") from error
 
 
 def run(tool, /, **arguments):

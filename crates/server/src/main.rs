@@ -12,9 +12,6 @@ mod client;
     about = "Personal agent hub: memory, calendar and tools over MCP"
 )]
 struct Cli {
-    /// Base URL of the hub for client commands. Overrides FRONDE_URL.
-    #[arg(long, global = true)]
-    url: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -294,14 +291,17 @@ fn main() -> ExitCode {
     if let Command::Confine { policy, command } = &cli.command {
         return confine(policy, command);
     }
-    let log = std::env::var("RUST_LOG").ok();
     // The MCP initialization response includes the hub's instructions and memory.
-    let default_log = matches!(&cli.command, Command::Client(_)).then_some("off");
+    let log = if matches!(&cli.command, Command::Client(_)) {
+        Some(std::env::var("FRONDE_LOG").unwrap_or_else(|_| "off".to_owned()))
+    } else {
+        std::env::var("RUST_LOG").ok()
+    };
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
                 .with_writer(std::io::stderr)
-                .with_filter(fronde::log_filter_from(log.as_deref().or(default_log))),
+                .with_filter(fronde::log_filter_from(log.as_deref())),
         )
         .init();
     // Built by hand rather than with `#[tokio::main]`, whose runtime waits on drop for every
@@ -316,7 +316,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let code = match runtime.block_on(run(&cli.command, cli.url.as_deref())) {
+    let code = match runtime.block_on(run(&cli.command)) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("error: {e:#}");
@@ -327,9 +327,9 @@ fn main() -> ExitCode {
     code
 }
 
-async fn run(command: &Command, url: Option<&str>) -> anyhow::Result<ExitCode> {
+async fn run(command: &Command) -> anyhow::Result<ExitCode> {
     match command {
-        Command::Client(command) => command.run(url).await.map(|()| ExitCode::SUCCESS),
+        Command::Client(command) => command.run().await.map(|()| ExitCode::SUCCESS),
         Command::Init { config, force } => init(config, *force).map(|()| ExitCode::SUCCESS),
         Command::Check { config } => check(config).await.map(|()| {
             println!("config OK");

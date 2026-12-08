@@ -216,9 +216,10 @@ suggest running `fronde serve` under another supervisor.
 ## Call hub tools
 
 Set `FRONDE_URL` to the hub base URL, for example `http://127.0.0.1:8484`.
-Pass `--url <url>` to override it for one command. The client adds `/mcp` to the base URL.
-Set `FRONDE_HUB_TOKEN` to the bearer token for the caller. The hub uses the permissions
-of that token for each call. Use HTTPS when you connect over a network.
+Pass `--url <url>` after a command that connects to the hub to override the base URL.
+The client adds `/mcp` to the base URL. Set `FRONDE_HUB_TOKEN` to the bearer token
+for the caller. The hub uses the permissions of that token for each call. The client
+requires HTTPS for remote hubs.
 
 | Command | Output |
 | --- | --- |
@@ -226,10 +227,16 @@ of that token for each call. Use HTTPS when you connect over a network.
 | `fronde ls [prefix] [--json]` | A tree of tools grouped by the part of the name before the first underscore. For example, `fronde ls memory` shows the `memory` group. JSON output is an array of tool definitions. |
 | `fronde describe <tool> [--json]` | The tool description, its typed signature and its parameter descriptions. A question mark marks an optional parameter. JSON output is the tool definition with its input schema. |
 | `fronde run <tool> [--json '<object>'] [--json-output]` | The tool result. Pass `--json -` to read arguments from standard input. Omit `--json` to pass an empty object. The client prints strings as text and other values as JSON. With `--json-output`, it also encodes strings as JSON. |
-| `fronde ask "<question>" [--choice A --choice B …] [--json]` | The answer and any note, or the status when there is no answer. Supply two to four choices or omit them to invite a typed answer. The person can type an answer in either case. JSON output gives the status and, when answered, the answer fields. This command requires the chat. |
+| `fronde ask "<question>" [--choice A --choice B …] [--json]` | The answer and any note, or the status when there is no answer. Supply two to four distinct choices of 1 to 60 characters each after trimming spaces, or omit them to invite a typed answer. The person can type an answer in either case. JSON output gives the status and, when answered, the answer fields. This command requires the chat. |
+| `fronde python-module` | The bundled Python module. Redirect standard output to a file named `fronde.py`. |
+
+Pass `--timeout <seconds>` to `search`, `ls`, `describe` or `run` to change the maximum
+wait for a hub call. The default is 300 seconds. The `ask` command uses the chat's wait
+for an answer.
 
 These commands print results to standard output. They exit with status 0 on success and
-status 1 on failure. Tool errors go to standard error. Set `RUST_LOG` to enable client logs.
+status 1 on failure. Tool errors and `next: <text>` hints go to standard error. Client
+logging is off by default. Set `FRONDE_LOG` to enable it with a filter such as `info`.
 Invalid command-line syntax exits with status 2. A declined, expired or cancelled question
 returns its status with exit status 0.
 

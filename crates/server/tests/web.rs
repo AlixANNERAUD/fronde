@@ -1400,7 +1400,7 @@ async fn command_line_question_returns_the_typed_answer() {
     command
         .env("FRONDE_URL", format!("http://{addr}"))
         .env("FRONDE_HUB_TOKEN", TOKEN)
-        .env("RUST_LOG", "off")
+        .env_remove("FRONDE_LOG")
         .args(["ask", "What time suits you?"])
         .kill_on_drop(true);
     let output =
@@ -1428,6 +1428,112 @@ async fn command_line_question_returns_the_typed_answer() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(output.stdout, b"After lunch\n");
+}
+
+#[tokio::test]
+async fn python_module_calls_the_hub() {
+    use tokio::process::Command;
+
+    let python = Command::new("python3").arg("--version").output().await;
+    match python {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        result => assert!(result.unwrap().status.success()),
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let module = Command::new(env!("CARGO_BIN_EXE_fronde"))
+        .arg("python-module")
+        .output()
+        .await
+        .unwrap();
+    assert!(module.status.success(), "{module:?}");
+    std::fs::write(dir.path().join("fronde.py"), module.stdout).unwrap();
+
+    let (addr, _) = start(dir.path()).await;
+    let cookie = sign_in(addr).await;
+    let mut socket = open_chat(addr, &cookie).await;
+    hello(&mut socket, 0, None).await;
+
+    let mut command = Command::new("python3");
+    command
+        .current_dir(dir.path())
+        .env("FRONDE_BIN", env!("CARGO_BIN_EXE_fronde"))
+        .env("FRONDE_URL", format!("http://{addr}"))
+        .env("FRONDE_HUB_TOKEN", TOKEN)
+        .env_remove("FRONDE_LOG")
+        .args([
+            "-I",
+            "-c",
+            r#"
+import sys
+from unittest.mock import patch
+
+sys.path.insert(0, ".")
+import fronde
+
+assert fronde.run("memory_add", file="memory", text="Prefers trains")["file"] == "MEMORY.md"
+assert fronde.search("unmatchedword") == []
+
+def expect_error(message, tool, **arguments):
+    try:
+        fronde.run(tool, **arguments)
+    except fronde.ToolError as error:
+        assert message in str(error), str(error)
+    else:
+        raise AssertionError("Expected ToolError")
+
+expect_error("unknown tool", "missing_tool")
+expect_error("arguments must be JSON values:", "memory_add", text=object())
+with patch.object(fronde.subprocess, "run") as run:
+    run.return_value.returncode = 0
+    run.return_value.stdout = "plain text"
+    expect_error("fronde returned invalid JSON:", "memory_add")
+
+for _ in range(2):
+    assert fronde.ask("What time suits you?") == {"status": "no_answer"}
+answer = fronde.ask("What time suits you?", choices=["Early", "Late"])
+assert answer["status"] == "answered", answer
+assert answer["answers"][0]["other"] == "After lunch", answer
+"#,
+        ])
+        .kill_on_drop(true);
+    let output =
+        tokio::spawn(async move { timeout(WAIT, command.output()).await.unwrap().unwrap() });
+    let answers = [
+        fronde_protocol::ChoiceAnswer {
+            selected: vec!["Answer in my own words".into()],
+            ..Default::default()
+        },
+        fronde_protocol::ChoiceAnswer {
+            selected: vec!["No answer".into()],
+            ..Default::default()
+        },
+        fronde_protocol::ChoiceAnswer {
+            other: Some("After lunch".into()),
+            ..Default::default()
+        },
+    ];
+    for answer in answers {
+        let (id, from) = next_request(&mut socket).await;
+        assert_eq!(from.as_deref(), Some("fronde-cli"));
+        say(
+            &mut socket,
+            ClientMsg::Answer {
+                id,
+                response: Response::Form {
+                    values: [("q1".to_owned(), answer.into())].into(),
+                },
+            },
+        )
+        .await;
+    }
+
+    let output = output.await.unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[tokio::test]

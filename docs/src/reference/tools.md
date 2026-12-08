@@ -33,6 +33,7 @@ Deferred tools are hidden from the tool list to keep the agent's context small. 
 deferred tools are `code_run_python` and those of upstream MCP servers, named
 `<server>_<tool>`. The search is a
 full-text search over names and descriptions, accents ignored.
+A client named `fronde-cli` gets its deferred tools in `tools/list` with the same call permissions.
 
 ## Memory
 
