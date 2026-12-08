@@ -29,6 +29,9 @@ package: [Publish the browser extension](publish-the-browser-extension.md).
 
 ## Pair it with your node
 
+Pairing needs the node side of the protocol, which is not implemented yet (see
+[Browser extension](../reference/browser-extension.md)).
+
 1. Get a pairing code from your node. The code works once.
 2. Open the extension from the browser's toolbar.
 3. Enter the address of your node (`http://127.0.0.1:8484` for a node on this computer) and the
