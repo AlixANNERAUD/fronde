@@ -7,16 +7,13 @@ use fronde_protocol::usage::{
     self, AccountUsage, Background, GUARDED, LimitStatus, Window, WindowKind, percent,
 };
 
-/// What the server last said of the subscriptions the page's user may see: their own
-/// accounts', which the pill shows, and for an admin every other account's, by name.
+/// What the server last said of the default accounts' subscriptions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Usage {
-    /// The share of each window kept for its account's owner, in percent.
+    /// The share of each window kept for the owner, in percent.
     pub reserve: u8,
-    /// The page's user's own accounts' readings, one per provider: the pill is the first's.
-    pub own: Vec<AccountUsage>,
-    /// Every other account's reading, by its name: an admin's page only.
-    pub others: Vec<AccountUsage>,
+    /// The default accounts' readings, one per provider: the pill is the first's.
+    pub readings: Vec<AccountUsage>,
 }
 
 /// A window's short name, as the chat shows it: « 5 h », « semaine ».

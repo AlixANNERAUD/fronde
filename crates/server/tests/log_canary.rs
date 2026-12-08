@@ -362,7 +362,7 @@ async fn assistant_token_never_appears() {
          [secrets]\nmaster_key = {{ file = {:?} }}\n\
          [web]\n[users.me]\nadmin = true\npassword = {{ file = {:?} }}\n\
          [users.marie]\npassword = {{ file = {:?} }}\n\
-         [accounts.me]\nprovider = \"claude\"\nowner = \"me\"\noauth_token = {{ file = {:?} }}\n",
+         [accounts.me]\nprovider = \"claude\"\noauth_token = {{ file = {:?} }}\n",
         token_file.display().to_string(),
         dir.path().join("data").display().to_string(),
         dir.path().join("master.key").display().to_string(),

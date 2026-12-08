@@ -1139,22 +1139,17 @@ async fn start_with_stdio(
     let users = config.users();
     let timezone = config.data.timezone;
     let agent = config.agent.clone();
-    // The owner's Claude account signs the agents in, as the one token did: every thread is the
-    // owner's so far. The legacy form's inherited variable is left to the agent's environment,
-    // as before accounts. The configuration is read once per run: a future reload must restart
-    // the agents of every person whose account changed.
+    // The configuration is read once per run: a future reload must restart the agents of every
+    // thread whose account changed.
     config.check_inherited()?;
-    let owner_account = config
+    if config
         .accounts()
-        .into_iter()
-        .find(|account| account.owner == config.data.user && account.provider == "claude");
-    if owner_account
-        .as_ref()
-        .is_some_and(|account| account.form == fronde_hub::config::AccountForm::Inherited)
+        .iter()
+        .any(|account| account.form == fronde_hub::config::AccountForm::Inherited)
     {
         tracing::warn!(
-            "the owner's Claude token is read from CLAUDE_CODE_OAUTH_TOKEN in Fronde's \
-             environment (the legacy form): name it, as [accounts.<name>] with oauth_token = \
+            "the Claude token is read from CLAUDE_CODE_OAUTH_TOKEN in Fronde's environment (the \
+             legacy form): name it, as [accounts.<name>] with oauth_token = \
              {{ env = \"CLAUDE_CODE_OAUTH_TOKEN\" }}"
         );
     }
@@ -1228,9 +1223,9 @@ async fn start_with_stdio(
     // The chat's assistant and its requests come first: the hub's tools ask through them.
     let chat = match password {
         Some((password, secure_cookie)) => {
-            // Every account, who may use it and each person's default per provider, its token
-            // read at each start of an agent on it. The configuration is read once per run: a
-            // reload would have to stop the agents of every thread whose account changed.
+            // Every account and each provider's default, its token read at each start of an
+            // agent on it. The configuration is read once per run: a reload would have to stop
+            // the agents of every thread whose account changed.
             let mut bindings = fronde_agent::threads::Accounts::default();
             let configured = config.accounts();
             for account in &configured {
@@ -1240,20 +1235,10 @@ async fn start_with_stdio(
                 bindings.insert(fronde_agent::threads::Binding {
                     account: account.name.clone(),
                     provider: account.provider.clone(),
-                    owner: account.owner.clone(),
-                    users: account.users.clone(),
                     token,
                 });
-            }
-            let providers: std::collections::BTreeSet<&str> = configured
-                .iter()
-                .map(|account| account.provider.as_str())
-                .collect();
-            for user in config.users().iter() {
-                for provider in &providers {
-                    if let Some(default) = config.default_account(&user.name, provider) {
-                        bindings.set_default(&user.name, provider, &default.name);
-                    }
+                if account.default {
+                    bindings.set_default(&account.provider, &account.name);
                 }
             }
             // Every account's: a reading is never dropped for want of a binding.
@@ -1277,7 +1262,7 @@ async fn start_with_stdio(
                 home: main.home,
                 hub_url: format!("http://{}/mcp", reachable(addr)),
                 hub_token: SecretString::from(String::new()),
-                // Each thread's is its owner's account's: see `Threads::open_for`.
+                // Each thread's is its account's: see `Threads::open_for`.
                 oauth_token: None,
                 system_prompt: system_prompt(&user),
                 builtin_tools: agent.builtin_tools,

@@ -287,7 +287,7 @@ fn no_secret_in_debug() {
          [sources.settings]\nevents_url = \"https://cloud.example/e/\"\nreminders_url = \"https://cloud.example/r/\"\n\
          [[sources.credentials]]\norigin = \"https://cloud.example\"\n\
          basic = {{ username = \"alix\", password = {{ file = {:?} }} }}\n\
-         [accounts.me]\nprovider = \"claude\"\nowner = \"me\"\noauth_token = {{ file = {:?} }}\n",
+         [accounts.me]\nprovider = \"claude\"\noauth_token = {{ file = {:?} }}\n",
         token_file.display().to_string(),
         dir.path().join("data").display().to_string(),
         web_file.display().to_string(),

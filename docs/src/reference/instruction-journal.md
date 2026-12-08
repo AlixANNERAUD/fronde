@@ -256,6 +256,16 @@ the history gives no reason, the entry says so.
   Code has read it). Evaluation: `unusable_pick_refuses_the_start` checks the refusal is
   `AccountNotAllowed`; none for the wording's effect.
 
+- 2026-12-08, commit `refactor: keep one person's accounts with a default per provider`. Surface:
+  `children.rs` `Delegation::NoAccount` and `Delegation::AccountNotAllowed`; the `background`
+  value `account not allowed` of `threads_list`'s providers
+  (`crates/server/src/thread_control.rs`). Change: the refusal for an account that may not be used
+  and the `account not allowed` value are gone, since accounts are no longer shared and a pick no
+  longer configured runs on the default. The refusal without an account now says "no <provider>
+  account is configured, so no sub-agent runs for this conversation; do the task yourself".
+  Rationale: one person's accounts need no permission rules. Expected: none beyond the removal.
+  Observed: to observe. Scope: general (only Claude Code has read it). Evaluation: threads tests.
+
 ## Agent's identity and tone
 
 - 2026-11-16, `ed1d969`. Surface: `server/src/lib.rs` `system_prompt`. Change: "You are Jarvis,
@@ -279,7 +289,7 @@ the history gives no reason, the entry says so.
 | `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools` | 2026-11-16 |
 | Unknown tool answer | `crates/hub/src/tools.rs` `unknown_tool` | 2026-11-18 |
 | `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-11-16 |
-| `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-11-20 |
+| `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-08 |
 | `user_ask` | `crates/hub/src/user.rs` `DESCRIPTION` | 2026-11-17 |
 | `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-11-17 |
 | `integrations_request_setup` | `crates/hub/src/integrations.rs` `DESCRIPTION` | 2026-11-17 |

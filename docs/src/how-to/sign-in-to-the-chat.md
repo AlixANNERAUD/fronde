@@ -44,8 +44,7 @@ for a minute (*Trop d'essais, réessaie dans une minute.*); everyone else still 
 
 They see only their own conversations. Each person lands at `/` on a conversation of their own,
 made the first time they open it and never archived; the owner's is the main conversation. Their
-usage meter shows there from the start. Their agent needs a subscription of their own,
-`[accounts.<name>]`; without one, it does not start.
+agent signs in with the default account (`[accounts.<name>]`).
 
 ## Sign someone out everywhere
 

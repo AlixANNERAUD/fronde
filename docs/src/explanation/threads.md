@@ -227,18 +227,14 @@ bound concurrency, clutter, loops and time, not the quota. `threads_list` tells 
 background work may run before it tries.
 
 Readings, the reserve and the daily counts belong to a subscription account: the one the thread
-runs on, its owner's pick for it or else their default on its provider (see
+runs on, the pick for it or else the default of its provider (see
 [`[accounts.<name>]`](../reference/configuration.md#accountsname)). A sub-agent runs on its root
-thread's account: it copies its parent's pick when it is made, and when the owner switches a
-conversation to another account (only its owner may, never while a turn runs or waits in it or
-under it) the switch moves the whole tree at once, stopping its idle agents, which resume the same
-sessions in the same homes on the new account at the next message. Its readings and its counts are
-that account's, whoever's thread it is, and background work on an account stops at that account's
-line, never at another's. A thread without an account (its owner has none, or may no longer use
-the one picked) starts no sub-agent, and its threads count on no one's account. `threads_list`
-names the account a sub-agent of the caller would run on beside each provider's `background`
-(`no account`, or `account not allowed` for a pick its owner may no longer use). The meter shows
-each person their default account's usage, and an admin every account's.
+thread's account: it copies its parent's pick when it is made. A switch of a conversation to
+another account (never while a turn runs or waits in it or under it) moves the whole tree at once,
+stopping its idle agents, which resume the same sessions in the same homes on the new account at
+the next message. Background work on an account stops at that account's line, never at another's.
+`threads_list` names the account a sub-agent of the caller would run on beside each provider's
+`background`. The meter shows the default account's usage.
 
 ## Stopping
 

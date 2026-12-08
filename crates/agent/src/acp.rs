@@ -84,11 +84,9 @@ impl fmt::Display for SignInMissing {
 
 impl std::error::Error for SignInMissing {}
 
-/// The thread's owner has no account for its provider: no agent starts, and nothing falls back
-/// to another person's account.
+/// No account is configured for the thread's provider: no agent starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoAccount {
-    pub owner: String,
     pub provider: String,
 }
 
@@ -96,46 +94,13 @@ impl fmt::Display for NoAccount {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} has no {} account: no agent starts for their threads; the admin adds one in \
-             [accounts]",
-            self.owner, self.provider
+            "no {} account is configured: no agent starts; add one in [accounts]",
+            self.provider
         )
     }
 }
 
 impl std::error::Error for NoAccount {}
-
-/// The thread's pick is an account its owner may no longer use (removed from its `users`, the
-/// account removed, or on another provider): no agent starts, and nothing falls back to the
-/// owner's default, which may be a subscription kept for other work.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AccountNotAllowed {
-    pub account: String,
-}
-
-impl AccountNotAllowed {
-    /// What its owner is told, in the thread and when a message is refused.
-    pub fn notice(&self) -> String {
-        format!(
-            "Tu n'as plus accès à l'abonnement « {} » : choisis-en un autre dans le menu de la \
-             conversation.",
-            self.account
-        )
-    }
-}
-
-impl fmt::Display for AccountNotAllowed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "this thread is set to the account {}, which its owner may no longer use: no agent \
-             starts until another is picked",
-            self.account
-        )
-    }
-}
-
-impl std::error::Error for AccountNotAllowed {}
 
 /// How to start the agent and what its session gets.
 #[derive(Clone)]
@@ -168,8 +133,8 @@ pub struct AgentSpec {
     /// owner's grants, `[agent] read` ([`Confine::owner_read`](crate::confine::Confine)).
     pub owners_grants: bool,
     /// The subscription account the agent signs in with, which its readings are kept under
-    /// ([`Threads::account`](crate::threads::Threads::account)); `None` when its thread's owner
-    /// has none (no agent starts) or is no longer a user: its readings, if any, are dropped.
+    /// ([`Threads::account`](crate::threads::Threads::account)); `None` when its thread has
+    /// none (no agent starts): its readings, if any, are dropped.
     pub account: Option<String>,
 }
 

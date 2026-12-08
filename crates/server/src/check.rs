@@ -131,7 +131,7 @@ pub async fn check(config: &Config, out: &mut impl Write) -> anyhow::Result<()> 
         }
         writeln!(out, "users: {}", users_line(config))?;
         for account in config.accounts() {
-            writeln!(out, "{}", account_line(config, &account, &checks.secrets)?)?;
+            writeln!(out, "{}", account_line(&account, &checks.secrets)?)?;
         }
         writeln!(
             out,
@@ -153,69 +153,31 @@ pub async fn check(config: &Config, out: &mut impl Write) -> anyhow::Result<()> 
     Ok(())
 }
 
-/// Who signs in, whether an admin, and the accounts each may use per provider, their default
-/// marked: `alix (admin; claude: alix (default), famille), lea (no account: no agent)`.
+/// Who signs in, and whether an admin: `alix (admin), marie`.
 fn users_line(config: &Config) -> String {
-    let accounts = config.accounts();
     config
         .users()
         .iter()
-        .map(|user| {
-            let mut parts: Vec<String> = Vec::new();
-            if user.admin {
-                parts.push("admin".to_owned());
-            }
-            let providers: std::collections::BTreeSet<&str> = accounts
-                .iter()
-                .filter(|account| account.usable_by(&user.name))
-                .map(|account| account.provider.as_str())
-                .collect();
-            if providers.is_empty() {
-                parts.push("no account: no agent".to_owned());
-            }
-            for provider in providers {
-                let default = config
-                    .default_account(&user.name, provider)
-                    .map(|account| account.name);
-                let usable: Vec<String> = accounts
-                    .iter()
-                    .filter(|account| account.provider == provider && account.usable_by(&user.name))
-                    .map(|account| {
-                        if default.as_ref() == Some(&account.name) {
-                            format!("{} (default)", account.name)
-                        } else {
-                            account.name.clone()
-                        }
-                    })
-                    .collect();
-                parts.push(format!("{provider}: {}", usable.join(", ")));
-            }
-            format!("{} ({})", user.name, parts.join("; "))
+        .map(|user| match user.admin {
+            true => format!("{} (admin)", user.name),
+            false => user.name.clone(),
         })
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-/// One account's line: its provider, owner and other users, where its token comes from and whether it reads,
-/// never its value. A stored token is opened as an upstream server's is, for Claude's API. A
-/// token that does not read fails the check, but for a stored one not stored yet of an account
-/// that is not the owner's: a warning, since its owner's agents are not started yet.
+/// One account's line: its provider, whether it is the default, where its token comes from and
+/// whether it reads, never its value. A stored token is opened as an upstream server's is, for
+/// Claude's API. A token that does not read fails the check, but for a stored one not stored
+/// yet of an account that is not the default: a warning, since no thread runs on it yet.
 fn account_line(
-    config: &Config,
     account: &fronde_hub::config::Account,
     stored: &fronde_wasm::StoredSecrets,
 ) -> anyhow::Result<String> {
     use fronde_hub::config::{AccountForm, CLAUDE_ORIGIN};
     let name = &account.name;
-    let also = if account.users.is_empty() {
-        String::new()
-    } else {
-        format!(", also used by {}", account.users.join(", "))
-    };
-    let head = format!(
-        "account {name} ({}, owner {}{also})",
-        account.provider, account.owner
-    );
+    let default = if account.default { ", default" } else { "" };
+    let head = format!("account {name} ({}{default})", account.provider);
     let place = || format!("account {name}: oauth_token");
     let legacy = match account.form {
         AccountForm::Declared => "",
@@ -240,7 +202,7 @@ fn account_line(
                         "{head}: stored secret {secret} opens, for {CLAUDE_ORIGIN}{legacy}"
                     ));
                 }
-                Err(_) if !stored.is_stored(secret) && account.owner != config.data.user => {
+                Err(_) if !stored.is_stored(secret) && !account.default => {
                     return Ok(format!(
                         "{head}: warning: stored secret {secret} not stored yet: store it with \
                          `fronde secret set {secret} --origin {CLAUDE_ORIGIN} --config <your \

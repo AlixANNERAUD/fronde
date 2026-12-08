@@ -9,7 +9,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use fronde_agent::assistant::Assistant;
-use fronde_agent::threads::{Refusal, ThreadRow, Threads, Unbound};
+use fronde_agent::threads::{Refusal, ThreadRow, Threads};
 use fronde_protocol::{
     CLOSE_SIGNED_OUT, ClientMsg, Entry, MAX_CLIENT_ID, ServerMsg, ThreadId, ThreadSummary,
     check_title,
@@ -163,19 +163,13 @@ struct Talk<'a> {
     usage_sent: Option<ServerMsg>,
 }
 
-/// The usage `user` is sent for the meter, keyed by who views it: their own accounts' readings,
-/// and for an admin every other account's too, by name; and the reserve. Only once there is a
-/// reading they may see.
-pub fn usage_message(threads: &Threads, user: &User) -> Option<ServerMsg> {
-    let usage = threads.usage_of(&user.name);
-    let others = match user.admin {
-        true => threads.usage_of_others(&user.name),
-        false => Vec::new(),
-    };
-    (!usage.is_empty() || !others.is_empty()).then(|| ServerMsg::Usage {
+/// The usage a page is sent for the meter: the default accounts' readings and the reserve.
+/// Only once there is a reading.
+pub fn usage_message(threads: &Threads) -> Option<ServerMsg> {
+    let usage = threads.usage();
+    (!usage.is_empty()).then(|| ServerMsg::Usage {
         reserve: threads.limits().reserve,
         usage,
-        others,
     })
 }
 
@@ -372,9 +366,9 @@ impl Talk<'_> {
         }
     }
 
-    /// Sends the meter's usage, if the page's user gets one and it changed since last sent.
+    /// Sends the meter's usage, if there is one and it changed since last sent.
     async fn send_usage(&mut self, socket: &mut WebSocket) -> Result<(), ()> {
-        let Some(message) = usage_message(&self.web.threads, self.user) else {
+        let Some(message) = usage_message(&self.web.threads) else {
             return Ok(());
         };
         if self.usage_sent.as_ref() == Some(&message) {
@@ -452,10 +446,6 @@ impl Talk<'_> {
         }
         if !self.web.threads.configured(&row) {
             bail!(Refusal::NoOwner);
-        }
-        // A pick its owner may no longer use runs nothing: said now, the draft kept.
-        if let Err(Unbound::NotAllowed { account }) = self.web.threads.resolve(&row) {
-            bail!(Refusal::Unusable { account });
         }
         Ok(assistant)
     }

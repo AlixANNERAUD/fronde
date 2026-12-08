@@ -40,8 +40,8 @@ fn loads_example() {
     let accounts = c.accounts();
     assert_eq!(accounts.len(), 1);
     assert_eq!(
-        (accounts[0].name.as_str(), accounts[0].owner.as_str()),
-        ("alix", "alix")
+        (accounts[0].name.as_str(), accounts[0].default),
+        ("alix", true)
     );
     assert_eq!(
         c.python.unwrap().dir,
@@ -1249,33 +1249,30 @@ fn connect_ports_needs_the_sandbox() {
     load_str(&format!("{base}sandbox = true\n")).unwrap();
 }
 
-/// `[accounts.<name>]`: a provider, an owner and a token, each token anchored and listed with
+/// `[accounts.<name>]`: a provider and a token, each token anchored and listed with
 /// the other secrets, so that its file is checked private and its variable kept from the agent.
 #[test]
 fn accounts_parse() {
     use fronde_hub::config::AccountForm;
     let c = load_str(&format!(
         "{MIN}user = \"alix\"\n\
-         [accounts.alix]\nprovider = \"claude\"\nowner = \"alix\"\noauth_token = {{ stored = \"claude_alix\" }}\n"
+         [accounts.alix]\nprovider = \"claude\"\noauth_token = {{ stored = \"claude_alix\" }}\n"
     ))
     .unwrap();
     let accounts = c.accounts();
     assert_eq!(accounts.len(), 1);
     let alix = &accounts[0];
+    // The only account of a provider is its default without the key.
     assert_eq!(
-        (
-            alix.name.as_str(),
-            alix.provider.as_str(),
-            alix.owner.as_str()
-        ),
-        ("alix", "claude", "alix")
+        (alix.name.as_str(), alix.provider.as_str(), alix.default),
+        ("alix", "claude", true)
     );
     assert!(matches!(&alix.token, Some(Secret::Stored { stored }) if stored == "claude_alix"));
     assert_eq!(alix.form, AccountForm::Declared);
 
     let c = load_str(&format!(
         "{MIN}user = \"alix\"\n\
-         [accounts.alix]\nprovider = \"claude\"\nowner = \"alix\"\noauth_token = {{ file = \"alix.token\" }}\n"
+         [accounts.alix]\nprovider = \"claude\"\noauth_token = {{ file = \"alix.token\" }}\n"
     ))
     .unwrap();
     let base = c.path().unwrap().parent().unwrap().to_path_buf();
@@ -1285,7 +1282,7 @@ fn accounts_parse() {
     assert!(c.secret_files().contains(&base.join("alix.token")));
     let c = load_str(&format!(
         "{MIN}user = \"alix\"\n\
-         [accounts.alix]\nprovider = \"claude\"\nowner = \"alix\"\noauth_token = {{ env = \"ALIX_TOKEN\" }}\n"
+         [accounts.alix]\nprovider = \"claude\"\noauth_token = {{ env = \"ALIX_TOKEN\" }}\n"
     ))
     .unwrap();
     assert!(c.secret_env_names().contains(&"ALIX_TOKEN".to_owned()));
@@ -1295,13 +1292,11 @@ fn accounts_parse() {
         "oauth_token = { stored = \"no spaces\" }",
         "oauth_token = { file = \"t\" }\nshared_with = [\"marie\"]",
     ] {
-        let text = format!(
-            "{MIN}user = \"alix\"\n[accounts.alix]\nprovider = \"claude\"\nowner = \"alix\"\n{bad}\n"
-        );
+        let text = format!("{MIN}user = \"alix\"\n[accounts.alix]\nprovider = \"claude\"\n{bad}\n");
         assert!(load_str(&text).is_err(), "{bad}");
     }
     let e = refused(&format!(
-        "{MIN}user = \"alix\"\n[accounts.alix]\nprovider = \"claude\"\nowner = \"alix\"\n\
+        "{MIN}user = \"alix\"\n[accounts.alix]\nprovider = \"claude\"\n\
          oauth_token = {{ file = \"t\" }}\nshared_with = [\"marie\"]\n"
     ));
     assert!(e.contains("shared_with"), "{e}");
@@ -1311,7 +1306,7 @@ fn accounts_parse() {
 #[test]
 fn account_name_is_checked() {
     let e = refused(&format!(
-        "{MIN}[accounts.\"Alix\"]\nprovider = \"claude\"\nowner = \"me\"\noauth_token = {{ file = \"t\" }}\n"
+        "{MIN}[accounts.\"Alix\"]\nprovider = \"claude\"\noauth_token = {{ file = \"t\" }}\n"
     ));
     assert!(
         e.contains("[accounts.\"Alix\"]") && e.contains("^[a-z][a-z0-9_]{0,63}$"),
@@ -1319,9 +1314,59 @@ fn account_name_is_checked() {
     );
 }
 
-/// Without `[accounts]`, `[agent] oauth_token` is the owner's one account, named `claude`.
+/// A provider with several accounts has exactly one `default = true`.
 #[test]
-fn legacy_agent_token_is_the_owner_account() {
+fn one_default_per_provider() {
+    let two = |alix: &str, alix_pro: &str| {
+        format!(
+            "{MIN}[accounts.alix]\nprovider = \"claude\"\n{alix}oauth_token = {{ file = \"a\" }}\n\
+             [accounts.alix_pro]\nprovider = \"claude\"\n{alix_pro}oauth_token = {{ file = \"b\" }}\n"
+        )
+    };
+    let c = load_str(&two("", "default = true\n")).unwrap();
+    let defaults: Vec<(String, bool)> = c
+        .accounts()
+        .into_iter()
+        .map(|account| (account.name, account.default))
+        .collect();
+    assert_eq!(
+        defaults,
+        [("alix".to_owned(), false), ("alix_pro".to_owned(), true)]
+    );
+    let e = refused(&two("", ""));
+    assert!(
+        e.contains("[accounts.alix], [accounts.alix_pro]") && e.contains("default = true"),
+        "{e}"
+    );
+    let e = refused(&two("default = true\n", "default = true\n"));
+    assert!(
+        e.contains("[accounts.alix] and [accounts.alix_pro] are both default = true"),
+        "{e}"
+    );
+}
+
+/// The keys of account sharing are gone: the refusal says what to write instead.
+#[test]
+fn account_sharing_keys_are_refused() {
+    for key in [
+        "owner = \"alix\"",
+        "users = [\"marie\"]",
+        "default_for = [\"alix\"]",
+    ] {
+        let e = refused(&format!(
+            "{MIN}[accounts.alix]\nprovider = \"claude\"\n{key}\noauth_token = {{ file = \"a\" }}\n"
+        ));
+        assert!(
+            e.contains("Remove `owner`, `users` and `default_for`")
+                && e.contains("mark one account of each provider `default = true`"),
+            "{key}: {e}"
+        );
+    }
+}
+
+/// Without `[accounts]`, `[agent] oauth_token` is the one account, named `claude`.
+#[test]
+fn legacy_agent_token_is_the_one_account() {
     use fronde_hub::config::{AccountForm, LEGACY_ACCOUNT};
     let mut c = load_str(&format!(
         "{MIN}user = \"alix\"\n[agent]\noauth_token = {{ stored = \"claude\" }}\n"
@@ -1337,38 +1382,34 @@ fn legacy_agent_token_is_the_owner_account() {
         (
             account.name.as_str(),
             account.provider.as_str(),
-            account.owner.as_str()
+            account.default
         ),
-        ("claude", "claude", "alix")
+        ("claude", "claude", true)
     );
     assert!(matches!(&account.token, Some(Secret::Stored { stored }) if stored == "claude"));
     assert_eq!(account.form, AccountForm::AgentToken);
 
-    // With neither a token nor the variable, the owner's agent starts unsigned, as before.
+    // With neither a token nor the variable, the agent starts unsigned, as before.
     let mut c = load_str(&format!("{MIN}user = \"alix\"\n")).unwrap();
     c.set_inherited_sign_in(false);
     let accounts = c.accounts();
     assert_eq!(accounts.len(), 1);
-    assert_eq!(accounts[0].owner, "alix");
     assert!(accounts[0].token.is_none());
     assert_eq!(accounts[0].form, AccountForm::Unsigned);
 }
 
 /// Without `[accounts]` nor `[agent] oauth_token`, `CLAUDE_CODE_OAUTH_TOKEN` in Fronde's
-/// environment (the Docker how-to) is the owner's account's token; it is not listed as a secret
+/// environment (the Docker how-to) is that account's token; it is not listed as a secret
 /// of the file, so the agent's environment is what it was.
 #[test]
-fn legacy_env_token_is_the_owner_account() {
+fn legacy_env_token_is_the_one_account() {
     use fronde_hub::config::AccountForm;
     let mut c = load_str(&format!("{MIN}user = \"alix\"\n")).unwrap();
     c.set_inherited_sign_in(true);
     let accounts = c.accounts();
     assert_eq!(accounts.len(), 1);
     let account = &accounts[0];
-    assert_eq!(
-        (account.name.as_str(), account.owner.as_str()),
-        ("claude", "alix")
-    );
+    assert_eq!(account.name, "claude");
     assert!(
         matches!(&account.token, Some(Secret::Env { env }) if env == "CLAUDE_CODE_OAUTH_TOKEN")
     );
@@ -1383,7 +1424,7 @@ fn legacy_env_token_is_the_owner_account() {
 fn agent_token_and_accounts_are_refused_together() {
     let e = refused(&format!(
         "{MIN}user = \"alix\"\n[agent]\noauth_token = {{ file = \"a\" }}\n\
-         [accounts.alix]\nprovider = \"claude\"\nowner = \"alix\"\noauth_token = {{ file = \"b\" }}\n"
+         [accounts.alix]\nprovider = \"claude\"\noauth_token = {{ file = \"b\" }}\n"
     ));
     assert!(
         e.contains("[agent] oauth_token and [accounts] are both set")
@@ -1396,7 +1437,7 @@ fn agent_token_and_accounts_are_refused_together() {
 fn unknown_provider_refused() {
     let account = |provider: &str| {
         refused(&format!(
-            "{MIN}[accounts.me]\nprovider = {provider:?}\nowner = \"me\"\noauth_token = {{ file = \"t\" }}\n"
+            "{MIN}[accounts.me]\nprovider = {provider:?}\noauth_token = {{ file = \"t\" }}\n"
         ))
     };
     let e = account("mistral");
@@ -1407,56 +1448,6 @@ fn unknown_provider_refused() {
     let e = account("codex");
     assert!(
         e.contains("Codex and Gemini/Antigravity are planned"),
-        "{e}"
-    );
-}
-
-#[test]
-fn owner_must_be_a_user() {
-    let e = refused(&format!(
-        "{MIN}user = \"alix\"\n\
-         [accounts.marie]\nprovider = \"claude\"\nowner = \"marie\"\noauth_token = {{ file = \"t\" }}\n"
-    ));
-    assert!(
-        e.contains("[accounts.marie] owner = \"marie\" is not a user") && e.contains("alix"),
-        "{e}"
-    );
-}
-
-/// One person may own two accounts of one provider, once the file names which one is their
-/// default; without it, the default rule refuses the file rather than pick one.
-#[test]
-fn one_person_may_own_two_accounts() {
-    let two = |alix: &str, alix_pro: &str| {
-        format!(
-            "{MIN}user = \"alix\"\n\
-             [accounts.alix]\nprovider = \"claude\"\nowner = \"alix\"\n{alix}oauth_token = {{ file = \"a\" }}\n\
-             [accounts.alix_pro]\nprovider = \"claude\"\nowner = \"alix\"\n{alix_pro}oauth_token = {{ file = \"b\" }}\n"
-        )
-    };
-    let c = load_str(&two("", "default_for = [\"alix\"]\n")).unwrap();
-    let owners: Vec<(String, String)> = c
-        .accounts()
-        .into_iter()
-        .map(|account| (account.name, account.owner))
-        .collect();
-    assert_eq!(
-        owners,
-        [
-            ("alix".to_owned(), "alix".to_owned()),
-            ("alix_pro".to_owned(), "alix".to_owned())
-        ]
-    );
-    assert!(c.may_use("alix", "alix") && c.may_use("alix", "alix_pro"));
-    assert_eq!(
-        c.default_account("alix", "claude")
-            .map(|account| account.name),
-        Some("alix_pro".to_owned())
-    );
-    let e = refused(&two("", ""));
-    assert!(
-        e.contains("[accounts.alix] and [accounts.alix_pro]")
-            && e.contains("default_for = [\"alix\"]"),
         "{e}"
     );
 }
@@ -1504,22 +1495,19 @@ fn two_accounts_cannot_name_one_secret() {
     #[cfg(unix)]
     cases.push((file(&token), file(&link), "the file "));
     for (a, b, place) in cases {
-        // Two people, or one person twice: the shared token is refused first.
-        for owner in ["marie", "alix"] {
-            let e = refused(&owned_by_alix(&format!(
-                "{USERS}\
-                 [accounts.alix]\nprovider = \"claude\"\nowner = \"alix\"\noauth_token = {a}\n\
-                 [accounts.other]\nprovider = \"claude\"\nowner = \"{owner}\"\noauth_token = {b}\n"
-            )));
-            assert!(
-                e.contains(
-                    "[accounts.alix] oauth_token and [accounts.other] oauth_token both read their \
-                     secret from"
-                ) && e.contains(place)
-                    && e.contains("never shared"),
-                "{a} {b}: {e}"
-            );
-        }
+        let e = refused(&owned_by_alix(&format!(
+            "{USERS}\
+             [accounts.alix]\nprovider = \"claude\"\noauth_token = {a}\n\
+             [accounts.other]\nprovider = \"claude\"\noauth_token = {b}\n"
+        )));
+        assert!(
+            e.contains(
+                "[accounts.alix] oauth_token and [accounts.other] oauth_token both read their \
+                 secret from"
+            ) && e.contains(place)
+                && e.contains("never shared"),
+            "{a} {b}: {e}"
+        );
     }
 }
 
@@ -1527,11 +1515,8 @@ fn two_accounts_cannot_name_one_secret() {
 /// share nothing with each other: not a variable, not a file however it is named.
 #[test]
 fn people_never_share_a_secret() {
-    let account = |token: &str| {
-        format!(
-            "[accounts.marie]\nprovider = \"claude\"\nowner = \"marie\"\noauth_token = {token}\n"
-        )
-    };
+    let account =
+        |token: &str| format!("[accounts.marie]\nprovider = \"claude\"\noauth_token = {token}\n");
     for (rest, keys) in [
         // Two passwords.
         (
@@ -1581,7 +1566,7 @@ fn people_never_share_a_secret() {
 /// credential or token, no variable `[agent] env` sets.
 #[test]
 fn account_secrets_are_named_nowhere_else() {
-    let account = "[accounts.alix]\nprovider = \"claude\"\nowner = \"alix\"\n";
+    let account = "[accounts.alix]\nprovider = \"claude\"\n";
     let upstream = |token: &str| {
         format!(
             "[[sources]]\nkind = \"mcp\"\nname = \"up\"\nurl = \"https://up.example/mcp\"\ntoken = {token}\n"
@@ -1637,22 +1622,6 @@ fn account_secrets_are_named_nowhere_else() {
         upstream("{ env = \"SHARED\" }"),
         component("{ env = \"SHARED\" }")
     ))
-    .unwrap();
-}
-
-/// `[accounts.claude]`, the legacy form's name, is only ever the owner's account.
-#[test]
-fn the_legacy_account_name_is_the_owners() {
-    let e = refused(&owned_by_alix(&format!(
-        "{USERS}[accounts.claude]\nprovider = \"claude\"\nowner = \"marie\"\noauth_token = {{ file = \"t\" }}\n"
-    )));
-    assert!(
-        e.contains("[accounts.claude] belongs to marie") && e.contains("another name"),
-        "{e}"
-    );
-    load_str(&owned_by_alix(&format!(
-        "{USERS}[accounts.claude]\nprovider = \"claude\"\nowner = \"alix\"\noauth_token = {{ file = \"t\" }}\n"
-    )))
     .unwrap();
 }
 
@@ -1729,7 +1698,7 @@ fn agent_env_cannot_set_a_sign_in_variable() {
         }
         let e = refused(&format!(
             "{MIN}[agent]\nenv = {{ {name} = \"x\" }}\n\
-             [accounts.me]\nprovider = \"claude\"\nowner = \"me\"\noauth_token = {{ file = \"t\" }}\n"
+             [accounts.me]\nprovider = \"claude\"\noauth_token = {{ file = \"t\" }}\n"
         ));
         assert!(e.contains(&format!("[agent] env sets {name}")), "{e}");
     }
@@ -1738,9 +1707,7 @@ fn agent_env_cannot_set_a_sign_in_variable() {
 /// Only the legacy form's account may lack a token.
 #[test]
 fn declared_account_needs_a_token() {
-    let e = refused(&format!(
-        "{MIN}[accounts.me]\nprovider = \"claude\"\nowner = \"me\"\n"
-    ));
+    let e = refused(&format!("{MIN}[accounts.me]\nprovider = \"claude\"\n"));
     assert!(
         e.contains("[accounts.me] has no oauth_token") && e.contains("claude setup-token"),
         "{e}"
@@ -1915,48 +1882,6 @@ fn user_name_refuses_hidden_characters() {
     .unwrap();
 }
 
-/// With `[users]`, an account's owner is one of them, and each person has their own token.
-#[test]
-fn accounts_belong_to_users() {
-    let accounts = "[accounts.alix]\nprovider = \"claude\"\nowner = \"alix\"\n\
-                    oauth_token = { stored = \"claude_alix\" }\n\
-                    [accounts.marie]\nprovider = \"claude\"\nowner = \"marie\"\n\
-                    oauth_token = { stored = \"claude_marie\" }\n";
-    let c = load_str(&owned_by_alix(&format!("{USERS}{accounts}"))).unwrap();
-    let owners: Vec<(String, String)> = c
-        .accounts()
-        .into_iter()
-        .map(|account| (account.name, account.owner))
-        .collect();
-    assert_eq!(
-        owners,
-        [
-            ("alix".to_owned(), "alix".to_owned()),
-            ("marie".to_owned(), "marie".to_owned())
-        ]
-    );
-    let e = refused(&owned_by_alix(&format!(
-        "{USERS}{}",
-        accounts.replace("owner = \"marie\"", "owner = \"paul\"")
-    )));
-    assert!(
-        e.contains("[accounts.marie] owner = \"paul\" is not a user") && e.contains("alix, marie"),
-        "{e}"
-    );
-    // Two people, one token: refused, the token being named once per account.
-    let e = refused(&owned_by_alix(&format!(
-        "{USERS}{}",
-        accounts.replace("claude_marie", "claude_alix")
-    )));
-    assert!(
-        e.contains(
-            "[accounts.alix] oauth_token and [accounts.marie] oauth_token both read their \
-             secret from the stored secret claude_alix"
-        ),
-        "{e}"
-    );
-}
-
 /// `python` names `[python]`'s source, whose one tool, `code_run_python`, anyone may use: no
 /// other source may take that name, with `[python]` or without.
 #[test]
@@ -2003,9 +1928,9 @@ fn no_unconfined_agent_for_a_second_person_or_account() {
             && e.contains("keep the sandbox on"),
         "{e}"
     );
-    let accounts = "[accounts.alix]\nprovider = \"claude\"\nowner = \"alix\"\n\
+    let accounts = "[accounts.alix]\nprovider = \"claude\"\ndefault = true\n\
                     oauth_token = { file = \"alix.token\" }\n\
-                    [accounts.marie]\nprovider = \"claude\"\nowner = \"marie\"\n\
+                    [accounts.marie]\nprovider = \"claude\"\n\
                     oauth_token = { file = \"marie.token\" }\n";
     let e = refused(&owned_by_alix(&format!(
         "[agent]\nsandbox = false\n{admins}{accounts}"
@@ -2014,7 +1939,7 @@ fn no_unconfined_agent_for_a_second_person_or_account() {
     // One person with one account keeps the choice.
     load_str(&owned_by_alix(
         "[agent]\nsandbox = false\n[users.alix]\nadmin = true\npassword = { file = \"alix.password\" }\n\
-         [accounts.alix]\nprovider = \"claude\"\nowner = \"alix\"\noauth_token = { file = \"alix.token\" }\n",
+         [accounts.alix]\nprovider = \"claude\"\noauth_token = { file = \"alix.token\" }\n",
     ))
     .unwrap();
 }
@@ -2032,288 +1957,6 @@ fn user_names_fold_fully() {
         ));
         assert!(e.contains("look alike"), "{a:?} {b:?}: {e}");
     }
-}
-
-/// Three people: Alix, the owner and an admin, Marie and Paul.
-const FAMILY: &str = "[users.alix]\nadmin = true\npassword = { file = \"alix.password\" }\n\
-                      [users.marie]\npassword = { file = \"marie.password\" }\n\
-                      [users.paul]\npassword = { file = \"paul.password\" }\n";
-
-/// `[accounts.<name>]` on Claude, owned by `owner`, with `rest` (its `users` and `default_for`)
-/// and its own stored token, `claude_<name>`.
-fn account(name: &str, owner: &str, rest: &str) -> String {
-    format!(
-        "[accounts.{name}]\nprovider = \"claude\"\nowner = \"{owner}\"\n{rest}\
-         oauth_token = {{ stored = \"claude_{name}\" }}\n"
-    )
-}
-
-/// The design's family: Alix uses her own account and the family one (hers by default), Marie
-/// the family one (by default) and her own, Paul the family one only.
-fn family() -> String {
-    owned_by_alix(&format!(
-        "{FAMILY}{}{}{}",
-        account("alix", "alix", "default_for = [\"alix\"]\n"),
-        account(
-            "famille",
-            "alix",
-            "users = [\"marie\", \"paul\"]\ndefault_for = [\"marie\", \"paul\"]\n"
-        ),
-        account("marie", "marie", ""),
-    ))
-}
-
-/// An account's `users` and `default_for` both default to empty.
-#[test]
-fn account_users_parse() {
-    let c = load_str(&family()).unwrap();
-    let accounts = c.accounts();
-    let seen: Vec<(&str, &[String], &[String])> = accounts
-        .iter()
-        .map(|account| {
-            (
-                account.name.as_str(),
-                account.users.as_slice(),
-                account.default_for.as_slice(),
-            )
-        })
-        .collect();
-    let names = |names: &[&str]| {
-        names
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        seen,
-        [
-            ("alix", &[][..], &names(&["alix"])[..]),
-            (
-                "famille",
-                &names(&["marie", "paul"])[..],
-                &names(&["marie", "paul"])[..]
-            ),
-            ("marie", &[][..], &[][..]),
-        ]
-    );
-    // Who may use which: the owner and those listed, no one else.
-    for (user, account, may) in [
-        ("alix", "alix", true),
-        ("alix", "famille", true),
-        ("alix", "marie", false),
-        ("marie", "famille", true),
-        ("marie", "marie", true),
-        ("marie", "alix", false),
-        ("paul", "famille", true),
-        ("paul", "alix", false),
-        ("paul", "marie", false),
-        ("paul", "nobody", false),
-        ("lea", "famille", false),
-    ] {
-        assert_eq!(c.may_use(user, account), may, "{user} on {account}");
-    }
-    let default = |user: &str| {
-        c.default_account(user, "claude")
-            .map(|account| account.name)
-    };
-    assert_eq!(default("alix").as_deref(), Some("alix"));
-    assert_eq!(default("marie").as_deref(), Some("famille"));
-    assert_eq!(default("paul").as_deref(), Some("famille"));
-    assert_eq!(default("lea"), None);
-    assert_eq!(c.default_account("alix", "codex").map(|a| a.name), None);
-}
-
-/// `users` names people of `[users]`, and nobody else.
-#[test]
-fn account_users_must_be_users() {
-    let e = refused(&owned_by_alix(&format!(
-        "{FAMILY}{}",
-        account("famille", "alix", "users = [\"marie\", \"lea\"]\n")
-    )));
-    assert!(
-        e.contains("[accounts.famille] users names \"lea\", who is not a user")
-            && e.contains("alix, marie, paul"),
-        "{e}"
-    );
-}
-
-/// The owner may always use their account, so `users` never names them, nor anyone twice.
-#[test]
-fn account_users_refuse_the_owner_and_duplicates() {
-    let e = refused(&owned_by_alix(&format!(
-        "{FAMILY}{}",
-        account("famille", "alix", "users = [\"alix\", \"marie\"]\n")
-    )));
-    assert!(
-        e.contains("[accounts.famille] users names \"alix\", its owner"),
-        "{e}"
-    );
-    let e = refused(&owned_by_alix(&format!(
-        "{FAMILY}{}",
-        account(
-            "famille",
-            "alix",
-            "users = [\"marie\", \"paul\", \"marie\"]\n"
-        )
-    )));
-    assert!(
-        e.contains("[accounts.famille] users names \"marie\" twice"),
-        "{e}"
-    );
-    let e = refused(&owned_by_alix(&format!(
-        "{FAMILY}{}",
-        account(
-            "famille",
-            "alix",
-            "users = [\"marie\"]\ndefault_for = [\"marie\", \"marie\"]\n"
-        )
-    )));
-    assert!(
-        e.contains("[accounts.famille] default_for names \"marie\" twice"),
-        "{e}"
-    );
-}
-
-/// An account is nobody's default unless they may use it.
-#[test]
-fn default_for_must_be_able_to_use() {
-    let e = refused(&owned_by_alix(&format!(
-        "{FAMILY}{}",
-        account(
-            "famille",
-            "alix",
-            "users = [\"marie\"]\ndefault_for = [\"marie\", \"paul\"]\n"
-        )
-    )));
-    assert!(
-        e.contains("[accounts.famille] default_for names \"paul\", who may not use it")
-            && e.contains("users"),
-        "{e}"
-    );
-    // Not even someone who is no user at all.
-    let e = refused(&owned_by_alix(&format!(
-        "{FAMILY}{}",
-        account("famille", "alix", "default_for = [\"lea\"]\n")
-    )));
-    assert!(
-        e.contains("[accounts.famille] default_for names \"lea\", who may not use it"),
-        "{e}"
-    );
-}
-
-/// A person has at most one default account per provider.
-#[test]
-fn one_default_per_person_and_provider() {
-    let e = refused(&owned_by_alix(&format!(
-        "{FAMILY}{}{}",
-        account(
-            "famille",
-            "alix",
-            "users = [\"marie\"]\ndefault_for = [\"marie\"]\n"
-        ),
-        account("marie", "marie", "default_for = [\"marie\"]\n"),
-    )));
-    assert!(
-        e.contains(
-            "[accounts.famille] default_for and [accounts.marie] default_for both name \"marie\" \
-             on claude"
-        ),
-        "{e}"
-    );
-}
-
-/// Two accounts one person may use on one provider, and neither names them in `default_for`:
-/// refused, naming both and the key, so that adding someone to an account never changes their
-/// default silently.
-#[test]
-fn two_usable_accounts_need_a_default() {
-    let e = refused(&owned_by_alix(&format!(
-        "{FAMILY}{}{}",
-        account("famille", "alix", "users = [\"marie\"]\n"),
-        account("marie", "marie", ""),
-    )));
-    assert!(
-        e.contains("\"marie\" may use [accounts.famille] and [accounts.marie] on claude")
-            && e.contains("default_for = [\"marie\"]"),
-        "{e}"
-    );
-    // Alix owns one and is listed nowhere else: she uses one, hers, and needs no default.
-    let e = refused(&owned_by_alix(&format!(
-        "{FAMILY}{}{}{}",
-        account("alix", "alix", ""),
-        account(
-            "famille",
-            "alix",
-            "users = [\"marie\"]\ndefault_for = [\"marie\"]\n"
-        ),
-        account("marie", "marie", ""),
-    )));
-    assert!(
-        e.contains("\"alix\" may use [accounts.alix] and [accounts.famille] on claude"),
-        "{e}"
-    );
-}
-
-/// With one account a person may use on a provider, it is their default without naming it.
-#[test]
-fn default_is_the_only_usable_account() {
-    let c = load_str(&owned_by_alix(&format!(
-        "{FAMILY}{}{}",
-        account("famille", "alix", "users = [\"marie\"]\n"),
-        account("paul", "paul", ""),
-    )))
-    .unwrap();
-    let default = |user: &str| {
-        c.default_account(user, "claude")
-            .map(|account| account.name)
-    };
-    assert_eq!(default("alix").as_deref(), Some("famille"));
-    assert_eq!(default("marie").as_deref(), Some("famille"));
-    assert_eq!(default("paul").as_deref(), Some("paul"));
-    // An account of no one else's is nobody's default but its owner's.
-    assert!(!c.may_use("marie", "paul"));
-}
-
-/// The legacy form's one account is its owner's alone, and their default.
-#[test]
-fn legacy_account_has_no_other_users() {
-    let c = load_str(&format!(
-        "{MIN}user = \"alix\"\n[agent]\noauth_token = {{ stored = \"claude\" }}\n"
-    ))
-    .unwrap();
-    let accounts = c.accounts();
-    assert_eq!(accounts.len(), 1);
-    assert!(accounts[0].users.is_empty() && accounts[0].default_for.is_empty());
-    assert!(c.may_use("alix", "claude"));
-    assert!(!c.may_use("marie", "claude"));
-    assert_eq!(
-        c.default_account("alix", "claude")
-            .map(|account| account.name),
-        Some("claude".to_owned())
-    );
-    assert_eq!(c.default_account("marie", "claude").map(|a| a.name), None);
-}
-
-/// Sharing goes through `users`, never through one token: two accounts still cannot read one
-/// secret, whoever may use them.
-#[test]
-fn shared_account_still_names_its_own_secret() {
-    let e = refused(&owned_by_alix(&format!(
-        "{FAMILY}{}{}",
-        account(
-            "famille",
-            "alix",
-            "users = [\"marie\"]\ndefault_for = [\"marie\"]\n"
-        ),
-        account("marie", "marie", "").replace("claude_marie", "claude_famille"),
-    )));
-    assert!(
-        e.contains(
-            "[accounts.famille] oauth_token and [accounts.marie] oauth_token both read their \
-             secret from the stored secret claude_famille"
-        ),
-        "{e}"
-    );
 }
 
 /// No upstream server is handed a sign-in variable: not as its token, nor set by its command

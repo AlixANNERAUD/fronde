@@ -104,13 +104,11 @@ its use unknown (shown so, never as 0 %) until the next reading. Windows of kind
 name for are kept, four at most, and dropped when a reading of both the 5-hour and the weekly
 window no longer lists them.
 
-### One subscription per person
+### One set of readings per account
 
 Readings belong to a subscription account, the one the agent that sent them signs in with: its
-thread's (see [`[accounts.<name>]`](../reference/configuration.md#accountsname)), kept
-under that account's name. A reading from an agent without an account (its owner has none, or
-is no longer a user, so it never starts) is kept nowhere: never under another account, never
-under one name shared by everyone without one.
+thread's (see [`[accounts.<name>]`](../reference/configuration.md#accountsname)), kept under that
+account's name. A reading from an agent without an account is kept nowhere.
 
 Readings were first kept under the provider's name, then under each account's name in the same
 place. Fronde moves such a reading to its account at the next start (the legacy form's account
@@ -120,54 +118,17 @@ later one is kept. A reading kept there under a name no account has is removed a
 given to another account: a new account's first reading comes with its next turn, the daily
 counts deciding until then.
 
-Fronde keeps a share of each window for the account's owner: past `[threads] reserve` (30 % by
-default) of an account, sub-agents on that account are neither started nor sent messages, and
-their results wait for its owner's next message (see
+Fronde keeps a share of each window for you: past `[threads] reserve` (30 % by default) of an
+account, sub-agents on that account are neither started nor sent messages, and their results wait
+for your next message (see
 [What background work may spend](threads.md#what-background-work-may-spend)). The line is each
-account's: your windows past it stop your background work, never a family member's, and hers
-past it never stop yours. The daily counts that stand in when no reading decides are each
-account's too.
+account's: one account past it never stops the background work of another. The daily counts that
+stand in when no reading decides are each account's too.
 
-The chat's header shows each person their own account's windows as a meter, and an admin also
-every other account's, by name (see
+The chat's header shows the default account's windows as a meter (see
 [Use several conversations](../how-to/use-threads.md#see-how-much-of-your-subscription-is-used));
 `fronde check` and the start log print one `usage:` line per account (see
 [Command line](../reference/command-line.md)).
-
-### One subscription, several people
-
-An account may list other people in `users`, and a person may use several accounts of one
-provider: their own Claude and a family one, say (see
-[`[accounts.<name>]`](../reference/configuration.md#accountsname)). Each person has one default
-account per provider, named by `default_for` when they may use more than one, so that who pays
-for a conversation is always written in the file, never guessed. A conversation runs on its
-owner's default, which may be an account someone else subscribes to, unless its owner picked
-another one they may use for it; its sub-agents run on the same. Picking an account from the page
-is **planned**. A pick is never replaced behind its owner's back: when they may no longer use it,
-the conversation refuses messages until they pick another, rather than run on their default, which
-may be a subscription kept for other work.
-
-What the people of one account share is what the subscription itself counts:
-
-- its **usage windows**: everyone's turns on it spend the same 5-hour and weekly windows;
-- its **reserve**: `[threads] reserve` keeps a share of those windows for its owner, the
-  subscriber, and everyone's background work on it stops at that line;
-- its **daily counts** of sub-agents and their turns, all its users together.
-
-What they never share:
-
-- **conversations**: a thread is its owner's, whatever accounts two people have in common, and
-  only they and an admin see it;
-- **homes and working directories**: each thread keeps its own, and its sandbox writes only
-  those;
-- **sessions**: no transcript and no `~/.claude` state goes from one person's thread to another's;
-- **credentials**: the token reaches each agent through its environment only, and Fronde writes no
-  credential file. Two accounts never read one token either: sharing goes through `users`.
-
-The terms of a personal subscription probably do not allow sharing it with other people: a
-Claude Pro or Max plan is meant for one person. Check your provider's terms before you list
-anyone in `users`; Fronde makes sharing possible and keeps it visible, it does not make it
-allowed.
 
 ## Why MCP for the tools
 

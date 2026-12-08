@@ -343,15 +343,10 @@ impl Threads {
                 }
             }
             ServerMsg::Threads { threads } => self.list = threads.clone(),
-            ServerMsg::Usage {
-                reserve,
-                usage,
-                others,
-            } => {
+            ServerMsg::Usage { reserve, usage } => {
                 self.usage = Some(Usage {
                     reserve: *reserve,
-                    own: usage.clone(),
-                    others: others.clone(),
+                    readings: usage.clone(),
                 })
             }
             ServerMsg::Created { client_id, thread } => {
@@ -797,24 +792,10 @@ mod tests {
         let message = ServerMsg::Usage {
             reserve: 30,
             usage: vec![reading.clone()],
-            others: Vec::new(),
         };
         assert_eq!(threads.apply(&message), None);
         let usage = threads.usage().unwrap();
-        assert_eq!(usage.own, std::slice::from_ref(&reading));
+        assert_eq!(usage.readings, std::slice::from_ref(&reading));
         assert_eq!(usage.reserve, 30);
-        assert!(usage.others.is_empty());
-        // An admin's page also gets every other account's, by name.
-        let hers = fronde_protocol::usage::AccountUsage {
-            account: "marie".into(),
-            ..reading.clone()
-        };
-        let message = ServerMsg::Usage {
-            reserve: 30,
-            usage: vec![reading.clone()],
-            others: vec![hers.clone()],
-        };
-        assert_eq!(threads.apply(&message), None);
-        assert_eq!(threads.usage().unwrap().others, [hers]);
     }
 }

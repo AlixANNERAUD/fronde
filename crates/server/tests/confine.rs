@@ -1837,11 +1837,11 @@ async fn turns_done(assistant: &fronde_agent::assistant::Assistant, count: usize
     );
 }
 
-/// Every agent started for a thread, through the real helper, gets its owner's account's token
-/// in its environment and no one else's: the owner's main thread the owner's, a member's thread
-/// and her sub-agent hers, never the owner's.
+/// Every agent started for a thread, through the real helper, gets its thread's account's token
+/// in its environment and no other: the main thread the default's, a thread picked onto another
+/// account and its sub-agent that one's, never the default's.
 #[tokio::test]
-async fn each_agent_environment_holds_its_owners_token_only() {
+async fn each_agent_environment_holds_its_accounts_token_only() {
     use fronde_agent::threads::{Accounts, Binding, Budget, ChildTask, People, StartedBy, Threads};
     use fronde_requests::User;
     const ALIX: &str = "token-of-alix";
@@ -1857,17 +1857,16 @@ async fn each_agent_environment_holds_its_owners_token_only() {
         &[("FRONDE_ACP_CHILD", "1")],
     );
     let mut accounts = Accounts::default();
-    for (owner, token) in [("alix", ALIX), ("marie", MARIE)] {
+    for (account, token) in [("alix", ALIX), ("marie", MARIE)] {
         accounts.insert(Binding {
-            account: owner.into(),
+            account: account.into(),
             provider: "claude".into(),
-            owner: owner.into(),
-            users: Vec::new(),
             token: Some(fronde_agent::acp::oauth_token(move || async move {
                 Ok(SecretString::from(token))
             })),
         });
     }
+    accounts.set_default("claude", "alix");
     let people = People {
         users: [
             User {
@@ -1904,6 +1903,14 @@ async fn each_agent_environment_holds_its_owners_token_only() {
         .await
         .unwrap()
         .id;
+    let marie = User {
+        name: "marie".into(),
+        admin: false,
+    };
+    threads
+        .set_account(hers, Some("marie"), &marie)
+        .await
+        .unwrap();
     let assistant = threads.assistant(hers).await.unwrap().unwrap();
     assistant.send("Bonjour".into()).await;
     turns_done(&assistant, 1).await;
@@ -1937,12 +1944,12 @@ async fn each_agent_environment_holds_its_owners_token_only() {
     }
 }
 
-/// Two people on one shared account, through the real helper and its sandbox: both agents get
-/// that account's token, and nothing else of each other's. Marie's agent has its own `HOME`,
+/// Two people on one account, through the real helper and its sandbox: both agents get that
+/// account's token, and nothing else of each other's. Marie's agent has its own `HOME`,
 /// and reading Alix's agent's transcript or credentials file in Alix's thread's home is refused
 /// (`EACCES`); Fronde writes no credentials file in any home.
 #[tokio::test]
-async fn shared_account_agents_cannot_read_each_others_home() {
+async fn agents_cannot_read_each_others_home() {
     use fronde_agent::threads::{Accounts, Binding, Budget, People, StartedBy, Threads};
     use fronde_requests::User;
     const FAMILLE: &str = "token-of-famille";
@@ -1976,18 +1983,14 @@ async fn shared_account_agents_cannot_read_each_others_home() {
     accounts.insert(Binding {
         account: "claude".into(),
         provider: "claude".into(),
-        owner: "alix".into(),
-        users: Vec::new(),
         token: reading("token-of-alix"),
     });
     accounts.insert(Binding {
         account: "famille".into(),
         provider: "claude".into(),
-        owner: "alix".into(),
-        users: vec!["marie".into()],
         token: reading(FAMILLE),
     });
-    accounts.set_default("alix", "claude", "claude");
+    accounts.set_default("claude", "claude");
     let (alix, marie) = (
         User {
             name: "alix".into(),
@@ -1999,7 +2002,7 @@ async fn shared_account_agents_cannot_read_each_others_home() {
         },
     );
     let people = People {
-        users: [alix.clone(), marie].into_iter().collect(),
+        users: [alix.clone(), marie.clone()].into_iter().collect(),
         owner: "alix".into(),
         prompt: None,
         accounts,
@@ -2039,6 +2042,10 @@ async fn shared_account_agents_cannot_read_each_others_home() {
         .unwrap()
         .id;
     assert_eq!(hers, ThreadId(3));
+    threads
+        .set_account(hers, Some("famille"), &marie)
+        .await
+        .unwrap();
     let assistant = threads.assistant(hers).await.unwrap().unwrap();
     assistant.send("Bonjour".into()).await;
     // Her agent cannot run the fake adapter (`[agent] read`, which lets it reach this test's

@@ -36,9 +36,9 @@ const BUSY: &str = "Fronde répond encore ; attends la fin ou arrête-la.";
 const NEW_CONVERSATION: &str =
     "Nouvelle conversation avec l'agent : l'ancienne n'a pas pu être reprise.";
 const NO_START: &str = "L'agent ne répond pas au démarrage.";
-/// The thread's owner has no subscription of their own on its provider.
+/// No account is configured on the thread's provider.
 pub const NO_ACCOUNT: &str =
-    "Aucun abonnement Claude n'est relié à ton compte : demande à l'administrateur.";
+    "Aucun abonnement Claude n'est configuré : ajoute un compte dans [accounts].";
 /// The owner's subscription is named, its token not stored yet.
 pub const NOT_CONNECTED: &str =
     "Ton abonnement Claude n'est pas encore connecté : demande à l'administrateur.";
@@ -2048,12 +2048,6 @@ fn notice_for(error: &anyhow::Error) -> String {
         .any(|cause| cause.is::<crate::threads::NoOwner>())
     {
         return NO_OWNER.into();
-    }
-    if let Some(gone) = error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<crate::acp::AccountNotAllowed>())
-    {
-        return gone.notice();
     }
     // A limit says when turns run again.
     if let Some(limited) = error.downcast_ref::<crate::usage::RateLimited>() {

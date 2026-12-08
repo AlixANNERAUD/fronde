@@ -417,18 +417,12 @@ pub enum ServerMsg {
         client_id: Option<String>,
         reason: String,
     },
-    /// How much of the page's user's own subscription accounts is used, one reading per
-    /// account read so far, and the share of each window kept for each account's owner
-    /// (`[threads] reserve`, in percent): after a hello, and when a reading the page is shown
-    /// changes. Sent once there is a reading the page's user may see: their own accounts',
-    /// and for an admin every other account's too, in `others`, each by its name.
+    /// How much of the default subscription accounts is used, one reading per account read so
+    /// far, and the share of each window kept for the owner (`[threads] reserve`, in percent):
+    /// after a hello, and when a reading changes. Sent once there is a reading.
     Usage {
         reserve: u8,
         usage: Vec<usage::AccountUsage>,
-        /// Every other configured account's reading, for an admin only: empty for anyone
-        /// else.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        others: Vec<usage::AccountUsage>,
     },
 }
 

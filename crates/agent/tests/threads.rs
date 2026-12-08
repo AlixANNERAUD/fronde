@@ -3909,8 +3909,6 @@ async fn remapped_owner_applies_at_the_next_start() {
         accounts.insert(Binding {
             account: account.into(),
             provider: "claude".into(),
-            owner: "marie".into(),
-            users: Vec::new(),
             token: Some(fronde_agent::acp::oauth_token(move || async move {
                 Ok(secrecy::SecretString::from(token))
             })),
@@ -4197,11 +4195,10 @@ async fn a_result_never_wakes_another_persons_thread() {
         accounts.insert(Binding {
             account: name.into(),
             provider: "claude".into(),
-            owner: name.into(),
-            users: Vec::new(),
             token: None,
         });
     }
+    accounts.set_default("claude", "alix");
     let people = People {
         users: [
             alix(),
@@ -4340,8 +4337,6 @@ async fn the_token_is_read_again_at_each_start() {
     accounts.insert(Binding {
         account: "marie".into(),
         provider: "claude".into(),
-        owner: "marie".into(),
-        users: Vec::new(),
         token: Some(fronde_agent::acp::oauth_token({
             let current = current.clone();
             move || {
@@ -4503,11 +4498,10 @@ async fn an_archive_never_reaches_another_persons_thread() {
         accounts.insert(Binding {
             account: name.into(),
             provider: "claude".into(),
-            owner: name.into(),
-            users: Vec::new(),
             token: None,
         });
     }
+    accounts.set_default("claude", "alix");
     let people = People {
         users: [
             alix(),
@@ -4666,76 +4660,40 @@ async fn home_cannot_be_archived() {
     assert_eq!(threads.home(&marie).await.unwrap(), home);
 }
 
-/// An account of `provider` that `owner` subscribes to, `users` may use too, without a token.
-fn binding(account: &str, provider: &str, owner: &str, users: &[&str]) -> Binding {
+/// An account of `provider`, without a token.
+fn binding(account: &str, provider: &str) -> Binding {
     Binding {
         account: account.into(),
         provider: provider.into(),
-        owner: owner.into(),
-        users: users.iter().map(|user| (*user).to_owned()).collect(),
         token: None,
     }
 }
 
-/// The one lookup from a thread to its account: its pick when its owner may use it, else a
-/// refusal that never falls back; without a pick, its owner's default, named or the only one
-/// they may use; else no account.
+/// The one lookup from a thread to its account: its pick while it is configured on the
+/// thread's provider, else that provider's default, named or the only one.
 #[test]
 fn for_thread_follows_the_pick_else_the_default() {
-    use fronde_agent::threads::Unbound;
     let mut accounts = Accounts::default();
-    accounts.insert(binding("alix", "claude", "alix", &[]));
-    accounts.insert(binding("famille", "claude", "alix", &["marie", "paul"]));
-    accounts.insert(binding("marie", "claude", "marie", &[]));
-    accounts.insert(binding("ailleurs", "other", "marie", &[]));
-    accounts.set_default("alix", "claude", "alix");
-    accounts.set_default("marie", "claude", "marie");
-    let account = |owner: &str, provider: &str, chosen: Option<&str>| {
+    accounts.insert(binding("alix", "claude"));
+    accounts.insert(binding("work", "claude"));
+    accounts.insert(binding("elsewhere", "other"));
+    accounts.set_default("claude", "alix");
+    let account = |provider: &str, chosen: Option<&str>| {
         accounts
-            .for_thread(owner, provider, chosen)
+            .for_thread(provider, chosen)
             .map(|binding| binding.account.clone())
     };
-    // Defaults: named, else the only usable one, else none.
-    assert_eq!(account("alix", "claude", None), Ok("alix".into()));
-    assert_eq!(account("marie", "claude", None), Ok("marie".into()));
-    assert_eq!(account("paul", "claude", None), Ok("famille".into()));
-    assert_eq!(account("lea", "claude", None), Err(Unbound::NoAccount));
-    // A pick its owner may use.
+    assert_eq!(account("claude", None).as_deref(), Some("alix"));
+    assert_eq!(account("other", None).as_deref(), Some("elsewhere"));
+    assert_eq!(account("codex", None), None);
+    assert_eq!(account("claude", Some("work")).as_deref(), Some("work"));
+    // A pick no longer configured, or of another provider, runs on the default.
+    assert_eq!(account("claude", Some("nope")).as_deref(), Some("alix"));
     assert_eq!(
-        account("marie", "claude", Some("famille")),
-        Ok("famille".into())
+        account("claude", Some("elsewhere")).as_deref(),
+        Some("alix")
     );
-    assert_eq!(
-        account("alix", "claude", Some("famille")),
-        Ok("famille".into())
-    );
-    // A pick she may not use, one that does not exist, one of another provider: refused,
-    // never her default instead.
-    for (owner, chosen) in [
-        ("paul", "marie"),
-        ("marie", "alix"),
-        ("marie", "nope"),
-        ("marie", "ailleurs"),
-        ("lea", "famille"),
-    ] {
-        assert_eq!(
-            account(owner, "claude", Some(chosen)),
-            Err(Unbound::NotAllowed {
-                account: chosen.into()
-            }),
-            "{owner} on {chosen}"
-        );
-    }
-    assert!(accounts.may_use("paul", "famille"));
-    assert!(!accounts.may_use("paul", "alix"));
-    assert_eq!(accounts.subscriber("famille"), Some("alix"));
-    let usable: Vec<&str> = accounts
-        .usable_by("marie", "claude")
-        .into_iter()
-        .map(|binding| binding.account.as_str())
-        .collect();
-    assert_eq!(usable, ["famille", "marie"]);
-    assert_eq!(accounts.names(), ["ailleurs", "alix", "famille", "marie"]);
+    assert_eq!(accounts.names(), ["alix", "elsewhere", "work"]);
 }
 
 /// Sets thread `id`'s stored account in the database of `dir`.

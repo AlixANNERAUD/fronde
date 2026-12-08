@@ -104,11 +104,8 @@ fn paul() -> User {
 
 /// The made-up tokens of the bench's accounts: the owner's, `claude`, and Marie's, `marie`.
 const ALIX_TOKEN: &str = "token-of-alix";
-const MARIE_TOKEN: &str = "token-of-marie";
-const LEA_TOKEN: &str = "token-of-lea";
-
-/// The shared account's made-up token.
-const FAMILLE_TOKEN: &str = "token-of-famille";
+/// The token of the second account, `work`.
+const WORK_TOKEN: &str = "token-of-work";
 
 /// A sign-in that reads `value`, as an account's token reads, each read kept in `reads`.
 fn counted_reading(
@@ -132,20 +129,8 @@ async fn bench(script: FakeScript) -> Bench {
 }
 
 /// [`bench`], sub-agents playing `child` when given, at most `budget.max_running` agents at
-/// once.
+/// once. Two accounts: `claude`, the default, and `work`, which a thread runs on when picked.
 async fn bench_with(script: FakeScript, child: Option<FakeScript>, budget: Budget) -> Bench {
-    bench_on(script, child, budget, None).await
-}
-
-/// [`bench_with`], with the shared account `famille` when given: the owner's subscription,
-/// which the people it lists may also use. Alix's default stays `claude` and Marie's `marie`;
-/// Paul's is `famille` when it lists him, the only one he may use.
-async fn bench_on(
-    script: FakeScript,
-    child: Option<FakeScript>,
-    budget: Budget,
-    famille: Option<&[&str]>,
-) -> Bench {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     let config: fronde_hub::config::Config = toml::from_str(&format!(
@@ -210,37 +195,19 @@ async fn bench_on(
         owners_grants: true,
         account: Some("claude".into()),
     };
-    // The owner, an admin, and two family members, one of whom has no account. The owner's
-    // account keeps the legacy name, which the usage readings stored before accounts have.
+    // The default account keeps the legacy name, which the usage readings stored before
+    // accounts have.
     let prompt: fronde_agent::threads::SystemPrompt = Arc::new(prompt_for);
     let reads: Arc<Mutex<Vec<String>>> = Arc::default();
     let mut accounts = fronde_agent::threads::Accounts::default();
-    for (owner, account, token) in [
-        ("alix", "claude", ALIX_TOKEN),
-        ("marie", "marie", MARIE_TOKEN),
-        ("lea", "lea", LEA_TOKEN),
-    ] {
+    for (account, token) in [("claude", ALIX_TOKEN), ("work", WORK_TOKEN)] {
         accounts.insert(fronde_agent::threads::Binding {
             account: account.into(),
             provider: "claude".into(),
-            owner: owner.into(),
-            users: Vec::new(),
             token: Some(counted_reading(&reads, token)),
         });
     }
-    if let Some(users) = famille {
-        accounts.insert(fronde_agent::threads::Binding {
-            account: "famille".into(),
-            provider: "claude".into(),
-            owner: "alix".into(),
-            users: users.iter().map(|user| (*user).to_owned()).collect(),
-            token: Some(counted_reading(&reads, FAMILLE_TOKEN)),
-        });
-        accounts.set_default("alix", "claude", "claude");
-        if users.contains(&"marie") {
-            accounts.set_default("marie", "claude", "marie");
-        }
-    }
+    accounts.set_default("claude", "claude");
     let people = fronde_agent::threads::People {
         users: [alix(), marie(), paul(), lea()].into_iter().collect(),
         owner: "alix".into(),
@@ -3166,117 +3133,30 @@ async fn threads_list_says_whether_background_may_run() {
     bench.gate.notify_waiters();
 }
 
-/// A page gets the meter's usage only once there is a reading its user may see: their own
-/// accounts', and for an admin every other's too.
+/// A page gets the meter's usage only once the default account has a reading, and no other
+/// account's.
 #[tokio::test]
-async fn usage_waits_for_a_reading_the_user_may_see() {
+async fn usage_is_the_default_accounts() {
     let bench = bench(FakeScript::default()).await;
-    assert_eq!(
-        fronde::usage_message(&bench.threads, &alix()),
-        None,
-        "no reading yet"
-    );
     let resets_at = chrono::DateTime::from_timestamp(4_102_444_800, 0).unwrap();
+    assert_eq!(fronde::usage_message(&bench.threads), None);
+    bench.usage.record("work", reading(0.3, 0.3, resets_at));
+    assert_eq!(fronde::usage_message(&bench.threads), None);
     let windows = reading(0.42, 0.18, resets_at);
     bench.usage.record("claude", windows.clone());
-    let Some(fronde_protocol::ServerMsg::Usage {
-        reserve,
-        usage,
-        others,
-    }) = fronde::usage_message(&bench.threads, &alix())
+    let Some(fronde_protocol::ServerMsg::Usage { reserve, usage }) =
+        fronde::usage_message(&bench.threads)
     else {
-        panic!("the admin gets the usage");
+        panic!("the default account's usage");
     };
     assert_eq!(reserve, 30);
     assert_eq!(usage.len(), 1);
     assert_eq!(usage[0].account, "claude");
     assert_eq!(usage[0].windows, windows);
-    assert!(others.is_empty());
-    // Not someone else's: a family member without a reading of her own gets none.
-    for user in [marie(), paul()] {
-        assert_eq!(
-            fronde::usage_message(&bench.threads, &user),
-            None,
-            "{user:?}"
-        );
-    }
 }
 
-/// A member's page gets her own account's usage, never another's: not the owner's, not
-/// another member's; one without an account gets none.
-#[tokio::test]
-async fn member_gets_only_her_account_usage() {
-    let bench = bench(FakeScript::default()).await;
-    let resets_at = chrono::DateTime::from_timestamp(4_102_444_800, 0).unwrap();
-    let (owners, hers) = (reading(0.75, 0.5, resets_at), reading(0.1, 0.2, resets_at));
-    bench.usage.record("claude", owners);
-    bench.usage.record("lea", reading(0.3, 0.3, resets_at));
-    assert_eq!(fronde::usage_message(&bench.threads, &marie()), None);
-    bench.usage.record("marie", hers.clone());
-    let Some(fronde_protocol::ServerMsg::Usage {
-        reserve,
-        usage,
-        others,
-    }) = fronde::usage_message(&bench.threads, &marie())
-    else {
-        panic!("she gets her own usage");
-    };
-    assert_eq!(reserve, 30);
-    assert_eq!(usage.len(), 1);
-    assert_eq!(usage[0].account, "marie");
-    assert_eq!(usage[0].windows, hers);
-    assert!(others.is_empty(), "{others:?}");
-    // Paul has no account: nothing, whatever the others read.
-    assert_eq!(fronde::usage_message(&bench.threads, &paul()), None);
-    // A user the configuration does not know gets nothing either.
-    let stranger = User {
-        name: "claude".into(),
-        admin: false,
-    };
-    assert_eq!(fronde::usage_message(&bench.threads, &stranger), None);
-}
-
-/// An admin's page gets their own account's usage for the pill and every other account's by
-/// name for the panel.
-#[tokio::test]
-async fn admin_gets_every_account_usage() {
-    let bench = bench(FakeScript::default()).await;
-    let resets_at = chrono::DateTime::from_timestamp(4_102_444_800, 0).unwrap();
-    bench.usage.record("marie", reading(0.1, 0.2, resets_at));
-    // The owner has no reading yet: the others still come.
-    let Some(fronde_protocol::ServerMsg::Usage { usage, others, .. }) =
-        fronde::usage_message(&bench.threads, &alix())
-    else {
-        panic!("the admin gets the others' usage");
-    };
-    assert!(usage.is_empty());
-    let names: Vec<_> = others.iter().map(|usage| usage.account.as_str()).collect();
-    assert_eq!(names, ["marie"]);
-    bench.usage.record("claude", reading(0.42, 0.18, resets_at));
-    bench.usage.record("lea", reading(0.3, 0.3, resets_at));
-    let Some(fronde_protocol::ServerMsg::Usage { usage, others, .. }) =
-        fronde::usage_message(&bench.threads, &alix())
-    else {
-        panic!("the admin gets the usage");
-    };
-    let names: Vec<_> = usage.iter().map(|usage| usage.account.as_str()).collect();
-    assert_eq!(names, ["claude"]);
-    let names: Vec<_> = others.iter().map(|usage| usage.account.as_str()).collect();
-    assert_eq!(names, ["lea", "marie"]);
-    // Another admin: her own for the pill, the others, the owner's among them, in the panel.
-    let Some(fronde_protocol::ServerMsg::Usage { usage, others, .. }) =
-        fronde::usage_message(&bench.threads, &lea())
-    else {
-        panic!("an admin gets the usage");
-    };
-    let names: Vec<_> = usage.iter().map(|usage| usage.account.as_str()).collect();
-    assert_eq!(names, ["lea"]);
-    let names: Vec<_> = others.iter().map(|usage| usage.account.as_str()).collect();
-    assert_eq!(names, ["claude", "marie"]);
-}
-
-/// The reserve is each account's: the owner's account past its line stops his background work
-/// and not a member's, whose own line stops hers and not his.
+/// The reserve is each account's: `claude` past its line stops the background work of its
+/// threads and not that of `work`'s, whose own line stops them alone.
 #[tokio::test]
 async fn reserve_is_per_account() {
     let bench = held_bench().await;
@@ -3285,9 +3165,10 @@ async fn reserve_is_per_account() {
     let main = bench
         .client(&bench.start(ThreadId::MAIN).await, "claude-code", &[])
         .await;
-    let hers = bench.new_thread_for("marie").await;
+    let work = bench.new_thread().await;
+    set_pick(&bench, work, "work").await;
     let client = bench
-        .client(&bench.start(hers).await, "claude-code", &[])
+        .client(&bench.start(work).await, "claude-code", &[])
         .await;
     let refused = call(&main, "threads_start", json!({"arguments": {"task": TASK}})).await;
     assert!(
@@ -3297,16 +3178,16 @@ async fn reserve_is_per_account() {
             .contains("reserve of the 5-hour window"),
         "{refused}"
     );
-    // Her account has no reading: the owner's says nothing of it.
+    // `work` has no reading: `claude`'s says nothing of it.
     start_child(&client, TASK).await;
     let listed = call(&client, "threads_list", json!({})).await;
-    assert_eq!(listed["result"]["providers"][0]["account"], "marie");
+    assert_eq!(listed["result"]["providers"][0]["account"], "work");
     assert_eq!(listed["result"]["providers"][0]["background"], "unknown");
 
-    // The owner's window starts again, hers is past her line.
+    // The window of `claude` starts again, `work` is past its line.
     let later = resets_at + chrono::TimeDelta::hours(5);
     bench.usage.record("claude", reading(0.1, 0.2, later));
-    bench.usage.record("marie", reading(0.8, 0.2, later));
+    bench.usage.record("work", reading(0.8, 0.2, later));
     let refused = call(
         &client,
         "threads_start",
@@ -3326,23 +3207,24 @@ async fn reserve_is_per_account() {
         "paused until 2100-01-01 05:00 UTC"
     );
     start_child(&main, TASK).await;
-    assert_eq!(children_of(&bench, hers).await.len(), 1);
+    assert_eq!(children_of(&bench, work).await.len(), 1);
     assert_eq!(children_of(&bench, ThreadId::MAIN).await.len(), 1);
     bench.gate.notify_waiters();
 }
 
-/// A member's sub-agent result is held by her own account's reserve line, whatever the
-/// owner's account reads: it waits for her next message, and wakes nothing.
+/// A sub-agent's result is held by the reserve line of its thread's account, whatever another
+/// account reads: it waits for the next message, and wakes nothing.
 #[tokio::test]
-async fn member_wake_is_held_by_her_own_reserve() {
+async fn wake_is_held_by_its_accounts_reserve() {
     let bench = held_parent(FakeScript::default()).await;
-    let hers = bench.new_thread_for("marie").await;
+    let work = bench.new_thread().await;
+    set_pick(&bench, work, "work").await;
     let client = bench
-        .client(&bench.start(hers).await, "claude-code", &[])
+        .client(&bench.start(work).await, "claude-code", &[])
         .await;
     let child = start_child(&client, TASK).await;
-    let assistant = bench.assistant(hers).await;
-    // The sub-agent ends during her held turn: its result waits for that turn's end.
+    let assistant = bench.assistant(work).await;
+    // The sub-agent ends during the held turn: its result waits for that turn's end.
     timeout(WAIT, async {
         while !events_of(&assistant)
             .iter()
@@ -3355,7 +3237,7 @@ async fn member_wake_is_held_by_her_own_reserve() {
     .expect("the sub-agent never ended");
     let resets_at = chrono::DateTime::from_timestamp(4_102_444_800, 0).unwrap();
     bench.usage.record("claude", reading(0.1, 0.1, resets_at));
-    bench.usage.record("marie", reading(0.8, 0.1, resets_at));
+    bench.usage.record("work", reading(0.8, 0.1, resets_at));
     bench.gate.notify_waiters();
     let held = |events: &[Event]| {
         events.iter().any(|event| {
@@ -3385,7 +3267,7 @@ async fn member_wake_is_held_by_her_own_reserve() {
 }
 
 /// The daily counts that stand in for a reading are each account's: the sub-agents and their
-/// turns on the owner's account never use up a member's, nor do threads without an account.
+/// turns on one account never use up another's.
 #[tokio::test]
 async fn daily_counts_are_per_account() {
     use fronde_agent::threads::{Delegation, Limits};
@@ -3397,14 +3279,14 @@ async fn daily_counts_are_per_account() {
         },
     )
     .await;
-    // One sub-agent on the owner's account today, and two of a person with no account: the
-    // owner's count is 1, Paul's sub-agents counting on no one's.
+    // One sub-agent on `claude` today, and two on `work`: the count of `claude` is 1.
     let other = bench.new_thread().await;
-    let pauls = bench.new_thread_for("paul").await;
-    for (owner, parent) in [("alix", other), ("paul", pauls), ("paul", pauls)] {
+    let on_work = bench.new_thread().await;
+    set_pick(&bench, on_work, "work").await;
+    for parent in [other, on_work, on_work] {
         bench
             .threads
-            .create(owner, StartedBy::Thread(parent), Some(parent), "Hier")
+            .create("alix", StartedBy::Thread(parent), Some(parent), "Hier")
             .await
             .unwrap();
     }
@@ -3412,7 +3294,7 @@ async fn daily_counts_are_per_account() {
         .client(&bench.start(ThreadId::MAIN).await, "claude-code", &[])
         .await;
     start_child(&main, TASK).await;
-    // Now two on his account: the next is refused.
+    // Now two on `claude`: the next is refused.
     let refused = call(
         &main,
         "threads_start",
@@ -3423,12 +3305,9 @@ async fn daily_counts_are_per_account() {
         refused,
         json!({"error": Delegation::TooManyToday { limit: 2 }.to_string()})
     );
-    let hers = bench.new_thread_for("marie").await;
     let client = bench
-        .client(&bench.start(hers).await, "claude-code", &[])
+        .client(&bench.start(on_work).await, "claude-code", &[])
         .await;
-    start_child(&client, TASK).await;
-    start_child(&client, "Une autre.").await;
     let refused = call(
         &client,
         "threads_start",
@@ -3464,9 +3343,10 @@ async fn daily_counts_are_per_account() {
         refused,
         json!({"error": Delegation::TooManyTurnsToday { limit: 1 }.to_string()})
     );
-    let hers = bench.new_thread_for("marie").await;
+    let on_work = bench.new_thread().await;
+    set_pick(&bench, on_work, "work").await;
     let client = bench
-        .client(&bench.start(hers).await, "claude-code", &[])
+        .client(&bench.start(on_work).await, "claude-code", &[])
         .await;
     start_child(&client, TASK).await;
     bench.gate.notify_waiters();
@@ -3939,178 +3819,7 @@ async fn a_removed_owners_thread_never_signs_in() {
     assert_eq!(bench.threads.account(&row), None);
 }
 
-/// A person with no account on the thread's provider gets no agent: the connector is never
-/// called, no hub token is made, the notice says why and the turn fails. Their thread cannot
-/// start a sub-agent on anyone's account either.
-#[tokio::test]
-async fn no_account_starts_no_agent() {
-    let bench = Bench::held().await;
-    let his = bench.new_thread_for("paul").await;
-    bench.assistant(his).await.send("Salut".into()).await;
-    failed_with(&bench, his, fronde_agent::assistant::NO_ACCOUNT).await;
-    assert!(bench.tokens_of(his).is_empty(), "an agent started");
-    assert!(
-        !bench
-            .sign_ins
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(thread, ..)| *thread == his)
-    );
-    // The connector, which starts the process, was never even called.
-    assert!(
-        !bench
-            .specs
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|spec| spec.thread == his),
-        "the connector was called"
-    );
-    let row = bench.threads.get(his).await.unwrap().unwrap();
-    assert_eq!(bench.threads.account(&row), None);
-    // Again at the next message: still nothing, and still nobody else's.
-    bench.assistant(his).await.send("Encore".into()).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(bench.tokens_of(his).is_empty(), "an agent started");
-    assert!(
-        !bench
-            .specs
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|spec| spec.thread == his),
-        "the connector was called"
-    );
-}
-
-/// Every start reads its owner's account, and only that: the owner's main and other thread, a
-/// member's thread, her sub-agent and her wake turn. No start of hers ever reads the owner's
-/// token.
-#[tokio::test]
-async fn member_thread_never_gets_the_admin_token() {
-    let child_gate = Arc::new(Notify::new());
-    let bench = held_parent(held(&child_gate)).await;
-    let his = bench.new_thread().await;
-    bench.start(ThreadId::MAIN).await;
-    bench.start(his).await;
-    let hers = bench.new_thread_for("marie").await;
-    let token = bench.start(hers).await;
-    let client = bench.client(&token, "claude-code", &[]).await;
-    let child = start_child(&client, TASK).await;
-    timeout(WAIT, async {
-        while bench.tokens_of(child).is_empty() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the sub-agent never started");
-    assert_eq!(
-        bench.threads.get(child).await.unwrap().unwrap().owner,
-        "marie"
-    );
-    // Her turn ends and her agent stops; the sub-agent's result then wakes her thread, whose
-    // agent starts again for the wake turn.
-    let assistant = bench.assistant(hers).await;
-    timeout(WAIT, async {
-        loop {
-            bench.gate.notify_waiters();
-            if assistant.current_turn().await.is_none() && assistant.stop_agent().await {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("her turn never ended");
-    timeout(WAIT, async {
-        while bench.tokens_of(hers).len() < 2 {
-            child_gate.notify_waiters();
-            bench.gate.notify_waiters();
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the wake turn never started her agent");
-    let sign_ins = bench.sign_ins.lock().unwrap().clone();
-    let of = |id: ThreadId| -> Vec<(String, Option<String>)> {
-        sign_ins
-            .iter()
-            .filter(|(thread, ..)| *thread == id)
-            .map(|(_, account, token)| (account.clone(), token.clone()))
-            .collect()
-    };
-    let his_sign_in = ("claude".to_owned(), Some(ALIX_TOKEN.to_owned()));
-    let her_sign_in = ("marie".to_owned(), Some(MARIE_TOKEN.to_owned()));
-    assert_eq!(of(ThreadId::MAIN), std::slice::from_ref(&his_sign_in));
-    assert_eq!(of(his), [his_sign_in]);
-    assert_eq!(of(hers), [her_sign_in.clone(), her_sign_in.clone()]);
-    assert_eq!(of(child), [her_sign_in]);
-    let owners: HashMap<ThreadId, String> = [ThreadId::MAIN, his, hers, child]
-        .into_iter()
-        .map(|id| {
-            (
-                id,
-                if id == hers || id == child {
-                    "marie"
-                } else {
-                    "alix"
-                }
-                .to_owned(),
-            )
-        })
-        .collect();
-    for (thread, _, token) in &sign_ins {
-        if owners.get(thread).map(String::as_str) == Some("marie") {
-            assert_ne!(token.as_deref(), Some(ALIX_TOKEN), "thread {thread}");
-        }
-    }
-    child_gate.notify_waiters();
-    bench.gate.notify_waiters();
-}
-
-/// A sub-agent's sub-agent runs on its root thread's owner's account.
-#[tokio::test]
-async fn sub_agent_keeps_its_root_owner() {
-    let gate = Arc::new(Notify::new());
-    let mut bench = bench_with(
-        held(&gate),
-        None,
-        Budget {
-            max_running: 8,
-            limits: Limits {
-                max_depth: 2,
-                ..Limits::default()
-            },
-            ..Budget::default()
-        },
-    )
-    .await;
-    bench.gate = gate;
-    let hers = bench.new_thread_for("marie").await;
-    let token = bench.start(hers).await;
-    let client = bench.client(&token, "claude-code", &[]).await;
-    let child = start_child(&client, TASK).await;
-    let child_token = token_of(&bench, child).await;
-    let child_client = bench.client(&child_token, "claude-code", &[]).await;
-    let grandchild = start_child(&child_client, TASK).await;
-    token_of(&bench, grandchild).await;
-    for id in [child, grandchild] {
-        assert_eq!(bench.threads.get(id).await.unwrap().unwrap().owner, "marie");
-    }
-    let sign_ins = bench.sign_ins.lock().unwrap().clone();
-    for id in [hers, child, grandchild] {
-        let read: Vec<_> = sign_ins
-            .iter()
-            .filter(|(thread, ..)| *thread == id)
-            .map(|(_, account, token)| (account.as_str(), token.as_deref()))
-            .collect();
-        assert_eq!(read, [("marie", Some(MARIE_TOKEN))], "thread {id}");
-    }
-    bench.gate.notify_waiters();
-}
-
-/// A usage reading from a member's agent is kept under her account, never the owner's.
+/// A usage reading is kept under the account of the thread whose agent sent it.
 #[tokio::test]
 async fn readings_go_to_the_thread_account() {
     let now = chrono::Utc::now().timestamp();
@@ -4131,18 +3840,17 @@ async fn readings_go_to_the_thread_account() {
         ..FakeScript::default()
     })
     .await;
-    let hers = bench.new_thread_for("marie").await;
-    bench.start(hers).await;
+    let work = bench.new_thread().await;
+    set_pick(&bench, work, "work").await;
+    bench.start(work).await;
     timeout(WAIT, async {
-        while bench.usage.get("marie").is_none() {
+        while bench.usage.get("work").is_none() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("no reading under her account");
+    .expect("no reading under its account");
     assert!(bench.usage.get("claude").is_none());
-    assert_eq!(bench.threads.usage_of("marie").len(), 1);
-    assert!(bench.threads.usage_of("alix").is_empty());
 }
 
 /// A member's sub-agent acts for her: not an admin, not the owner.
@@ -4310,19 +4018,16 @@ async fn threads_tools_never_cross_owners() {
 }
 
 /// What a person's pick that is no longer allowed says, for the shared account.
-const FAMILLE_GONE: &str = "Tu n'as plus accès à l'abonnement « famille » : choisis-en un autre dans le menu de la conversation.";
-
-/// [`held_bench`], with the shared account `famille` used by `users` besides Alix.
-async fn shared_bench(users: &[&str], budget: Budget) -> Bench {
+async fn held_with(budget: Budget) -> Bench {
     let gate = Arc::new(Notify::new());
-    let mut bench = bench_on(held(&gate), None, budget, Some(users)).await;
+    let mut bench = bench_with(held(&gate), None, budget).await;
     bench.gate = gate;
     bench
 }
 
 /// Sets thread `id`'s stored account in the bench's database, behind the threads' back: a pick
-/// made in an earlier run, under a configuration that allowed it.
-async fn pick(bench: &Bench, id: ThreadId, account: &str) {
+/// made in an earlier run.
+async fn set_pick(bench: &Bench, id: ThreadId, account: &str) {
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
     let db = fronde_db::open(&bench.data).await.unwrap();
     fronde_entity::threads::Entity::update_many()
@@ -4357,75 +4062,63 @@ fn refusal(error: &anyhow::Error) -> Option<&fronde_agent::threads::Refusal> {
     error.downcast_ref::<fronde_agent::threads::Refusal>()
 }
 
-/// A thread that never picked an account, a row from before picks among them, runs on its
-/// owner's default, looked up at each start: Alix's on `claude` though she may use `famille`
-/// too, Marie's on hers.
+/// A thread that never picked an account, a row from before picks among them, runs on the
+/// default.
 #[tokio::test]
-async fn null_account_is_the_owner_default() {
-    let bench = shared_bench(&["marie"], many()).await;
-    let his = bench.new_thread().await;
-    let hers = bench.new_thread_for("marie").await;
-    for id in [his, hers] {
-        assert_eq!(bench.threads.get(id).await.unwrap().unwrap().account, None);
-    }
-    bench.start(his).await;
-    bench.start(hers).await;
-    assert_eq!(sign_ins_of(&bench, his), [on("claude", ALIX_TOKEN)]);
-    assert_eq!(sign_ins_of(&bench, hers), [on("marie", MARIE_TOKEN)]);
+async fn null_account_is_the_default() {
+    let bench = held_with(many()).await;
+    let thread = bench.new_thread().await;
+    assert_eq!(
+        bench.threads.get(thread).await.unwrap().unwrap().account,
+        None
+    );
+    bench.start(thread).await;
+    assert_eq!(sign_ins_of(&bench, thread), [on("claude", ALIX_TOKEN)]);
     bench.gate.notify_waiters();
 }
 
-/// A thread its owner put on a shared account signs in with that account's token, and its
-/// row keeps the pick.
+/// A thread put on another account signs in with that account's token, and its row keeps the
+/// pick.
 #[tokio::test]
 async fn picked_account_signs_in() {
-    let bench = shared_bench(&["marie"], many()).await;
-    let hers = bench.new_thread_for("marie").await;
+    let bench = held_with(many()).await;
+    let thread = bench.new_thread().await;
     bench
         .threads
-        .set_account(hers, Some("famille"), &marie())
+        .set_account(thread, Some("work"), &alix())
         .await
         .unwrap();
     assert_eq!(
-        bench.threads.get(hers).await.unwrap().unwrap().account,
-        Some("famille".into())
+        bench.threads.get(thread).await.unwrap().unwrap().account,
+        Some("work".into())
     );
-    bench.start(hers).await;
-    assert_eq!(sign_ins_of(&bench, hers), [on("famille", FAMILLE_TOKEN)]);
-    assert!(
-        !bench
-            .reads
-            .lock()
-            .unwrap()
-            .contains(&MARIE_TOKEN.to_owned())
-    );
+    bench.start(thread).await;
+    assert_eq!(sign_ins_of(&bench, thread), [on("work", WORK_TOKEN)]);
+    assert!(!bench.reads.lock().unwrap().contains(&ALIX_TOKEN.to_owned()));
     bench.gate.notify_waiters();
 }
 
 /// A whole tree runs on its root's account: a sub-agent and its own sub-agent of a thread on
-/// `famille` copy the pick, and each of their starts reads `famille`'s token.
+/// `work` copy the pick, and each of their starts reads `work`'s token.
 #[tokio::test]
 async fn child_runs_on_its_root_account() {
-    let bench = shared_bench(
-        &["marie"],
-        Budget {
-            max_running: 8,
-            limits: Limits {
-                max_depth: 2,
-                ..Limits::default()
-            },
-            ..Budget::default()
+    let bench = held_with(Budget {
+        max_running: 8,
+        limits: Limits {
+            max_depth: 2,
+            ..Limits::default()
         },
-    )
+        ..Budget::default()
+    })
     .await;
-    let hers = bench.new_thread_for("marie").await;
+    let thread = bench.new_thread().await;
     bench
         .threads
-        .set_account(hers, Some("famille"), &marie())
+        .set_account(thread, Some("work"), &alix())
         .await
         .unwrap();
     let client = bench
-        .client(&bench.start(hers).await, "claude-code", &[])
+        .client(&bench.start(thread).await, "claude-code", &[])
         .await;
     let child = start_child(&client, TASK).await;
     let child_client = bench
@@ -4433,173 +4126,81 @@ async fn child_runs_on_its_root_account() {
         .await;
     let grandchild = start_child(&child_client, TASK).await;
     token_of(&bench, grandchild).await;
-    for id in [hers, child, grandchild] {
+    for id in [thread, child, grandchild] {
         let row = bench.threads.get(id).await.unwrap().unwrap();
-        assert_eq!(row.account.as_deref(), Some("famille"), "thread {id}");
-        assert_eq!(bench.threads.account(&row).as_deref(), Some("famille"));
+        assert_eq!(row.account.as_deref(), Some("work"), "thread {id}");
+        assert_eq!(bench.threads.account(&row).as_deref(), Some("work"));
         assert_eq!(
             sign_ins_of(&bench, id),
-            [on("famille", FAMILLE_TOKEN)],
+            [on("work", WORK_TOKEN)],
             "thread {id}"
         );
     }
-    assert!(
-        !bench
-            .reads
-            .lock()
-            .unwrap()
-            .contains(&MARIE_TOKEN.to_owned())
-    );
+    assert!(!bench.reads.lock().unwrap().contains(&ALIX_TOKEN.to_owned()));
     bench.gate.notify_waiters();
 }
 
-/// A pick its owner may no longer use refuses the start, and nothing falls back to her
-/// default: the connector is never called, no token is read, not even hers, no hub token is
-/// made, the notice says what to do, and the row keeps its pick.
+/// A pick no longer configured runs on the default; the row keeps it, so that an account put
+/// back in the file serves the thread again.
 #[tokio::test]
-async fn unusable_pick_refuses_the_start() {
-    // `famille` no longer lists Marie.
-    let bench = shared_bench(&["paul"], many()).await;
-    let hers = bench.new_thread_for("marie").await;
-    pick(&bench, hers, "famille").await;
-    bench.assistant(hers).await.send("Salut".into()).await;
-    failed_with(&bench, hers, FAMILLE_GONE).await;
-    assert!(bench.tokens_of(hers).is_empty(), "an agent started");
-    assert!(bench.threads.tokens().is_empty(), "a hub token stays live");
-    assert!(
-        !bench
-            .specs
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|spec| spec.thread == hers),
-        "the connector was called"
-    );
-    assert!(bench.reads.lock().unwrap().is_empty(), "a token was read");
-    let row = bench.threads.get(hers).await.unwrap().unwrap();
-    assert_eq!(row.account.as_deref(), Some("famille"));
-    assert_eq!(bench.threads.account(&row), None);
-    // Her sub-agents would run on it too: none starts.
-    let refused = bench
-        .threads
-        .start_child(
-            hers,
-            None,
-            fronde_agent::threads::ChildTask {
-                task: TASK.into(),
-                title: None,
-                provider: None,
-                model: None,
-                client_request_id: None,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(
-            refused.downcast_ref::<fronde_agent::threads::Delegation>(),
-            Some(fronde_agent::threads::Delegation::AccountNotAllowed { .. })
-        ),
-        "{refused:#}"
-    );
-}
-
-/// A sub-agent's result that would wake a thread whose pick is no longer allowed is held for
-/// the next message, its prompt never going out, as when any start of a wake fails.
-#[tokio::test]
-async fn wake_on_unusable_pick_is_held() {
-    let bench = bench_on(FakeScript::default(), None, many(), Some(&["paul"])).await;
-    let hers = bench.new_thread_for("marie").await;
-    let child = bench
-        .threads
-        .create("marie", StartedBy::Thread(hers), Some(hers), "Mesurer")
-        .await
-        .unwrap()
-        .id;
-    // Picked after the sub-agent was made: it runs on her default, its parent on `famille`.
-    pick(&bench, hers, "famille").await;
-    bench.assistant(child).await.send(TASK.into()).await;
-    let assistant = bench.assistant(hers).await;
-    timeout(WAIT, async {
-        loop {
-            let held = events_of(&assistant)
-                .iter()
-                .any(|event| matches!(event, Event::WakesHeld { count: 1, .. }));
-            if held {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("never held: {:?}", events_of(&assistant)));
-    assert!(
-        events_of(&assistant)
-            .iter()
-            .any(|event| matches!(event, Event::Notice { text } if text == FAMILLE_GONE)),
-        "{:?}",
-        events_of(&assistant)
-    );
-    assert!(
-        !events_of(&assistant)
-            .iter()
-            .any(|event| matches!(event, Event::Woken { .. })),
-        "{:?}",
-        events_of(&assistant)
-    );
-    assert!(bench.tokens_of(hers).is_empty(), "her agent started");
-    assert_eq!(sign_ins_of(&bench, child), [on("marie", MARIE_TOKEN)]);
+async fn a_removed_pick_runs_on_the_default() {
+    let bench = held_with(many()).await;
+    let thread = bench.new_thread().await;
+    set_pick(&bench, thread, "removed").await;
+    bench.start(thread).await;
+    assert_eq!(sign_ins_of(&bench, thread), [on("claude", ALIX_TOKEN)]);
+    let row = bench.threads.get(thread).await.unwrap().unwrap();
+    assert_eq!(row.account.as_deref(), Some("removed"));
+    assert_eq!(bench.threads.account(&row).as_deref(), Some("claude"));
+    bench.gate.notify_waiters();
 }
 
 /// A switch moves the root and every thread under it at once, and back to the default.
 #[tokio::test]
 async fn switch_moves_the_tree() {
-    let bench = shared_bench(&["marie"], many()).await;
-    let hers = bench.new_thread_for("marie").await;
+    let bench = held_with(many()).await;
+    let thread = bench.new_thread().await;
     let child = bench
         .threads
-        .create("marie", StartedBy::Thread(hers), Some(hers), "Mesurer")
+        .create("alix", StartedBy::Thread(thread), Some(thread), "Mesurer")
         .await
         .unwrap()
         .id;
     let grandchild = bench
         .threads
-        .create("marie", StartedBy::Thread(child), Some(child), "Compter")
+        .create("alix", StartedBy::Thread(child), Some(child), "Compter")
         .await
         .unwrap()
         .id;
-    let other = bench.new_thread_for("marie").await;
+    let other = bench.new_thread().await;
     let accounts = || async {
         let mut found = Vec::new();
-        for id in [hers, child, grandchild, other] {
+        for id in [thread, child, grandchild, other] {
             found.push(bench.threads.get(id).await.unwrap().unwrap().account);
         }
         found
     };
     bench
         .threads
-        .set_account(hers, Some("famille"), &marie())
+        .set_account(thread, Some("work"), &alix())
         .await
         .unwrap();
-    let famille = Some("famille".to_owned());
-    assert_eq!(
-        accounts().await,
-        [famille.clone(), famille.clone(), famille, None]
-    );
+    let work = Some("work".to_owned());
+    assert_eq!(accounts().await, [work.clone(), work.clone(), work, None]);
     // A sub-agent made after the switch copies it.
     let late = bench
         .threads
-        .create("marie", StartedBy::Thread(hers), Some(hers), "Plus tard")
+        .create("alix", StartedBy::Thread(thread), Some(thread), "Plus tard")
         .await
         .unwrap()
         .id;
     assert_eq!(
         bench.threads.get(late).await.unwrap().unwrap().account,
-        Some("famille".into())
+        Some("work".into())
     );
     bench
         .threads
-        .set_account(hers, None, &marie())
+        .set_account(thread, None, &alix())
         .await
         .unwrap();
     assert_eq!(accounts().await, [None, None, None, None]);
@@ -4613,25 +4214,22 @@ async fn switch_moves_the_tree() {
 /// the turn keeps the account it started on, and nothing changes.
 #[tokio::test]
 async fn switch_refused_while_a_turn_runs() {
-    let bench = shared_bench(
-        &["marie"],
-        Budget {
-            max_running: 1,
-            ..Budget::default()
-        },
-    )
+    let bench = held_with(Budget {
+        max_running: 1,
+        ..Budget::default()
+    })
     .await;
-    let hers = bench.new_thread_for("marie").await;
+    let thread = bench.new_thread().await;
     let child = bench
         .threads
-        .create("marie", StartedBy::Thread(hers), Some(hers), "Mesurer")
+        .create("alix", StartedBy::Thread(thread), Some(thread), "Mesurer")
         .await
         .unwrap()
         .id;
-    bench.start(hers).await;
+    bench.start(thread).await;
     let refused = bench
         .threads
-        .set_account(hers, Some("famille"), &marie())
+        .set_account(thread, Some("work"), &alix())
         .await
         .unwrap_err();
     assert_eq!(
@@ -4639,8 +4237,8 @@ async fn switch_refused_while_a_turn_runs() {
         Some(&fronde_agent::threads::Refusal::Busy)
     );
     bench.gate.notify_waiters();
-    until_idle(&*bench.assistant(hers).await).await;
-    // Alix's thread holds the only agent: the sub-agent's turn waits for it.
+    until_idle(&*bench.assistant(thread).await).await;
+    // Another thread holds the only agent: the sub-agent's turn waits for it.
     bench.start(bench.new_thread().await).await;
     let assistant = bench.assistant(child).await;
     assistant.send(TASK.into()).await;
@@ -4653,14 +4251,14 @@ async fn switch_refused_while_a_turn_runs() {
     .expect("the sub-agent's turn never queued");
     let refused = bench
         .threads
-        .set_account(hers, Some("famille"), &marie())
+        .set_account(thread, Some("work"), &alix())
         .await
         .unwrap_err();
     assert_eq!(
         refusal(&refused),
         Some(&fronde_agent::threads::Refusal::Busy)
     );
-    for id in [hers, child] {
+    for id in [thread, child] {
         assert_eq!(bench.threads.get(id).await.unwrap().unwrap().account, None);
     }
     bench.gate.notify_waiters();
@@ -4670,40 +4268,39 @@ async fn switch_refused_while_a_turn_runs() {
 /// the same session in the same home.
 #[tokio::test]
 async fn switch_stops_idle_agents_and_resumes_the_session() {
-    let bench = bench_on(
+    let bench = bench_with(
         FakeScript {
             resume: true,
             ..FakeScript::default()
         },
         None,
         many(),
-        Some(&["marie"]),
     )
     .await;
-    let hers = bench.new_thread_for("marie").await;
-    let first = bench.start(hers).await;
-    let assistant = bench.assistant(hers).await;
+    let thread = bench.new_thread().await;
+    let first = bench.start(thread).await;
+    let assistant = bench.assistant(thread).await;
     until_idle(&assistant).await;
     assert!(assistant.agent_running());
     bench
         .threads
-        .set_account(hers, Some("famille"), &marie())
+        .set_account(thread, Some("work"), &alix())
         .await
         .unwrap();
     assert!(!assistant.agent_running(), "the agent kept running");
     assert_eq!(bench.status(&first).await, 401);
-    bench.start(hers).await;
+    bench.start(thread).await;
     until_idle(&assistant).await;
     assert_eq!(
-        sign_ins_of(&bench, hers),
-        [on("marie", MARIE_TOKEN), on("famille", FAMILLE_TOKEN)]
+        sign_ins_of(&bench, thread),
+        [on("claude", ALIX_TOKEN), on("work", WORK_TOKEN)]
     );
     let specs: Vec<AgentSpec> = bench
         .specs
         .lock()
         .unwrap()
         .iter()
-        .filter(|spec| spec.thread == hers)
+        .filter(|spec| spec.thread == thread)
         .cloned()
         .collect();
     assert_eq!(specs.len(), 2);
@@ -4717,61 +4314,38 @@ async fn switch_stops_idle_agents_and_resumes_the_session() {
     );
 }
 
-/// A switch names an account the thread's owner may use on its provider: one she may not use
-/// and one that does not exist are refused alike, and the row stays as it was.
+/// A switch names a configured account: any other name is refused, and the row stays as it
+/// was.
 #[tokio::test]
-async fn switch_only_to_an_account_the_owner_may_use() {
-    let bench = shared_bench(&["paul"], many()).await;
-    let hers = bench.new_thread_for("marie").await;
-    let refusals: Vec<_> = {
-        let mut found = Vec::new();
-        for account in ["famille", "claude", "lea", "nope", ""] {
-            let error = bench
-                .threads
-                .set_account(hers, Some(account), &marie())
-                .await
-                .unwrap_err();
-            found.push(refusal(&error).cloned());
-        }
-        found
-    };
-    for found in &refusals {
+async fn switch_only_to_a_configured_account() {
+    let bench = held_with(many()).await;
+    let thread = bench.new_thread().await;
+    for account in ["nope", ""] {
+        let error = bench
+            .threads
+            .set_account(thread, Some(account), &alix())
+            .await
+            .unwrap_err();
         assert_eq!(
-            found.as_ref(),
-            Some(&fronde_agent::threads::Refusal::AccountNotAllowed)
+            refusal(&error),
+            Some(&fronde_agent::threads::Refusal::UnknownAccount)
         );
     }
     assert_eq!(
-        fronde_agent::threads::Refusal::AccountNotAllowed.to_string(),
-        refusals[3].as_ref().unwrap().to_string()
-    );
-    assert_eq!(
-        bench.threads.get(hers).await.unwrap().unwrap().account,
+        bench.threads.get(thread).await.unwrap().unwrap().account,
         None
     );
-    // Her own one is fine, and so is Paul's shared one for him.
-    bench
-        .threads
-        .set_account(hers, Some("marie"), &marie())
-        .await
-        .unwrap();
-    let his = bench.new_thread_for("paul").await;
-    bench
-        .threads
-        .set_account(his, Some("famille"), &paul())
-        .await
-        .unwrap();
 }
 
 /// Only the person a thread is for picks its account: an admin is refused on a member's
 /// thread, and another member does not even find it.
 #[tokio::test]
 async fn only_the_owner_switches() {
-    let bench = shared_bench(&["marie", "paul"], many()).await;
+    let bench = held_with(many()).await;
     let hers = bench.new_thread_for("marie").await;
     let error = bench
         .threads
-        .set_account(hers, Some("famille"), &alix())
+        .set_account(hers, Some("work"), &alix())
         .await
         .unwrap_err();
     assert_eq!(
@@ -4780,7 +4354,7 @@ async fn only_the_owner_switches() {
     );
     let error = bench
         .threads
-        .set_account(hers, Some("famille"), &paul())
+        .set_account(hers, Some("work"), &paul())
         .await
         .unwrap_err();
     assert_eq!(
@@ -4796,17 +4370,17 @@ async fn only_the_owner_switches() {
 /// A sub-agent follows its conversation's account: it is never switched on its own.
 #[tokio::test]
 async fn sub_agent_cannot_switch() {
-    let bench = shared_bench(&["marie"], many()).await;
-    let hers = bench.new_thread_for("marie").await;
+    let bench = held_with(many()).await;
+    let thread = bench.new_thread().await;
     let child = bench
         .threads
-        .create("marie", StartedBy::Thread(hers), Some(hers), "Mesurer")
+        .create("alix", StartedBy::Thread(thread), Some(thread), "Mesurer")
         .await
         .unwrap()
         .id;
     let error = bench
         .threads
-        .set_account(child, Some("famille"), &marie())
+        .set_account(child, Some("work"), &alix())
         .await
         .unwrap_err();
     assert_eq!(
@@ -4819,130 +4393,49 @@ async fn sub_agent_cannot_switch() {
     );
 }
 
-/// Two people on one account share its token and nothing else: each agent has its own home and
-/// working directory, its thread's.
-#[tokio::test]
-async fn shared_account_threads_keep_their_own_home() {
-    let bench = shared_bench(&["marie"], many()).await;
-    let his = bench.new_thread().await;
-    let hers = bench.new_thread_for("marie").await;
-    for (id, user) in [(his, alix()), (hers, marie())] {
-        bench
-            .threads
-            .set_account(id, Some("famille"), &user)
-            .await
-            .unwrap();
-        bench.start(id).await;
-        assert_eq!(sign_ins_of(&bench, id), [on("famille", FAMILLE_TOKEN)]);
-    }
-    let specs = bench.specs.lock().unwrap().clone();
-    let spec_of = |id: ThreadId| specs.iter().find(|spec| spec.thread == id).unwrap();
-    let (his_spec, her_spec) = (spec_of(his), spec_of(hers));
-    assert_ne!(his_spec.home, her_spec.home);
-    assert_ne!(his_spec.cwd, her_spec.cwd);
-    for (id, spec) in [(his, his_spec), (hers, her_spec)] {
-        let dirs = thread_dirs(&bench.data, id);
-        assert_eq!(spec.home, dirs.home);
-        assert_eq!(spec.cwd, dirs.work);
-    }
-    bench.gate.notify_waiters();
-}
-
-/// Sharing an account shares no thread: Marie and Paul both on `famille` see none of each
-/// other's, in the page or through their agents' tools.
-#[tokio::test]
-async fn member_sees_no_thread_through_a_shared_account() {
-    let bench = shared_bench(&["marie", "paul"], many()).await;
-    let hers = bench.new_thread_for("marie").await;
-    let his = bench.new_thread_for("paul").await;
-    bench
-        .threads
-        .set_account(hers, Some("famille"), &marie())
-        .await
-        .unwrap();
-    let her_client = bench
-        .client(&bench.start(hers).await, "claude-code", &[])
-        .await;
-    let his_client = bench
-        .client(&bench.start(his).await, "claude-code", &[])
-        .await;
-    assert_eq!(sign_ins_of(&bench, his), [on("famille", FAMILLE_TOKEN)]);
-    for (user, own, other, client) in [
-        (marie(), hers, his, &her_client),
-        (paul(), his, hers, &his_client),
-    ] {
-        let shown: Vec<ThreadId> = bench
-            .threads
-            .summaries(&user)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|summary| summary.id)
-            .collect();
-        assert!(shown.contains(&own) && !shown.contains(&other), "{shown:?}");
-        let error = bench.threads.visible(other, &user).await.unwrap_err();
-        assert_eq!(
-            refusal(&error),
-            Some(&fronde_agent::threads::Refusal::NotFound)
-        );
-        assert!(listed(client).await.is_empty());
-        let read = call(
-            client,
-            "threads_read",
-            json!({"arguments": {"thread": other.0}}),
-        )
-        .await;
-        assert_eq!(read, no_such_thread());
-    }
-    bench.gate.notify_waiters();
-}
-
-/// The daily counts of sub-agents go to the account each runs on: those of a thread on
-/// `famille` count on `famille`, whoever's thread it is, and never on the owner's own.
+/// The daily counts of sub-agents go to the account each runs on: those of a thread on `work`
+/// count on `work`, never on the default.
 #[tokio::test]
 async fn daily_counts_follow_the_row_account() {
-    let bench = shared_bench(
-        &["marie"],
-        Budget {
-            max_running: 8,
-            limits: Limits {
-                children_per_day: 1,
-                ..Limits::default()
-            },
-            ..Budget::default()
+    let bench = held_with(Budget {
+        max_running: 8,
+        limits: Limits {
+            children_per_day: 1,
+            ..Limits::default()
         },
-    )
+        ..Budget::default()
+    })
     .await;
-    // Alix's thread on `famille` starts the day's one sub-agent there.
-    let his = bench.new_thread().await;
+    // A thread on `work` starts the day's one sub-agent there.
+    let first = bench.new_thread().await;
     bench
         .threads
-        .set_account(his, Some("famille"), &alix())
+        .set_account(first, Some("work"), &alix())
         .await
         .unwrap();
     let client = bench
-        .client(&bench.start(his).await, "claude-code", &[])
+        .client(&bench.start(first).await, "claude-code", &[])
         .await;
     let child = start_child(&client, TASK).await;
     token_of(&bench, child).await;
-    assert_eq!(sign_ins_of(&bench, child), [on("famille", FAMILLE_TOKEN)]);
-    // Her own `claude` has its own count.
+    assert_eq!(sign_ins_of(&bench, child), [on("work", WORK_TOKEN)]);
+    // The default has its own count.
     let main = bench
         .client(&bench.start(ThreadId::MAIN).await, "claude-code", &[])
         .await;
     start_child(&main, TASK).await;
-    // Marie's thread on `famille` finds the day's count spent.
-    let hers = bench.new_thread_for("marie").await;
+    // Another thread on `work` finds the day's count spent.
+    let second = bench.new_thread().await;
     bench
         .threads
-        .set_account(hers, Some("famille"), &marie())
+        .set_account(second, Some("work"), &alix())
         .await
         .unwrap();
-    let her_client = bench
-        .client(&bench.start(hers).await, "claude-code", &[])
+    let second_client = bench
+        .client(&bench.start(second).await, "claude-code", &[])
         .await;
     let refused = call(
-        &her_client,
+        &second_client,
         "threads_start",
         json!({"arguments": {"task": TASK}}),
     )
@@ -4953,11 +4446,5 @@ async fn daily_counts_follow_the_row_account() {
             .is_some_and(|error| error.contains("children_per_day")),
         "{refused}"
     );
-    // On her own account she still may.
-    let mine = bench.new_thread_for("marie").await;
-    let mine_client = bench
-        .client(&bench.start(mine).await, "claude-code", &[])
-        .await;
-    start_child(&mine_client, TASK).await;
     bench.gate.notify_waiters();
 }

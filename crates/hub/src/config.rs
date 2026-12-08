@@ -44,7 +44,7 @@ pub struct Config {
     #[serde(skip)]
     path: Option<PathBuf>,
     /// The sign-in variables ([`sign_in_vars`]) Fronde's environment held when [`load`] read
-    /// the file: the legacy form's owner account reads `CLAUDE_CODE_OAUTH_TOKEN`, and with
+    /// the file: the legacy form's account reads `CLAUDE_CODE_OAUTH_TOKEN`, and with
     /// `[accounts]` each must be an account's (see [`Config::check_inherited`]).
     #[serde(skip)]
     inherited: Vec<String>,
@@ -157,10 +157,10 @@ impl Config {
     }
 
     /// The provider accounts agents sign in with: the `[accounts]` declared, or else the one
-    /// account the legacy form stands for, named [`LEGACY_ACCOUNT`], on Claude, owned by
-    /// `[data] user` and reading `[agent] oauth_token`, else `CLAUDE_CODE_OAUTH_TOKEN` when
-    /// Fronde's environment held it at load, else no token (the agent starts unsigned). Only
-    /// that implicit account may lack a token. The file is never rewritten.
+    /// account the legacy form stands for, named [`LEGACY_ACCOUNT`], on Claude, reading
+    /// `[agent] oauth_token`, else `CLAUDE_CODE_OAUTH_TOKEN` when Fronde's environment held it
+    /// at load, else no token (the agent starts unsigned). Only that implicit account may lack a
+    /// token. The file is never rewritten.
     pub fn accounts(&self) -> Vec<Account> {
         if !self.accounts.is_empty() {
             return self
@@ -169,9 +169,14 @@ impl Config {
                 .map(|(name, account)| Account {
                     name: name.clone(),
                     provider: account.provider.clone(),
-                    owner: account.owner.clone(),
-                    users: account.users.clone(),
-                    default_for: account.default_for.clone(),
+                    // The only account of a provider is its default without the key.
+                    default: account.default
+                        || self
+                            .accounts
+                            .values()
+                            .filter(|other| other.provider == account.provider)
+                            .count()
+                            == 1,
                     token: account.oauth_token.clone(),
                     form: AccountForm::Declared,
                 })
@@ -190,37 +195,10 @@ impl Config {
         vec![Account {
             name: LEGACY_ACCOUNT.to_owned(),
             provider: "claude".to_owned(),
-            owner: self.data.user.clone(),
-            users: Vec::new(),
-            default_for: Vec::new(),
+            default: true,
             token,
             form,
         }]
-    }
-
-    /// Whether `user` may run threads on the account named `account`: they own it or its
-    /// `users` lists them.
-    pub fn may_use(&self, user: &str, account: &str) -> bool {
-        self.accounts()
-            .iter()
-            .any(|found| found.name == account && found.usable_by(user))
-    }
-
-    /// `user`'s default account on `provider`: the one whose `default_for` names them, else the
-    /// only one of that provider they may use, else none (the load rules leave no other case).
-    pub fn default_account(&self, user: &str, provider: &str) -> Option<Account> {
-        let mut usable: Vec<Account> = self
-            .accounts()
-            .into_iter()
-            .filter(|account| account.provider == provider && account.usable_by(user))
-            .collect();
-        if let Some(named) = usable
-            .iter()
-            .position(|account| account.default_for.iter().any(|name| name == user))
-        {
-            return Some(usable.swap_remove(named));
-        }
-        (usable.len() == 1).then(|| usable.remove(0))
     }
 
     /// With `[accounts]`, refuses a sign-in variable in Fronde's environment that no account
@@ -369,21 +347,16 @@ fn look(name: &str) -> String {
         .collect()
 }
 
-/// `[accounts.<name>]`: a subscription of one provider, its owner's, which the people it lists
-/// may use too.
+/// `[accounts.<name>]`: a subscription of one provider.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccountConfig {
     /// One of [`PROVIDERS`].
     pub provider: String,
-    /// The subscriber: whose subscription it is, whose `[threads] reserve` applies on it.
-    pub owner: String,
-    /// The other people who may run threads on it.
+    /// The account threads of its provider run on, unless one is picked for a thread. Needed
+    /// when a provider has several accounts.
     #[serde(default)]
-    pub users: Vec<String>,
-    /// The people whose default account it is on its provider.
-    #[serde(default)]
-    pub default_for: Vec<String>,
+    pub default: bool,
     /// The token `claude setup-token` printed; a stored one is stored for [`CLAUDE_ORIGIN`].
     /// Required: an `Option` only so that its absence is refused with how to fix it.
     pub oauth_token: Option<Secret>,
@@ -400,23 +373,12 @@ pub const INHERITED_SIGN_IN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 pub struct Account {
     pub name: String,
     pub provider: String,
-    /// The subscriber, the user it belongs to.
-    pub owner: String,
-    /// The other people who may use it; none for the legacy form.
-    pub users: Vec<String>,
-    /// The people whose default account it is on its provider; none for the legacy form.
-    pub default_for: Vec<String>,
+    /// Whether it is its provider's default.
+    pub default: bool,
     /// Where its token comes from; `None` only for the legacy form without a token.
     pub token: Option<Secret>,
     /// Which part of the file it was read from.
     pub form: AccountForm,
-}
-
-impl Account {
-    /// Whether `user` may run threads on it: they own it or `users` lists them.
-    pub fn usable_by(&self, user: &str) -> bool {
-        self.owner == user || self.users.iter().any(|name| name == user)
-    }
 }
 
 /// Where an [`Account`] was read from.
@@ -1724,23 +1686,15 @@ fn check_accounts(config: &Config) -> anyhow::Result<()> {
     if config.agent.oauth_token.is_some() {
         bail!(
             "[agent] oauth_token and [accounts] are both set: move the token to the oauth_token \
-             of its owner's account, [accounts.<name>] oauth_token, and remove it from [agent]"
+             of an account, [accounts.<name>] oauth_token, and remove it from [agent]"
         );
     }
-    let users = config.user_names();
     for (name, account) in &config.accounts {
         if !is_valid_name(name) {
             bail!("[accounts.{name:?}]: an account's name must match ^[a-z][a-z0-9_]{{0,63}}$");
         }
         check_provider(&account.provider)
             .with_context(|| format!("[accounts.{name}] provider = {:?}", account.provider))?;
-        let owner = &account.owner;
-        if !users.iter().any(|user| user == owner) {
-            bail!(
-                "[accounts.{name}] owner = {owner:?} is not a user; name one of: {}",
-                users.join(", ")
-            );
-        }
         let Some(token) = &account.oauth_token else {
             bail!(
                 "[accounts.{name}] has no oauth_token: set oauth_token = {{ stored = \"…\" }}, \
@@ -1751,95 +1705,45 @@ fn check_accounts(config: &Config) -> anyhow::Result<()> {
             fronde_db::secrets::check_name(stored)
                 .with_context(|| format!("[accounts.{name}] oauth_token"))?;
         }
-        // The usage readings kept before accounts are the legacy account's, the owner's.
-        if name == LEGACY_ACCOUNT && *owner != config.data.user {
-            bail!(
-                "[accounts.{LEGACY_ACCOUNT}] belongs to {owner}, but that name is the owner's \
-                 account of the legacy form, [data] user = {:?}: give {owner}'s account another \
-                 name",
-                config.data.user
-            );
-        }
-        for (i, user) in account.users.iter().enumerate() {
-            if !users.contains(user) {
-                bail!(
-                    "[accounts.{name}] users names {user:?}, who is not a user; name one of: {}",
-                    users.join(", ")
-                );
-            }
-            if user == owner {
-                bail!(
-                    "[accounts.{name}] users names {user:?}, its owner, who may always use it: \
-                     remove them from users"
-                );
-            }
-            if account.users[..i].contains(user) {
-                bail!("[accounts.{name}] users names {user:?} twice: remove one");
-            }
-        }
-        for (i, user) in account.default_for.iter().enumerate() {
-            if user != owner && !account.users.contains(user) {
-                bail!(
-                    "[accounts.{name}] default_for names {user:?}, who may not use it: add them \
-                     to its users, or remove them from default_for"
-                );
-            }
-            if account.default_for[..i].contains(user) {
-                bail!("[accounts.{name}] default_for names {user:?} twice: remove one");
-            }
-        }
     }
-    check_defaults(config, &users)
+    check_defaults(config)
 }
 
-/// Each person has at most one default account per provider, and one exactly when they may use
-/// several: Fronde never picks who pays, and adding someone to an account never changes their
-/// default silently.
-fn check_defaults(config: &Config, users: &[String]) -> anyhow::Result<()> {
+/// A provider with several accounts has exactly one default: Fronde never picks which
+/// subscription pays.
+fn check_defaults(config: &Config) -> anyhow::Result<()> {
     let providers: std::collections::BTreeSet<&str> = config
         .accounts
         .values()
         .map(|account| account.provider.as_str())
         .collect();
-    for user in users {
-        for &provider in &providers {
-            let usable: Vec<&str> = config
-                .accounts
+    for provider in providers {
+        let accounts: Vec<(&str, bool)> = config
+            .accounts
+            .iter()
+            .filter(|(_, account)| account.provider == provider)
+            .map(|(name, account)| (name.as_str(), account.default))
+            .collect();
+        let defaults: Vec<&str> = accounts
+            .iter()
+            .filter(|(_, default)| *default)
+            .map(|(name, _)| *name)
+            .collect();
+        if let [first, second, ..] = defaults[..] {
+            bail!(
+                "[accounts.{first}] and [accounts.{second}] are both default = true on \
+                 {provider}: a provider has one default account; remove the key from one"
+            );
+        }
+        if accounts.len() > 1 && defaults.is_empty() {
+            let listed: Vec<String> = accounts
                 .iter()
-                .filter(|(_, account)| {
-                    account.provider == provider
-                        && (account.owner == *user || account.users.contains(user))
-                })
-                .map(|(name, _)| name.as_str())
+                .map(|(name, _)| format!("[accounts.{name}]"))
                 .collect();
-            let defaults: Vec<&str> = usable
-                .iter()
-                .copied()
-                .filter(|name| config.accounts[*name].default_for.contains(user))
-                .collect();
-            if let [first, second, ..] = defaults[..] {
-                bail!(
-                    "[accounts.{first}] default_for and [accounts.{second}] default_for both name \
-                     {user:?} on {provider}: a person has one default account per provider; \
-                     remove them from one"
-                );
-            }
-            if usable.len() > 1 && defaults.is_empty() {
-                let listed: Vec<String> = usable
-                    .iter()
-                    .map(|name| format!("[accounts.{name}]"))
-                    .collect();
-                let listed = match listed.split_last() {
-                    Some((last, rest)) if !rest.is_empty() => {
-                        format!("{} and {last}", rest.join(", "))
-                    }
-                    _ => listed.join(""),
-                };
-                bail!(
-                    "{user:?} may use {listed} on {provider}, and none is named their default: \
-                     add default_for = [{user:?}] to the one their threads run on by default"
-                );
-            }
+            bail!(
+                "{} are on {provider} and none is the default: set default = true on one",
+                listed.join(", ")
+            );
         }
     }
     Ok(())
@@ -1860,6 +1764,19 @@ fn replaced_sections(text: &str) -> anyhow::Result<()> {
              have read its manifest. See the \"Configure the calendar\" guide.",
             calendar_source(old)
         );
+    }
+    if let Some(toml::Value::Table(accounts)) = table.get("accounts") {
+        for (name, account) in accounts {
+            if let Some(key) = ["owner", "users", "default_for"]
+                .into_iter()
+                .find(|key| account.get(key).is_some())
+            {
+                bail!(
+                    "[accounts.{name}] {key} is gone: accounts are not shared. Remove `owner`, \
+                     `users` and `default_for`; mark one account of each provider `default = true`"
+                );
+            }
+        }
     }
     if table.contains_key("mcp") {
         bail!(

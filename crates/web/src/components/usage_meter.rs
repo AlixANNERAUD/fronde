@@ -34,42 +34,24 @@ fn level_word(level: Level) -> &'static str {
     }
 }
 
-/// The meter of `usage`: the pill is the page's user's own account's; its panel lists that
-/// account's windows, then, for an admin, every other account's by name. Nothing without a
-/// window read.
+/// The meter of `usage`: the pill is the default account's, its panel lists that account's
+/// windows. Nothing without a window read.
 #[component]
 pub fn UsageMeter(usage: Usage) -> Element {
     let mut shown = use_signal(|| false);
     let reserve = usage.reserve;
     // Read at each render, opening the panel included: the pause line and the ages follow the
     // clock, a reset passed since the last reading among them.
-    let own = usage.own.first().and_then(|reading| {
+    let reading = usage.readings.first().and_then(|reading| {
         let (now, _) = now_and_offset(reading.known_since);
         meter(reading, reserve, now, &offset_at)
     });
-    let others: Vec<(String, Meter)> = usage
-        .others
-        .iter()
-        .filter_map(|reading| {
-            let (now, _) = now_and_offset(reading.known_since);
-            Some((
-                reading.account.clone(),
-                meter(reading, reserve, now, &offset_at)?,
-            ))
-        })
-        .collect();
-    let (pill_text, level, label) = match (&own, others.is_empty()) {
-        (Some(own), _) => (own.pill.clone(), own.level, own.label.clone()),
-        (None, false) => (
-            "Abonnements".to_owned(),
-            Level::Low,
-            "pas encore de relevé pour le tien".to_owned(),
-        ),
-        (None, true) => return rsx! {},
+    let Some(reading) = reading else {
+        return rsx! {};
     };
     let pill = format!(
         "inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-3 text-xs font-medium whitespace-nowrap tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-8 {}",
-        level_class(level)
+        level_class(reading.level)
     );
     rsx! {
         div {
@@ -86,12 +68,12 @@ pub fn UsageMeter(usage: Usage) -> Element {
                 id: BUTTON,
                 r#type: "button",
                 class: pill,
-                "data-level": "{level:?}",
-                aria_label: "Abonnement : {label}",
+                "data-level": "{reading.level:?}",
+                aria_label: "Abonnement : {reading.label}",
                 aria_expanded: if shown() { "true" } else { "false" },
                 aria_controls: PANEL,
                 onclick: move |_| shown.toggle(),
-                "{pill_text}"
+                "{reading.pill}"
             }
             if shown() {
                 // A tap anywhere else closes the panel.
@@ -105,28 +87,7 @@ pub fn UsageMeter(usage: Usage) -> Element {
                     role: "group",
                     aria_label: "Utilisation de l'abonnement",
                     class: "bg-popover text-popover-foreground absolute top-full right-0 z-20 mt-1 flex max-h-[70dvh] w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto rounded-md border p-3 text-sm shadow-md",
-                    if let Some(own) = own {
-                        MeterDetails { meter: own }
-                    } else {
-                        p { class: "text-muted-foreground text-xs",
-                            "Pas encore de relevé pour ton abonnement."
-                        }
-                    }
-                    for (account, other) in others {
-                        section {
-                            key: "{account}",
-                            class: "flex flex-col gap-2 border-t pt-2",
-                            aria_label: "Compte {account}",
-                            div { class: "flex items-baseline justify-between gap-2",
-                                h3 { class: "font-medium", "Compte {account}" }
-                                span {
-                                    class: "rounded-full px-2 text-xs tabular-nums {level_class(other.level)}",
-                                    "{other.pill}"
-                                }
-                            }
-                            MeterDetails { meter: other.clone() }
-                        }
-                    }
+                    MeterDetails { meter: reading.clone() }
                 }
             }
         }
@@ -196,12 +157,11 @@ mod tests {
         }
     }
 
-    /// The usage a page gets with `reading` its user's own, under a reserve of 30 %.
-    fn own(reading: AccountUsage) -> Usage {
+    /// The usage a page gets with `reading`, under a reserve of 30 %.
+    fn usage_of(reading: AccountUsage) -> Usage {
         Usage {
             reserve: 30,
-            own: vec![reading],
-            others: Vec::new(),
+            readings: vec![reading],
         }
     }
 
@@ -212,7 +172,7 @@ mod tests {
     }
 
     fn render(usage: AccountUsage) -> String {
-        render_usage(own(usage))
+        render_usage(usage_of(usage))
     }
 
     /// The pill's text and colour follow the level, with its words for a screen reader.
@@ -255,12 +215,11 @@ mod tests {
             windows: Vec::new(),
         };
         assert_eq!(render(empty.clone()), "");
-        // Nor without any reading at all, or with only empty ones of others.
+        // Nor without any reading at all.
         assert_eq!(
             render_usage(Usage {
                 reserve: 30,
-                own: Vec::new(),
-                others: vec![empty],
+                readings: Vec::new(),
             }),
             ""
         );
@@ -278,7 +237,9 @@ mod tests {
         ));
         let mut page = Live::new(VirtualDom::new_with_props(
             UsageMeter,
-            UsageMeterProps { usage: own(usage) },
+            UsageMeterProps {
+                usage: usage_of(usage),
+            },
         ));
         assert!(
             !page.html().contains(r#"id="usage-panel""#),
@@ -302,80 +263,11 @@ mod tests {
         }
         assert!(!html.contains("<b>x</b>"), "{html}");
         assert!(html.contains(r#"aria-expanded="true""#), "{html}");
-        // A page that gets only its own account's lists no other.
-        assert!(!html.contains("Compte "), "{html}");
         page.key("usage-meter-box", Key::Escape, Code::Escape);
         assert!(
             !page.html().contains(r#"id="usage-panel""#),
             "closed by Escape"
         );
-    }
-
-    /// An admin's panel lists every other account's windows under its name, after their own.
-    #[test]
-    fn admin_panel_lists_every_account() {
-        let mut hers = reading(Some(0.72), None);
-        hers.account = "marie".into();
-        let mut odd = reading(Some(0.1), None);
-        odd.account = "<b>paul</b>".into();
-        let mut page = Live::new(VirtualDom::new_with_props(
-            UsageMeter,
-            UsageMeterProps {
-                usage: Usage {
-                    reserve: 30,
-                    own: vec![reading(Some(0.42), None)],
-                    others: vec![hers, odd],
-                },
-            },
-        ));
-        // The pill is the admin's own account's.
-        assert!(
-            page.html().contains(">5 h 42 %</button>"),
-            "{}",
-            page.html()
-        );
-        page.click("usage-meter");
-        let html = page.html();
-        let (mine, rest) = html.split_once("Compte marie").expect("her account listed");
-        assert!(mine.contains("42 % utilisé"), "{html}");
-        assert!(rest.contains("5 h 72 %"), "{html}");
-        assert!(rest.contains("72 % utilisé"), "{html}");
-        assert!(rest.contains("réserve atteinte"), "{html}");
-        assert!(
-            html.contains("Compte &#60;b&#62;paul&#60;/b&#62;"),
-            "{html}"
-        );
-        assert!(!html.contains("<b>paul</b>"), "{html}");
-    }
-
-    /// An admin whose own account has no reading yet still reaches the others' from the pill.
-    #[test]
-    fn admin_without_a_reading_sees_the_others() {
-        let mut hers = reading(Some(0.72), None);
-        hers.account = "marie".into();
-        let mut page = Live::new(VirtualDom::new_with_props(
-            UsageMeter,
-            UsageMeterProps {
-                usage: Usage {
-                    reserve: 30,
-                    own: Vec::new(),
-                    others: vec![hers],
-                },
-            },
-        ));
-        assert!(
-            page.html().contains(">Abonnements</button>"),
-            "{}",
-            page.html()
-        );
-        page.click("usage-meter");
-        let html = page.html();
-        assert!(
-            html.contains("Pas encore de relevé pour ton abonnement."),
-            "{html}"
-        );
-        assert!(html.contains("Compte marie"), "{html}");
-        assert!(html.contains("72 % utilisé"), "{html}");
     }
 
     #[component]
@@ -396,14 +288,14 @@ mod tests {
         dioxus_ssr::render(&dom)
     }
 
-    /// The chat's header shows the meter when the page got a usage it may see; a page that
-    /// got none shows none.
+    /// The chat's header shows the meter when the page got a usage; a page that got none
+    /// shows none.
     #[test]
     fn header_shows_the_meter_to_whom_gets_the_usage() {
-        let admin = header(Some(own(reading(Some(0.42), None))));
-        assert!(admin.contains(r#"id="usage-meter""#), "{admin}");
-        assert!(admin.contains(">5 h 42 %</button>"), "{admin}");
-        let family = header(None);
-        assert!(!family.contains("usage-meter"), "{family}");
+        let read = header(Some(usage_of(reading(Some(0.42), None))));
+        assert!(read.contains(r#"id="usage-meter""#), "{read}");
+        assert!(read.contains(">5 h 42 %</button>"), "{read}");
+        let unread = header(None);
+        assert!(!unread.contains("usage-meter"), "{unread}");
     }
 }

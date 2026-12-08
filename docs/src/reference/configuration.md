@@ -351,88 +351,53 @@ user, `[data] user`, an admin, signing in with `[web] password`.
 
 ## `[accounts.<name>]`
 
-Optional. The provider subscriptions the agents sign in with, one section per account. An
-account's `owner` is its subscriber: the person whose subscription it is, whose `[threads]
-reserve` applies on it. Every agent Fronde starts for a thread of theirs (their threads, their
-sub-agents, the turns a sub-agent's result wakes) signs in with an account's token, read again at
-each start, and with no one else's. A person without an account on a provider gets no agent
-there: the thread says « Aucun abonnement Claude n'est relié à ton compte : demande à
-l'administrateur. », and nothing falls back to the owner's account. Who may use which account is
-read from the file at start: a change applies at each agent's next start after a restart.
+Optional. The provider subscriptions the agents sign in with, one section per account. Every
+agent Fronde starts for a thread (your threads, their sub-agents, the turns a sub-agent's result
+wakes) signs in with an account's token. Fronde reads the token again at each start of an agent.
 
-One account may be used by several people, and one person may use several accounts of one
-provider (their own Claude and a family one): a person **may use** an account they own or that
-lists them in `users`. Their **default account** on a provider is the one whose `default_for`
-names them, or else the only account of that provider they may use. Each thread runs on one
-account its owner may use: the one its owner picked for it, kept with the thread, else their
-default, looked up at each start, so that a default changed in the file applies at the next
-start. A sub-agent runs on its conversation's account. A pick the owner may no longer use (they
-left the account's `users`, or the account is gone) refuses the thread's messages with « Tu n'as
-plus accès à l'abonnement « famille » : choisis-en un autre dans le menu de la conversation. »,
-and never falls back to the default; restoring the file restores the thread. Picking an account
-from the page is **planned**. Sharing an account shares its usage windows, its reserve and its
-daily counts, never a conversation, a home, a session or a credential (see
-[One subscription, several people](../explanation/subscriptions.md#one-subscription-several-people)).
+A provider can have several accounts, such as a personal one and one for work. One of them is its
+**default**. Each thread runs on the account picked for it, kept with the thread, else on the
+default of its provider. Fronde looks up the default at each start, so a default changed in the
+file applies after a restart. A sub-agent runs on its conversation's account. A pick that names an
+account no longer in the file runs on the default. Picking an account from the page is
+**planned**.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `provider` | string | required | The provider the subscription is for: `"claude"`, the only one configured. Codex and Gemini/Antigravity are refused as planned. |
-| `owner` | string | required | The subscriber: one of [`[users]`](#usersname), or `[data] user` without them. |
-| `users` | list of strings | `[]` | The other people who may run threads on it, each one of [`[users]`](#usersname). |
-| `default_for` | list of strings | `[]` | The people whose default account it is on its provider, each its owner or one of its `users`. |
-| `oauth_token` | secret | required | The token `claude setup-token` prints, run in the owner's own home and signed in with the owner's own Claude account: `{ stored = "…" }` (stored with `fronde secret set <name> --origin https://api.anthropic.com`), `{ file = "…" }` or `{ env = "…" }`. Fronde reads it at each start of an agent that runs on the account and gives it as `CLAUDE_CODE_OAUTH_TOKEN`, through their environment only. |
+| `default` | boolean | `false` | Whether the account is its provider's default. When a provider has one account, that account is the default without the key. |
+| `oauth_token` | secret | required | The token `claude setup-token` prints, run in your own home and signed in with the Claude account of the subscription: `{ stored = "…" }` (stored with `fronde secret set <name> --origin https://api.anthropic.com`), `{ file = "…" }` or `{ env = "…" }`. Fronde reads it at each start of an agent that runs on the account and gives it as `CLAUDE_CODE_OAUTH_TOKEN`, through the environment only. |
 
 The name matches `^[a-z][a-z0-9_]{0,63}$`. Fronde refuses, naming the keys:
 
-- an `owner` who is not a user;
-- a `users` entry who is not a user, is the owner, or comes twice;
-- a `default_for` entry who may not use the account, or comes twice;
-- a person named in the `default_for` of two accounts of one provider;
-- a person who may use two or more accounts of one provider and is named in none of their
-  `default_for`: the refusal names the accounts and says to add them to one `default_for`, so that
-  adding someone to an account never changes their default silently;
+- two accounts of one provider with `default = true`;
+- two or more accounts of one provider with none marked `default = true`;
 - two accounts reading one token, or an account reading another credential's secret (see
-  [`[users.<name>]`](#usersname)), since one token would then sign both in: sharing goes
-  through `users`, never through a shared token;
-- `[accounts.claude]`, the legacy form's name, owned by anyone but `[data] user`;
+  [`[users.<name>]`](#usersname));
 - an account without `oauth_token`;
-- `[agent] oauth_token` with `[accounts]`: move the token to the owner's account.
+- `[agent] oauth_token` with `[accounts]`: move the token to an account;
+- `owner`, `users` or `default_for`, which earlier versions used to share accounts: remove them,
+  and mark one account of each provider `default = true`.
 
 ```toml
-[data]
-user = "alix"
-
-# [users.alix], an admin, [users.marie] and [users.paul], as above.
-
-[accounts.alix]
+[accounts.personal]
 provider = "claude"
-owner = "alix"
-default_for = ["alix"]                 # alix may use alix and famille: name her default
-oauth_token = { stored = "claude_alix" }
+default = true
+oauth_token = { stored = "claude_personal" }
 
-[accounts.famille]
+[accounts.work]
 provider = "claude"
-owner = "alix"
-users = ["marie", "paul"]              # who else may run threads on it
-default_for = ["marie", "paul"]
-oauth_token = { stored = "claude_famille" }
-
-[accounts.marie]
-provider = "claude"
-owner = "marie"
-oauth_token = { stored = "claude_marie" }
+oauth_token = { stored = "claude_work" }
 ```
-
-Without `users`, an account is its owner's alone, as before sharing existed.
 
 ### The legacy form
 
 A file without `[accounts]` keeps working, and is never rewritten: Fronde reads it as one account,
-named `claude`, on Claude, owned by `[data] user`, whose token is `[agent] oauth_token`; without
-it, `CLAUDE_CODE_OAUTH_TOKEN` when Fronde's own environment holds it (the
-[Docker](../how-to/run-in-docker.md) set-up), which Fronde reads and gives the agent as an account's
-token, with a warning at start saying to name it; without either, the agent starts unsigned and
-uses the sign-in kept in its home. It is its owner's alone: no `users`, no `default_for`.
+named `claude`, on Claude, whose token is `[agent] oauth_token`; without it,
+`CLAUDE_CODE_OAUTH_TOKEN` when Fronde's own environment holds it (the
+[Docker](../how-to/run-in-docker.md) set-up), which Fronde reads and gives the agent as an
+account's token, with a warning at start saying to name it; without either, the agent starts
+unsigned and uses the sign-in kept in its home.
 
 With `[accounts]`, `fronde check` and `fronde serve` refuse to start while Fronde's environment
 holds a variable an agent signs in with (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`,
@@ -458,7 +423,7 @@ Codex and Gemini/Antigravity are planned".
 | `env` | table of strings | `{}` | Extra environment variables, in plain text: never a secret. The agent does not inherit Fronde's environment: it gets `PATH`, the locale (`LANG`, `LANGUAGE`, `LC_*`), `TZ`, the proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, in either case) and CA variables (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) when set, these, and `HOME` and `TMPDIR`, which Fronde sets to its own home (see [Data directory](data-directory.md)). Never a `{ env = "…" }` secret's variable, even one whose name matches. No `CLAUDE_*` variable is inherited: set the ones the agent needs here (`CLAUDE_CODE_EXECUTABLE`). `HOME`, `TMPDIR`, `CREDENTIALS_DIRECTORY`, `CLAUDE_CONFIG_DIR` (one Claude directory would sign every thread in alike), `XDG_*` and `DBUS_*` cannot be set here, nor the variables that decide how an agent signs in (`CLAUDE_CODE_OAUTH_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, any `ANTHROPIC_*`, `CLAUDE_CODE_USE_*`, `CLAUDE_CODE_OAUTH_*`, `CLAUDE_CODE_API_KEY_*` or `CLAUDE_CODE_CLIENT_*`): only an account's `oauth_token` signs an agent in. |
 | `sandbox` | boolean | `true` | Confine the agent with Landlock and seccomp (see [Where the agent runs](../explanation/security.md#where-the-agent-runs)). On a kernel that cannot (no Landlock, or ABI 1 or 2, before Linux 6.2), the agent does not start. `false` runs it unconfined, with access to everything your user can read and write, and Fronde logs a warning at every start; it is refused once `[users]` lists a second person, an admin too, or `[accounts]` a second account: an unconfined agent of one could read the other's files and token. |
 | `read` | array of paths | `[]` | More directories the confined agent may read and run programs from, besides the system's, its `PATH` and the adapter's install. A relative path is read from the configuration file's directory. One that equals or contains the data directory, the configuration's directory, a secret file or systemd's credentials is an error. Use it for a Claude Code installed elsewhere (`CLAUDE_CODE_EXECUTABLE`) or a Node.js outside the `PATH`. Only the owner's agents (`[data] user`'s threads) get it. |
-| `oauth_token` | secret | none | The legacy form of the owner's account (see [The legacy form](#the-legacy-form)): the token `claude setup-token` prints, as `{ file = "…" }`, `{ env = "…" }` or `{ stored = "…" }` (stored with `fronde secret set <name> --origin https://api.anthropic.com`). Fronde reads it at each start of the agent and gives it as `CLAUDE_CODE_OAUTH_TOKEN`, through its environment only. Refused with `[accounts]`. See [Sign Fronde in to Claude](../how-to/sign-in-to-claude.md). |
+| `oauth_token` | secret | none | The legacy form of the account (see [The legacy form](#the-legacy-form)): the token `claude setup-token` prints, as `{ file = "…" }`, `{ env = "…" }` or `{ stored = "…" }` (stored with `fronde secret set <name> --origin https://api.anthropic.com`). Fronde reads it at each start of the agent and gives it as `CLAUDE_CODE_OAUTH_TOKEN`, through its environment only. Refused with `[accounts]`. See [Sign Fronde in to Claude](../how-to/sign-in-to-claude.md). |
 | `builtin_tools` | array of strings | `["WebSearch", "WebFetch"]` | Claude Code's own tools the agent may use besides the hub's. Only `WebSearch` and `WebFetch` are allowed; `[]` for none. `AskUserQuestion` is always on, never allowed up front: it asks you through a card. |
 
 There is no setting for the model: each thread runs on the agent's default unless it was given

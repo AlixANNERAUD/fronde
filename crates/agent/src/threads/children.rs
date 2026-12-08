@@ -24,7 +24,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::{StartedBy, ThreadId, ThreadRow, Threads, Unbound, lock};
+use super::{StartedBy, ThreadId, ThreadRow, Threads, lock};
 use crate::assistant::{Assistant, Refused};
 use crate::log::{Entry, Event, TurnOutcome};
 
@@ -519,11 +519,8 @@ pub enum Delegation {
     Provider { given: String, configured: String },
     /// The caller's turn that made the call ended before it went through.
     TurnOver,
-    /// The thread's owner has no account on the provider: no sub-agent runs for them.
-    NoAccount { owner: String, provider: String },
-    /// The thread's conversation is set to an account its owner may no longer use: nothing
-    /// runs in it until another is picked.
-    AccountNotAllowed { account: String },
+    /// No account is configured for the provider: no sub-agent runs on it.
+    NoAccount { provider: String },
     /// The thread's owner is no longer a user: it is read-only.
     NoOwner,
     /// The owner's reserve of a subscription window is reached (`[threads] reserve`): `window`,
@@ -607,16 +604,10 @@ impl std::fmt::Display for Delegation {
             Self::NoOwner => f.write_str(
                 "this thread belongs to someone who is no longer a user: it is read-only",
             ),
-            Self::NoAccount { owner, provider } => write!(
+            Self::NoAccount { provider } => write!(
                 f,
-                "{owner} has no {provider} account, so no sub-agent runs for this conversation; \
+                "no {provider} account is configured, so no sub-agent runs for this conversation; \
                  do the task yourself"
-            ),
-            Self::AccountNotAllowed { account } => write!(
-                f,
-                "this conversation is set to the subscription {account}, which its owner may no \
-                 longer use, so no sub-agent runs for it; do the task yourself, and tell the \
-                 user to pick another subscription in the conversation's menu"
             ),
             Self::Reserve {
                 window,
@@ -708,41 +699,16 @@ impl Threads {
         fronde_protocol::usage::background(usage.as_ref(), self.limits().reserve, Utc::now())
     }
 
-    /// The latest usage of `user`'s own subscription accounts ([`Threads::usage_is_own`]), one
-    /// per configured provider read so far: what the chat's meter shows that user. Empty
-    /// without a usage book or a reading, and for a user without an account.
-    pub fn usage_of(&self, user: &str) -> Vec<fronde_protocol::usage::AccountUsage> {
-        self.usage_where(|account| self.usage_is_own(user, account))
-    }
-
-    /// The latest usage of every configured account but `user`'s own
-    /// ([`Threads::usage_is_own`]), by account name: what an admin's meter lists besides their
-    /// own. Never ask it for anyone else.
-    pub fn usage_of_others(&self, user: &str) -> Vec<fronde_protocol::usage::AccountUsage> {
-        self.usage_where(|account| !self.usage_is_own(user, account))
-    }
-
-    /// Whether `account` is one of `user`'s own, whose usage their meter's pill shows: their
-    /// default on a configured provider. The one predicate [`Threads::usage_of`] and
-    /// [`Threads::usage_of_others`] split the accounts by.
-    fn usage_is_own(&self, user: &str, account: &str) -> bool {
-        self.providers()
-            .into_iter()
-            .any(|provider| self.resolve_on(user, provider, None).as_deref() == Ok(account))
-    }
-
-    /// The latest reading of each configured account `keep` keeps, by account name.
-    fn usage_where(
-        &self,
-        keep: impl Fn(&str) -> bool,
-    ) -> Vec<fronde_protocol::usage::AccountUsage> {
+    /// The latest usage of each provider's default account, as far as it was read: what the
+    /// chat's meter shows. Empty without a usage book or a reading.
+    pub fn usage(&self) -> Vec<fronde_protocol::usage::AccountUsage> {
         let Some(book) = &self.spec.usage else {
             return Vec::new();
         };
-        self.account_names()
+        self.providers()
             .into_iter()
-            .filter(|account| keep(account))
-            .filter_map(|account| book.get(&account))
+            .filter_map(|provider| self.accounts().default_of(provider))
+            .filter_map(|binding| book.get(&binding.account))
             .collect()
     }
 
@@ -752,21 +718,16 @@ impl Threads {
     }
 
     /// The account a thread of `owner` on `provider` picked onto `chosen` runs on
-    /// ([`Threads::resolve_on`]), or [`Delegation::NoAccount`] or
-    /// [`Delegation::AccountNotAllowed`].
+    /// ([`Threads::account_on`]), or [`Delegation::NoAccount`].
     fn account_or_refuse(
         &self,
         owner: &str,
         provider: &str,
         chosen: Option<&str>,
     ) -> Result<String, Delegation> {
-        self.resolve_on(owner, provider, chosen)
-            .map_err(|unbound| match unbound {
-                Unbound::NoAccount => Delegation::NoAccount {
-                    owner: owner.to_owned(),
-                    provider: provider.to_owned(),
-                },
-                Unbound::NotAllowed { account } => Delegation::AccountNotAllowed { account },
+        self.account_on(owner, provider, chosen)
+            .ok_or_else(|| Delegation::NoAccount {
+                provider: provider.to_owned(),
             })
     }
 
@@ -866,9 +827,9 @@ impl Threads {
         let on_account = started
             .iter()
             .filter(|(owner, provider, chosen)| {
-                self.resolve_on(owner, provider, chosen.as_deref())
+                self.account_on(owner, provider, chosen.as_deref())
                     .as_deref()
-                    == Ok(account)
+                    == Some(account)
             })
             .count();
         Ok(u64::try_from(on_account).unwrap_or(u64::MAX))
@@ -908,10 +869,7 @@ impl Threads {
             .await?
             .into_iter()
             .map(|(topic, owner, provider, chosen)| {
-                (
-                    topic,
-                    self.resolve_on(&owner, &provider, chosen.as_deref()).ok(),
-                )
+                (topic, self.account_on(&owner, &provider, chosen.as_deref()))
             })
             .collect();
         Ok(by_topic
@@ -1081,7 +1039,7 @@ impl Threads {
         // Under the start lock: two starts never both pass. The owner's reserve first, from
         // Fronde's own book: nothing the agent says changes it.
         // The sub-agent spends the account it will run on: its parent's, which it copies, on
-        // the parent's provider; its owner's default on another. Nothing when that is none.
+        // the parent's provider; the default on another. Nothing when that is none.
         let chosen = parent_row
             .account
             .as_deref()

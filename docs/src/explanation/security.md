@@ -486,30 +486,25 @@ thread's first message, with its own directories, its own sandbox and its own hu
   thread is made under another only for that thread's owner, and no `threads_*` call, archive,
   nor a sub-agent's result, crosses from one person's threads to another's: another person's
   thread is answered as one that does not exist. Each person signs in as themselves: their page lists, opens and
-  writes to their own threads only, answers their own cards only, and gets the usage readings of
-  their own account only, never anyone else's; an admin's page sees every thread and every
-  account's readings.
-- **Which token reaches which agent.** A thread runs on one account its owner may use (they
-  subscribe to it, or its `users` list them): the one its owner picked for it, stored in its row,
-  else their default for the thread's provider, looked up at each start. Nothing else chooses it:
-  no tool argument (`threads_start` takes no account), agent, header, card or `_meta`, and only the
-  thread's owner may change a pick, an admin included, never while a turn runs in its tree. A
-  sub-agent copies its parent's pick when it is made and a switch moves the whole tree, so a tree
-  runs on its root thread's account; a wake turn runs in its parent's own thread, on the
-  parent's. The account is resolved again at each start, before anything starts: when the owner
-  has no account on the provider, may no longer use the one picked, or is no longer a user (or the
-  account's stored token is not stored yet), no hub token is made, no process starts, the thread
-  says why and the turn fails; nothing falls back to another account, the owner's default
-  included. Only the legacy form's account, the owner's,
-  may lack a token, and its agent then starts unsigned as before. The agent never inherits a
-  sign-in variable from Fronde's environment (see [The agent's environment](#the-agents-environment)):
-  the account's token is the only `CLAUDE_CODE_OAUTH_TOKEN` it gets. Usage readings, the reserve
-  and the daily counts of sub-agents are kept per account; a reading from an agent without an
-  account is kept nowhere. The meter shows each person their default account's usage only, and an
-  admin every account's. People who share an account share its token and nothing else: each
-  thread keeps its own home and working directory, which its sandbox alone writes, so no
-  transcript, `~/.claude` state, session or credential goes from one person's agent to another's;
-  the token reaches the agent through its environment only, and Fronde writes no credential file.
+  writes to their own threads only and answers their own cards only; every page gets the usage
+  readings of the default account; an admin's page sees every thread.
+- **Which token reaches which agent.** A thread runs on one account: the one picked for it,
+  stored in its row, else the default of the thread's provider, looked up at each start. Nothing
+  else chooses it: no tool argument (`threads_start` takes no account), agent, header, card or
+  `_meta`, and a pick never changes while a turn runs in its tree. A sub-agent copies its
+  parent's pick when it is made and a switch moves the whole tree, so a tree runs on its root
+  thread's account; a wake turn runs in its parent's own thread, on the parent's. The account is
+  resolved again at each start, before anything starts: when there is no account for the
+  provider, or the owner is no longer a user, or the account's stored token is not stored yet, no
+  hub token is made, no process starts, the thread says why and the turn fails. Only the legacy
+  form's account may lack a token, and its agent then starts unsigned as before. The agent never
+  inherits a sign-in variable from Fronde's environment (see
+  [The agent's environment](#the-agents-environment)): the account's token is the only
+  `CLAUDE_CODE_OAUTH_TOKEN` it gets. Usage readings, the reserve and the daily counts of
+  sub-agents are kept per account; a reading from an agent without an account is kept nowhere.
+  Threads on one account share its token and nothing else: each thread keeps its own home and
+  working directory, which its sandbox alone writes; the token reaches the agent through its
+  environment only, and Fronde writes no credential file.
 - **What anyone else's agent reaches.** Until each person has a memory and spaces of their own,
   memory, the calendar, every component's and upstream server's tools, and setting up an
   integration are the owner's, `[data] user`'s, not every admin's. The agent of anyone else's

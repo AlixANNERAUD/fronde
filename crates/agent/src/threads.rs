@@ -114,8 +114,8 @@ pub struct ThreadRow {
     pub updated_at: DateTime<Utc>,
     /// When it was archived: an archived thread refuses messages.
     pub archived_at: Option<DateTime<Utc>>,
-    /// The account its owner picked for it, checked again at each start; `None` runs it on its
-    /// owner's default for its provider, looked up at each start ([`Accounts::for_thread`]).
+    /// The account picked for it; `None`, or a pick no longer configured, runs it on its
+    /// provider's default, looked up at each start ([`Accounts::for_thread`]).
     pub account: Option<String>,
 }
 
@@ -408,11 +408,10 @@ fn bound_spec(base: &AgentSpec, prompt: Option<&SystemPrompt>, bound: Bound<'_>)
     }
 }
 
-/// How one thread's agent signs in: the account [`Accounts::for_thread`] gives for its owner,
-/// its provider and its pick, resolved again at each start, before any hub token or process.
-/// An owner who is no longer a user, a pick the owner may no longer use and an owner without a
-/// default each fail the start ([`NoOwner`], [`crate::acp::AccountNotAllowed`],
-/// [`crate::acp::NoAccount`]): nothing falls back to another account.
+/// How one thread's agent signs in: the account [`Accounts::for_thread`] gives for its provider
+/// and its pick, resolved again at each start, before any hub token or process. An owner who is
+/// no longer a user and a provider without an account each fail the start ([`NoOwner`],
+/// [`crate::acp::NoAccount`]).
 pub(crate) struct Signer {
     accounts: Arc<Accounts>,
     owner: String,
@@ -430,20 +429,15 @@ impl Signer {
             return Err(NoOwner(self.owner.clone()).into());
         }
         let chosen = lock(&self.chosen).clone();
-        match self
-            .accounts
-            .for_thread(&self.owner, &self.provider, chosen.as_deref())
-        {
-            Ok(binding) => Ok(binding.clone()),
-            Err(Unbound::NoAccount) => Err(crate::acp::NoAccount {
-                owner: self.owner.clone(),
-                provider: self.provider.clone(),
-            }
-            .into()),
-            Err(Unbound::NotAllowed { account }) => {
-                Err(crate::acp::AccountNotAllowed { account }.into())
-            }
-        }
+        self.accounts
+            .for_thread(&self.provider, chosen.as_deref())
+            .cloned()
+            .ok_or_else(|| {
+                crate::acp::NoAccount {
+                    provider: self.provider.clone(),
+                }
+                .into()
+            })
     }
 
     /// The account's name, when the thread has one now.
@@ -492,14 +486,10 @@ pub enum Refusal {
     SubAgent,
     /// Only the thread's owner picks its account, an admin included.
     NotOwner,
-    /// The account named is not one the thread's owner may use on its provider, or there is no
-    /// such account: told alike.
-    AccountNotAllowed,
+    /// No account of the thread's provider has the name picked.
+    UnknownAccount,
     /// A turn runs or waits for an agent in the thread or under it: no switch until it ends.
     Busy,
-    /// The thread's pick is an account its owner may no longer use: nothing runs until another
-    /// is picked.
-    Unusable { account: String },
 }
 
 impl std::fmt::Display for Refusal {
@@ -516,18 +506,10 @@ impl std::fmt::Display for Refusal {
             Self::NotOwner => {
                 "Seule la personne à qui est la conversation choisit son abonnement."
             }
-            Self::AccountNotAllowed => "Cet abonnement n'est pas l'un des tiens.",
+            Self::UnknownAccount => "Cet abonnement n'est pas configuré.",
             Self::Busy => {
                 "Une réponse est en cours dans cette conversation ou un de ses sous-agents : \
                  attends qu'elle finisse pour changer d'abonnement."
-            }
-            Self::Unusable { account } => {
-                return f.write_str(
-                    &crate::acp::AccountNotAllowed {
-                        account: account.clone(),
-                    }
-                    .notice(),
-                );
             }
         })
     }
@@ -552,25 +534,13 @@ pub struct Holder {
 pub type SystemPrompt = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 /// A subscription account, as the threads use it: its name, which its usage is kept under,
-/// its provider, its subscriber (`owner`), the other people who may run threads on it, and its
-/// token, read again at each start (`None` only for the legacy form's owner account without a
-/// token: the agent starts unsigned).
+/// its provider and its token, read again at each start (`None` only for the legacy form's
+/// account without a token: the agent starts unsigned).
 #[derive(Clone)]
 pub struct Binding {
     pub account: String,
     pub provider: String,
-    /// The subscriber: whose subscription it is.
-    pub owner: String,
-    /// The other people who may use it.
-    pub users: Vec<String>,
     pub token: Option<OauthToken>,
-}
-
-impl Binding {
-    /// Whether `user` may run threads on it: its subscriber, or one of its `users`.
-    pub fn usable_by(&self, user: &str) -> bool {
-        self.owner == user || self.users.iter().any(|name| name == user)
-    }
 }
 
 impl std::fmt::Debug for Binding {
@@ -578,31 +548,19 @@ impl std::fmt::Debug for Binding {
         f.debug_struct("Binding")
             .field("account", &self.account)
             .field("provider", &self.provider)
-            .field("owner", &self.owner)
-            .field("users", &self.users)
             .field("token", &self.token.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }
 }
 
-/// Why a thread has no account to run on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Unbound {
-    /// No pick, and its owner has no default on its provider.
-    NoAccount,
-    /// Its pick is not an account its owner may use on its provider (any more): refused, never
-    /// replaced by the default.
-    NotAllowed { account: String },
-}
-
-/// The configured accounts by name, and each person's default per provider: the one lookup
-/// from a thread to the account its agent signs in with ([`Accounts::for_thread`]). Built once
-/// from the configuration; nothing falls back to an account its owner may not use.
+/// The configured accounts by name, and each provider's default: the one lookup from a thread
+/// to the account its agent signs in with ([`Accounts::for_thread`]). Built once from the
+/// configuration.
 #[derive(Clone, Debug, Default)]
 pub struct Accounts {
     by_name: std::collections::BTreeMap<String, Binding>,
-    /// `(user, provider)` to the account `default_for` names for them.
-    defaults: HashMap<(String, String), String>,
+    /// Provider to its default account.
+    defaults: HashMap<String, String>,
 }
 
 impl Accounts {
@@ -615,71 +573,44 @@ impl Accounts {
         self.by_name.insert(binding.account.clone(), binding);
     }
 
-    /// `user`'s default on `provider` is `account` (its `default_for` names them).
-    pub fn set_default(&mut self, user: &str, provider: &str, account: &str) {
+    /// The default account of `provider` is `account`.
+    pub fn set_default(&mut self, provider: &str, account: &str) {
         self.defaults
-            .insert((user.to_owned(), provider.to_owned()), account.to_owned());
+            .insert(provider.to_owned(), account.to_owned());
     }
 
-    /// The account named `account`.
-    pub fn get(&self, account: &str) -> Option<&Binding> {
-        self.by_name.get(account)
-    }
-
-    /// Whether `user` may run threads on `account`.
-    pub fn may_use(&self, user: &str, account: &str) -> bool {
-        self.get(account)
-            .is_some_and(|binding| binding.usable_by(user))
-    }
-
-    /// The accounts of `provider` that `user` may use, by name.
-    pub fn usable_by(&self, user: &str, provider: &str) -> Vec<&Binding> {
+    /// The account named `account`, if it is one of `provider`.
+    pub fn get(&self, provider: &str, account: &str) -> Option<&Binding> {
         self.by_name
-            .values()
-            .filter(|binding| binding.provider == provider && binding.usable_by(user))
-            .collect()
+            .get(account)
+            .filter(|binding| binding.provider == provider)
     }
 
-    /// `user`'s default account on `provider`: the one named for them, else the only one they
-    /// may use there, else none.
-    pub fn default_of(&self, user: &str, provider: &str) -> Option<&Binding> {
+    /// The default account of `provider`: the one named, else the only one, else none.
+    pub fn default_of(&self, provider: &str) -> Option<&Binding> {
         if let Some(named) = self
             .defaults
-            .get(&(user.to_owned(), provider.to_owned()))
-            .and_then(|account| self.get(account))
-            .filter(|binding| binding.provider == provider && binding.usable_by(user))
+            .get(provider)
+            .and_then(|account| self.get(provider, account))
         {
             return Some(named);
         }
-        match self.usable_by(user, provider)[..] {
-            [only] => Some(only),
+        let mut accounts = self
+            .by_name
+            .values()
+            .filter(|binding| binding.provider == provider);
+        match (accounts.next(), accounts.next()) {
+            (Some(only), None) => Some(only),
             _ => None,
         }
     }
 
-    /// Whose subscription `account` is.
-    pub fn subscriber(&self, account: &str) -> Option<&str> {
-        self.get(account).map(|binding| binding.owner.as_str())
-    }
-
-    /// The account a thread of `owner` on `provider` runs on: `chosen`, its pick, when `owner`
-    /// may use it on that provider, else [`Unbound::NotAllowed`]; without a pick, `owner`'s
-    /// default, else [`Unbound::NoAccount`]. Nothing falls back.
-    pub fn for_thread(
-        &self,
-        owner: &str,
-        provider: &str,
-        chosen: Option<&str>,
-    ) -> Result<&Binding, Unbound> {
-        match chosen {
-            Some(account) => self
-                .get(account)
-                .filter(|binding| binding.provider == provider && binding.usable_by(owner))
-                .ok_or_else(|| Unbound::NotAllowed {
-                    account: account.to_owned(),
-                }),
-            None => self.default_of(owner, provider).ok_or(Unbound::NoAccount),
-        }
+    /// The account a thread on `provider` runs on: `chosen`, its pick, while that account is
+    /// configured, else the provider's default.
+    pub fn for_thread(&self, provider: &str, chosen: Option<&str>) -> Option<&Binding> {
+        chosen
+            .and_then(|account| self.get(provider, account))
+            .or_else(|| self.default_of(provider))
     }
 
     /// Every account's name.
@@ -689,7 +620,7 @@ impl Accounts {
 }
 
 /// Who the threads are for: the configured users, the owner of the main thread among them, the
-/// system prompt of a thread a user started, and each person's accounts.
+/// system prompt of a thread a user started, and the accounts.
 pub struct People {
     pub users: Users,
     /// `[data] user`: the main thread is theirs.
@@ -722,7 +653,7 @@ pub struct Threads {
     prompt: Option<SystemPrompt>,
     /// The owner of each thread opened so far, as [`Threads::user_of`] read it at its opening.
     owners: Mutex<HashMap<ThreadId, User>>,
-    /// The accounts, and each person's default per provider.
+    /// The accounts, and each provider's default.
     accounts: Arc<Accounts>,
     /// `[data] user`: the main thread is theirs, their threads have the pool's last slot, and
     /// only their agents get the owner's grants (`[agent] read`).
@@ -779,8 +710,6 @@ impl Threads {
             accounts.insert(Binding {
                 account,
                 provider: spec.provider.id.to_owned(),
-                owner: owner.name.clone(),
-                users: Vec::new(),
                 token: spec.oauth_token.clone(),
             });
         }
@@ -795,9 +724,9 @@ impl Threads {
 
     /// [`Threads::open_with`] for `people`: each thread acts for its row's owner, its root
     /// threads told so by `people.prompt` when given, and its agent signs in with the account
-    /// [`Accounts::for_thread`] gives for its row, looked up at each start: never one its owner
-    /// may not use. A thread without one starts no agent; one whose owner is not a user opens
-    /// read-only. `spec`'s own token is not used.
+    /// [`Accounts::for_thread`] gives for its row, looked up at each start. A thread without one
+    /// starts no agent; one whose owner is not a user opens read-only. `spec`'s own token is not
+    /// used.
     pub async fn open_for(
         db: DatabaseConnection,
         data_dir: &Path,
@@ -1083,40 +1012,23 @@ impl Threads {
 
     /// The subscription account thread `row` spends: the key of its usage readings, of the
     /// reserve and of the daily counts that stand in for it, and the account its agent signs in
-    /// with. `None` when it has none now ([`Threads::resolve`]), and then nothing runs on any.
+    /// with. `None` when it has none now, and then nothing runs on any.
     pub fn account(&self, row: &ThreadRow) -> Option<String> {
-        self.resolve(row).ok()
+        self.account_on(&row.owner, &row.provider, row.account.as_deref())
     }
 
-    /// The account thread `row` runs on now, or why none: [`Accounts::for_thread`] for its
-    /// owner, provider and pick. An owner no longer configured has none.
-    pub fn resolve(&self, row: &ThreadRow) -> Result<String, Unbound> {
-        self.resolve_on(&row.owner, &row.provider, row.account.as_deref())
-    }
-
-    /// [`Threads::resolve`] for a thread of `owner` on `provider` picked onto `chosen`.
-    pub fn resolve_on(
-        &self,
-        owner: &str,
-        provider: &str,
-        chosen: Option<&str>,
-    ) -> Result<String, Unbound> {
-        if self.users.get(owner).is_none() {
-            return Err(Unbound::NoAccount);
-        }
+    /// [`Threads::account`] for a thread of `owner` on `provider` picked onto `chosen`:
+    /// [`Accounts::for_thread`]. An owner no longer configured has none.
+    pub fn account_on(&self, owner: &str, provider: &str, chosen: Option<&str>) -> Option<String> {
+        self.users.get(owner)?;
         self.accounts
-            .for_thread(owner, provider, chosen)
+            .for_thread(provider, chosen)
             .map(|binding| binding.account.clone())
     }
 
-    /// The accounts, and each person's default.
+    /// The accounts, and each provider's default.
     pub fn accounts(&self) -> &Accounts {
         &self.accounts
-    }
-
-    /// Every configured account's name.
-    pub fn account_names(&self) -> Vec<String> {
-        self.accounts.names()
     }
 
     /// How thread `row`'s agent starts: the base spec, with the thread's own directories (the
@@ -1331,7 +1243,7 @@ impl Threads {
                     );
                 }
                 // And it runs on its parent's account, read in this transaction: a whole tree
-                // runs on its root's. On another provider, its owner's default there.
+                // runs on its root's. On another provider, the default there.
                 let account = row.account.filter(|_| row.provider == provider);
                 (row.depth + 1, account)
             }
@@ -1388,8 +1300,8 @@ impl Threads {
         .await
     }
 
-    /// Puts root thread `id` and every thread of its owner's under it on `account`, one its
-    /// owner may use on its provider, or back on the owner's default with `None`: in one
+    /// Puts root thread `id` and every thread of its owner's under it on `account`, one of its
+    /// provider, or back on that provider's default with `None`: in one
     /// transaction, under the lock sub-agents start under, so that a sub-agent made meanwhile
     /// copies the new pick. Only the thread's owner switches (`by`); a sub-agent follows its
     /// conversation; refused while a turn runs or waits for an agent anywhere in the tree. The
@@ -1415,14 +1327,10 @@ impl Threads {
         if row.archived_at.is_some() {
             bail!(Refusal::Archived);
         }
-        // An unknown name and one the owner may not use are told alike.
         if let Some(account) = account
-            && self
-                .accounts
-                .for_thread(&row.owner, &row.provider, Some(account))
-                .is_err()
+            && self.accounts.get(&row.provider, account).is_none()
         {
-            bail!(Refusal::AccountNotAllowed);
+            bail!(Refusal::UnknownAccount);
         }
         let mut tree = vec![row.id];
         tree.extend(self.own_descendants(id).await?.iter().map(|row| row.id));
@@ -1457,7 +1365,7 @@ impl Threads {
         tracing::info!(
             "thread {id} and the {} thread(s) under it now run on {}",
             tree.len() - 1,
-            account.unwrap_or("their owner's default account")
+            account.unwrap_or("the default account")
         );
         self.changes.notify();
         Ok(())

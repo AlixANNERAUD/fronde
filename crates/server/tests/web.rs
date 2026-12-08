@@ -171,13 +171,13 @@ fn people(dir: &Path, marie: bool) -> fronde_hub::config::Config {
          [secrets]\nbackend = \"file\"\nmaster_key = { file = \"master.key\" }\n\
          [web]\n\
          [users.Alix]\nadmin = true\npassword = { file = \"password\" }\n\
-         [accounts.alix]\nprovider = \"claude\"\nowner = \"Alix\"\n\
+         [accounts.alix]\nprovider = \"claude\"\ndefault = true\n\
          oauth_token = { file = \"alix.token\" }\n"
         .to_owned();
     if marie {
         toml.push_str(
             "[users.marie]\npassword = { file = \"marie.password\" }\n\
-             [accounts.marie]\nprovider = \"claude\"\nowner = \"marie\"\n\
+             [accounts.marie]\nprovider = \"claude\"\n\
              oauth_token = { file = \"marie.token\" }\n",
         );
     }
@@ -2914,183 +2914,6 @@ async fn until_quiet(socket: &mut Socket) -> Vec<ServerMsg> {
     seen
 }
 
-/// The usage messages among `messages`: the accounts of each one's own readings and others'.
-fn usages(messages: &[ServerMsg]) -> Vec<(Vec<String>, Vec<String>)> {
-    let names = |usage: &[fronde_protocol::usage::AccountUsage]| {
-        usage.iter().map(|usage| usage.account.clone()).collect()
-    };
-    messages
-        .iter()
-        .filter_map(|message| match message {
-            ServerMsg::Usage { usage, others, .. } => Some((names(usage), names(others))),
-            _ => None,
-        })
-        .collect()
-}
-
-/// A family member's page gets her own account's usage, never another account's: nothing while
-/// only the owner's is read, hers once her agent reports, and hers alone after a later hello.
-#[tokio::test]
-async fn family_member_gets_only_her_own_usage() {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector_with(FakeScript {
-        updates: vec![
-            text_chunk("Bonjour"),
-            fronde_agent::fake::usage_update(rate_limit(0.42)),
-        ],
-        ..FakeScript::default()
-    });
-    let config = two_people(dir.path());
-    // The owner's account was read before the start: someone else's for her page.
-    store_reading(&dir.path().join("data"), "alix", 0.9).await;
-    let addr = start_with(config, connector, &site(dir.path())).await;
-    let cookie = sign_in_as(addr, "marie", MARIE_PASSWORD).await;
-    let mut socket = open_chat(addr, &cookie).await;
-    // Her own thread: thread 1 is the owner's.
-    let theirs = create(&mut socket, "client-1", "Salut").await;
-    hello_thread(&mut socket, theirs, 0, None).await;
-    let mut seen = Vec::new();
-    loop {
-        let message = next_message(&mut socket).await;
-        let ended = matches!(
-            &message,
-            ServerMsg::Entry(Entry {
-                event: Event::TurnEnded { .. },
-                ..
-            })
-        );
-        seen.push(message);
-        if ended {
-            break;
-        }
-    }
-    // Whatever was still on its way.
-    seen.extend(until_quiet(&mut socket).await);
-    let got = usages(&seen);
-    assert!(!got.is_empty(), "her own reading never came: {seen:?}");
-    for (own, others) in got {
-        assert_eq!(own, ["marie"], "{seen:?}");
-        assert_eq!(others, Vec::<String>::new(), "{seen:?}");
-    }
-    let mut later = open_chat(addr, &cookie).await;
-    hello_thread(&mut later, theirs, 0, None).await;
-    let after = until_quiet(&mut later).await;
-    assert_eq!(
-        usages(&after),
-        [(vec!["marie".to_owned()], Vec::new())],
-        "{after:?}"
-    );
-    // The server kept her reading under her account.
-    let db = fronde_db::open_read_only(&dir.path().join("data"))
-        .await
-        .unwrap();
-    timeout(WAIT, async {
-        while fronde_agent::usage::read_usage(&db, "marie")
-            .await
-            .unwrap()
-            .is_none()
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the reading was never kept");
-}
-
-/// Another account's reading changing sends a member's page nothing: her meter's usage is sent
-/// again only when what she may see changed.
-#[tokio::test]
-async fn another_accounts_reading_sends_a_member_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector_with(FakeScript {
-        updates: vec![
-            text_chunk("Bonjour"),
-            fronde_agent::fake::usage_update(rate_limit(0.42)),
-        ],
-        ..FakeScript::default()
-    });
-    let addr = start_with(two_people(dir.path()), connector, &site(dir.path())).await;
-    let cookie = sign_in_as(addr, "marie", MARIE_PASSWORD).await;
-    let mut marie = open_chat(addr, &cookie).await;
-    let theirs = create(&mut marie, "client-1", "Salut").await;
-    hello_thread(&mut marie, theirs, 0, None).await;
-    // Her own turn, and her own reading, then quiet.
-    let mut seen = Vec::new();
-    while !usages(&seen).iter().any(|(own, _)| own == &["marie"]) {
-        seen.push(next_message(&mut marie).await);
-    }
-    until_quiet(&mut marie).await;
-
-    // The owner's agent reads his account: his page gets it.
-    let alix_cookie = sign_in_as(addr, "Alix", PASSWORD).await;
-    let mut alix = open_chat(addr, &alix_cookie).await;
-    hello(&mut alix, 0, None).await;
-    say(
-        &mut alix,
-        ClientMsg::Send {
-            text: "Salut".into(),
-            thread: None,
-        },
-    )
-    .await;
-    loop {
-        if let ServerMsg::Usage { usage, .. } = next_message(&mut alix).await
-            && usage.iter().any(|usage| usage.account == "alix")
-        {
-            break;
-        }
-    }
-    let after = until_quiet(&mut marie).await;
-    assert_eq!(after, [], "marie got something: {after:?}");
-}
-
-/// An admin's page gets every account's usage: the others' at once after its hello, by name,
-/// and its own account's for the pill once its agent reports.
-#[tokio::test]
-async fn admin_page_gets_every_account_usage() {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector_with(FakeScript {
-        updates: vec![
-            text_chunk("Bonjour"),
-            fronde_agent::fake::usage_update(rate_limit(0.42)),
-        ],
-        ..FakeScript::default()
-    });
-    let config = two_people(dir.path());
-    store_reading(&dir.path().join("data"), "marie", 0.9).await;
-    let addr = start_with(config, connector, &site(dir.path())).await;
-    let cookie = sign_in_as(addr, "Alix", PASSWORD).await;
-    let mut socket = open_chat(addr, &cookie).await;
-    hello(&mut socket, 0, None).await;
-    let before = until_quiet(&mut socket).await;
-    assert_eq!(
-        usages(&before),
-        [(Vec::new(), vec!["marie".to_owned()])],
-        "{before:?}"
-    );
-    say(
-        &mut socket,
-        ClientMsg::Send {
-            text: "Salut".into(),
-            thread: None,
-        },
-    )
-    .await;
-    let (own, others) = loop {
-        if let ServerMsg::Usage { usage, others, .. } = next_message(&mut socket).await {
-            break (usage, others);
-        }
-    };
-    assert_eq!(own.len(), 1);
-    assert_eq!(own[0].account, "alix");
-    assert_eq!(others.len(), 1);
-    assert_eq!(others[0].account, "marie");
-    let session = others[0]
-        .window(&fronde_protocol::usage::WindowKind::Session)
-        .unwrap();
-    assert_eq!(session.used, Some(0.9));
-}
-
 /// A thread whose owner is no longer a user is read-only on the page: a message to it is
 /// refused, saying why, while the owner's own threads, thread 1 among them, take messages.
 #[tokio::test]
@@ -3428,18 +3251,12 @@ async fn member_session_is_the_member() {
                     .all(|thread| thread.id == *marie_thread || thread.id == *marie_home),
                 "{threads:?}"
             ),
-            // Her own account's, at most: never the owner's or anyone else's.
-            ServerMsg::Usage { usage, others, .. } => {
-                assert!(
-                    usage.iter().all(|usage| usage.account == "marie") && others.is_empty(),
-                    "marie got another account's usage: {usage:?} {others:?}"
-                );
-            }
             ServerMsg::Hello { user, admin, .. } => {
                 assert_eq!((user.as_deref(), *admin), (Some("marie"), false));
             }
             ServerMsg::Refused { .. }
             | ServerMsg::ThreadRefused { .. }
+            | ServerMsg::Usage { .. }
             | ServerMsg::Created { .. } => {}
         }
     }
@@ -3762,9 +3579,9 @@ async fn no_card_keeps_an_account_token() {
          [web]\n\
          [users.Alix]\nadmin = true\npassword = { file = \"password\" }\n\
          [users.marie]\npassword = { file = \"marie.password\" }\n\
-         [accounts.alix]\nprovider = \"claude\"\nowner = \"Alix\"\n\
+         [accounts.alix]\nprovider = \"claude\"\ndefault = true\n\
          oauth_token = { file = \"alix.token\" }\n\
-         [accounts.marie]\nprovider = \"claude\"\nowner = \"marie\"\n\
+         [accounts.marie]\nprovider = \"claude\"\n\
          oauth_token = { stored = \"claude_marie\" }\n",
         path,
     )
@@ -4171,7 +3988,7 @@ fn ids(threads: &[ThreadSummary]) -> Vec<ThreadId> {
 
 /// A member's `/` is her home, never thread 1: a hello that names no thread streams a thread of
 /// her own, made then, once even for two pages at once, named in the server's hello; her list
-/// and her meter come with it. A message or a stop without a thread goes there, and nothing of it
+/// comes with it. A message or a stop without a thread goes there, and nothing of it
 /// reaches the owner's thread 1. Her home is never archived, by her nor by an admin.
 #[tokio::test]
 async fn member_slash_never_shows_thread_one() {
@@ -4218,12 +4035,6 @@ async fn member_slash_never_shows_thread_one() {
             .collect();
         assert!(!lists.is_empty(), "no list: {seen:?}");
         assert!(lists.iter().all(|list| *list == [home]), "{seen:?}");
-        // Her meter, at once: her own account's.
-        assert_eq!(
-            usages(&seen),
-            [(vec!["marie".to_owned()], Vec::new())],
-            "{seen:?}"
-        );
         assert!(
             !seen.iter().any(|m| matches!(m, ServerMsg::Entry(_))),
             "{seen:?}"
@@ -4330,83 +4141,4 @@ async fn owner_slash_is_thread_one() {
     let (_, newest, threads) = hello_thread(&mut socket, ThreadId::MAIN, 0, None).await;
     assert!(newest > 0);
     assert_eq!(ids(&threads), [ThreadId::MAIN]);
-}
-
-/// A thread picked onto an account its owner may no longer use refuses a message from the
-/// page, saying how to fix it, before any agent starts, whether the message names it or comes
-/// without a thread to the socket streaming it; the row keeps its pick.
-#[tokio::test]
-async fn unusable_pick_refuses_a_send() {
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path();
-    two_people(path);
-    fronde_hub::private::write(path.join("famille.token"), "token-of-famille").unwrap();
-    // `famille` is Alix's alone: Marie may not use it.
-    let config = fronde_hub::config::load_str(
-        "[server]\nlisten = \"127.0.0.1:0\"\ntoken = { file = \"token\" }\n\
-         [data]\ndir = \"data\"\ntimezone = \"Europe/Paris\"\nuser = \"Alix\"\n\
-         [memory]\ngit = false\n\
-         [secrets]\nbackend = \"file\"\nmaster_key = { file = \"master.key\" }\n\
-         [web]\n\
-         [users.Alix]\nadmin = true\npassword = { file = \"password\" }\n\
-         [users.marie]\npassword = { file = \"marie.password\" }\n\
-         [accounts.alix]\nprovider = \"claude\"\nowner = \"Alix\"\ndefault_for = [\"Alix\"]\n\
-         oauth_token = { file = \"alix.token\" }\n\
-         [accounts.famille]\nprovider = \"claude\"\nowner = \"Alix\"\n\
-         oauth_token = { file = \"famille.token\" }\n\
-         [accounts.marie]\nprovider = \"claude\"\nowner = \"marie\"\n\
-         oauth_token = { file = \"marie.token\" }\n",
-        path,
-    )
-    .unwrap();
-    let (connector, _) = fake_connector();
-    let addr = start_with(config, connector, &site(path)).await;
-    let cookie = sign_in_as(addr, "marie", MARIE_PASSWORD).await;
-    let mut socket = open_chat(addr, &cookie).await;
-    let hers = create(&mut socket, "client-1", "Salut").await;
-    hello_thread(&mut socket, hers, 0, None).await;
-    until_turn_ended(&mut socket).await;
-    // Picked in an earlier run, when `famille` still listed her.
-    let db = database(path).await;
-    fronde_entity::threads::Entity::update_many()
-        .col_expr(
-            fronde_entity::threads::Column::Account,
-            Expr::value("famille".to_owned()),
-        )
-        .filter(fronde_entity::threads::Column::Id.eq(hers.0))
-        .exec(&db)
-        .await
-        .unwrap();
-    say(
-        &mut socket,
-        ClientMsg::Send {
-            text: "Encore".into(),
-            thread: Some(hers),
-        },
-    )
-    .await;
-    let unusable = "Tu n'as plus accès à l'abonnement « famille » : choisis-en un autre dans le menu de la conversation.";
-    let (thread, _, reason) = next_thread_refusal(&mut socket).await;
-    assert_eq!(thread, Some(hers));
-    assert_eq!(reason, unusable);
-    // Sent without a thread, as an old page does, it goes to the thread streamed: refused alike.
-    say(
-        &mut socket,
-        ClientMsg::Send {
-            text: "Encore".into(),
-            thread: None,
-        },
-    )
-    .await;
-    assert_eq!(
-        next_thread_refusal(&mut socket).await,
-        (None, None, unusable.into())
-    );
-    let row = fronde_entity::threads::Entity::find_by_id(hers.0)
-        .one(&db)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.account.as_deref(), Some("famille"));
 }
