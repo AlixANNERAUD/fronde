@@ -80,5 +80,6 @@
   - [0018. The React interface](explanation/decisions/0018-react-interface.md)
   - [0019. Scheduling](explanation/decisions/0019-scheduling.md)
   - [0020. Antigravity uses a Gemini directory per account](explanation/decisions/0020-antigravity-provider.md)
+  - [0021. Load balancing between accounts](explanation/decisions/0021-account-load.md)
   - [0022. Skill and memory proposals](explanation/decisions/0022-skill-and-memory-proposals.md)
   - [0024. Team policy for delegated tasks](explanation/decisions/0024-team-policy.md)

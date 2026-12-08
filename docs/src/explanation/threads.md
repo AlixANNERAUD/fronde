@@ -220,16 +220,20 @@ The other limits (depth, at once, kept, time per turn, wakes without you) always
 bound concurrency, clutter, loops and time, not the quota. `threads_list` tells an agent whether
 background work may run before it tries.
 
-Readings, the reserve and the daily counts belong to a subscription account: the one the thread
-runs on, the pick for it or else the default of its provider (see
-[`[accounts.<name>]`](../reference/configuration.md#accountsname)). A sub-agent started without
-a task kind copies its parent's account. A start with `kind` uses the
-[team policy](../reference/configuration.md#threadsteam) to select an account. A switch of a
-conversation to another account (never while a turn runs or waits in it or under it) moves the whole tree at once,
-stopping its idle agents, which resume the same sessions in the same homes on the new account at
-the next message. Background work on an account stops at that account's line, never at another's.
-`threads_list` names the account a sub-agent of the caller would run on beside each provider's
-`background`. The meter shows the default account's usage.
+Readings, the reserve and the daily counts belong to the account that runs the thread (see
+[`[accounts.<name>]`](../reference/configuration.md#accountsname)). A sub-agent started without a
+task kind can use an explicit account of its provider. If it has no explicit account, it inherits
+its parent's pick on the same provider. A start with `kind` uses the
+[team policy](../reference/configuration.md#threadsteam) to select an account. A switch of a root
+thread moves the full tree. All turns in the tree must end before the switch. Idle processes stop
+and resume the same sessions on the new account at the next message.
+
+`threads_list` and `fronde accounts` report quota headroom and live load by account. To balance
+new work, choose an eligible account with the most headroom. If two accounts have the same
+headroom, choose the one with fewer running agents. Queued turns and idle processes are
+separate counts because they do not have a connected agent running a turn. Fronde applies the
+reserve and daily limits to the account that will run the work. Background work on an account
+stops at that account's line, never at another's.
 
 ## Stopping
 
