@@ -399,6 +399,16 @@ async fn service_gateway_refuses_unlisted_origins_metadata_and_writes_without_pe
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    bench
+        .add("plain", "http://192.0.2.1", "read_only", "direct")
+        .await;
+    let response = client
+        .get(bench.url("/s/plain/192.0.2.1/"))
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
     let entries = journal::page(&bench.hub.db, "catalogue", None, 0)
         .await
         .unwrap();

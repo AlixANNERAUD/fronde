@@ -70,6 +70,14 @@ pub async fn direct_client(
     origin: &Origin,
     has_credentials: bool,
 ) -> anyhow::Result<reqwest::Client> {
+    ensure!(
+        origin.is_https() || origin.locality() != Locality::Public,
+        "Use HTTPS for a public origin."
+    );
+    ensure!(
+        !has_credentials || origin.carries_credentials(),
+        "Use HTTPS to send credentials off this machine."
+    );
     let host = origin.bare_host();
     let addresses: Vec<_> = tokio::time::timeout(
         Duration::from_secs(10),
@@ -92,10 +100,6 @@ pub async fn direct_client(
     ensure!(
         addresses.iter().all(permits),
         "The origin resolves outside its permitted network."
-    );
-    ensure!(
-        !has_credentials || origin.carries_credentials(),
-        "Use HTTPS to send credentials off this machine."
     );
     let mut builder = reqwest::Client::builder()
         .no_proxy()

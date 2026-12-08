@@ -452,8 +452,9 @@ async fn relay(
         headers.remove(header::CONTENT_LENGTH);
         if upstream
             .headers()
-            .get(header::CONTENT_ENCODING)
-            .is_some_and(|value| value != "identity")
+            .get_all(header::CONTENT_ENCODING)
+            .iter()
+            .any(|value| !value.as_bytes().eq_ignore_ascii_case(b"identity"))
         {
             if let Some(journal) = journal {
                 journal
