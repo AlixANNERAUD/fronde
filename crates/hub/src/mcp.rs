@@ -18,6 +18,8 @@ use std::sync::Arc;
 /// The stream where the user sees what outside clients ask: the main thread's.
 pub const TOPIC: &str = "conversation";
 
+pub const COMMAND_LINE_CLIENT: &str = "fronde-cli";
+
 /// Who holds the bearer token of an HTTP request to `/mcp`, as the server's gate found it and
 /// put it in the request's extensions. Without it, a caller is an outside client.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,8 +163,17 @@ impl ServerHandler for HubServer {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let caller = self.call_context(&context);
+        let definitions = if context
+            .peer
+            .peer_info()
+            .is_some_and(|info| info.client_info.name == COMMAND_LINE_CLIENT)
+        {
+            self.hub.registry.all()
+        } else {
+            self.hub.registry.visible()
+        };
         let tools = self
-            .offered(&caller, self.hub.registry.visible())
+            .offered(&caller, definitions)
             .await
             .into_iter()
             .map(|d| {
@@ -293,13 +304,26 @@ mod tests {
         }
     }
 
-    async fn connect(hub: Arc<Hub>) -> rmcp::service::RunningService<rmcp::RoleClient, ()> {
+    async fn connect_as(
+        hub: Arc<Hub>,
+        name: &str,
+    ) -> rmcp::service::RunningService<rmcp::RoleClient, rmcp::model::ClientConfig> {
         let (a, b) = tokio::io::duplex(1 << 16);
         tokio::spawn(async move {
             let running = HubServer::new(hub).serve(a).await.unwrap();
             let _ = running.waiting().await;
         });
-        ().serve(b).await.unwrap()
+        let info = rmcp::model::ClientConfig::new(
+            rmcp::model::ClientCapabilities::default(),
+            Implementation::new(name, "1"),
+        );
+        info.serve(b).await.unwrap()
+    }
+
+    async fn connect(
+        hub: Arc<Hub>,
+    ) -> rmcp::service::RunningService<rmcp::RoleClient, rmcp::model::ClientConfig> {
+        connect_as(hub, "test").await
     }
 
     #[tokio::test]
@@ -337,6 +361,14 @@ mod tests {
             assert!(names.contains(&n.to_string()), "{n} missing from {names:?}");
         }
         assert!(!names.contains(&"mcphub_secret_tool".to_string()));
+    }
+
+    #[tokio::test]
+    async fn command_line_client_lists_deferred_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = connect_as(start_hub(dir.path()).await, COMMAND_LINE_CLIENT).await;
+        let tools = client.list_all_tools().await.unwrap();
+        assert!(tools.iter().any(|tool| tool.name == "mcphub_secret_tool"));
     }
 
     #[tokio::test]

@@ -4,18 +4,25 @@ use std::process::ExitCode;
 use tracing_subscriber::layer::{Layer as _, SubscriberExt as _};
 use tracing_subscriber::util::SubscriberInitExt as _;
 
+mod client;
+
 #[derive(Parser)]
 #[command(
     version,
     about = "Personal agent hub: memory, calendar and tools over MCP"
 )]
 struct Cli {
+    /// Base URL of the hub for client commands. Overrides FRONDE_URL.
+    #[arg(long, global = true)]
+    url: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(flatten)]
+    Client(client::Command),
     /// Start the hub.
     Serve {
         #[arg(long)]
@@ -287,11 +294,14 @@ fn main() -> ExitCode {
     if let Command::Confine { policy, command } = &cli.command {
         return confine(policy, command);
     }
+    let log = std::env::var("RUST_LOG").ok();
+    // The MCP initialization response includes the hub's instructions and memory.
+    let default_log = matches!(&cli.command, Command::Client(_)).then_some("off");
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
                 .with_writer(std::io::stderr)
-                .with_filter(fronde::log_filter()),
+                .with_filter(fronde::log_filter_from(log.as_deref().or(default_log))),
         )
         .init();
     // Built by hand rather than with `#[tokio::main]`, whose runtime waits on drop for every
@@ -306,7 +316,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let code = match runtime.block_on(run(&cli.command)) {
+    let code = match runtime.block_on(run(&cli.command, cli.url.as_deref())) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("error: {e:#}");
@@ -317,8 +327,9 @@ fn main() -> ExitCode {
     code
 }
 
-async fn run(command: &Command) -> anyhow::Result<ExitCode> {
+async fn run(command: &Command, url: Option<&str>) -> anyhow::Result<ExitCode> {
     match command {
+        Command::Client(command) => command.run(url).await.map(|()| ExitCode::SUCCESS),
         Command::Init { config, force } => init(config, *force).map(|()| ExitCode::SUCCESS),
         Command::Check { config } => check(config).await.map(|()| {
             println!("config OK");

@@ -1390,6 +1390,47 @@ async fn next_request(socket: &mut Socket) -> (u64, Option<String>) {
 }
 
 #[tokio::test]
+async fn command_line_question_returns_the_typed_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (addr, _) = start(dir.path()).await;
+    let cookie = sign_in(addr).await;
+    let mut socket = open_chat(addr, &cookie).await;
+    hello(&mut socket, 0, None).await;
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"));
+    command
+        .env("FRONDE_URL", format!("http://{addr}"))
+        .env("FRONDE_HUB_TOKEN", TOKEN)
+        .env("RUST_LOG", "off")
+        .args(["ask", "What time suits you?"])
+        .kill_on_drop(true);
+    let output =
+        tokio::spawn(async move { timeout(WAIT, command.output()).await.unwrap().unwrap() });
+    let (id, from) = next_request(&mut socket).await;
+    assert_eq!(from.as_deref(), Some("fronde-cli"));
+    let answer = fronde_protocol::ChoiceAnswer {
+        other: Some("After lunch".into()),
+        ..Default::default()
+    };
+    say(
+        &mut socket,
+        ClientMsg::Answer {
+            id,
+            response: Response::Form {
+                values: [("q1".to_owned(), answer.into())].into(),
+            },
+        },
+    )
+    .await;
+    let output = output.await.unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"After lunch\n");
+}
+
+#[tokio::test]
 async fn answer_over_websocket_reaches_the_waiter() {
     let dir = tempfile::tempdir().unwrap();
     // The fake agent holds its turn open until told to go on.

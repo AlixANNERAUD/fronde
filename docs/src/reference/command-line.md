@@ -1,7 +1,7 @@
 # Command line
 
 ```text
-fronde <command> --config <file>
+fronde <command> [options]
 ```
 
 Commands that read a configuration take it with `--config <file>` (optional with `fronde.toml` as
@@ -212,6 +212,28 @@ fronde service status
 
 If `systemctl` or a systemd user instance is not available, all three commands exit with 1 and
 suggest running `fronde serve` under another supervisor.
+
+## Call hub tools
+
+Set `FRONDE_URL` to the hub base URL, for example `http://127.0.0.1:8484`.
+Pass `--url <url>` to override it for one command. The client adds `/mcp` to the base URL.
+Set `FRONDE_HUB_TOKEN` to the bearer token for the caller. The hub uses the permissions
+of that token for each call. Use HTTPS when you connect over a network.
+
+| Command | Output |
+| --- | --- |
+| `fronde search "<need>" [--limit N] [--json]` | Name and one-line description per match. The limit is 1 to 10 and defaults to 5. JSON output is an array of matches. |
+| `fronde ls [prefix] [--json]` | A tree of tools grouped by the part of the name before the first underscore. For example, `fronde ls memory` shows the `memory` group. JSON output is an array of tool definitions. |
+| `fronde describe <tool> [--json]` | The tool description, its typed signature and its parameter descriptions. A question mark marks an optional parameter. JSON output is the tool definition with its input schema. |
+| `fronde run <tool> [--json '<object>'] [--json-output]` | The tool result. Pass `--json -` to read arguments from standard input. Omit `--json` to pass an empty object. The client prints strings as text and other values as JSON. With `--json-output`, it also encodes strings as JSON. |
+| `fronde ask "<question>" [--choice A --choice B …] [--json]` | The answer and any note, or the status when there is no answer. Supply two to four choices or omit them to invite a typed answer. The person can type an answer in either case. JSON output gives the status and, when answered, the answer fields. This command requires the chat. |
+
+These commands print results to standard output. They exit with status 0 on success and
+status 1 on failure. Tool errors go to standard error. Set `RUST_LOG` to enable client logs.
+Invalid command-line syntax exits with status 2. A declined, expired or cancelled question
+returns its status with exit status 0.
+
+See [Call tools from a script](../how-to/call-tools-from-a-script.md) for examples.
 
 ## Other options
 

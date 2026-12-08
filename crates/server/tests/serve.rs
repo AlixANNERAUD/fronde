@@ -66,6 +66,122 @@ async fn mcp_initialize_and_list_tools() {
 }
 
 #[tokio::test]
+async fn command_line_client_uses_the_mcp_endpoint() {
+    use serde_json::Value;
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt as _;
+    use tokio::process::Command;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut configuration = config(dir.path(), TOKEN);
+    let echo = component_entry("echo", &dist("echo.wasm"), &dist("echo.toml"));
+    configuration
+        .sources
+        .push(toml::from_str(echo.strip_prefix("[[sources]]\n").unwrap()).unwrap());
+    let (addr, _server) = fronde::start(configuration).await.unwrap();
+    let url = format!("http://{addr}/");
+    let command = |arguments: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fronde"));
+        command
+            .env("FRONDE_URL", &url)
+            .env("FRONDE_HUB_TOKEN", TOKEN)
+            .env_remove("RUST_LOG")
+            .args(arguments)
+            .kill_on_drop(true);
+        command
+    };
+    let json = |output: std::process::Output| {
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+
+    let listed = json(command(&["ls", "memory", "--json"]).output().await.unwrap());
+    let names = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["memory_add", "memory_replace", "memory_search"]);
+
+    let echo = json(command(&["ls", "echo", "--json"]).output().await.unwrap());
+    assert!(
+        echo.as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "echo_sleep")
+    );
+    let matches = json(
+        command(&["search", "milliseconds", "--limit", "1", "--json"])
+            .output()
+            .await
+            .unwrap(),
+    );
+    assert_eq!(matches[0]["name"], "echo_sleep");
+
+    let described = json(
+        command(&["describe", "memory_add", "--json", "--url", &url])
+            .env("FRONDE_URL", "invalid")
+            .output()
+            .await
+            .unwrap(),
+    );
+    assert_eq!(
+        described["inputSchema"]["properties"]["text"]["type"],
+        "string"
+    );
+
+    let mut child = command(&["run", "memory_add", "--json", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"file":"memory","text":"Prefers trains"}"#)
+        .await
+        .unwrap();
+    let added = json(child.wait_with_output().await.unwrap());
+    assert_eq!(added["file"], "MEMORY.md");
+    assert!(
+        std::fs::read_to_string(dir.path().join("data/memory/MEMORY.md"))
+            .unwrap()
+            .contains("Prefers trains")
+    );
+
+    let missing = command(&["run", "missing_tool"]).output().await.unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+    let error = String::from_utf8(missing.stderr).unwrap();
+    assert_eq!(
+        error,
+        "error: unknown tool \"missing_tool\". Run `fronde search \"<need>\"` to find a tool\n"
+    );
+
+    let invalid = command(&["run", "memory_add", "--json", "[]"])
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("arguments must be a JSON object"));
+
+    let missing_token = command(&["ls"])
+        .env_remove("FRONDE_HUB_TOKEN")
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(missing_token.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing_token.stderr).contains("set FRONDE_HUB_TOKEN"));
+}
+
+#[tokio::test]
 async fn non_localhost_host_header_is_accepted_with_token() {
     let dir = tempfile::tempdir().unwrap();
     let (addr, _h) = fronde::start(config(dir.path(), TOKEN)).await.unwrap();
