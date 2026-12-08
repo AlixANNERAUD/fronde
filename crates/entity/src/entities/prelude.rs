@@ -3,6 +3,7 @@
 pub use super::approvals::Entity as Approvals;
 pub use super::kv::Entity as Kv;
 pub use super::requests::Entity as Requests;
+pub use super::schedules::Entity as Schedules;
 pub use super::secrets::Entity as Secrets;
 pub use super::service_journal::Entity as ServiceJournal;
 pub use super::service_leases::Entity as ServiceLeases;

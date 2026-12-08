@@ -11,6 +11,7 @@ pub mod mcp;
 pub mod memory;
 pub mod origin;
 pub mod private;
+pub mod schedules;
 pub mod search;
 pub mod services;
 pub mod skills;

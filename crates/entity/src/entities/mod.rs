@@ -5,6 +5,7 @@ pub mod prelude;
 pub mod approvals;
 pub mod kv;
 pub mod requests;
+pub mod schedules;
 pub mod secrets;
 pub mod service_journal;
 pub mod service_leases;

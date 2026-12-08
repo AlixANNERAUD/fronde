@@ -22,6 +22,7 @@ async-trait.workspace = true
 backon.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
+croner = "=4.0.3"
 http.workspace = true
 jiff.workspace = true
 reqwest.workspace = true

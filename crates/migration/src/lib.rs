@@ -20,6 +20,7 @@ mod m20261117_000009_stream_entries_at;
 mod m20261120_000010_threads_account;
 mod m20261208_000011_services;
 mod m20261208_000012_team_workspace;
+mod m20261209_000013_schedules;
 
 /// Every migration of Fronde, in the order they apply.
 pub struct Migrator;
@@ -40,6 +41,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261120_000010_threads_account::Migration),
             Box::new(m20261208_000011_services::Migration),
             Box::new(m20261208_000012_team_workspace::Migration),
+            Box::new(m20261209_000013_schedules::Migration),
         ]
     }
 }
