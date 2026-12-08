@@ -89,6 +89,7 @@ pub async fn link(
     let mode = file_mode(path)?;
     let pair_client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
         .timeout(CONNECT_TIMEOUT)
         .build()?;
     crate::warn_if_keychain_off();

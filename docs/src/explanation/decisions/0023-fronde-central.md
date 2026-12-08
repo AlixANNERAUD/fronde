@@ -62,7 +62,8 @@ person sets it on the central's page. A person with one node needs no cookie. Al
 the tab reloads or its connection closes.
 
 **Paths.** The central's own pages are under `/central/`, and the node endpoints are under
-`/node/`. The central sends every other path to the chosen node.
+`/node/`. The chat uses `/sign-in` to return to the sign-in form. The central sends the other
+paths to the chosen node's web router.
 
 **Offline node.** A request to a node that is not connected gets `503` at once. The central
 queues nothing.

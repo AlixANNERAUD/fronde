@@ -52,6 +52,7 @@ request.
 | Path | Method | Use |
 | --- | --- | --- |
 | `/central/sign-in` | GET, POST | The sign-in form: name and password. A wrong attempt waits one second. The central checks one attempt at a time; another attempt during that time gets *Une autre connexion est en cours de vérification*. |
+| `/sign-in` | GET | Redirects the chat to the central sign-in form. |
 | `/central/` | GET | *Mes machines*: the person's nodes, *Ajouter une machine*, and the password form. |
 | `/central/pair` | POST | Makes a pairing code and shows it with the `fronde link` command. |
 | `/central/open` | POST | Shows the node `node` in this browser from now on (cookie `fronde_node`). |
@@ -67,9 +68,9 @@ The forms are refused with `403` when their `Origin` is not the central's host (
 
 ### Cookies
 
-| Cookie | Holds | Lifetime |
+| Cookie | Holds | Browser lifetime |
 | --- | --- | --- |
-| `fronde_central` | `<name>.<HMAC-SHA256 of the name, keyed with the person's password hash>` | 30 days, renewed by each visit |
+| `fronde_central` | `<name>.<HMAC-SHA256 of the name, keyed with the person's password hash>` | 30 days, renewed by the machine list and forwarded responses |
 | `fronde_node` | The identifier of the node that the browser shows | 1 year |
 
 The central stores no session. A new password invalidates the previous sign-in cookie. The
