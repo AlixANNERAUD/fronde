@@ -24,7 +24,7 @@ The node side of the protocol, the endpoint `/ws/browser`, is not implemented ye
 | `notifications` | Says that a request waits for the person. |
 | `scripting` | Page driving and the response record, in the extension's own tabs. |
 | `webRequest`, `webNavigation` | The request record of the extension's own tabs. |
-| `declarativeNetRequestWithHostAccess` | Sets `Origin` and `Referer` on the gateway's requests. |
+| `declarativeNetRequest` | Sets `Origin` and `Referer` on the gateway's requests, and blocks their redirects to sites that are not allowed. The browser says at installation that the extension can block content on any page. |
 | `cookies` | The cookie export that the person confirms. |
 | `downloads` | Reads the file that a click downloads. |
 | `tabGroups` | The "Fronde" tab group. |

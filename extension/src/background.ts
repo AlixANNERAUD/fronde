@@ -12,6 +12,7 @@ import { runPage } from "./pages.ts";
 import { type Credentials, type Device, RequestError } from "./protocol.ts";
 import { inject, listen, pageReport } from "./recorder.ts";
 import { RecordStore } from "./records.ts";
+import { enforceOrigins, watchRedirects } from "./redirects.ts";
 import { handleRequest, type RequestDependencies } from "./requests.ts";
 import type { RunnerDependencies } from "./runner.ts";
 import { Tabs } from "./tabs.ts";
@@ -22,6 +23,7 @@ const gate = new Gate({
   load: async () => ((await browser.storage.local.get("origins"))["origins"] as string[] | undefined) ?? [],
   save: (origins) => browser.storage.local.set({ origins }),
   contains: (pattern) => browser.permissions.contains({ origins: [pattern] }),
+  enforce: enforceOrigins,
 });
 
 const vault = new Vault((secrets) => void browser.storage.session.set({ secrets }));
@@ -30,6 +32,7 @@ const tabs = new Tabs();
 const ready = Promise.all([
   tabs.ready,
   clearRules(),
+  gate.sync(),
   browser.storage.session.get("secrets").then((s) => vault.load((s["secrets"] as [string, string][]) ?? [])),
 ]);
 
@@ -60,6 +63,7 @@ const runner: RunnerDependencies = {
   gate,
   vault,
   forceHeaders,
+  watchRedirects,
 };
 
 const requestDependencies: RequestDependencies = {
@@ -143,6 +147,9 @@ async function accept(id: string): Promise<void> {
   if (granted) for (const origin of pending.origins) await gate.approve(origin);
   approvals.answer(id, granted);
 }
+
+browser.permissions.onAdded.addListener(() => void gate.sync());
+browser.permissions.onRemoved.addListener(() => void gate.sync());
 
 // The popup may close when the browser shows its permission prompt, before it can answer.
 const approving = new Set<string>();

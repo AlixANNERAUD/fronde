@@ -328,13 +328,20 @@ the history gives no reason, the entry says so.
 
 ## Agent cannot recover from a failed browser request
 
-- 2026-12-08, `b5ea4f3`. Surface: the `RequestError` messages of `extension/src`. Change: each
+- 2026-12-08, commit `feat: run gateway requests, drive pages and record the network in the
+  extension`. Surface: the `RequestError` messages of `extension/src`. Change: each
   error says the next step, for example "Send a \"permission\" request for it, then try again.",
   "take a new snapshot." and "Do not ask again unless they want it." Rationale: a tool error must
   say how to fix it. Expected: the agent asks for the permission, takes a snapshot or stops,
   instead of repeating the same call. Observed: to observe, once the node uses the extension.
   Scope: general (no agent has read it yet). Evaluation: `extension/test` checks the error codes;
   none for the wording.
+- 2026-12-08, commit `fix: follow no redirect to an origin that is not allowed`. Surface:
+  `runner.ts` `runFetch`. Change: a blocked redirect now answers `origin_not_permitted` with the
+  origin of the redirect. The other network failures end with "Check the address." instead of "A
+  redirect to a site that is not allowed also fails." Rationale: the agent can ask for the named
+  origin. Expected: the agent sends `permission` for it. Observed: to observe. Scope: general.
+  Evaluation: `extension/test/runner.test.ts` and `extension/end-to-end`.
 
 ## Surfaces
 

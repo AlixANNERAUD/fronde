@@ -14,7 +14,13 @@ function dependencies(approved: string[] = []) {
   const result: RequestDependencies = {
     gate,
     approvals,
-    runner: { fetch, gate, vault, forceHeaders: async () => async () => undefined },
+    runner: {
+      fetch,
+      gate,
+      vault,
+      forceHeaders: async () => async () => undefined,
+      watchRedirects: () => ({ target: async () => undefined, stop: () => undefined }),
+    },
     records: new RecordStore(vault),
     exportCookies: vi.fn(async () => []),
     page: vi.fn(),

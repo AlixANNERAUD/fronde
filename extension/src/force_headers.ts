@@ -2,14 +2,17 @@
 import { browser } from "./browser.ts";
 import type { HeaderList } from "./protocol.ts";
 
-let nextRule = 1;
+// Above the identifiers of the rules of `redirects.ts`.
+let nextRule = 1_000_000;
 // One request at a time for one address, so that two rules never match the same request.
 const busy = new Map<string, Promise<void>>();
 
 /** Removes the rules that an earlier background page left. */
 export async function clearRules(): Promise<void> {
   const rules = await browser.declarativeNetRequest.getSessionRules();
-  await browser.declarativeNetRequest.updateSessionRules({ removeRuleIds: rules.map((rule) => rule.id) });
+  await browser.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: rules.filter((rule) => rule.action.type === "modifyHeaders").map((rule) => rule.id),
+  });
 }
 
 export async function forceHeaders(url: string, headers: HeaderList): Promise<() => Promise<void>> {
@@ -28,7 +31,8 @@ export async function forceHeaders(url: string, headers: HeaderList): Promise<()
       addRules: [
         {
           id,
-          priority: 1,
+          // Above the rules that allow an origin, or the browser ignores it.
+          priority: 3,
           action: {
             type: "modifyHeaders",
             requestHeaders: headers.map(([header, value]) => ({ header, operation: "set", value })),

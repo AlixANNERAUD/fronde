@@ -9,6 +9,7 @@ import {
   MAX_BODY_BYTES,
   RequestError,
 } from "./protocol.ts";
+import type { Redirects } from "./redirects.ts";
 
 /** Headers that the browser controls. A node that sends them is ignored for them. */
 const DROPPED = new Set([
@@ -42,6 +43,7 @@ export interface RunnerDependencies {
   vault: Vault;
   /** Sets headers on the extension's requests to `url` until the returned function is called. */
   forceHeaders(url: string, headers: HeaderList): Promise<() => Promise<void>>;
+  watchRedirects(url: string): Redirects;
 }
 
 export interface FetchValue {
@@ -130,6 +132,7 @@ export async function runFetch(
   const limit = Math.max(0, Math.min(request.max_response_bytes ?? MAX_BODY_BYTES, MAX_BODY_BYTES));
   const release = await dependencies.forceHeaders(url.href, forced);
   const signal = AbortSignal.timeout(request.timeout_ms ?? DEFAULT_TIMEOUT_MS);
+  const redirects = dependencies.watchRedirects(url.href);
   try {
     const response = await dependencies.fetch(url.href, {
       method,
@@ -141,7 +144,7 @@ export async function runFetch(
       signal,
     });
     const finalUrl = response.url || url.href;
-    // A redirect must not read a site that the person did not allow.
+    // The session rules stop a redirect to a site that is not allowed. Check the result too.
     await gate.require(originOf(finalUrl));
     const { bytes, truncated } = await readCapped(response, limit);
     return {
@@ -154,11 +157,12 @@ export async function runFetch(
   } catch (error) {
     if (error instanceof RequestError) throw error;
     if (signal.aborted) throw new RequestError("timeout", "The site did not answer in time. Raise timeout_ms.");
-    throw new RequestError(
-      "failed",
-      `The browser could not reach ${origin}: ${String(error)}. A redirect to a site that is not allowed also fails.`,
-    );
+    const target = await redirects.target();
+    // A blocked redirect: name the origin, so that the node can ask for it.
+    if (target && /^https?:/.test(target)) await gate.require(originOf(target));
+    throw new RequestError("failed", `The browser could not reach ${origin}: ${String(error)}. Check the address.`);
   } finally {
+    redirects.stop();
     await release();
   }
 }

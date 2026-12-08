@@ -11,7 +11,8 @@ export function manifest(family: "chromium" | "firefox", version: string): Recor
     permissions: [
       "alarms",
       "cookies",
-      "declarativeNetRequestWithHostAccess",
+      // Not "WithHostAccess": the extension also blocks redirects to hosts that it cannot access.
+      "declarativeNetRequest",
       "downloads",
       "notifications",
       "scripting",

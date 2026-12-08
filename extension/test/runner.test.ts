@@ -8,7 +8,7 @@ const origin = "https://bank.example";
 const base64 = (text: string) => encodeBase64(new TextEncoder().encode(text));
 const text = (encoded: string) => new TextDecoder().decode(decodeBase64(encoded));
 
-function dependencies(response: () => Response = () => new Response("ok")) {
+function dependencies(response: () => Response = () => new Response("ok"), redirected?: string) {
   const calls: { url: string; init: RequestInit }[] = [];
   const forced: HeaderList[] = [];
   const released = vi.fn(async () => undefined);
@@ -24,6 +24,7 @@ function dependencies(response: () => Response = () => new Response("ok")) {
       forced.push(headers);
       return released;
     },
+    watchRedirects: () => ({ target: async () => redirected, stop: () => undefined }),
   };
   return { result, calls, forced, released, vault };
 }
@@ -127,6 +128,16 @@ describe("request runner", () => {
       origin: "https://other.example",
     });
     expect(run.released).toHaveBeenCalledOnce();
+  });
+
+  test("names the origin of a redirect that the browser blocked", async () => {
+    const run = dependencies(() => {
+      throw new TypeError("Failed to fetch");
+    }, "https://other.example/in");
+    await expect(runFetch({ method: "GET", url: origin }, run.result)).rejects.toMatchObject({
+      code: "origin_not_permitted",
+      origin: "https://other.example",
+    });
   });
 
   test("reports a browser failure and releases the header rule", async () => {

@@ -174,8 +174,9 @@ Result value:
  "headers": [["content-type", "application/json"]], "body": "eyJ9", "truncated": false}
 ```
 
-- `url` is the final address after redirects. When a redirect leaves the approved origins, the
-  result is `origin_not_permitted` with the final origin.
+- `url` is the final address after redirects. The extension does not follow a redirect to an
+  origin that is not approved: it sends nothing there, and the result is `origin_not_permitted`
+  with that origin. Session rules of `declarativeNetRequest` block these hops.
 - `set-cookie` is never returned: the browser keeps the cookies.
 - `content-encoding`, `content-length` and `transfer-encoding` are removed, because `body` is
   already decoded.

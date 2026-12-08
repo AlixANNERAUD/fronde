@@ -26,6 +26,8 @@ export interface GateStore {
   save(origins: string[]): Promise<void>;
   /** True when the browser holds the host permission for this pattern. */
   contains(pattern: string): Promise<boolean>;
+  /** Takes the origins in force each time they can have changed. */
+  enforce?(origins: string[]): Promise<void>;
 }
 
 export class Gate {
@@ -54,6 +56,11 @@ export class Gate {
     return this.change(() => []);
   }
 
+  /** Reads the origins again: the person can take a host permission away in the browser. */
+  sync(): Promise<void> {
+    return this.change((origins) => origins);
+  }
+
   async allows(origin: string): Promise<boolean> {
     return (await this.approved()).includes(origin) && this.store.contains(hostPattern(origin));
   }
@@ -69,7 +76,12 @@ export class Gate {
   }
 
   private change(edit: (origins: string[]) => string[]): Promise<void> {
-    const next = this.changes.then(async () => this.store.save(edit(await this.store.load())));
+    const next = this.changes.then(async () => {
+      const origins = edit(await this.store.load());
+      await this.store.save(origins);
+      const permitted = await Promise.all(origins.map((origin) => this.store.contains(hostPattern(origin))));
+      await this.store.enforce?.(origins.filter((_, index) => permitted[index]));
+    });
     this.changes = next.catch(() => undefined);
     return next;
   }

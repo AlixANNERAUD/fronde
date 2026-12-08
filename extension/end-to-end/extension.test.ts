@@ -92,8 +92,10 @@ async function bodyOf(request: IncomingMessage): Promise<string> {
   return body;
 }
 
-function site(): Server {
+/** `hosts` collects the host name of each request. */
+function site(hosts: string[]): Server {
   return createServer(async (request, response) => {
+    hosts.push(request.headers.host!.split(":")[0]!);
     const send = (type: string, body: string, headers: Record<string, string> = {}) =>
       response.writeHead(200, { "content-type": type, ...headers }).end(body);
     if (request.url === "/login") {
@@ -102,6 +104,10 @@ function site(): Server {
       });
     }
     if (request.url === "/application") return send("text/html", APPLICATION);
+    if (request.url === "/leave") {
+      const port = request.headers.host!.split(":")[1];
+      return response.writeHead(307, { location: `http://localhost:${port}/api/echo` }).end();
+    }
     if (request.url === "/api/me") return send("application/json", '{"name":"Ann","access_token":"response-secret"}');
     if (request.url === "/export.csv") {
       return send("text/csv", "date,amount\n2026-12-08,12\n", {
@@ -121,7 +127,8 @@ const decoded = (base64: string): string => Buffer.from(base64, "base64").toStri
 
 describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, () => {
   const node = new FakeNode();
-  const server = site();
+  const hosts: string[] = [];
+  const server = site(hosts);
   let origin: string;
   let context: BrowserContext;
   let popup: Page;
@@ -267,6 +274,20 @@ describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, ()
     const other = origin.replace("127.0.0.1", "localhost");
     const refused = await node.request({ type: "fetch", service: "bank", method: "GET", url: `${other}/api/me` });
     expect(refused.error).toMatchObject({ code: "origin_not_permitted", origin: other });
+  });
+
+  test("follows no redirect to an origin that is not allowed", async () => {
+    // The browser of this test holds the permission for all sites, as after a screenshot.
+    const result = await node.request({
+      type: "fetch",
+      service: "bank",
+      method: "POST",
+      url: `${origin}/leave`,
+      body: Buffer.from("private").toString("base64"),
+    });
+    const other = origin.replace("127.0.0.1", "localhost");
+    expect(result.error).toMatchObject({ code: "origin_not_permitted", origin: other });
+    expect(hosts).not.toContain("localhost");
   });
 
   test("downloads a file that a click starts", async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { hostPattern, originOf } from "../src/gate.ts";
+import { originRules } from "../src/redirects.ts";
 import { memoryGate } from "./helpers.ts";
 
 const bank = "https://bank.example";
@@ -27,6 +28,25 @@ describe("permission gating", () => {
     const gate = memoryGate([`${bank}:8443`]);
     expect(await gate.allows(bank)).toBe(false);
     expect(hostPattern(`${bank}:8443`)).toBe(`${bank}/*`);
+  });
+
+  test("lets the extension's requests reach only the origins in force", async () => {
+    let enforced: string[] = [];
+    const other = "https://other.example";
+    const gate = memoryGate([], [`${bank}/*`], async (origins) => {
+      enforced = origins;
+    });
+    await gate.approve(bank);
+    // Approved, but the browser holds no permission for it.
+    await gate.approve(other);
+    expect(enforced).toEqual([bank]);
+    await gate.forget(bank);
+    expect(enforced).toEqual([]);
+
+    const [block, allow] = originRules([`${bank}:8443`], "extension");
+    expect(block).toMatchObject({ priority: 1, action: { type: "block" } });
+    expect(block!.condition).toEqual({ initiatorDomains: ["extension"], resourceTypes: ["xmlhttprequest"] });
+    expect(allow).toMatchObject({ priority: 2, action: { type: "allow" }, condition: { urlFilter: `|${bank}:8443/` } });
   });
 
   test("takes only http and https addresses", () => {
