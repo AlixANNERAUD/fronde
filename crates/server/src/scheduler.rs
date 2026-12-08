@@ -399,6 +399,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn occurrence_is_skipped_while_the_previous_run_is_active() {
+        let gate = Arc::new(Notify::new());
+        let bench = Bench::open(held(&gate), 3).await;
+        let now = Utc::now();
+        let schedule = bench.schedule(now).await;
+        bench.scheduler.tick(now).await;
+        let run = bench.run_thread(schedule.id).await;
+        wait_for(&run, |event| matches!(event, Event::Assistant { .. })).await;
+
+        let later = now + TimeDelta::minutes(2);
+        bench.scheduler.tick(later).await;
+        bench.run_thread(schedule.id).await;
+        assert!(bench.saved(schedule.id).await.next_run > later);
+        assert!(
+            bench
+                .scheduler
+                .threads
+                .main()
+                .log()
+                .since(0)
+                .iter()
+                .any(|entry| {
+                    matches!(&entry.event, Event::Notice { text } if text.contains("encore en cours"))
+                })
+        );
+
+        gate.notify_waiters();
+        wait_for(&run, |event| matches!(event, Event::TurnEnded { .. })).await;
+        bench.scheduler.tick(later + TimeDelta::minutes(2)).await;
+        assert_eq!(bench.scheduler.threads.list(false).await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
     async fn waiting_run_ends_with_the_missing_permission() {
         let bench = Bench::open(
             FakeScript {

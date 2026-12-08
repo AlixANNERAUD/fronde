@@ -34,7 +34,13 @@ impl Threads {
         now: DateTime<Utc>,
         next: DateTime<Utc>,
     ) -> anyhow::Result<()> {
-        let hold = self.schedule_hold(schedule, now);
+        let hold = if self.run_active(schedule.id).await? {
+            Some(Hold::Skip(
+                "exécution ignorée. L’exécution précédente est encore en cours.",
+            ))
+        } else {
+            self.schedule_hold(schedule, now)
+        };
         let next = match hold {
             Some(Hold::Pause(retry)) => retry,
             _ => next,
@@ -98,6 +104,32 @@ impl Threads {
             })?
             .context("cannot write the scheduled task to its thread")?;
         Ok(())
+    }
+
+    /// Whether a run of `schedule` is still active: a turn runs or waits for an agent slot, or a
+    /// card is open, in the thread of the run or in a sub-agent of it.
+    async fn run_active(&self, schedule: i64) -> anyhow::Result<bool> {
+        let mut active = Vec::new();
+        // A thread that is not open runs no turn.
+        let open: Vec<_> = self.open.lock().await.values().cloned().collect();
+        for assistant in open {
+            if assistant.current_turn().await.is_some() {
+                active.push(assistant.thread());
+            }
+        }
+        if let Some(requests) = self.requests.get().and_then(std::sync::Weak::upgrade) {
+            for topic in requests.pending_by_topic().await?.keys() {
+                active.extend(self.id_of_topic(topic).await?);
+            }
+        }
+        for thread in active {
+            if let Some(run) = self.schedule_run(thread).await?
+                && self.existing(run).await?.started_by == StartedBy::Schedule(schedule)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn schedule_hold(&self, schedule: &schedules::Model, now: DateTime<Utc>) -> Option<Hold> {

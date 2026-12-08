@@ -16,8 +16,10 @@ uses the provider's current default account. The run shares the pool of backgrou
 with sub-agents. The daily sub-agent counts still apply to sub-agents started by a
 scheduled run.
 
-The node skips an occurrence when the provider or the account is not configured, or when
-the pool has only the owner's slot. When the
+The node skips an occurrence when the previous run of the schedule is still active: a
+turn runs or waits for an agent slot, or a card is open, in the thread of the run or in
+one of its sub-agents. It also skips when the provider or the account is not configured,
+or when the pool has only the owner's slot. When the
 [subscription reserve](subscriptions.md) is reached, the node pauses the schedule: it is
 due again when the usage window resets, or one hour later if the reset time is unknown.
 The same applies when a run reaches the reserve while it waits for an agent slot. The
