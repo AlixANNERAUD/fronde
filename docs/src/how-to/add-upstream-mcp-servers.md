@@ -102,8 +102,7 @@ A server may ask you to fill a form while one of its tools runs (MCP's `elicitat
 `input_required` round of MCP 2026-07-28). When the chat runs (`[web]`), Fronde tells servers it
 takes forms, and shows each one as a card in the chat, headed with the server's name, such as
 *Question de « github » (serveur MCP)*, saying whose call the server was serving (*Pendant un
-appel de Fronde*) and, above *Envoyer*, that what you type goes to that server. Only an admin
-answers it, whoever's call made the server ask. The fields are those of the agent's forms (see
+appel de Fronde*) and, above *Envoyer*, that what you type goes to that server. The fields are those of the agent's forms (see
 [Forms from the agent](../explanation/requests.md#forms-from-the-agent)): questions, texts,
 numbers and toggles.
 

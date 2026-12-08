@@ -76,20 +76,11 @@ impl ToolOutput {
     }
 }
 
-/// Who calls a tool, and on whose behalf: a tool that asks the user puts its card in `topic`,
-/// for `user`, tied to `turn`.
+/// Who calls a tool: a tool that asks the user puts its card in `topic`, tied to `turn`.
 #[derive(Debug, Clone)]
 pub struct CallContext {
     pub caller: Caller,
-    /// The user the caller acts for: a thread's owner, from the thread's row; an outside
-    /// client's is the owner, `[data] user`.
-    pub user: String,
-    /// Whether that user is an admin: only an admin's cards grant what lasts.
-    pub admin: bool,
-    /// Whether that user is the owner, `[data] user`: until each person has spaces of their
-    /// own, only the owner's calls reach the owner's data ([`anyone_may_use`]).
-    pub owner: bool,
-    /// The stream where that user sees what the call asks.
+    /// The stream where the user sees what the call asks.
     pub topic: String,
     /// The seq of the user message of the turn calling, for a thread's agent.
     pub turn: Option<u64>,
@@ -110,23 +101,7 @@ impl CallContext {
     }
 }
 
-/// Whether anyone but the owner (`[data] user`) may be offered and call `tool`. Until each
-/// person has spaces of their own, everything but the hub's own tools is the owner's: memory,
-/// the calendar and every component's or upstream server's tools, and setting up integrations,
-/// which brings more of them. Anyone else keeps the cards (`user_*`), their own sub-agents
-/// (`threads_*`, which check the caller themselves), `search_tools` and `use_tool` over what
-/// they may use, and `code_run_python`, which reaches nothing: that one tool of the
-/// [`PYTHON_SOURCE`](crate::config::PYTHON_SOURCE), whose name no other source may take.
-pub fn anyone_may_use(tool: &ToolDef) -> bool {
-    match tool.source.as_str() {
-        "hub" => !tool.name.starts_with("memory_") && !tool.name.starts_with("integrations_"),
-        crate::config::PYTHON_SOURCE => tool.name == "code_run_python",
-        _ => false,
-    }
-}
-
-/// What the registry answers for a tool it does not have, or that the caller may not use: the
-/// same, so that a call learns nothing of the owner's tools.
+/// What the registry answers for a tool it does not have.
 fn unknown_tool(name: &str) -> ToolOutput {
     ToolOutput::error(format!(
         "unknown tool {name:?}; call search_tools with your need to find the right one"
@@ -389,9 +364,8 @@ impl Registry {
             .map(|(d, _)| d.clone())
     }
 
-    /// Calls the tool `name` without saying who calls, as the owner would: a tool that needs
-    /// to know refuses. For tests only: every call Fronde serves goes through
-    /// [`Registry::call_as`] and its gate.
+    /// Calls the tool `name` without saying who calls: a tool that needs to know refuses. For
+    /// tests only: every call Fronde serves goes through [`Registry::call_as`].
     #[cfg(any(test, feature = "testing"))]
     pub async fn call(&self, name: &str, args: Value) -> ToolOutput {
         match self.handler(name) {
@@ -400,12 +374,9 @@ impl Registry {
         }
     }
 
-    /// Calls the tool `name` on behalf of `context`. A call of anyone but the owner to a tool
-    /// only the owner may use ([`anyone_may_use`]) is answered as an unknown tool, whichever
-    /// way it comes (directly or through `use_tool`).
+    /// Calls the tool `name` on behalf of `context`.
     pub async fn call_as(&self, context: &CallContext, name: &str, args: Value) -> ToolOutput {
         match self.entry(name) {
-            Ok((def, _)) if !context.owner && !anyone_may_use(&def) => unknown_tool(name),
             Ok((_, h)) => h.call_as(context, args).await,
             Err(unknown) => unknown,
         }
@@ -425,9 +396,6 @@ impl Registry {
             .ok_or_else(|| unknown_tool(name))
     }
 }
-
-/// How many matches a member's search ranks before keeping those they may use.
-const MEMBER_SEARCH_DEPTH: usize = 1_000;
 
 #[derive(serde::Deserialize, JsonSchema)]
 struct SearchArgs {
@@ -469,8 +437,8 @@ impl UseTool {
 
 #[async_trait]
 impl ToolHandler for UseTool {
-    /// Without knowing who calls, it cannot know what they may use: refused, as every tool that
-    /// needs to know refuses.
+    /// The tool it forwards to needs to know who calls: refused, as every tool that needs to
+    /// know refuses.
     async fn call(&self, _args: Value) -> ToolOutput {
         ToolOutput::error(
             "this tool needs to know who calls it; call it through Fronde's MCP server",
@@ -492,27 +460,16 @@ struct SearchTools {
 }
 
 impl SearchTools {
-    /// The tools matching `a.need`, only those anyone may use when `owner` is false; with
-    /// `integrations` (a thread's agent calls), the shipped components not set up yet it may be
-    /// about too.
-    async fn search(&self, a: SearchArgs, owner: bool, integrations: bool) -> ToolOutput {
+    /// The tools matching `a.need`; with `integrations` (a thread's agent calls), the shipped
+    /// components not set up yet it may be about too.
+    async fn search(&self, a: SearchArgs, integrations: bool) -> ToolOutput {
         let Some(r) = self.registry.upgrade() else {
             return ToolOutput::error("hub is shutting down");
         };
         let limit = a.limit.unwrap_or(5).clamp(1, 10) as usize;
-        // Anyone else's search ranks only what they may use: the owner's tools would push
-        // theirs out of the limit.
-        let matched = if owner {
-            r.search(&a.need, limit).await
-        } else {
-            r.search(&a.need, MEMBER_SEARCH_DEPTH)
-                .await
-                .into_iter()
-                .filter(anyone_may_use)
-                .take(limit)
-                .collect()
-        };
-        let mut found: Vec<Value> = matched
+        let mut found: Vec<Value> = r
+            .search(&a.need, limit)
+            .await
             .into_iter()
             .map(|d| json!({"name": d.name, "description": d.description, "input_schema": d.input_schema}))
             .collect();
@@ -552,23 +509,21 @@ impl SearchTools {
 impl ToolHandler for SearchTools {
     async fn call(&self, args: Value) -> ToolOutput {
         match parse::<SearchArgs>(args) {
-            Ok(a) => self.search(a, true, false).await,
+            Ok(a) => self.search(a, false).await,
             Err(error) => error,
         }
     }
 
-    /// Only the agent of an owner's thread that is not a sub-agent may set an integration up:
-    /// anyone else (an outside client, a sub-agent, anyone else's thread) is not told of them.
+    /// Only the agent of a thread that is not a sub-agent may set an integration up: an outside
+    /// client or a sub-agent is not told of them.
     async fn call_as(&self, context: &CallContext, args: Value) -> ToolOutput {
         match parse::<SearchArgs>(args) {
             Ok(a) => {
                 let told = match (&context.caller, &self.threads) {
-                    (Caller::Thread(thread), Some(threads)) if context.owner => {
-                        !threads.is_sub_agent(*thread).await
-                    }
+                    (Caller::Thread(thread), Some(threads)) => !threads.is_sub_agent(*thread).await,
                     _ => false,
                 };
-                self.search(a, context.owner, told).await
+                self.search(a, told).await
             }
             Err(error) => error,
         }

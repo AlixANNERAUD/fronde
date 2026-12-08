@@ -4,7 +4,7 @@ Some components ship with Fronde (the calendar is one). Instead of writing their
 entry by hand (see [Configure the calendar](configure-calendar.md)), you can let the assistant ask
 for it: you fill one card in the chat, and Fronde adds the entry to `fronde.toml` and starts it.
 
-Only an admin (today the owner) can answer that card, and only a component shipped with this
+Only you can answer that card, and only a component shipped with this
 build of Fronde, with the very files the build approves, that has no `[[sources]]` entry yet can
 be set up this way. Anything else needs a hand-written entry.
 
@@ -101,7 +101,7 @@ writable directory at `/keys` and set `[secrets] master_key = { file = "/keys/ma
 ## Limits
 
 - Only the assistant of a thread you talk to may ask, during a turn your message started. A
-  sub-agent cannot ask, whatever its turn: setting up an integration is an admin's change, and a
+  sub-agent cannot ask, whatever its turn: setting up an integration is a lasting change, and a
   sub-agent follows its task, not your words; it says what it needs, and the assistant that
   started it asks. A turn a sub-agent's result started cannot ask either.
 - An outside MCP client cannot ask, and `search_tools` lists the integrations neither to it nor

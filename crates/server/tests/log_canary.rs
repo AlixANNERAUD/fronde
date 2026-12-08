@@ -26,7 +26,6 @@ const SETUP_CANARY: &str = "canary-setup-secret-3b9d1e";
 const CONFIG_CANARY: &str = "canary-config-line-5e2f81";
 const ACCOUNT_CANARY: &str = "canary-account-token-8c1d4e";
 const USER_CANARY: &str = "canary-user-password-2d7f3a";
-const MEMBER_CANARY: &str = "canary-member-password-6e0b8c";
 /// A password typed in the name's box, and one typed wrong.
 const NAME_CANARY: &str = "canary-typed-as-a-name-1f4a9d";
 const WRONG_CANARY: &str = "canary-wrong-password-7c3e5b";
@@ -316,8 +315,8 @@ async fn log_canary_never_appears() {
 
 /// The assistant's own `/mcp` token, made at each start and kept in memory, is never logged:
 /// not at start, not when the agent gets it, not when the assistant calls the hub with it. Nor
-/// is the owner's account token, read at the agent's start, nor any person's password from
-/// `[users]`, given to sign in, nor a password typed in the name's box or typed wrong.
+/// is the account token, read at the agent's start, nor the password given to sign in, nor a
+/// password typed in the name's box or typed wrong.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn assistant_token_never_appears() {
     use fronde_agent::acp::{AgentClient, AgentSpec};
@@ -335,7 +334,6 @@ async fn assistant_token_never_appears() {
             MCP_CANARY,
             USER_CANARY,
             ACCOUNT_CANARY,
-            MEMBER_CANARY,
             NAME_CANARY,
             WRONG_CANARY,
         ]
@@ -353,21 +351,17 @@ async fn assistant_token_never_appears() {
     fronde_hub::private::write(&token_file, MCP_CANARY).unwrap();
     fronde_hub::private::write(&user_file, USER_CANARY).unwrap();
     fronde_hub::private::write(&account_file, ACCOUNT_CANARY).unwrap();
-    let member_file = dir.path().join("member_pass");
-    fronde_hub::private::write(&member_file, MEMBER_CANARY).unwrap();
     let config: Config = toml::from_str(&format!(
         "[server]\nlisten = \"127.0.0.1:0\"\ntoken = {{ file = {:?} }}\n\
          [data]\ndir = {:?}\ntimezone = \"Europe/Paris\"\n\
          [memory]\ngit = false\n\
          [secrets]\nmaster_key = {{ file = {:?} }}\n\
-         [web]\n[users.me]\nadmin = true\npassword = {{ file = {:?} }}\n\
-         [users.marie]\npassword = {{ file = {:?} }}\n\
+         [web]\npassword = {{ file = {:?} }}\n\
          [accounts.me]\nprovider = \"claude\"\noauth_token = {{ file = {:?} }}\n",
         token_file.display().to_string(),
         dir.path().join("data").display().to_string(),
         dir.path().join("master.key").display().to_string(),
         user_file.display().to_string(),
-        member_file.display().to_string(),
         account_file.display().to_string(),
     ))
     .unwrap();
@@ -404,8 +398,7 @@ async fn assistant_token_never_appears() {
         .await
         .unwrap();
 
-    // Each person signs in, and two attempts fail: a password typed in the name's box, a
-    // password typed wrong.
+    // Two attempts fail first: a password typed in the name's box, a password typed wrong.
     let sign_in = |body: String| async move {
         reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -419,18 +412,14 @@ async fn assistant_token_never_appears() {
             .await
             .unwrap()
     };
-    for (body, location) in [
-        (format!("name=marie&password={MEMBER_CANARY}"), "/"),
-        (
-            format!("name={NAME_CANARY}&password={MEMBER_CANARY}"),
-            "/sign-in?error=1",
-        ),
-        (
-            format!("name=marie&password={WRONG_CANARY}"),
-            "/sign-in?error=1",
-        ),
+    for body in [
+        format!("name={NAME_CANARY}&password={USER_CANARY}"),
+        format!("name=me&password={WRONG_CANARY}"),
     ] {
-        assert_eq!(sign_in(body).await.headers()["location"], location);
+        assert_eq!(
+            sign_in(body).await.headers()["location"],
+            "/sign-in?error=1"
+        );
     }
     // A message from the chat starts the agent, which gets its token.
     let signed_in = sign_in(format!("name=me&password={USER_CANARY}")).await;
@@ -447,7 +436,6 @@ async fn assistant_token_never_appears() {
             last_seq: 0,
             log_id: None,
             thread: None,
-            list: false,
         },
         ClientMsg::Send {
             text: "Salut".into(),
@@ -598,14 +586,9 @@ async fn every_threads_token_never_appears() {
         system_prompt: String::new(),
         builtin_tools: Vec::new(),
         usage: None,
-        owners_grants: true,
         account: Some("claude".into()),
     };
-    let owner = fronde_requests::User {
-        name: "alix".into(),
-        admin: true,
-    };
-    let threads = Threads::open(db.clone(), &data, spec, connector, owner)
+    let threads = Threads::open(db.clone(), &data, spec, connector)
         .await
         .unwrap();
     let requests = fronde_requests::Requests::open(db.clone(), threads.clone())
@@ -626,7 +609,7 @@ async fn every_threads_token_never_appears() {
 
     // Two threads' agents start, each with its token, and call the hub with it.
     let second = threads
-        .create("alix", StartedBy::User, None, "Une autre")
+        .create(StartedBy::User, None, "Une autre")
         .await
         .unwrap()
         .id;
@@ -796,7 +779,6 @@ async fn secret_answer_never_appears() {
             last_seq: 0,
             log_id: None,
             thread: None,
-            list: false,
         },
         ClientMsg::Send {
             text: "Salut".into(),
@@ -823,7 +805,6 @@ async fn secret_answer_never_appears() {
 
     // Everything the page is sent, kept to be searched.
     let mut received: Vec<String> = Vec::new();
-    let mut hello_admin = None;
     for (args, value, keep) in [
         (
             json!({"label": "Jeton", "reason": "Pour un essai."}),
@@ -848,7 +829,7 @@ async fn secret_answer_never_appears() {
             while let Some(text) = next_text(&mut socket).await {
                 received.push(text.clone());
                 match serde_json::from_str::<ServerMsg>(&text).unwrap() {
-                    ServerMsg::Hello { admin, .. } => hello_admin = Some(admin),
+                    ServerMsg::Hello { .. } => {}
                     ServerMsg::Entry(entry) => {
                         if let Event::Request {
                             id,
@@ -899,7 +880,6 @@ async fn secret_answer_never_appears() {
         };
         assert!(text.contains(expected), "{text}");
     }
-    assert_eq!(hello_admin, Some(true), "the owner may keep secrets");
     gate.notify_one();
     timeout(WAIT, async {
         while let Some(text) = next_text(&mut socket).await {
@@ -1058,10 +1038,6 @@ async fn setup_secret_never_appears() {
                 .await
         }
     });
-    let admin = fronde_requests::User {
-        name: "alix".into(),
-        admin: true,
-    };
     // Another server than the card showed: the admin confirms it on a second card.
     let card = timeout(WAIT, cards.recv()).await.unwrap().unwrap();
     let answer = Response::Form {
@@ -1082,7 +1058,7 @@ async fn setup_secret_never_appears() {
         ]
         .into(),
     };
-    requests.answer(card, answer, &admin).await.unwrap();
+    requests.answer(card, answer, "alix").await.unwrap();
     let confirm = timeout(WAIT, cards.recv()).await.unwrap().unwrap();
     requests
         .answer(
@@ -1090,7 +1066,7 @@ async fn setup_secret_never_appears() {
             Response::Form {
                 values: Default::default(),
             },
-            &admin,
+            "alix",
         )
         .await
         .unwrap();
@@ -1160,9 +1136,6 @@ async fn setup_bench() -> (
 fn setup_context() -> fronde_hub::tools::CallContext {
     fronde_hub::tools::CallContext {
         caller: fronde_requests::Caller::Thread(fronde_protocol::ThreadId::MAIN),
-        user: "alix".into(),
-        admin: true,
-        owner: true,
         topic: "conversation".into(),
         turn: Some(3),
         cancelled: tokio_util::sync::CancellationToken::new(),
@@ -1203,17 +1176,13 @@ async fn a_broken_config_line_never_appears() {
     let mut text = std::fs::read_to_string(&path).unwrap();
     text.push_str(&format!("\n[agent]\noauth_token = {CONFIG_CANARY}\n"));
     std::fs::write(&path, &text).unwrap();
-    let admin = fronde_requests::User {
-        name: "alix".into(),
-        admin: true,
-    };
     requests
         .answer(
             card,
             fronde_protocol::Response::Form {
                 values: Default::default(),
             },
-            &admin,
+            "alix",
         )
         .await
         .unwrap();

@@ -46,12 +46,11 @@ use tokio::sync::oneshot;
 use zeroize::Zeroize as _;
 
 /// The status of a request's row that waits for an answer.
-pub const PENDING: &str = "pending";
+const PENDING: &str = "pending";
 const ANSWERED: &str = "answered";
 const DECLINED: &str = "declined";
 const EXPIRED: &str = "expired";
-/// The status of a request's row that was cancelled.
-pub const CANCELLED: &str = "cancelled";
+const CANCELLED: &str = "cancelled";
 /// The kind of a question card's row (`user_ask`), whose answer outlives the call that asked.
 const FORM: &str = "form";
 /// The kind of a secret card's row, whose answer is where the secret was kept.
@@ -61,6 +60,8 @@ const PERMISSION: &str = "permission";
 /// The kind of a form's row whose asker alone waits on it, in its own process: an elicitation
 /// of the agent's or of an upstream server's ([`Ask::tied`]). It lives as long as that asker.
 const ELICITATION: &str = "elicitation";
+/// What `requests.for_user` holds, a column from when several people signed in.
+const FOR_USER: &str = "owner";
 /// How long an asker waits past its request's expiry for the timer to close it, before it
 /// gives up on the timer: a database that failed to close the request must not leave the asker
 /// waiting forever.
@@ -126,49 +127,6 @@ impl Caller {
     }
 }
 
-/// Someone answering from a signed-in page.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct User {
-    pub name: String,
-    pub admin: bool,
-}
-
-/// The people who sign in, by name: a plain map the server builds from the configuration.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Users(std::collections::BTreeMap<String, User>);
-
-impl Users {
-    /// The user named exactly `name`.
-    pub fn get(&self, name: &str) -> Option<&User> {
-        self.0.get(name)
-    }
-
-    /// Every user, by name.
-    pub fn iter(&self) -> impl Iterator<Item = &User> {
-        self.0.values()
-    }
-
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl FromIterator<User> for Users {
-    /// A later user of the same name replaces an earlier one.
-    fn from_iter<I: IntoIterator<Item = User>>(users: I) -> Self {
-        Self(
-            users
-                .into_iter()
-                .map(|user| (user.name.clone(), user))
-                .collect(),
-        )
-    }
-}
-
 /// A new request.
 #[derive(Clone, Debug)]
 pub struct Ask {
@@ -178,13 +136,12 @@ pub struct Ask {
     pub turn: Option<u64>,
     pub caller: Caller,
     /// A retried call with the same id from the same caller joins the same request, as long as
-    /// it asks the same thing of the same user in the same place: for a thread's agent in the same
-    /// turn, for anyone else while the first request is pending or within its timeout.
+    /// it asks the same thing in the same place: for a thread's agent in the same turn, for
+    /// anyone else while the first request is pending or within its timeout.
     pub client_request_id: Option<String>,
     pub card: Card,
-    /// The only user who may answer.
-    pub for_user: String,
-    /// `for_user` may answer only while an admin: a card that grants something lasting.
+    /// A card that grants something lasting: the threads refuse it to a sub-agent and to a
+    /// turn a sub-agent's result started.
     pub admin_only: bool,
     pub timeout: Duration,
     /// Only the asker's own call waits on the answer (an elicitation, of the agent's or of an
@@ -239,8 +196,8 @@ pub struct SecretStore {
     reserved: Reserved,
 }
 
-/// Stored names and origins no card may write: the sign-in tokens of people's provider
-/// accounts, which only `fronde secret set` (and the server's own card) store.
+/// Stored names and origins no card may write: the sign-in tokens of the provider accounts,
+/// which only `fronde secret set` (and the server's own card) store.
 #[derive(Clone, Debug, Default)]
 struct Reserved {
     names: std::collections::BTreeSet<String>,
@@ -285,7 +242,6 @@ impl SecretStore {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     Unknown,
-    NotYours,
     Closed,
     Invalid(Invalid),
     /// The database failed; the cause is in the server's log.
@@ -296,7 +252,6 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unknown => f.write_str("Cette demande n'existe pas."),
-            Self::NotYours => f.write_str("Cette demande ne t'est pas adressée."),
             Self::Closed => f.write_str("Cette demande est déjà close."),
             Self::Invalid(invalid) => invalid.fmt(f),
             Self::Failed => f.write_str("La réponse n'a pas pu être enregistrée ; réessaie."),
@@ -546,7 +501,7 @@ impl Requests {
         self.secrets.as_ref()
     }
 
-    /// Whether a card may not keep the secret `name` for `origin`: a person's provider sign-in
+    /// Whether a card may not keep the secret `name` for `origin`: a provider account's sign-in
     /// ([`SecretStore::reserving`]).
     pub fn reserved(&self, name: &str, origin: &str) -> bool {
         self.secrets
@@ -632,7 +587,7 @@ impl Requests {
                 card => card.kind().to_owned(),
             }),
             card: Set(serde_json::to_value(&ask.card)?),
-            for_user: Set(ask.for_user.clone()),
+            for_user: Set(FOR_USER.to_owned()),
             admin_only: Set(ask.admin_only),
             status: Set(PENDING.to_owned()),
             created_at: Set(now),
@@ -663,25 +618,19 @@ impl Requests {
         Ok(waiter)
     }
 
-    /// Answers the request `id` as `by`: checked against the request's user, then its card,
-    /// then saved if it is still pending. The asker wakes once the request is closed.
-    pub async fn answer(
-        &self,
-        id: RequestId,
-        response: Response,
-        by: &User,
-    ) -> Result<(), Refusal> {
+    /// Answers the request `id` as `by`: checked against its card, then saved if it is still
+    /// pending. The asker wakes once the request is closed.
+    pub async fn answer(&self, id: RequestId, response: Response, by: &str) -> Result<(), Refusal> {
         let answered = self.answer_checked(id, response, by).await;
-        // Who tried what, never the answer itself; a failure is logged where it happened.
+        // What was tried, never the answer itself; a failure is logged where it happened.
         if let Err(refusal) = &answered {
             let why = match refusal {
                 Refusal::Unknown => "no such request",
-                Refusal::NotYours => "not theirs",
                 Refusal::Closed => "already closed",
                 Refusal::Invalid(_) => "does not fit the card",
                 Refusal::Failed => return answered,
             };
-            tracing::warn!("refused an answer to request {id} from {}: {why}", by.name);
+            tracing::warn!("refused an answer to request {id} from {by}: {why}");
         }
         answered
     }
@@ -690,16 +639,13 @@ impl Requests {
         &self,
         id: RequestId,
         response: Response,
-        by: &User,
+        by: &str,
     ) -> Result<(), Refusal> {
         let row = self
             .find(id)
             .await
             .map_err(failed)?
             .ok_or(Refusal::Unknown)?;
-        if row.for_user != by.name || row.admin_only && !by.admin {
-            return Err(Refusal::NotYours);
-        }
         if row.status != PENDING {
             return Err(Refusal::Closed);
         }
@@ -735,7 +681,7 @@ impl Requests {
             _ => None,
         };
         let won = self
-            .close(id, status, stored, outcome, Some(&by.name))
+            .close(id, status, stored, outcome, Some(by))
             .await
             .map_err(failed)?;
         if !won {
@@ -755,7 +701,7 @@ impl Requests {
         card: &Card,
         value: SecretValue,
         keep: Keep,
-        by: &User,
+        by: &str,
     ) -> Result<(), Refusal> {
         let id = row_id(row).map_err(failed)?;
         let Some(store) = &self.secrets else {
@@ -763,9 +709,6 @@ impl Requests {
                 "request {id} got a secret, but this Fronde keeps none"
             )));
         };
-        if keep == Keep::Stored && !by.admin {
-            return Err(refused("Seul un administrateur peut garder un secret."));
-        }
         let value = secret_string(value);
         let saving = self.saving.lock().await;
         // Another page may have answered while this one waited.
@@ -802,7 +745,7 @@ impl Requests {
                     ..
                 },
             ) => {
-                // A person's provider sign-in is never written from a card.
+                // A provider account's sign-in is never written from a card.
                 if store.is_reserved(&remember.name, &remember.origin) {
                     return Err(refused(format!(
                         "« {} » est un jeton de connexion d'un compte : il ne se garde pas depuis \
@@ -843,7 +786,7 @@ impl Requests {
             new_key,
         };
         let won = self
-            .close(id, ANSWERED, Some(answer), outcome, Some(&by.name))
+            .close(id, ANSWERED, Some(answer), outcome, Some(by))
             .await;
         if !matches!(won, Ok(true)) {
             match &saved {
@@ -897,10 +840,9 @@ impl Requests {
         }))
     }
 
-    /// Keeps `value`, a secret an admin typed in a form the hub built (an integration's
-    /// setup), sealed under `name` for the canonical `origin` only: refused when no secrets
+    /// Keeps `value`, a secret typed in a form the hub built (an integration's setup), sealed under `name` for the canonical `origin` only: refused when no secrets
     /// are kept, when `name` is stored for another origin, or when it is stored for `origin`
-    /// and the admin was not told it would be replaced (`replaces`): another card or
+    /// and the card did not say it would be replaced (`replaces`): another card or
     /// `fronde secret set` stored it meanwhile. Where the master key was made, when keeping it
     /// made one.
     pub async fn keep_secret(
@@ -1259,13 +1201,12 @@ impl Requests {
 }
 
 /// Whether `ask` retries the request `row`: the same caller and id (already matched), the same
-/// card for the same user in the same stream, not cancelled, and for a thread's agent the same
+/// card in the same stream, not cancelled, and for a thread's agent the same
 /// turn, for anyone else while the request is pending or within its timeout. Callers share
 /// ids across turns and outside clients share a name, so the id alone proves nothing.
 fn retries(ask: &Ask, row: &requests::Model, now: chrono::DateTime<Utc>) -> bool {
     let same_question = row.status != CANCELLED
         && row.topic == ask.topic
-        && row.for_user == ask.for_user
         && row.admin_only == ask.admin_only
         && serde_json::from_value::<Card>(row.card.clone()).is_ok_and(|card| card == ask.card);
     let still_current = match ask.caller {

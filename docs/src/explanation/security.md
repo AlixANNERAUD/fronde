@@ -207,9 +207,8 @@ client by the name it gave in `clientInfo`.
 Outside clients that give the same name share one asker, and so the references given to it: they
 all hold `server.token`, and Fronde trusts them as one.
 
-A secret **kept for an origin** is sealed like one stored with `fronde secret set`, and only an
-admin can choose that: the box is shown to admins only, and the server refuses it from anyone
-else. The agent proposes the name and origin, and the card shows the origin. A name already
+A secret **kept for an origin** is sealed like one stored with `fronde secret set`, and only you
+can choose that, with the box on the card. The agent proposes the name and origin, and the card shows the origin. A name already
 stored for another origin is refused: a card cannot move a stored secret to another origin. The
 first secret kept this way makes the master key, as `fronde secret set` does, under the same
 lock, and the closed card and the log say where, to be backed up.
@@ -219,22 +218,21 @@ the host, and names the host it opens: the agent's text never becomes a link oth
 
 ## Integrations set up from a card
 
-`integrations_request_setup` lets an agent ask the admin to add a component shipped with this
+`integrations_request_setup` lets an agent ask you to add a component shipped with this
 build (see [Set up an integration from the chat](../how-to/set-up-an-integration-from-the-chat.md)).
 What it may change is narrow:
 
 - **Who writes.** The agent only names the component and suggests non-secret settings
   (`prefill`), each checked against the manifest's schema. Fronde's own process builds the card
-  from the manifest, and writes `fronde.toml` only after an admin answered it, never from the
+  from the manifest, and writes `fronde.toml` only after you answered it, never from the
   agent's arguments, each value the agent suggested marked so on the card. The card is
   `admin_only`, refused in a turn a sub-agent's result started (as a secret card and a lasting
   permission are), refused to a sub-agent whatever its turn, refused outside the caller's turn,
-  refused to a thread whose owner is not an admin (the tool is not offered there either), and
-  never offered to an outside MCP client; `search_tools` tells neither it, a sub-agent nor a
-  member's thread of the integrations. Only the threads check the turn, so the tool is served only with them.
+  and never offered to an outside MCP client; `search_tools` tells neither it nor a sub-agent of
+  the integrations. Only the threads check the turn, so the tool is served only with them.
 - **Secrets.** A password or token is typed in a secret field of that card. Such a field is
   accepted only in a card this tool builds: a request refuses one from `user_ask`, an elicitation
-  or anyone else, and for anyone but an admin. The value goes from the page to the requests, then
+  or anyone else. The value goes from the page to the requests, then
   to the tool in memory, then to the sealed store: the request's row keeps the other answers only,
   and the value never reaches the agent, the conversation, a summary, a log or a `Debug` print.
   The entry names it as `{ stored = "…" }`, sealed for the origin it is sent to. No card, this
@@ -242,8 +240,8 @@ What it may change is narrow:
   name an account's `{ stored = "…" }` token uses, or a secret for Claude's origin, is refused
   wherever a card would write it; only `fronde secret set` stores those.
 - **Origins.** Where each secret goes follows from the URL settings, and the card says it. When
-  the answer sends a secret or allows an origin the card did not show, a second card asks the
-  admin to confirm, before anything is kept; so does ticking the toggle for local addresses
+  the answer sends a secret or allows an origin the card did not show, a second card asks you
+  to confirm, before anything is kept; so does ticking the toggle for local addresses
   (listing each origin it allows) and replacing a stored secret the card did not name. The toggle
   applies only to hosts that look local (loopback or private addresses, names without a dot,
   `.lan`, `.local`, `.home.arpa`): a public name is refused rather than allowed to resolve to the
@@ -307,53 +305,34 @@ encrypted: see above, and below.
   *Fronde* or *assistant*, one with a name over 40 characters, or one whose name holds a control
   character; a name is never what makes a caller one of Fronde's agents, only its token is. `/mcp` skips the `Host` check against DNS
   rebinding: a page that rebinds a name to Fronde still cannot send a token.
-- **The chat** needs a person's name and their own password: one person's password never opens
-  another's name. A wrong one is answered after a second, and five for one name, each within 15
-  minutes of the one before, lock sign-in under that name for a minute, whoever tries; the others
-  still sign in. A name that is
-  no one's gets the same answer after the same second, its typed password compared with a random
-  stand-in made at each start, and is counted and locked out like anyone's, so neither the
-  answer, its timing nor the lockout tells which names exist. Each password is read once at
-  start and kept only as its session binding (an HMAC, never a plain digest); a typed one is
-  bound the same way and compared in constant time, so neither its content nor its length leaks
-  through timing.
-  The typed name is never logged (a password may be typed there by mistake) and is wiped with the
-  password; the throttle keeps names by their HMAC-SHA256 under a key made at each start only.
-  The throttle counts the configured people apart, one entry each at most, never pushed out:
-  no flood of made-up names resets a person's count or lifts their lockout, and a person's right
-  password always signs them in, but during that person's own lockout. Names that are no one's
-  are counted in a table of at most 4096, which forgets its oldest names to take new ones:
-  losing such a count lets no guess through, since no password opens those names. This leaks a
-  little: someone who makes mistakes under a name, floods the table with over 4096 made-up names
-  and sees whether the name still locks out learns whether it is someone's. It takes thousands
-  of requests per name tried, and tells only whether a name exists. The forms take posts from
-  Fronde's own pages only (`Origin`, over https when `secure_cookie` is on): another site can
-  neither sign your browser in as someone else, nor lock your name out from its visitors'
-  browsers, nor sign you out. Signing in issues a new session id, so an id planted before sign-in
-  is worthless after it.
+- **The chat** needs the password of `[web] password`. A wrong one is answered after a second,
+  and five, each within 15 minutes of the one before, lock sign-in for a minute, whoever tries.
+  The password is read once at start and kept only as its session binding (an HMAC, never a plain
+  digest); a typed one is bound the same way and compared in constant time, so neither its content
+  nor its length leaks through timing. A typed name is never logged (a password may be typed there
+  by mistake) and is wiped with the password. The forms take posts from Fronde's own pages only
+  (`Origin`, over https when `secure_cookie` is on): another site can neither sign your browser in,
+  nor lock sign-in from its visitors' browsers, nor sign you out. Signing in issues a new session
+  id, so an id planted before sign-in is worthless after it.
 
 ## The browser
 
-The session cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` behind https. A session names
-the person who signed in, and is the only thing a page, its socket or a form is read as: never
-a field the page sends. It also carries a binding of that name and the person's password, an
-HMAC-SHA256 under a key derived from `server.token`: a session is someone's only while its
-binding is the one their current password makes. Changing a person's password is thus how the
-owner signs them out of every browser, and changing `server.token` signs everyone out. The key
-lives where `server.token` does, outside `fronde.db`, so a copy of the database gives no way to
-test guesses of a password offline. Someone who holds `server.token` and can read `fronde.db`
-could: treat `server.token` as an owner's credential, which it already is (it opens `/mcp` as
-the owner). The binding is per person, not per session: every session of a person carries the
-same one. Someone who can write `fronde.db` can therefore make a session for anyone whose binding
-they read there, but writing Fronde's database already gives them everything. A session whose person is no longer configured, or whose
-binding no longer matches, is refused at its next request and deleted at the next start, so a
-person later configured under that name with a password of their own (or the new
-`[data] user`, should it change) never inherits it; sessions from before names were signed
-out once, at the upgrade. Sessions live in `fronde.db`, so a restart signs no one out. Their ids are stored hashed (SHA-256): a copy of that
-file, a backup for instance, does not let anyone take over a signed-in browser. Fronde never logs
-a session id. Signing out deletes the session at once. Its other open sockets, in other tabs, are closed with it (close code 4401), without a database read per message. A session is refused as soon as it expires,
-after 30 days without use, and its row is deleted within the hour. Only a successful sign-in
-stores a session: a cookie a client made up is never saved.
+The session cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` behind https. A session carries
+a binding of the password, an HMAC-SHA256 under a key derived from `server.token`: a session is
+valid only while its binding is the one the current password makes. Changing the password is thus
+how you sign every browser out, and so is changing `server.token`. The key lives where
+`server.token` does, outside `fronde.db`, so a copy of the database gives no way to test guesses
+of the password offline. Someone who holds `server.token` and can read `fronde.db` could: treat
+`server.token` as your credential, which it already is (it opens `/mcp`). Someone who can write
+`fronde.db` can make a session from a binding they read there, but writing Fronde's database
+already gives them everything. A session whose binding no longer matches is refused at its next
+request and deleted at the next start. Sessions live in `fronde.db`, so a restart does not sign
+you out. Their ids are stored hashed (SHA-256): a copy of that file, a backup for instance, does
+not let anyone take over a signed-in browser. Fronde never logs a session id. Signing out deletes
+the session at once. Its other open sockets, in other tabs, are closed with it (close code 4401),
+without a database read per message. A session is refused as soon as it expires, after 30 days
+without use, and its row is deleted within the hour. Only a successful sign-in stores a session: a
+cookie a client made up is never saved.
 
 Pages cannot be framed by another site (`frame-ancestors 'none'`). Browsers do not apply the
 same-origin policy to WebSockets, so `/ws` checks that the page's `Origin` matches the `Host` it
@@ -372,8 +351,8 @@ rules on the same machine do not reach it. Fronde sets the required permission m
 or resumes a session. If the adapter cannot set the mode, Fronde reports the failure in the
 conversation and sends no prompt. In this mode, the agent asks before acting, and any request
 it makes is a permission card in the chat (see
-[Requests and cards](requests.md#permission-cards)): only the user it is for answers it, and only
-an admin is offered an option that lasts, and only one whose effect Fronde knows (an allow rule
+[Requests and cards](requests.md#permission-cards)): only a turn your message started offers an
+option that lasts, and only one whose effect Fronde knows (an allow rule
 for the tool at hand; never Claude Code's *always* on an edit, which may switch the session to
 accepting every edit), and nobody one that switches the agent's mode (out of plan mode into a mode
 that asks less); a card left unanswered refuses after 30 minutes, and *Stop* or the end of the
@@ -463,31 +442,6 @@ thread's first message, with its own directories, its own sandbox and its own hu
   at once), its connection ending (the process exited or crashed), or Fronde stopping. After that,
   `/mcp` answers 401 to it, even within an MCP session opened before. An MCP session is also tied
   to the token that opened it: another valid token, `server.token` included, gets 403 in it.
-- **Whose it is.** A thread is its row's owner's: the person it was made for, a sub-agent its
-  parent's. Its agent acts for them, and for nobody else: its system prompt names them, its
-  cards (permissions, questions, secrets) are for them alone, so an admin cannot answer a
-  member's card any more than she can his, and its calls to the hub carry them, from the token,
-  never from anything in the request. An outside MCP client acts for the owner, `[data] user`.
-  A thread whose owner is no longer a configured user is read-only: at start, Fronde gives it
-  (and that person's pending cards) to `removed:<name>`, a name no one can have since `:` is
-  never in a user's name, and says so in its log; a person later configured under the same name
-  starts with none of them. The page refuses a message to such a thread, nothing starts or drives
-  a sub-agent of it, and its agent's sign-in fails before any process starts, without falling
-  back to anyone else's; `fronde threads reassign`, run while Fronde is stopped, gives such
-  threads back. The main thread is always `[data] user`'s, and so is every thread under it,
-  checked at every start: when `[data] user` changes, each thread of that tree given to the new
-  owner forgets its agent session, has the cards it asked of the earlier owner cancelled, and
-  has its home and working directory moved aside (`home.previous-<name>-<time>`,
-  `work.previous-<name>-<time>`, `agent.previous-<name>-<time>` for the main thread's), so that
-  the new owner's agent neither resumes the earlier owner's conversation nor reads the files
-  their agent kept or made, and the earlier owner cannot answer into the new owner's agent. The
-  directories set aside, and those of a removed person's threads, stay in the data directory
-  with that person's agent state until you delete them: `fronde check` counts them (`kept:`). A
-  thread is made under another only for that thread's owner, and no `threads_*` call, archive,
-  nor a sub-agent's result, crosses from one person's threads to another's: another person's
-  thread is answered as one that does not exist. Each person signs in as themselves: their page lists, opens and
-  writes to their own threads only and answers their own cards only; every page gets the usage
-  readings of the default account; an admin's page sees every thread.
 - **Which token reaches which agent.** A thread runs on one account: the one picked for it,
   stored in its row, else the default of the thread's provider, looked up at each start. Nothing
   else chooses it: no tool argument (`threads_start` takes no account), agent, header, card or
@@ -495,7 +449,7 @@ thread's first message, with its own directories, its own sandbox and its own hu
   parent's pick when it is made and a switch moves the whole tree, so a tree runs on its root
   thread's account; a wake turn runs in its parent's own thread, on the parent's. The account is
   resolved again at each start, before anything starts: when there is no account for the
-  provider, or the owner is no longer a user, or the account's stored token is not stored yet, no
+  provider, or the account's stored token is not stored yet, no
   hub token is made, no process starts, the thread says why and the turn fails. Only the legacy
   form's account may lack a token, and its agent then starts unsigned as before. The agent never
   inherits a sign-in variable from Fronde's environment (see
@@ -505,20 +459,8 @@ thread's first message, with its own directories, its own sandbox and its own hu
   Threads on one account share its token and nothing else: each thread keeps its own home and
   working directory, which its sandbox alone writes; the token reaches the agent through its
   environment only, and Fronde writes no credential file.
-- **What anyone else's agent reaches.** Until each person has a memory and spaces of their own,
-  memory, the calendar, every component's and upstream server's tools, and setting up an
-  integration are the owner's, `[data] user`'s, not every admin's. The agent of anyone else's
-  thread, another admin's included, is neither offered nor allowed them, whether it calls them
-  directly, through `use_tool` or finds them with `search_tools`: such a call is answered exactly
-  as a tool that does not exist, and its hub instructions hold none of the owner's memory. It
-  keeps its own cards, its own sub-agents, `search_tools`, `use_tool` and `code_run_python` (that
-  one tool of the `python` source, a name no other source may take). Its `user_secret` keeps a
-  secret for the conversation only, never in the store, and tells nothing of the names stored.
-  A card only an admin answers (an integration's setup) is refused to a member's thread as well,
-  before it is shown. `[agent] read` is the owner's to grant: only the owner's agents get it.
-  An unconfined agent (`[agent] sandbox = false`) is refused once a second person is configured,
-  an admin too, or a second account: unconfined, one person's agent could read the other's
-  threads, home and account token as Fronde's own files. Of the agent slots, the one kept is for the owner's own threads only.
+- **Unconfined agents.** `[agent] sandbox = false` is refused with a second account: an
+  unconfined agent signed in with one could read the other's token.
 - **Unknown askers.** A request whose stored asker this version does not know (neither a thread,
   an outside client nor a server, nor the `assistant` of rows from before threads) is never read
   as a thread's: Fronde cancels it at start, and it can never be answered or own a secret.
@@ -678,8 +620,8 @@ rencontré une erreur*, and the log says why and how to fix it. Debian 12's kern
 so there the agent needs a newer kernel, such as the one from `bookworm-backports`, or
 `[agent] sandbox = false`.
 `[agent] sandbox = false` runs the agent unconfined, with the explicit environment only, and
-Fronde logs a warning at every start. There is no silent fallback. Only one person with one
-account may choose it: with a second user or account, Fronde refuses to load the configuration.
+Fronde logs a warning at every start. There is no silent fallback. Only a configuration with one
+account may choose it: with a second account, Fronde refuses to load the configuration.
 
 What the sandbox does not cover:
 
@@ -725,7 +667,7 @@ in a scope under `fronde-sources.slice` for every command source.
 
 ## Requests
 
-A card is answered only by the user it is for, from a signed-in page, and the answer is checked
+A card is answered only from a signed-in page, and the answer is checked
 against the card on the server: options the card did not offer, a second pick on a question with
 one answer, or an answer to a closed request are refused, and the request does not change. The
 refusal goes to that page only and is never logged; a message that does not parse is logged with
@@ -746,7 +688,7 @@ choice is sent only once you pick.
 
 An upstream server is trusted to ask, not to decide, and only on behalf of a call:
 
-- Its card is for the admin only (a family member never answers for a server), headed with its
+- Its card is headed with its
   name and marked *(serveur MCP)*, so that it never reads as Fronde's own; `fronde` and
   `assistant` cannot be a source's name.
 - A form is shown only while a call to that server is in flight, and one card at a time per
@@ -889,9 +831,7 @@ needs write access to the installation, which would also allow replacing the `fr
 
 ## What is out of scope
 
-- Several users beyond signing in: each person signs in to their own threads, but the memory,
-  the calendar and the integrations are the owner's, and only the owner's agents reach them,
-  until each person has spaces of their own (**planned**).
+- Several people on one Fronde: one Fronde serves one person. Run one per person.
 - Encryption at rest, beyond stored secrets: file modes keep other users out, but not someone
   with the disk, who finds the memory, the conversation and, with the file backend and unless it
   is kept on another disk, the master key that opens the stored secrets. Protect the data

@@ -1,5 +1,5 @@
-//! The chat's web side: each person signs in with their name and password, kept in a session
-//! cookie naming them, sessions kept in the database, and the web interface's files.
+//! The chat's web side: the user signs in with a name and a password, kept in a session cookie,
+//! sessions kept in the database, and the web interface's files.
 
 use crate::sessions::{BINDING, Sessions, USER};
 use crate::ws;
@@ -10,7 +10,7 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
 use fronde_agent::threads::Threads;
-use fronde_requests::{Requests, User, Users};
+use fronde_requests::Requests;
 use hmac::{Hmac, KeyInit, Mac};
 use secrecy::zeroize::{Zeroize, Zeroizing};
 use secrecy::{ExposeSecret, SecretString};
@@ -51,9 +51,8 @@ const NOT_BUILT: &str = "Interface non construite : lance `mise run web-build`."
 pub struct Web {
     pub threads: Arc<Threads>,
     pub requests: Arc<Requests>,
-    /// The people who sign in: a session names one of them, and is no one's once that name is
-    /// no longer here.
-    pub users: Users,
+    /// `[data] user`, the name a sign-in is for.
+    pub owner: String,
     pub passwords: Passwords,
     pub throttle: Mutex<Throttle>,
     /// Served behind https: the session cookie is `Secure`, and only https pages are Fronde's.
@@ -88,14 +87,12 @@ impl Sockets {
 }
 
 impl Web {
-    /// The name a sign-in is for: the one typed, without the spaces around it; when a single
-    /// user is configured (the legacy form, or `[users]` listing one), an empty one is theirs, so
-    /// the form from before names keeps working.
+    /// The name a sign-in is for: the one typed, without the spaces around it; an empty one is
+    /// the user's.
     fn named<'a>(&'a self, typed: &'a str) -> &'a str {
-        let typed = typed.trim();
-        match self.users.iter().next() {
-            Some(only) if typed.is_empty() && self.users.len() == 1 => &only.name,
-            _ => typed,
+        match typed.trim() {
+            "" => &self.owner,
+            typed => typed,
         }
     }
 }
@@ -439,23 +436,24 @@ async fn require_session(
     request: Request,
     next: Next,
 ) -> Response {
-    if signed_in_as(&session, &web).await.is_none() {
+    if !signed_in(&session, &web).await {
         return Redirect::to("/sign-in").into_response();
     }
     renew(&session);
     next.run(request).await
 }
 
-/// The user `session` is signed in as: the one it names, while that name is one of the users
-/// and the session's binding is the one their current password makes. A session from before
-/// names (which held `signed_in` alone) is no one's, and so is one whose person is no longer
-/// configured, whose password changed, or made under another `server.token`: nothing else of the
-/// request is ever read as an identity.
-pub async fn signed_in_as(session: &Session, web: &Web) -> Option<User> {
-    let name = session.get::<String>(USER).await.ok().flatten()?;
-    let binding = session.get::<String>(BINDING).await.ok().flatten()?;
-    let user = web.users.get(&name)?;
-    web.passwords.binds(&name, &binding).then(|| user.clone())
+/// Whether `session` is signed in: it names someone and its binding is the one their password
+/// makes. A session from before names (which held `signed_in` alone) is not, nor is one of an
+/// older password or made under another `server.token`.
+pub async fn signed_in(session: &Session, web: &Web) -> bool {
+    let (Ok(Some(name)), Ok(Some(binding))) = (
+        session.get::<String>(USER).await,
+        session.get::<String>(BINDING).await,
+    ) else {
+        return false;
+    };
+    web.passwords.binds(&name, &binding)
 }
 
 /// True when `Origin` names the host the request was sent to, over https when `https` (Fronde

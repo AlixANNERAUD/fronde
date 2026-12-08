@@ -45,12 +45,10 @@ type Client = RunningService<RoleClient, UpstreamClient>;
 /// Where a refusal's reason goes in a declined form's answer, which has no field for it.
 pub const REFUSED_META: &str = "fronde/refused";
 
-/// Who answers upstream servers' forms: the admin, on a card in the chat.
+/// Where upstream servers' forms are shown: on a card in the chat.
 #[derive(Clone)]
 pub struct Asking {
     pub requests: Arc<Requests>,
-    /// The admin, the only one who answers.
-    pub user: String,
     /// The stream that shows the card.
     pub topic: String,
     /// How long a card waits: [`DEFAULT_TIMEOUT`] by default, at most [`MAX_TIMEOUT`].
@@ -58,10 +56,9 @@ pub struct Asking {
 }
 
 impl Asking {
-    pub fn new(requests: Arc<Requests>, user: String, topic: String) -> Self {
+    pub fn new(requests: Arc<Requests>, topic: String) -> Self {
         Self {
             requests,
-            user,
             topic,
             timeout: DEFAULT_TIMEOUT,
         }
@@ -308,7 +305,6 @@ impl UpstreamClient {
             caller: Caller::Source(source.clone()),
             client_request_id: None,
             card: elicited.card.clone(),
-            for_user: asking.user.clone(),
             admin_only: true,
             timeout: asking.timeout.min(MAX_TIMEOUT),
             tied: true,
@@ -1180,7 +1176,7 @@ mod tests {
         use super::*;
         use async_trait::async_trait;
         use fronde_protocol::{Card, ChoiceAnswer, Field, FieldValue, Outcome, RequestId};
-        use fronde_requests::{Journal, Refusal, User};
+        use fronde_requests::{Journal, Refusal};
         use rmcp::model::*;
         use rmcp::service::{RequestContext, serve_directly};
         use rmcp::transport::streamable_http_server::{
@@ -1249,7 +1245,7 @@ mod tests {
             fn asking(&self, timeout: Duration) -> Asking {
                 Asking {
                     timeout,
-                    ..Asking::new(self.requests.clone(), "alix".into(), "conversation".into())
+                    ..Asking::new(self.requests.clone(), "conversation".into())
                 }
             }
 
@@ -1283,12 +1279,7 @@ mod tests {
             }
         }
 
-        fn admin() -> User {
-            User {
-                name: "alix".into(),
-                admin: true,
-            }
-        }
+        const ALIX: &str = "alix";
 
         fn booking() -> ElicitationSchema {
             serde_json::from_value(json!({
@@ -1441,7 +1432,7 @@ mod tests {
             let reg = connected(Some(bench.asking(DEFAULT_TIMEOUT))).await;
             let book = call(&reg, "mcphub_book");
             let (id, card, caller) = bench.card().await;
-            // For the admin, marked with the server's name.
+            // Marked with the server's name.
             assert_eq!(caller, Caller::Source("mcphub".into()));
             let Card::Form {
                 message, fields, ..
@@ -1463,16 +1454,7 @@ mod tests {
                     }),
                 ),
             ]);
-            // Only the admin answers.
-            let member = User {
-                name: "alix".into(),
-                admin: false,
-            };
-            assert_eq!(
-                bench.requests.answer(id, answer.clone(), &member).await,
-                Err(Refusal::NotYours)
-            );
-            bench.requests.answer(id, answer, &admin()).await.unwrap();
+            bench.requests.answer(id, answer, ALIX).await.unwrap();
             assert_eq!(
                 result(book).await,
                 json!({"action": "accept", "content": {"name": "Alix", "nights": 2, "room": "double"}})
@@ -1484,7 +1466,7 @@ mod tests {
             let (id, ..) = bench.card().await;
             bench
                 .requests
-                .answer(id, fronde_protocol::Response::Decline, &admin())
+                .answer(id, fronde_protocol::Response::Decline, ALIX)
                 .await
                 .unwrap();
             assert_eq!(result(book).await, json!({"action": "decline"}));
@@ -1526,7 +1508,7 @@ mod tests {
             assert_eq!(
                 bench
                     .requests
-                    .answer(id, fronde_protocol::Response::Decline, &admin())
+                    .answer(id, fronde_protocol::Response::Decline, ALIX)
                     .await,
                 Err(Refusal::Closed)
             );
@@ -1538,9 +1520,6 @@ mod tests {
             let reg = connected(Some(bench.asking(DEFAULT_TIMEOUT))).await;
             let context = CallContext {
                 caller: Caller::Thread(fronde_requests::ThreadId::MAIN),
-                user: "alix".into(),
-                admin: true,
-                owner: true,
                 topic: "conversation".into(),
                 turn: Some(1),
                 cancelled: CancellationToken::new(),
@@ -1566,9 +1545,6 @@ mod tests {
         fn context(caller: Caller, turn: Option<u64>) -> CallContext {
             CallContext {
                 caller,
-                user: "alix".into(),
-                admin: true,
-                owner: true,
                 topic: "conversation".into(),
                 turn,
                 cancelled: CancellationToken::new(),
@@ -1641,7 +1617,7 @@ mod tests {
             let (id, ..) = bench.card().await;
             bench
                 .requests
-                .answer(id, fronde_protocol::Response::Decline, &admin())
+                .answer(id, fronde_protocol::Response::Decline, ALIX)
                 .await
                 .unwrap();
             let answers = result(flood).await;
@@ -1760,7 +1736,7 @@ mod tests {
                 ("name", FieldValue::Text("Alix".into())),
                 ("nights", FieldValue::Number(1.0)),
             ]);
-            bench.requests.answer(id, answer, &admin()).await.unwrap();
+            bench.requests.answer(id, answer, ALIX).await.unwrap();
             let done = tokio::time::timeout(WAIT, call).await.unwrap().unwrap();
             assert_eq!(
                 serde_json::from_str::<Value>(done.value.as_str().unwrap()).unwrap(),

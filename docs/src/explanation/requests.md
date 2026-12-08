@@ -54,8 +54,8 @@ in its own field. It never has to parse prose, and never gets a label it did not
 
 ## Who asks, who answers
 
-Each request is for one user, and only that user answers it. A request can also be marked for an
-admin only, for cards that grant something lasting; today the one user, the owner, is the admin.
+You answer every request, from any signed-in page. A card that grants something lasting is
+marked as such: a sub-agent, and a turn a sub-agent's result started, cannot ask for it.
 
 The hub knows who asks. Each of Fronde's threads has its own agent, which reaches `/mcp` with a
 token of its own, made when its process starts and kept in memory: its questions are tied to its
@@ -64,8 +64,7 @@ headed *Question de Fronde*. The token alone names the thread: an argument, a he
 cannot put a card in another thread. Any other client uses `server.token`: its questions are headed with the name it gave when
 it connected, quoted and marked as a client, such as *Question de « Codex » (client MCP)*, so a
 card from an outside agent never passes for Fronde's own. An upstream MCP server's form is
-headed with the server's name, marked as a server: *Question de « github » (serveur MCP)*, and is
-for the admin only. On a form from an outside client or a server, a line above *Envoyer* says
+headed with the server's name, marked as a server: *Question de « github » (serveur MCP)*. On a form from an outside client or a server, a line above *Envoyer* says
 where the answer goes: *Ce que tu saisis est envoyé à « github » (serveur MCP). N'y mets jamais
 de mot de passe ni de code.* Only the token makes a caller one of Fronde's
 agents: a client that calls itself `assistant` is still an outside client. Outside clients' cards
@@ -124,7 +123,7 @@ never lets one hide what it does:
 Options are offered as follows:
 
 - One-time options (*Autoriser une fois*, *Refuser*) as the agent gives them.
-- A lasting option only to an admin, and only one whose effect Fronde knows. With the Claude
+- A lasting option only in a turn your message started, and only one whose effect Fronde knows. With the Claude
   adapter, that is the allow rule its *always* adds for the tool at hand: Read, Glob and Grep
   (reading, for the session), Bash and PowerShell (a command prefix), WebFetch (a domain), a
   network host, an MCP tool, a skill. Not on Edit, Write or NotebookEdit, where the same option
@@ -170,7 +169,7 @@ of MCP servers it connects to (with Fronde's settings, it connects to Fronde's h
 sends none).
 
 Each form becomes a card of the running turn, headed *Question de Fronde*. Upstream MCP servers'
-forms follow the same rules, on a card for the admin headed with the server's name (see
+forms follow the same rules, on a card headed with the server's name (see
 [Add upstream MCP servers](../how-to/add-upstream-mcp-servers.md#when-a-server-asks-you-something)).
 The form's schema is a flat object of fields, and maps onto the card's fields:
 
@@ -222,11 +221,10 @@ typed, *Masquer* hides it again. *Enregistrer* sends it, *Refuser* declines.
 By default the secret is kept **for this conversation**: in Fronde's memory only, never in
 `fronde.db`, for the agent that asked and in this conversation only (any later turn of it, not
 only the one that asked), for one hour, and used up by its first use. When the agent proposes a
-name and an origin, an admin also gets a box *Garder pour <origin>*: ticked, the secret is sealed
+name and an origin, the card also has a box *Garder pour <origin>*: ticked, the secret is sealed
 in `fronde.db` under that name, to be sent to that origin only, as `fronde secret set` would store
 it. When a secret is already kept under that name for that origin, the card says so: *Remplace le
-secret « <name> » déjà gardé pour <origin>*. Nobody else sees the box, and the server refuses a
-kept secret from anyone but an admin. A name already kept for another origin is refused before
+secret « <name> » déjà gardé pour <origin>*. A name already kept for another origin is refused before
 the card is shown, and the agent is told only that the name is taken, not for which origin.
 
 The answer travels from the page to the server on the chat's WebSocket and goes straight to the

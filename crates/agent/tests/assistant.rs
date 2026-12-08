@@ -9,7 +9,7 @@ use fronde_agent::fake::{FAKE_SESSION_ID, FakeHandle, FakeScript, fake_agent, te
 use fronde_agent::log::{Event, ToolState, TurnOutcome};
 use fronde_agent::threads::{ThreadId, Threads};
 use fronde_protocol::{Card, Outcome, PermissionChoice, PermissionKind, RequestId, Response};
-use fronde_requests::{Refusal, Requests, User};
+use fronde_requests::{Refusal, Requests};
 use sea_orm::EntityTrait;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -42,7 +42,6 @@ fn spec() -> AgentSpec {
         system_prompt: "You are Fronde.".into(),
         builtin_tools: vec!["WebSearch".into(), "WebFetch".into()],
         usage: None,
-        owners_grants: true,
         account: Some("claude".into()),
     }
 }
@@ -69,7 +68,7 @@ impl Fakes {
         let response = Response::Permission {
             choice: choice.into(),
         };
-        self.requests().answer(id, response, &alix()).await
+        self.requests().answer(id, response, ALIX).await
     }
 
     async fn allow(&self, id: RequestId) -> Result<(), Refusal> {
@@ -81,12 +80,8 @@ impl Fakes {
     }
 }
 
-fn alix() -> User {
-    User {
-        name: "alix".into(),
-        admin: true,
-    }
-}
+/// Who the tests answer cards as.
+const ALIX: &str = "alix";
 
 /// A connector starting a fake agent, after `gate` is notified when one is given.
 fn fake_connector(script: FakeScript, gate: Option<Arc<Notify>>) -> (Connector, Arc<Fakes>) {
@@ -109,29 +104,18 @@ fn fake_connector(script: FakeScript, gate: Option<Arc<Notify>>) -> (Connector, 
     (connector, fakes)
 }
 
+/// The main thread's assistant with its requests.
 async fn open(dir: &Path, script: FakeScript) -> (Arc<Assistant>, Arc<Fakes>) {
-    open_for(dir, script, alix()).await
-}
-
-/// The main thread's assistant with its requests, for `owner`.
-async fn open_for(dir: &Path, script: FakeScript, owner: User) -> (Arc<Assistant>, Arc<Fakes>) {
     let (connector, fakes) = fake_connector(script, None);
-    let threads = open_threads(dir, spec(), connector, owner).await;
+    let threads = open_threads(dir, spec(), connector).await;
     with_requests(dir, &threads, &fakes).await;
     (threads.main(), fakes)
 }
 
-/// The threads stored in `dir`, for `owner`.
-async fn open_threads(
-    dir: &Path,
-    spec: AgentSpec,
-    connector: Connector,
-    owner: User,
-) -> Arc<Threads> {
+/// The threads stored in `dir`.
+async fn open_threads(dir: &Path, spec: AgentSpec, connector: Connector) -> Arc<Threads> {
     let db = fronde_db::open(dir).await.expect("database");
-    Threads::open(db, dir, spec, connector, owner)
-        .await
-        .expect("open")
+    Threads::open(db, dir, spec, connector).await.expect("open")
 }
 
 /// Gives the threads their requests, kept in `fakes`.
@@ -144,7 +128,7 @@ async fn with_requests(dir: &Path, threads: &Arc<Threads>, fakes: &Fakes) {
 
 /// The main thread's assistant, without requests.
 async fn open_with(dir: &Path, spec: AgentSpec, connector: Connector) -> Arc<Assistant> {
-    open_threads(dir, spec, connector, alix()).await.main()
+    open_threads(dir, spec, connector).await.main()
 }
 
 /// The main thread's agent session id saved in the database.
@@ -229,7 +213,7 @@ fn ended(outcome: TurnOutcome) -> Event {
     Event::TurnEnded { outcome }
 }
 
-/// The card of the fake agent's permission request, for an admin.
+/// The card of the fake agent's permission request, in a turn the user started.
 fn permission_card() -> Card {
     let choice = |id: &str, kind, detail: Option<&str>| PermissionChoice {
         id: id.into(),
@@ -1037,7 +1021,6 @@ async fn requests_are_shown_in_the_conversation() {
             caller: Caller::Mcp("Codex".into()),
             client_request_id: None,
             card: card.clone(),
-            for_user: "alix".into(),
             admin_only: false,
             timeout: WAIT,
             tied: false,
@@ -1057,10 +1040,7 @@ async fn requests_are_shown_in_the_conversation() {
         )]
         .into(),
     };
-    requests
-        .answer(id, response.clone(), &alix())
-        .await
-        .unwrap();
+    requests.answer(id, response.clone(), ALIX).await.unwrap();
     assert_eq!(waiter.wait().await, Resolution::Answered(response));
 
     fakes.allow(permission).await.unwrap();
@@ -1133,7 +1113,6 @@ async fn ask_during_a_turn(
             caller: Caller::Thread(fronde_protocol::ThreadId::MAIN),
             client_request_id: None,
             card: question_card(),
-            for_user: "alix".into(),
             admin_only: false,
             timeout: Duration::from_secs(600),
             tied: false,
@@ -1254,67 +1233,6 @@ async fn permission_options_follow_the_agent() {
     assert_eq!(
         summaries,
         ["Autoriser une fois", "Toujours autoriser", "Refuser"]
-    );
-}
-
-#[tokio::test]
-async fn always_hidden_for_family() {
-    let dir = tempfile::tempdir().unwrap();
-    let sam = User {
-        name: "sam".into(),
-        admin: false,
-    };
-    let (assistant, fakes) = open_for(dir.path(), asking(), sam.clone()).await;
-    assistant.send("Mon agenda ?".into()).await;
-    let id = wait_for_permission(&assistant).await;
-    let Card::Permission { options, .. } = shown_card(&assistant, id).await else {
-        unreachable!()
-    };
-    let ids: Vec<&str> = options.iter().map(|option| option.id.as_str()).collect();
-    assert_eq!(ids, ["allow-once", "reject"]);
-    // Not offered, so not accepted either.
-    let always = Response::Permission {
-        choice: "allow-with-updates".into(),
-    };
-    let refused = fakes.requests().answer(id, always, &sam).await;
-    assert!(matches!(refused, Err(Refusal::Invalid(_))), "{refused:?}");
-    let allow = Response::Permission {
-        choice: "allow-once".into(),
-    };
-    fakes.requests().answer(id, allow, &sam).await.unwrap();
-    wait_for_turns(&assistant, 1).await;
-    assert_eq!(
-        fakes.handles()[0].record().permission_outcomes,
-        vec![selected("allow-once")]
-    );
-}
-
-#[tokio::test]
-async fn permission_from_another_user_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let (assistant, fakes) = open(dir.path(), asking()).await;
-    assistant.send("Mon agenda ?".into()).await;
-    let id = wait_for_permission(&assistant).await;
-    let sam = User {
-        name: "sam".into(),
-        admin: true,
-    };
-    let allow = Response::Permission {
-        choice: "allow-once".into(),
-    };
-    assert_eq!(
-        fakes.requests().answer(id, allow, &sam).await,
-        Err(Refusal::NotYours)
-    );
-    // Still Alix's to answer, and the agent still waits.
-    assert!(fakes.handles()[0].record().permission_outcomes.is_empty());
-    fakes.reject(id).await.unwrap();
-    // A second answer is refused: the first one won.
-    assert_eq!(fakes.allow(id).await, Err(Refusal::Closed));
-    wait_for_turns(&assistant, 1).await;
-    assert_eq!(
-        fakes.handles()[0].record().permission_outcomes,
-        vec![selected("reject")]
     );
 }
 
@@ -1466,7 +1384,7 @@ async fn open_injecting(dir: &Path, script: FakeScript) -> (Arc<Assistant>, Arc<
             })
         }
     });
-    let threads = open_threads(dir, spec(), connector, alix()).await;
+    let threads = open_threads(dir, spec(), connector).await;
     with_requests(dir, &threads, &fakes).await;
     (threads.main(), fakes, inject)
 }
@@ -1779,7 +1697,7 @@ async fn ask_user_question_becomes_one_card_per_question() {
     .into();
     fakes
         .requests()
-        .answer(id, Response::Form { values }, &alix())
+        .answer(id, Response::Form { values }, ALIX)
         .await
         .unwrap();
     let events = wait_for_turns(&assistant, 1).await;
@@ -1823,7 +1741,7 @@ async fn elicitation_decline_and_cancel() {
     let (id, _) = wait_for_form(&assistant).await;
     fakes
         .requests()
-        .answer(id, Response::Decline, &alix())
+        .answer(id, Response::Decline, ALIX)
         .await
         .unwrap();
     let events = wait_for_turns(&assistant, 1).await;
@@ -1864,7 +1782,7 @@ async fn cancel_cancels_the_elicitation() {
         values: [("question_0".to_owned(), pick(&["Seerr"], None, None))].into(),
     };
     assert_eq!(
-        fakes.requests().answer(id, late, &alix()).await,
+        fakes.requests().answer(id, late, ALIX).await,
         Err(Refusal::Closed)
     );
 }

@@ -29,29 +29,31 @@ use crate::{
 };
 
 /// Whom the composer writes to.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Target {
-    /// The user's home conversation, unnamed in what is sent, as a page without threads writes
-    /// to the main thread: the server sends it to the user's home. The thread it is (thread 1
-    /// until the page knows) keys its draft.
-    Home(ThreadId),
+    /// The main thread, unnamed, as a page without threads writes to it.
+    #[default]
+    Main,
     Thread(ThreadId),
     /// The thread the first message makes, through the page's threads.
     New(Signal<Threads>),
 }
 
-impl Default for Target {
-    /// The page of before threads: the main thread, the owner's home.
-    fn default() -> Self {
-        Self::Home(ThreadId::MAIN)
-    }
-}
-
 impl Target {
+    /// Thread `id`'s; the main thread's stays unnamed.
+    pub fn of(id: ThreadId) -> Self {
+        if id == ThreadId::MAIN {
+            Self::Main
+        } else {
+            Self::Thread(id)
+        }
+    }
+
     /// Whose draft and scroll the chat keeps: `None` for a thread not made yet.
     fn kept(self) -> Option<ThreadId> {
         match self {
-            Self::Home(id) | Self::Thread(id) => Some(id),
+            Self::Main => Some(ThreadId::MAIN),
+            Self::Thread(id) => Some(id),
             Self::New(_) => None,
         }
     }
@@ -60,7 +62,7 @@ impl Target {
     fn thread(self) -> Option<ThreadId> {
         match self {
             Self::Thread(id) => Some(id),
-            Self::Home(_) | Self::New(_) => None,
+            Self::Main | Self::New(_) => None,
         }
     }
 }
@@ -88,9 +90,6 @@ pub fn ChatView(
     /// The thread as the list has it: its title and menu in the header; read-only if archived.
     #[props(default)]
     summary: Option<ThreadSummary>,
-    /// It is the user's home conversation: never archived.
-    #[props(default)]
-    home: bool,
     #[props(default)] kept: Option<Signal<Kept>>,
     /// Links to the thread list and to a new thread.
     #[props(default)]
@@ -105,8 +104,7 @@ pub fn ChatView(
     /// The other threads with cards waiting for an answer, for the tray.
     #[props(default)]
     elsewhere: Vec<Elsewhere>,
-    /// The subscription usage the page's user may see, for the meter: their own accounts', and
-    /// for an admin every other's.
+    /// The subscription usage of the default accounts, for the meter.
     #[props(default)]
     usage: Option<Usage>,
 ) -> Element {
@@ -146,7 +144,6 @@ pub fn ChatView(
                     id: summary.id,
                     title: summary.title.clone(),
                     archived,
-                    home,
                     open,
                     on_rename: move |()| renaming.set(true),
                     on_send,
@@ -252,7 +249,6 @@ pub fn ChatView(
                             RowView {
                                 item: row.item.clone(),
                                 open,
-                                admin: chat.admin(),
                                 on_send,
                                 on_go,
                             }
@@ -263,7 +259,6 @@ pub fn ChatView(
                             RowView {
                                 item: Item::User { text, by: None },
                                 open,
-                                admin: chat.admin(),
                                 on_send,
                             }
                             p {
@@ -380,7 +375,6 @@ fn RequestTray(tray: Tray, on_go: Option<EventHandler<Place>>) -> Element {
 fn RowView(
     item: Item,
     open: bool,
-    admin: bool,
     on_send: EventHandler<Outgoing>,
     #[props(default)] on_go: Option<EventHandler<Place>>,
 ) -> Element {
@@ -455,7 +449,6 @@ fn RowView(
                 refusal,
                 by,
                 open,
-                admin,
                 on_send,
             }
         },

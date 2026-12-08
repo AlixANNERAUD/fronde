@@ -32,10 +32,6 @@ pub struct Config {
     /// Where the master key of the stored secrets is kept.
     #[serde(default)]
     pub secrets: SecretsConfig,
-    /// The people who sign in, by name. Left out, the legacy form stands for one: see
-    /// [`Config::users`].
-    #[serde(default)]
-    pub users: BTreeMap<String, UserConfig>,
     /// The provider accounts agents sign in with, by name. Left out, the legacy form stands for
     /// one account: see [`Config::accounts`].
     #[serde(default)]
@@ -104,56 +100,12 @@ impl Config {
             .accounts
             .values()
             .filter_map(|account| account.oauth_token.as_ref());
-        let users = self
-            .users
-            .values()
-            .filter_map(|user| user.password.as_ref());
         std::iter::once(&self.server.token)
             .chain(self.web.as_ref().and_then(|web| web.password.as_ref()))
-            .chain(users)
             .chain(self.secrets.master_key.as_ref())
             .chain(self.agent.oauth_token.as_ref())
             .chain(accounts)
             .chain(sources)
-    }
-
-    /// The people who sign in: the `[users]` declared, or else the one the legacy form stands
-    /// for, `[data] user`, an admin signing in with `[web] password`. The file is never
-    /// rewritten.
-    pub fn users(&self) -> fronde_requests::Users {
-        if self.users.is_empty() {
-            return [fronde_requests::User {
-                name: self.data.user.clone(),
-                admin: true,
-            }]
-            .into_iter()
-            .collect();
-        }
-        self.users
-            .iter()
-            .map(|(name, user)| fronde_requests::User {
-                name: name.clone(),
-                admin: user.admin,
-            })
-            .collect()
-    }
-
-    /// The password the user `name` signs in with, and the key that names it (`web.password` in
-    /// the legacy form, `[users.<name>] password` otherwise).
-    pub fn password_of(&self, name: &str) -> Option<(String, &Secret)> {
-        if self.users.is_empty() {
-            return (name == self.data.user)
-                .then(|| self.web.as_ref()?.password.as_ref())
-                .flatten()
-                .map(|password| ("web.password".to_owned(), password));
-        }
-        let password = self.users.get(name)?.password.as_ref()?;
-        Some((format!("[users.{}] password", table_key(name)), password))
-    }
-
-    /// The names of the people who sign in.
-    pub fn user_names(&self) -> Vec<String> {
-        self.users().iter().map(|user| user.name.clone()).collect()
     }
 
     /// The provider accounts agents sign in with: the `[accounts]` declared, or else the one
@@ -271,80 +223,6 @@ impl Config {
             self.inherited.push(INHERITED_SIGN_IN.to_owned());
         }
     }
-}
-
-/// `[users.<name>]`: someone who signs in to Fronde.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UserConfig {
-    /// Sees and manages everything; `[data] user`, the owner, is one.
-    #[serde(default)]
-    pub admin: bool,
-    /// Signs in with this password: `{ file }` or `{ env }`. One sign-in method is required,
-    /// and this is the only one so far; OIDC is planned as another, beside it.
-    pub password: Option<Secret>,
-}
-
-/// The longest user name, in characters.
-pub const MAX_USER_NAME: usize = 64;
-
-/// `name` as a key of a TOML table: bare when it can be, quoted as TOML quotes it otherwise.
-fn table_key(name: &str) -> String {
-    let bare = !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if bare {
-        name.to_owned()
-    } else {
-        toml::Value::String(name.to_owned()).to_string()
-    }
-}
-
-/// Whether two names as [`look`] reads them are the same under full Unicode case folding.
-fn looks_alike(a: &str, b: &str) -> bool {
-    unicase::UniCase::unicode(a) == unicase::UniCase::unicode(b)
-}
-
-/// The characters a user's name may not hold: it names a session, and may name a directory.
-const FORBIDDEN_IN_NAMES: [char; 3] = ['/', '\\', ':'];
-
-/// Checks a user's name, `key` naming it: 1 to [`MAX_USER_NAME`] characters, no hidden
-/// character, no space at either end, no `/`, `\`, `:` or `..`.
-fn check_user_name(name: &str, key: &str) -> anyhow::Result<()> {
-    let length = name.chars().count();
-    if !(1..=MAX_USER_NAME).contains(&length) {
-        bail!("{key}: a user's name is 1 to {MAX_USER_NAME} characters");
-    }
-    if let Some(hidden) = fronde_protocol::text::first_hidden(name, false) {
-        bail!(
-            "{key}: a user's name may not hold a hidden character ({hidden:?}); write it with \
-             visible characters only"
-        );
-    }
-    if name.trim() != name {
-        bail!("{key}: a user's name may not start or end with a space");
-    }
-    if let Some(c) = name.chars().find(|c| FORBIDDEN_IN_NAMES.contains(c)) {
-        bail!("{key}: a user's name may not hold {c:?}");
-    }
-    if name.contains("..") {
-        bail!("{key}: a user's name may not hold \"..\"");
-    }
-    Ok(())
-}
-
-/// A name as two names are compared for looking alike: NFKC, lower case, then its UTS #39
-/// confusable skeleton (a Cyrillic `а` reads as a Latin `a`), NFKC and lower case again; two
-/// of these are then compared with full Unicode case folding ([`looks_alike`]).
-fn look(name: &str) -> String {
-    use unicode_normalization::UnicodeNormalization;
-    let folded: String = name.nfkc().flat_map(char::to_lowercase).collect();
-    unicode_security::confusable_detection::skeleton(&folded)
-        .collect::<String>()
-        .nfkc()
-        .flat_map(char::to_lowercase)
-        .collect()
 }
 
 /// `[accounts.<name>]`: a subscription of one provider.
@@ -536,8 +414,7 @@ pub const PYTHON_SOURCE: &str = "python";
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebConfig {
-    /// The legacy form's password, the owner's (`[data] user`): required without `[users]`,
-    /// refused with it.
+    /// The password the chat asks for: required.
     pub password: Option<Secret>,
     /// Mark the session cookie `Secure`; turn on when the page is served over https.
     #[serde(default)]
@@ -605,8 +482,7 @@ impl Default for AgentLimits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ThreadsConfig {
-    /// Agent processes running at once, the main thread's included; at least 1. Threads the
-    /// owner did not start may use all of them but one, kept for the owner's.
+    /// Agent processes running at once, the main thread's included; at least 1.
     #[serde(deserialize_with = "max_running")]
     pub max_running: usize,
     /// How long an agent waits for a message once its turn ended before it is stopped; its
@@ -1304,7 +1180,15 @@ fn parse(text: &str, base: &Path, name: &str) -> anyhow::Result<Config> {
         password.anchor(base);
         password.not_stored("web.password")?;
     }
-    check_users(&mut config, base)?;
+    if config
+        .web
+        .as_ref()
+        .is_some_and(|web| web.password.is_none())
+    {
+        bail!(
+            "[web] has no password: set [web] password = {{ file = \"…\" }} or {{ env = \"…\" }}"
+        );
+    }
     for source in &mut config.sources {
         match source {
             SourceConfig::Mcp(m) => {
@@ -1396,29 +1280,7 @@ fn parse(text: &str, base: &Path, name: &str) -> anyhow::Result<Config> {
     }
     check_shared_secrets(&config)?;
     check_accounts(&config)?;
-    if !config.agent.sandbox
-        && let Some(member) = config.users.iter().find(|(_, user)| !user.admin)
-    {
-        bail!(
-            "[agent] sandbox = false with [users.{}], who is not an admin: an unconfined agent of \
-             theirs could read everything Fronde can, your data and secrets included; keep the \
-             sandbox on",
-            table_key(member.0)
-        );
-    }
-    // An admin is a person too: an unconfined agent of one reads the other's threads, home and
-    // token as Fronde's own files.
     if !config.agent.sandbox {
-        let mut people = config.users.keys();
-        if let (Some(one), Some(other)) = (people.next(), people.next()) {
-            bail!(
-                "[agent] sandbox = false with [users.{}] and [users.{}]: an unconfined agent of \
-                 one could read the other's conversations, files and account token; keep the \
-                 sandbox on, or remove the line",
-                table_key(one),
-                table_key(other)
-            );
-        }
         let mut accounts = config.accounts.keys();
         if let (Some(one), Some(other)) = (accounts.next(), accounts.next()) {
             bail!(
@@ -1444,76 +1306,6 @@ fn parse(text: &str, base: &Path, name: &str) -> anyhow::Result<Config> {
         }
     }
     Ok(config)
-}
-
-/// The rules of `[users]` and the legacy `[web] password`, each refusal naming its key; anchors
-/// the password files.
-fn check_users(config: &mut Config, base: &Path) -> anyhow::Result<()> {
-    let owner = config.data.user.clone();
-    if config.users.is_empty() {
-        check_user_name(&owner, "[data] user")?;
-        if config
-            .web
-            .as_ref()
-            .is_some_and(|web| web.password.is_none())
-        {
-            bail!(
-                "[web] has no password: set [web] password = {{ file = \"…\" }}, or list who \
-                 signs in as [users.<name>] sections, each with its password"
-            );
-        }
-        return Ok(());
-    }
-    if config
-        .web
-        .as_ref()
-        .is_some_and(|web| web.password.is_some())
-    {
-        bail!(
-            "[web] password and [users] are both set: move the password to [users.{}] password \
-             and remove it from [web]",
-            table_key(&owner)
-        );
-    }
-    // Each name as it looks: two that look alike are refused.
-    let mut looks: Vec<(String, &str)> = Vec::new();
-    for name in config.users.keys() {
-        let key = table_key(name);
-        check_user_name(name, &format!("[users.{key}]"))?;
-        let looked = look(name);
-        if let Some((_, other)) = looks.iter().find(|(seen, _)| looks_alike(seen, &looked)) {
-            bail!(
-                "[users.{}] and [users.{key}] look alike (in case, accents or letters of \
-                 another script that look the same): two people never have names that could \
-                 be taken one for the other; rename one",
-                table_key(other)
-            );
-        }
-        looks.push((looked, name));
-    }
-    for (name, user) in &mut config.users {
-        let key = table_key(name);
-        let Some(password) = &mut user.password else {
-            bail!(
-                "[users.{key}] has no way to sign in: set password = {{ file = \"…\" }} or \
-                 {{ env = \"…\" }}"
-            );
-        };
-        password.anchor(base);
-        password.not_stored(&format!("[users.{key}] password"))?;
-    }
-    let key = table_key(&owner);
-    match config.users.get(&owner) {
-        Some(user) if user.admin => Ok(()),
-        Some(_) => bail!(
-            "[data] user = {owner:?} is the owner, an admin: set admin = true in [users.{key}]"
-        ),
-        None => bail!(
-            "[data] user = {owner:?} is not in [users]: add [users.{key}] with admin = true, or \
-             set [data] user to one of: {}",
-            config.users.keys().cloned().collect::<Vec<_>>().join(", ")
-        ),
-    }
 }
 
 /// Where a secret is read from, as two references are compared: the same stored name, the same
@@ -1582,25 +1374,16 @@ fn secret_place(secret: &Secret) -> String {
     }
 }
 
-/// Refuses a secret that a person's credential (`server.token`, a password, an account's
-/// token, the master key) shares with any other credential: the same stored name, variable or
-/// file would let one open the other. Two credentials of sources (a component's, an upstream
-/// server's) may share one; `[agent] env` never sets the variable of a person's credential.
+/// Refuses a secret of Fronde's own (`server.token`, `web.password`, an account's token, the
+/// master key) that a source reads too: the same stored name, variable or file would give the
+/// source Fronde's credential. Two sources may share one; `[agent] env` never sets the variable
+/// of Fronde's own secret.
 fn check_shared_secrets(config: &Config) -> anyhow::Result<()> {
-    // (key naming it, the secret, whether it is a person's)
+    // (key naming it, the secret, whether it is Fronde's own)
     let mut named: Vec<(String, Secret, bool)> =
         vec![("server.token".to_owned(), config.server.token.clone(), true)];
     if let Some(password) = config.web.as_ref().and_then(|web| web.password.as_ref()) {
         named.push(("web.password".to_owned(), password.clone(), true));
-    }
-    for (name, user) in &config.users {
-        if let Some(password) = &user.password {
-            named.push((
-                format!("[users.{}] password", table_key(name)),
-                password.clone(),
-                true,
-            ));
-        }
     }
     if let Some(token) = &config.agent.oauth_token {
         named.push(("[agent] oauth_token".to_owned(), token.clone(), true));
@@ -1650,24 +1433,22 @@ fn check_shared_secrets(config: &Config) -> anyhow::Result<()> {
             }
         }
     }
-    let mut seen: BTreeMap<SecretPlace, (&str, &Secret, bool)> = BTreeMap::new();
-    for (key, secret, person) in &named {
-        let place = SecretPlace::of(secret);
-        match seen.get(&place) {
-            Some((other, first, other_person)) if *person || *other_person => bail!(
-                "{other} and {key} both read their secret from {}: one would open the other, so \
-                 a person's credential is never shared; give each its own",
+    let (own, sources): (Vec<_>, Vec<_>) = named.iter().partition(|(_, _, own)| *own);
+    let own: BTreeMap<SecretPlace, (&str, &Secret)> = own
+        .into_iter()
+        .map(|(key, secret, _)| (SecretPlace::of(secret), (key.as_str(), secret)))
+        .collect();
+    for (key, secret, _) in sources {
+        if let Some((other, first)) = own.get(&SecretPlace::of(secret)) {
+            bail!(
+                "{other} and {key} both read their secret from {}: the source would get \
+                 Fronde's own credential; give the source a secret of its own",
                 secret_place(first)
-            ),
-            Some(_) => {}
-            None => {
-                seen.insert(place, (key, secret, *person));
-            }
+            );
         }
     }
     for name in config.agent.env.keys() {
-        let place = SecretPlace::of_env(name);
-        if let Some((key, _, true)) = seen.get(&place) {
+        if let Some((key, _)) = own.get(&SecretPlace::of_env(name)) {
             bail!(
                 "[agent] env sets {name}, the variable {key} is read from: the agent would get a \
                  value under a secret's name; remove {name} from env"
@@ -1763,6 +1544,13 @@ fn replaced_sections(text: &str) -> anyhow::Result<()> {
              sha256 and manifest_sha256 that `fronde check` prints, added to the entry once you \
              have read its manifest. See the \"Configure the calendar\" guide.",
             calendar_source(old)
+        );
+    }
+    if table.contains_key("users") {
+        bail!(
+            "[users] is gone: one Fronde serves one person. Remove the [users.<name>] sections \
+             and set [web] password = {{ file = \"…\" }} or {{ env = \"…\" }}; [data] user \
+             only names you"
         );
     }
     if let Some(toml::Value::Table(accounts)) = table.get("accounts") {
@@ -1902,7 +1690,7 @@ fn check_sources(sources: &[SourceConfig]) -> anyhow::Result<()> {
         if name == "hub" {
             bail!("source name \"hub\" is reserved for the hub's own tools; pick another name");
         }
-        // Whether [python] is on or not: its one tool is the only one anyone may use.
+        // Whether [python] is on or not.
         if name == PYTHON_SOURCE {
             bail!(
                 "source name \"{PYTHON_SOURCE}\" is reserved for [python]'s code_run_python; pick \

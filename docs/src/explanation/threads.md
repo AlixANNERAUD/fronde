@@ -2,9 +2,8 @@
 
 A **thread** is one conversation: its own stream of messages, its own agent session, and its own
 agent process with its own directories, sandbox and hub token (see
-[How Fronde works](architecture.md#threads) and [Security model](security.md#threads)). Each
-person's chat at `/` is their home conversation: the main thread for the owner, a thread of their
-own for anyone else. You start others from the chat.
+[How Fronde works](architecture.md#threads) and [Security model](security.md#threads)). The chat
+at `/` is the main thread. You start others from the chat.
 
 A thread's agent can also start threads of its own for a task: **sub-agents**. Fronde's agent
 hands a long or separate piece of work to a sub-agent, and goes on with the conversation, or waits
@@ -144,14 +143,6 @@ refused exactly as a thread that does not exist, and its own thread is refused t
 only during one of its turns: its token lives while its agent idles, and a process the agent
 started holds it too, but neither has a turn. An outside MCP client gets no `threads_*` tools
 (letting one start threads of its own is **planned**).
-
-A thread acts for the person it belongs to: the one it was made for, and for a sub-agent the
-owner of its parent. Its agent's system prompt names them, its cards are theirs to answer, and
-its calls to the hub act for them. Anyone's thread but the owner's (`[data] user`, see
-[`[users.<name>]`](../reference/configuration.md#usersname)), another admin's included, is not
-offered the owner's memory, calendar, integrations or other services until each person has spaces
-of their own (**planned**); it keeps its cards, its sub-agents and `code_run_python`. See
-[Security model](security.md#threads).
 
 ## Limits
 

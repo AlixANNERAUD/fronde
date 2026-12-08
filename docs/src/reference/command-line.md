@@ -77,12 +77,12 @@ updating it. With
 this kernel, such as `agent sandbox: Landlock ABI 6 (files, TCP ports 443 53 8484, device ioctls,
 signals and abstract sockets); seccomp: no Unix sockets but connected pairs, only IPv4, IPv6 and netlink route
 sockets, no io_uring`, followed by `the agent cannot start` on a kernel without Landlock or
-seccomp (`agent sandbox: off ([agent] sandbox = false): the agent runs unconfined, which only one
-person with one account may choose` when it is off), then what caps its resources: `agent limits: 2 GiB memory, 2 CPUs, 512 tasks, in a
+seccomp (`agent sandbox: off ([agent] sandbox = false): the agent runs unconfined, which only a
+configuration with one account may choose` when it is off), then what caps its resources: `agent limits: 2 GiB memory, 2 CPUs, 512 tasks, in a
 systemd scope under fronde-agents.slice` once the systemd user manager made a scope like the
 agent's (it starts one that runs `true`), or `agent limits: none (…)` with the reason, then how
-many agents run at once and their memory together: `agents: at most 3 at once (one kept for your
-own threads), stopped after 10m idle, 4 GiB for all of them (2 GiB each)`, then the limits on
+many agents run at once and their memory together: `agents: at most 3 at once, stopped after 10m
+idle, 4 GiB for all of them (2 GiB each)`, then the limits on
 sub-agents: `sub-agents: your threads may start sub-agents, theirs may not; 3 running at once per
 thread, 200 kept per thread, 30m per turn, 10 wakes in a row without you; 30% of each subscription
 window kept for you; 30 a day in all (100 turns), daily counts apply only without a usage
@@ -96,11 +96,10 @@ until 16:40 (5-hour window past the reserve's line, 70%)` past `[threads] reserv
 marie: no reading yet; background work bounded by the daily counts` before that account's first
 turn, or `usage: cannot read (the usage of marie: …)` when its stored reading does not read, and
 the check goes on (see [Usage and quotas](../explanation/subscriptions.md#usage-and-quotas)); the
-start log prints the same lines; then who signs in and whether an admin, `users: alix (admin),
-marie` (see [`[users.<name>]`](configuration.md#usersname)); then one line per
+start log prints the same lines; then one line per
 [account](configuration.md#accountsname), `default` marked, never with its token (it first
-refuses, with `[accounts]`, a sign-in variable in its environment that no account names, and two
-people's credentials holding the same value, naming the keys): `account personal (claude,
+refuses, with `[accounts]`, a sign-in variable in its environment that no account names):
+`account personal (claude,
 default): stored secret claude_personal opens, for https://api.anthropic.com` (opened as the
 agent's start opens it, from the database read-only), `account work (claude): token from the file
 /run/secrets/claude, read` or `… from the environment variable CLAUDE_TOKEN, read`; for the
@@ -110,11 +109,7 @@ CLAUDE_CODE_OAUTH_TOKEN, read (legacy form)` or `…: no token: the agent starts
 form)`. A token that does not read, or holds spaces or
 line breaks, fails the check, and so does the default account's stored token not stored yet;
 another account's not stored yet is a warning, `warning: stored secret claude_work not stored
-yet: store it with fronde secret set …`. After the accounts, it says what the data directory keeps of
-earlier owners, `kept: 2 agent director(y/ies) set aside from earlier owners (*.previous-*,
-threads/<id>.old-*); 1 thread(s) of people no longer configured (removed:<name>), with their
-agents' directories: each holds an earlier person's agent files; remove what you no longer need`
-(see [Data directory](data-directory.md)). It also refuses a grant over Fronde's data or configuration
+yet: store it with fronde secret set …`. It also refuses a grant over Fronde's data or configuration
 (see [Where the agent runs](../explanation/security.md#where-the-agent-runs)); it creates the
 agent's `agent/` and `home/` in the data directory for that. It also checks that `[data] dir` can
 be created and written:
@@ -183,31 +178,6 @@ then, `fronde check` and `fronde secret set` say that a rotation was interrupted
 
 A component's credential names a stored secret with `{ stored = "<name>" }` (see
 [Configuration](configuration.md#kind--component)).
-
-## `fronde threads`
-
-```text
-fronde threads reassign --from <name|removed:name> --to <user> --config <file>
-```
-
-Gives every conversation of `--from`, with the sub-agents under each, to `--to`, in one
-transaction, with the cards they ask of `--from`; it prints `gave <n> thread(s) of <from> to
-<to>, sub-agents included`. `--from` is a person's name, or `removed:<name>` for the threads of
-someone no longer listed in `[users]` (see [Configuration](configuration.md#usersname)): this is how
-they get their threads back once listed again. `--to` must be a user of the configuration. The
-main thread is never given: it is always `[data] user`'s. A home conversation of `--from` is given
-like any other thread, and is then an ordinary thread of `--to`: `--from` gets a new home the next
-time they open `/`.
-
-Given back to the same person (`--from removed:marie --to marie`), each thread keeps its agent's
-conversation, home and working directory. Given to anyone else, each thread's agent starts a new
-conversation, and its home and working directory (`threads/<id>/home`, `threads/<id>/work`) are
-moved to `home.previous-<name>-<time>` and `work.previous-<name>-<time>` beside them, so that the
-new owner's agent never reads the earlier one's. A conversation holding a thread of someone else
-(which an earlier version may have left) is refused, and nothing is given.
-
-Like `secret rotate-key`, it refuses to run while Fronde runs on the same data directory, naming
-the process that holds it.
 
 ## `fronde healthcheck`
 

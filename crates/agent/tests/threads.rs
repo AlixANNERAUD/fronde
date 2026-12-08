@@ -5,15 +5,15 @@ use fronde_agent::fake::{
 };
 use fronde_agent::log::{ConversationLog, Event, TurnOutcome};
 use fronde_agent::threads::{
-    Accounts, Binding, Budget, ChildEnd, ChildTask, Delegation, Limits, Pause, People, Refusal,
-    StartedBy, ThreadId, Threads,
+    Accounts, Binding, Budget, ChildEnd, ChildTask, Delegation, Limits, Pause, StartedBy, ThreadId,
+    Threads,
 };
 use fronde_agent::usage::UsageBook;
 use fronde_protocol::usage::{LimitStatus, Window, WindowKind};
 use fronde_protocol::{
     Card, ChoiceOption, Field, HoldReason, Outcome, Response, ThreadStatus, ThreadSummary, WokenBy,
 };
-use fronde_requests::{Ask, Caller, Requests, User};
+use fronde_requests::{Ask, Caller, Requests};
 use sea_orm::EntityTrait;
 use secrecy::ExposeSecret;
 use std::collections::HashMap;
@@ -43,17 +43,12 @@ fn spec() -> AgentSpec {
         system_prompt: "You are Fronde.".into(),
         builtin_tools: Vec::new(),
         usage: None,
-        owners_grants: true,
         account: Some("claude".into()),
     }
 }
 
-fn alix() -> User {
-    User {
-        name: "alix".into(),
-        admin: true,
-    }
-}
+/// Who the tests answer cards as.
+const ALIX: &str = "alix";
 
 /// A connector starting fake agents playing `script`, and their handles.
 fn fake_connector(script: FakeScript) -> (Connector, Arc<Mutex<Vec<FakeHandle>>>) {
@@ -74,9 +69,7 @@ fn fake_connector(script: FakeScript) -> (Connector, Arc<Mutex<Vec<FakeHandle>>>
 
 async fn open(dir: &Path, connector: Connector) -> Arc<Threads> {
     let db = fronde_db::open(dir).await.unwrap();
-    Threads::open(db, dir, spec(), connector, alix())
-        .await
-        .unwrap()
+    Threads::open(db, dir, spec(), connector).await.unwrap()
 }
 
 fn events(assistant: &Assistant) -> Vec<Event> {
@@ -146,7 +139,6 @@ fn ask(topic: &str) -> Ask {
         caller: Caller::Mcp("Codex".into()),
         client_request_id: None,
         card: question(),
-        for_user: "alix".into(),
         admin_only: false,
         timeout: WAIT,
         tied: false,
@@ -208,7 +200,6 @@ async fn main_thread_keeps_the_conversation_and_session() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].title, "Fronde");
     assert_eq!(listed[0].started_by, StartedBy::User);
-    assert_eq!(listed[0].owner, "alix");
     assert_eq!(listed[0].depth, 0);
 
     // The agent resumes the moved session.
@@ -256,10 +247,7 @@ async fn requests_are_announced_in_their_threads_stream() {
     let dir = tempfile::tempdir().unwrap();
     let (connector, _) = fake_connector(FakeScript::default());
     let threads = open(dir.path(), connector).await;
-    let second = threads
-        .create("alix", StartedBy::User, None, "Deux")
-        .await
-        .unwrap();
+    let second = threads.create(StartedBy::User, None, "Deux").await.unwrap();
     assert_eq!(second.id, ThreadId(2));
     assert_eq!(second.topic, "thread:2");
     let db = fronde_db::open(dir.path()).await.unwrap();
@@ -289,16 +277,11 @@ async fn create_rename_archive_round_trip() {
     let (connector, _) = fake_connector(FakeScript::default());
     let threads = open(dir.path(), connector).await;
     let parent = threads
-        .create("alix", StartedBy::User, None, "Courses")
+        .create(StartedBy::User, None, "Courses")
         .await
         .unwrap();
     let child = threads
-        .create(
-            "alix",
-            StartedBy::Thread(parent.id),
-            Some(parent.id),
-            "Liste",
-        )
+        .create(StartedBy::Thread(parent.id), Some(parent.id), "Liste")
         .await
         .unwrap();
     assert_eq!((parent.id, child.id), (ThreadId(2), ThreadId(3)));
@@ -309,7 +292,7 @@ async fn create_rename_archive_round_trip() {
     assert_eq!(child.provider, "claude");
     assert!(
         threads
-            .create("alix", StartedBy::User, Some(ThreadId(42)), "Orpheline")
+            .create(StartedBy::User, Some(ThreadId(42)), "Orpheline")
             .await
             .is_err()
     );
@@ -350,7 +333,7 @@ async fn create_rename_archive_round_trip() {
     assert_eq!(threads.list(false).await.unwrap().len(), 3);
     // A new thread never takes an earlier one's id.
     let next = threads
-        .create("alix", StartedBy::Mcp("Codex".into()), None, "Quatre")
+        .create(StartedBy::Mcp("Codex".into()), None, "Quatre")
         .await
         .unwrap();
     assert_eq!(next.id, ThreadId(4));
@@ -363,7 +346,7 @@ async fn archived_thread_refuses_a_message() {
     let (connector, handles) = fake_connector(FakeScript::default());
     let threads = open(dir.path(), connector).await;
     let row = threads
-        .create("alix", StartedBy::User, None, "Vieille")
+        .create(StartedBy::User, None, "Vieille")
         .await
         .unwrap();
     let thread = threads.assistant(row.id).await.unwrap().unwrap();
@@ -410,12 +393,9 @@ async fn open_closes_a_turn_left_open_in_any_thread() {
     {
         let (connector, _) = fake_connector(FakeScript::default());
         let threads = open(dir.path(), connector).await;
+        threads.create(StartedBy::User, None, "Deux").await.unwrap();
         threads
-            .create("alix", StartedBy::User, None, "Deux")
-            .await
-            .unwrap();
-        threads
-            .create("alix", StartedBy::User, None, "Trois")
+            .create(StartedBy::User, None, "Trois")
             .await
             .unwrap();
         let db = fronde_db::open(dir.path()).await.unwrap();
@@ -605,7 +585,7 @@ async fn open_pooled_spec(
 ) -> (Arc<Threads>, Arc<Pooled>) {
     let pooled = Arc::new(Pooled::default());
     let db = fronde_db::open(dir).await.unwrap();
-    let threads = Threads::open_with(db, dir, spec, pooled.connector(), alix(), budget)
+    let threads = Threads::open_with(db, dir, spec, pooled.connector(), budget)
         .await
         .unwrap();
     (threads, pooled)
@@ -616,10 +596,7 @@ async fn new_thread(threads: &Threads, started_by: StartedBy) -> Arc<Assistant> 
         StartedBy::Thread(parent) => Some(parent),
         _ => None,
     };
-    let row = threads
-        .create("alix", started_by, parent, "Fil")
-        .await
-        .unwrap();
+    let row = threads.create(started_by, parent, "Fil").await.unwrap();
     threads.assistant(row.id).await.unwrap().unwrap()
 }
 
@@ -738,66 +715,6 @@ async fn lru_idle_agent_makes_room() {
     assert!(threads.holder(token.as_bytes()).await.is_some());
 }
 
-/// With two agents at most, threads the owner did not start share one: two children queue
-/// behind a running one, and a message to the main thread starts at once.
-#[tokio::test]
-async fn children_never_take_the_last_slot() {
-    let dir = tempfile::tempdir().unwrap();
-    let (threads, pooled) = open_pooled(dir.path(), 2).await;
-    let main = threads.main();
-    let parent = StartedBy::Thread(ThreadId::MAIN);
-    let first = new_thread(&threads, parent.clone()).await;
-    let second = new_thread(&threads, parent.clone()).await;
-    let third = new_thread(&threads, parent).await;
-    for child in [&first, &second, &third] {
-        pooled.gate(child.thread());
-    }
-
-    first.send("Un".into()).await;
-    pooled.wait_for_starts(1).await;
-    second.send("Deux".into()).await;
-    third.send("Trois".into()).await;
-    for child in [&second, &third] {
-        wait_until(child, "a child never said it waits", |events| {
-            events.contains(&waiting())
-        })
-        .await;
-    }
-
-    main.send("Bonjour".into()).await;
-    let shown = wait_for_turns(&main, 1).await;
-    assert!(!shown.contains(&waiting()), "{shown:?}");
-    assert_eq!(
-        shown.last(),
-        Some(&Event::TurnEnded {
-            outcome: TurnOutcome::Done
-        })
-    );
-    assert_eq!(pooled.threads(), [first.thread(), main.thread()]);
-
-    // Stop gives up a wait.
-    third.cancel().await;
-    assert_eq!(
-        wait_for_turns(&third, 1).await.last(),
-        Some(&Event::TurnEnded {
-            outcome: TurnOutcome::Cancelled
-        })
-    );
-
-    // Once the first child's turn ends, the second's starts in its place.
-    pooled.open(first.thread());
-    pooled.open(second.thread());
-    let shown = wait_for_turns(&second, 1).await;
-    assert_eq!(count(&shown, &waiting()), 1, "{shown:?}");
-    assert_eq!(
-        pooled.threads(),
-        [first.thread(), main.thread(), second.thread()]
-    );
-    wait_closed(&pooled.handles(first.thread())[0]).await;
-    // The main thread's idle agent was not the one stopped: a child's makes room for a child.
-    assert!(main.agent_running());
-}
-
 /// An agent idle for `idle_stop` stops, its token revoked; the next message starts it again and
 /// resumes the same session.
 #[tokio::test]
@@ -866,7 +783,7 @@ async fn a_new_thread_never_inherits_an_earlier_threads_files() {
     let threads = open(dir.path(), connector).await;
 
     let row = threads
-        .create("alix", StartedBy::User, None, "Nouveau")
+        .create(StartedBy::User, None, "Nouveau")
         .await
         .unwrap();
     assert_eq!(row.id, ThreadId(2));
@@ -895,7 +812,7 @@ async fn a_new_thread_never_inherits_an_earlier_threads_files() {
     assert!(!dir.path().join("threads/2/home/.claude").exists());
     // A thread whose directory is not there takes its id as usual.
     let next = threads
-        .create("alix", StartedBy::User, None, "Encore")
+        .create(StartedBy::User, None, "Encore")
         .await
         .unwrap();
     assert_eq!(next.id, ThreadId(3));
@@ -999,7 +916,7 @@ async fn a_thread_of_another_provider_does_not_open() {
     let (connector, _) = fake_connector(FakeScript::default());
     let threads = open(dir.path(), connector).await;
     let row = threads
-        .create("alix", StartedBy::User, None, "Ailleurs")
+        .create(StartedBy::User, None, "Ailleurs")
         .await
         .unwrap();
     assert_eq!(row.provider, "claude");
@@ -1027,104 +944,40 @@ async fn a_thread_of_another_provider_does_not_open() {
     );
 }
 
-fn lea() -> User {
-    User {
-        name: "léa".into(),
-        admin: false,
-    }
-}
-
 fn summary_of(list: &[ThreadSummary], id: ThreadId) -> &ThreadSummary {
     list.iter()
         .find(|thread| thread.id == id)
         .unwrap_or_else(|| panic!("thread {id} is not listed: {list:?}"))
 }
 
-/// A user who is not an admin sees only the threads that are for them, and cannot tell another
-/// user's thread from one that does not exist; an admin sees every thread.
-#[tokio::test]
-async fn a_family_user_sees_only_their_threads() {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector(FakeScript::default());
-    let threads = open(dir.path(), connector).await;
-    let mine = threads
-        .create("alix", StartedBy::User, None, "Alix")
-        .await
-        .unwrap();
-    let hers = threads
-        .create("léa", StartedBy::User, None, "Léa")
-        .await
-        .unwrap();
-
-    let listed: Vec<ThreadId> = threads
-        .summaries(&lea())
-        .await
-        .unwrap()
-        .iter()
-        .map(|thread| thread.id)
-        .collect();
-    assert_eq!(listed, [hers.id]);
-    assert_eq!(threads.visible(hers.id, &lea()).await.unwrap().id, hers.id);
-    let refusal = |error: anyhow::Error| error.downcast::<Refusal>().unwrap();
-    assert_eq!(
-        refusal(threads.visible(ThreadId::MAIN, &lea()).await.unwrap_err()),
-        Refusal::NotFound
-    );
-    assert_eq!(
-        refusal(threads.visible(mine.id, &lea()).await.unwrap_err()),
-        Refusal::NotFound
-    );
-    assert_eq!(
-        refusal(threads.visible(ThreadId(99), &lea()).await.unwrap_err()),
-        Refusal::NotFound
-    );
-
-    let listed: Vec<ThreadId> = threads
-        .summaries(&alix())
-        .await
-        .unwrap()
-        .iter()
-        .map(|thread| thread.id)
-        .collect();
-    assert_eq!(listed, [ThreadId::MAIN, mine.id, hers.id]);
-    assert_eq!(threads.visible(hers.id, &alix()).await.unwrap().id, hers.id);
-}
-
 /// A thread made from the chat is titled after its first message; the same `client_id` again
-/// (a retry) gets the same thread, and another user's `client_id` is not theirs to reuse.
+/// (a retry) gets the same thread.
 #[tokio::test]
-async fn create_for_titles_and_retries() {
+async fn create_from_chat_titles_and_retries() {
     let dir = tempfile::tempdir().unwrap();
     let (connector, _) = fake_connector(FakeScript::default());
     let threads = open(dir.path(), connector).await;
     let mut changes = threads.changes();
     let (row, fresh) = threads
-        .create_for(&alix(), "c1", "Range\nle garage\u{202E} demain")
+        .create_from_chat("c1", "Range\nle garage\u{202E} demain")
         .await
         .unwrap();
     assert!(fresh);
     assert_eq!(row.title, "Range le garage demain");
-    assert_eq!(row.owner, "alix");
     assert_eq!(row.started_by, StartedBy::User);
     assert!(changes.has_changed().unwrap());
     changes.mark_unchanged();
 
     let (again, fresh) = threads
-        .create_for(&alix(), "c1", "Range le garage")
+        .create_from_chat("c1", "Range le garage")
         .await
         .unwrap();
     assert!(!fresh);
     assert_eq!(again.id, row.id);
     assert!(!changes.has_changed().unwrap());
-    let error = threads
-        .create_for(&lea(), "c1", "Autre chose")
-        .await
-        .unwrap_err();
-    assert_eq!(error.downcast::<Refusal>().unwrap(), Refusal::Taken);
-
     // Once archived, the id may start a new thread.
     threads.set_archived(row.id, true).await.unwrap();
-    let (other, fresh) = threads.create_for(&alix(), "c1", "Encore").await.unwrap();
+    let (other, fresh) = threads.create_from_chat("c1", "Encore").await.unwrap();
     assert!(fresh);
     assert_ne!(other.id, row.id);
     assert_eq!(threads.list(true).await.unwrap().len(), 3);
@@ -1142,7 +995,7 @@ async fn summaries_show_status_cards_and_activity() {
     let main = threads.main();
     let second = new_thread(&threads, StartedBy::User).await;
     let created = threads.get(second.thread()).await.unwrap().unwrap();
-    let list = threads.summaries(&alix()).await.unwrap();
+    let list = threads.summaries().await.unwrap();
     assert_eq!(summary_of(&list, ThreadId::MAIN).status, ThreadStatus::Idle);
     assert_eq!(
         summary_of(&list, second.thread()).updated_at,
@@ -1160,7 +1013,7 @@ async fn summaries_show_status_cards_and_activity() {
         events.contains(&waiting())
     })
     .await;
-    let list = threads.summaries(&alix()).await.unwrap();
+    let list = threads.summaries().await.unwrap();
     assert_eq!(
         summary_of(&list, ThreadId::MAIN).status,
         ThreadStatus::Running
@@ -1176,11 +1029,11 @@ async fn summaries_show_status_cards_and_activity() {
     changes.mark_unchanged();
     let waiter = requests.ask(ask(second.topic())).await.unwrap();
     assert!(changes.has_changed().unwrap());
-    let list = threads.summaries(&alix()).await.unwrap();
+    let list = threads.summaries().await.unwrap();
     assert_eq!(summary_of(&list, second.thread()).open_requests, 1);
     assert_eq!(summary_of(&list, ThreadId::MAIN).open_requests, 0);
     requests.cancel(waiter.id()).await.unwrap();
-    let list = threads.summaries(&alix()).await.unwrap();
+    let list = threads.summaries().await.unwrap();
     assert_eq!(summary_of(&list, second.thread()).open_requests, 0);
 
     // Stopped while it waits for an agent: cancelled at once.
@@ -1188,7 +1041,7 @@ async fn summaries_show_status_cards_and_activity() {
     wait_for_turns(&second, 1).await;
     pooled.open(main.thread());
     wait_for_turns(&main, 1).await;
-    let list = threads.summaries(&alix()).await.unwrap();
+    let list = threads.summaries().await.unwrap();
     assert_eq!(summary_of(&list, ThreadId::MAIN).status, ThreadStatus::Done);
     assert_eq!(
         summary_of(&list, second.thread()).status,
@@ -1211,7 +1064,7 @@ async fn summaries_read_threads_not_open_from_their_streams() {
     }
     let (connector, _) = fake_connector(FakeScript::default());
     let threads = open(dir.path(), connector).await;
-    let list = threads.summaries(&alix()).await.unwrap();
+    let list = threads.summaries().await.unwrap();
     assert_eq!(summary_of(&list, ThreadId(2)).status, ThreadStatus::Done);
     assert_eq!(summary_of(&list, ThreadId(3)).status, ThreadStatus::Idle);
     assert_eq!(summary_of(&list, ThreadId(3)).parent, Some(ThreadId(2)));
@@ -1625,7 +1478,6 @@ async fn wake_survives_a_restart() {
         let threads = open(dir.path(), connector).await;
         let child = threads
             .create(
-                "alix",
                 StartedBy::Thread(ThreadId::MAIN),
                 Some(ThreadId::MAIN),
                 "Mesurer",
@@ -1694,7 +1546,6 @@ async fn a_delivered_wake_is_not_given_again_after_a_restart() {
         for _ in 0..2 {
             threads
                 .create(
-                    "alix",
                     StartedBy::Thread(ThreadId::MAIN),
                     Some(ThreadId::MAIN),
                     "Mesurer",
@@ -1992,7 +1843,7 @@ async fn a_wake_turn_gets_no_lasting_permission() {
     let always = Response::Permission {
         choice: "allow-with-updates".into(),
     };
-    requests.answer(id, always, &alix()).await.unwrap();
+    requests.answer(id, always, ALIX).await.unwrap();
     until_done(&main).await;
     assert_eq!(pooled.handles(ThreadId::MAIN).len(), 1);
 
@@ -2021,7 +1872,7 @@ async fn a_wake_turn_gets_no_lasting_permission() {
     let once = Response::Permission {
         choice: "allow-once".into(),
     };
-    requests.answer(id, once, &alix()).await.unwrap();
+    requests.answer(id, once, ALIX).await.unwrap();
     until_done(&main).await;
     assert!(prompts(&pooled, ThreadId::MAIN)[1].starts_with("Sub-agent #2 "));
 }
@@ -2166,7 +2017,6 @@ async fn an_interrupted_sub_agent_tells_its_parent_once() {
         let threads = open(dir.path(), connector).await;
         let child = threads
             .create(
-                "alix",
                 StartedBy::Thread(ThreadId::MAIN),
                 Some(ThreadId::MAIN),
                 "Mesurer",
@@ -2354,7 +2204,7 @@ async fn late_answer_reaches_the_agent_as_a_message() {
         .unwrap()
         .id();
     assert!(requests.is_late(id).await.unwrap());
-    requests.answer(id, perso(), &alix()).await.unwrap();
+    requests.answer(id, perso(), ALIX).await.unwrap();
     wait_for_turns(&main, 1).await;
     until_done(&main).await;
     let shown = events(&main);
@@ -2387,7 +2237,7 @@ async fn late_answer_queued_while_busy() {
         .await
         .unwrap()
         .id();
-    requests.answer(id, perso(), &alix()).await.unwrap();
+    requests.answer(id, perso(), ALIX).await.unwrap();
     let late_queued = Event::Notice {
         text: fronde_agent::assistant::LATE_QUEUED.into(),
     };
@@ -2430,7 +2280,7 @@ async fn late_answer_in_thread_2_goes_to_thread_2() {
         .await
         .unwrap()
         .id();
-    requests.answer(id, perso(), &alix()).await.unwrap();
+    requests.answer(id, perso(), ALIX).await.unwrap();
     wait_for_turns(&second, 1).await;
     until_done(&second).await;
     assert!(events(&second).contains(&user(PERSO)));
@@ -2459,7 +2309,7 @@ async fn late_answer_after_a_restart_reaches_the_agent() {
     };
     let (threads, pooled, requests) = open_woken_with(dir.path(), Limits::default(), |_| {}).await;
     assert!(requests.is_late(id).await.unwrap());
-    requests.answer(id, perso(), &alix()).await.unwrap();
+    requests.answer(id, perso(), ALIX).await.unwrap();
     let main = threads.main();
     wait_for_turns(&main, 1).await;
     until_done(&main).await;
@@ -2499,7 +2349,7 @@ async fn a_grant_read_late_still_restarts_the_agent_for_a_wake() {
     let (child, _) = child_of(&threads, ThreadId::MAIN, "Mesure la porte").await;
     // The owner taps "always"; the task that reads the answer has not run when the turn stops.
     requests
-        .answer(id, permission("allow-with-updates"), &alix())
+        .answer(id, permission("allow-with-updates"), ALIX)
         .await
         .unwrap();
     timeout(WAIT, pause.reached.notified())
@@ -2527,7 +2377,7 @@ async fn a_grant_read_late_still_restarts_the_agent_for_a_wake() {
     );
     pause.release.notify_one();
     requests
-        .answer(id, permission("allow-once"), &alix())
+        .answer(id, permission("allow-once"), ALIX)
         .await
         .unwrap();
     until_done(&main).await;
@@ -2722,7 +2572,7 @@ async fn sub_agent_turns_from_a_wake_turn_are_of_wake_origin() {
         .expect("a secret card in the owner's turn");
     requests.cancel(shown.id()).await.unwrap();
     requests
-        .answer(id, permission("allow-with-updates"), &alix())
+        .answer(id, permission("allow-with-updates"), ALIX)
         .await
         .unwrap();
     until_done(&child).await;
@@ -2780,7 +2630,7 @@ async fn sub_agent_turns_from_a_wake_turn_are_of_wake_origin() {
         "{refused:#}"
     );
     requests
-        .answer(id, permission("allow-once"), &alix())
+        .answer(id, permission("allow-once"), ALIX)
         .await
         .unwrap();
     until_done(&child).await;
@@ -2805,7 +2655,7 @@ async fn sub_agent_turns_from_a_wake_turn_are_of_wake_origin() {
         "{options:?}"
     );
     requests
-        .answer(id, permission("allow-once"), &alix())
+        .answer(id, permission("allow-once"), ALIX)
         .await
         .unwrap();
     until_done(&third).await;
@@ -2872,7 +2722,7 @@ async fn cards_of_a_turn_carrying_held_results_say_so() {
         request_at(&main, seq)
     );
     requests
-        .answer(id, permission("allow-once"), &alix())
+        .answer(id, permission("allow-once"), ALIX)
         .await
         .unwrap();
     until_done(&main).await;
@@ -2883,7 +2733,7 @@ async fn cards_of_a_turn_carrying_held_results_say_so() {
         Event::Request { carries: 0, .. }
     ));
     requests
-        .answer(id, permission("allow-once"), &alix())
+        .answer(id, permission("allow-once"), ALIX)
         .await
         .unwrap();
     until_done(&main).await;
@@ -2978,7 +2828,7 @@ async fn a_late_answer_waiting_survives_a_restart() {
                 .await
                 .unwrap()
                 .id();
-            requests.answer(id, perso(), &alix()).await.unwrap();
+            requests.answer(id, perso(), ALIX).await.unwrap();
             wait_until(&second, "the late answer was never logged", |events| {
                 events.iter().any(
                     |event| matches!(event, Event::LateAnswer { request, .. } if *request == id),
@@ -3075,7 +2925,7 @@ async fn a_late_answer_dropped_by_an_archive_stays_dropped() {
                 .await
                 .unwrap()
                 .id();
-            requests.answer(id, perso(), &alix()).await.unwrap();
+            requests.answer(id, perso(), ALIX).await.unwrap();
             wait_until(&second, "the late answer was never logged", |events| {
                 events.iter().any(
                     |event| matches!(event, Event::LateAnswer { request, .. } if *request == id),
@@ -3182,11 +3032,11 @@ async fn a_sub_agent_under_an_archived_thread_gets_no_late_answer() {
             .id();
         if idle {
             threads.set_archived(parent.thread(), true).await.unwrap();
-            requests.answer(id, perso(), &alix()).await.unwrap();
+            requests.answer(id, perso(), ALIX).await.unwrap();
         } else {
             // Answered while its turn runs (a Stop would cancel the card): it waits for the
             // turn's end, which the archive stops.
-            requests.answer(id, perso(), &alix()).await.unwrap();
+            requests.answer(id, perso(), ALIX).await.unwrap();
             wait_until(&child, "the late answer was never logged", |events| {
                 events
                     .iter()
@@ -3230,7 +3080,7 @@ async fn a_sub_agent_under_an_archived_thread_gets_no_late_answer() {
             .await
             .unwrap()
             .id();
-        requests.answer(id, perso(), &alix()).await.unwrap();
+        requests.answer(id, perso(), ALIX).await.unwrap();
         wait_until(&child, "the late answer was never logged", |events| {
             events
                 .iter()
@@ -3280,7 +3130,7 @@ async fn a_late_answer_to_an_archived_thread_is_dropped_visibly() {
         .unwrap()
         .id();
     threads.set_archived(ThreadId(2), true).await.unwrap();
-    requests.answer(id, perso(), &alix()).await.unwrap();
+    requests.answer(id, perso(), ALIX).await.unwrap();
     let dropped = Event::Notice {
         text: fronde_agent::assistant::LATE_DROPPED.into(),
     };
@@ -3409,11 +3259,7 @@ async fn reserve_refuses_start_past_the_line() {
                  neither start nor get messages until then: do the task yourself or tell the user"
             )
         );
-        assert_eq!(
-            threads.summaries(&alix()).await.unwrap().len(),
-            1,
-            "none started"
-        );
+        assert_eq!(threads.summaries().await.unwrap().len(), 1, "none started");
         assert!(pooled.threads().is_empty());
     }
 }
@@ -3757,7 +3603,6 @@ async fn reserve_hold_survives_a_restart() {
         let threads = open(dir.path(), connector).await;
         let child = threads
             .create(
-                "alix",
                 StartedBy::Thread(ThreadId::MAIN),
                 Some(ThreadId::MAIN),
                 "Mesurer",
@@ -3839,481 +3684,6 @@ async fn the_hold_names_its_cause() {
     );
 }
 
-/// The main thread is `[data] user`'s: a row made for an earlier name is given to the owner
-/// when it changes, while another thread keeps the person it was made for, who, no longer
-/// configured, owns it read-only.
-#[tokio::test]
-async fn the_main_thread_follows_the_owner() {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector(FakeScript::default());
-    let me = User {
-        name: "me".into(),
-        admin: true,
-    };
-    let db = fronde_db::open(dir.path()).await.unwrap();
-    let threads = Threads::open(db, dir.path(), spec(), connector.clone(), me)
-        .await
-        .unwrap();
-    let other = threads
-        .create("me", StartedBy::User, None, "Une autre")
-        .await
-        .unwrap()
-        .id;
-    drop(threads);
-
-    let db = fronde_db::open(dir.path()).await.unwrap();
-    let people = People {
-        users: [alix()].into_iter().collect(),
-        owner: "alix".into(),
-        prompt: None,
-        accounts: Accounts::default(),
-    };
-    let threads = Threads::open_for(db, dir.path(), spec(), connector, people, Budget::default())
-        .await
-        .unwrap();
-    let main = threads.get(ThreadId::MAIN).await.unwrap().unwrap();
-    assert_eq!(main.owner, "alix");
-    assert!(threads.configured(&main));
-    // Given to a name no one can have: read-only for good, never a later "me"'s.
-    let other = threads.get(other).await.unwrap().unwrap();
-    assert_eq!(other.owner, "removed:me");
-    assert!(!threads.configured(&other));
-    // The owner, an admin, still sees it.
-    assert!(other.visible_to(&alix()));
-}
-
-/// Who an account belongs to is read from the configuration at each run, never stored with
-/// the thread: a member's account changed between two runs over one data directory signs her
-/// next start in with the new token, and the old one is read no more.
-#[tokio::test]
-async fn remapped_owner_applies_at_the_next_start() {
-    let dir = tempfile::tempdir().unwrap();
-    let read: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
-    let connector: Connector = Arc::new({
-        let read = read.clone();
-        move |spec: &AgentSpec, resume, events| {
-            let (spec, read) = (spec.clone(), read.clone());
-            Box::pin(async move {
-                let token = spec.oauth_token.as_ref().expect("her account's token")().await?;
-                read.lock().unwrap().push((
-                    spec.account.clone().unwrap_or_default(),
-                    token.expose_secret().to_owned(),
-                ));
-                let (transport, _handle) = fake_agent(FakeScript::default());
-                AgentClient::connect(transport, &spec, resume, events).await
-            })
-        }
-    });
-    let people = |account: &str, token: &'static str| {
-        let mut accounts = Accounts::default();
-        accounts.insert(Binding {
-            account: account.into(),
-            provider: "claude".into(),
-            token: Some(fronde_agent::acp::oauth_token(move || async move {
-                Ok(secrecy::SecretString::from(token))
-            })),
-        });
-        People {
-            users: [
-                alix(),
-                User {
-                    name: "marie".into(),
-                    admin: false,
-                },
-            ]
-            .into_iter()
-            .collect(),
-            owner: "alix".into(),
-            prompt: None,
-            accounts,
-        }
-    };
-    let open = |people: People| {
-        let (dir, connector) = (dir.path().to_path_buf(), connector.clone());
-        async move {
-            let db = fronde_db::open(&dir).await.unwrap();
-            Threads::open_for(db, &dir, spec(), connector, people, Budget::default())
-                .await
-                .unwrap()
-        }
-    };
-    let threads = open(people("marie", "first-token-of-marie")).await;
-    let hers = threads
-        .create("marie", StartedBy::User, None, "La sienne")
-        .await
-        .unwrap()
-        .id;
-    let assistant = threads.assistant(hers).await.unwrap().unwrap();
-    assistant.send("Salut".into()).await;
-    wait_for_turns(&assistant, 1).await;
-    drop(assistant);
-    drop(threads);
-
-    let threads = open(people("marie_pro", "second-token-of-marie")).await;
-    let assistant = threads.assistant(hers).await.unwrap().unwrap();
-    assistant.send("Encore".into()).await;
-    wait_for_turns(&assistant, 2).await;
-    assert_eq!(
-        *read.lock().unwrap(),
-        [
-            ("marie".to_owned(), "first-token-of-marie".to_owned()),
-            ("marie_pro".to_owned(), "second-token-of-marie".to_owned()),
-        ]
-    );
-}
-
-/// A person removed from the configuration leaves their threads to a name no one can have: a
-/// new user later given the same name starts with none of them.
-#[tokio::test]
-async fn a_recycled_name_gets_no_old_threads() {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector(FakeScript::default());
-    let paul = User {
-        name: "paul".into(),
-        admin: false,
-    };
-    let open = |users: Vec<User>| {
-        let (dir, connector) = (dir.path().to_path_buf(), connector.clone());
-        async move {
-            let db = fronde_db::open(&dir).await.unwrap();
-            let people = People {
-                users: users.into_iter().collect(),
-                owner: "alix".into(),
-                prompt: None,
-                accounts: Accounts::default(),
-            };
-            Threads::open_for(db, &dir, spec(), connector, people, Budget::default())
-                .await
-                .unwrap()
-        }
-    };
-    let threads = open(vec![alix(), paul.clone()]).await;
-    let his = threads
-        .create("paul", StartedBy::User, None, "La sienne")
-        .await
-        .unwrap()
-        .id;
-    assert!(threads.visible(his, &paul).await.is_ok());
-    drop(threads);
-    // Paul leaves; another Paul comes later.
-    drop(open(vec![alix()]).await);
-    let threads = open(vec![alix(), paul.clone()]).await;
-    let row = threads.get(his).await.unwrap().unwrap();
-    assert_eq!(row.owner, "removed:paul");
-    assert!(threads.visible(his, &paul).await.is_err());
-    assert!(threads.summaries(&paul).await.unwrap().is_empty());
-    // The owner still sees it.
-    assert!(threads.visible(his, &alix()).await.is_ok());
-}
-
-/// Gives thread `id` to `owner` in the database of `dir`, behind the threads' back: the state an
-/// earlier version, or a hand edit, may have left.
-async fn give(dir: &Path, id: ThreadId, owner: &str) {
-    use sea_orm::{ColumnTrait, QueryFilter, sea_query::Expr};
-    let db = fronde_db::open(dir).await.unwrap();
-    fronde_entity::threads::Entity::update_many()
-        .col_expr(
-            fronde_entity::threads::Column::Owner,
-            Expr::value(owner.to_owned()),
-        )
-        .filter(fronde_entity::threads::Column::Id.eq(id.0))
-        .exec(&db)
-        .await
-        .unwrap();
-}
-
-/// Sets thread `id`'s stored agent session in the database of `dir`.
-async fn set_session(dir: &Path, id: ThreadId, session: &str) {
-    use sea_orm::{ColumnTrait, QueryFilter, sea_query::Expr};
-    let db = fronde_db::open(dir).await.unwrap();
-    fronde_entity::threads::Entity::update_many()
-        .col_expr(
-            fronde_entity::threads::Column::SessionId,
-            Expr::value(session.to_owned()),
-        )
-        .filter(fronde_entity::threads::Column::Id.eq(id.0))
-        .exec(&db)
-        .await
-        .unwrap();
-}
-
-/// Threads of `dir` for `users`, `owner` the main thread's, without accounts.
-async fn open_people(dir: &Path, users: &[&str], owner: &str) -> Arc<Threads> {
-    let (connector, _) = fake_connector(FakeScript::default());
-    let db = fronde_db::open(dir).await.unwrap();
-    let people = People {
-        users: users
-            .iter()
-            .map(|name| User {
-                name: (*name).into(),
-                admin: *name == owner,
-            })
-            .collect(),
-        owner: owner.into(),
-        prompt: None,
-        accounts: Accounts::default(),
-    };
-    Threads::open_for(db, dir, spec(), connector, people, Budget::default())
-        .await
-        .unwrap()
-}
-
-/// The directories beside `dir` (a thread's home or working directory) its owner's earlier ones
-/// were moved to.
-fn homes_aside(dir: &Path, earlier: &str) -> Vec<std::path::PathBuf> {
-    let prefix = format!(
-        "{}.previous-{earlier}-",
-        dir.file_name().unwrap().to_str().unwrap()
-    );
-    std::fs::read_dir(dir.parent().unwrap())
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(&prefix))
-        })
-        .collect()
-}
-
-/// When `[data] user` changes, the whole main tree follows it, sub-agents included; each thread
-/// given forgets its agent session and its home is moved aside, so that the new owner's agent
-/// neither resumes the earlier owner's conversation nor reads their agent's files. A sub-agent
-/// left with another owner under a main thread already the owner's follows it too, at every
-/// start.
-#[tokio::test]
-async fn the_main_tree_follows_the_owner_at_each_start() {
-    let dir = tempfile::tempdir().unwrap();
-    let threads = open_people(dir.path(), &["me"], "me").await;
-    let child = threads
-        .create(
-            "me",
-            StartedBy::Thread(ThreadId::MAIN),
-            Some(ThreadId::MAIN),
-            "Mesurer",
-        )
-        .await
-        .unwrap()
-        .id;
-    drop(threads);
-    set_session(dir.path(), ThreadId::MAIN, "session-of-me").await;
-    set_session(dir.path(), child, "child-session-of-me").await;
-    let homes = [
-        fronde_agent::threads::thread_dirs(dir.path(), ThreadId::MAIN).home,
-        fronde_agent::threads::thread_dirs(dir.path(), child).home,
-    ];
-    for home in &homes {
-        std::fs::create_dir_all(home.join(".claude")).unwrap();
-        std::fs::write(home.join(".claude/transcript.jsonl"), "of me").unwrap();
-    }
-    let works = [
-        fronde_agent::threads::thread_dirs(dir.path(), ThreadId::MAIN).work,
-        fronde_agent::threads::thread_dirs(dir.path(), child).work,
-    ];
-    for work in &works {
-        std::fs::create_dir_all(work).unwrap();
-        std::fs::write(work.join("notes.md"), "of me").unwrap();
-    }
-
-    let threads = open_people(dir.path(), &["alix"], "alix").await;
-    for id in [ThreadId::MAIN, child] {
-        let row = threads.get(id).await.unwrap().unwrap();
-        assert_eq!(row.owner, "alix", "thread {id}");
-    }
-    drop(threads);
-    let db = fronde_db::open(dir.path()).await.unwrap();
-    for id in [ThreadId::MAIN, child] {
-        let row = fronde_entity::threads::Entity::find_by_id(id.0)
-            .one(&db)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(row.session_id, None, "thread {id} kept its session");
-    }
-    for home in &homes {
-        let aside = homes_aside(home, "me");
-        assert_eq!(aside.len(), 1, "{}: {aside:?}", home.display());
-        assert_eq!(
-            std::fs::read_to_string(aside[0].join(".claude/transcript.jsonl")).unwrap(),
-            "of me"
-        );
-        assert!(!home.join(".claude").exists(), "{}", home.display());
-    }
-    // So are their working directories, the files their agents made.
-    for work in &works {
-        let aside = homes_aside(work, "me");
-        assert_eq!(aside.len(), 1, "{}: {aside:?}", work.display());
-        assert_eq!(
-            std::fs::read_to_string(aside[0].join("notes.md")).unwrap(),
-            "of me"
-        );
-        assert!(!work.join("notes.md").exists(), "{}", work.display());
-    }
-    // The main thread's home and working directory are there again, empty, as the server
-    // makes them.
-    assert!(homes[0].join("tmp").is_dir());
-    assert!(works[0].is_dir());
-
-    // A sub-agent left another person's under the owner's main thread follows it as well.
-    give(dir.path(), child, "marie").await;
-    let threads = open_people(dir.path(), &["alix", "marie"], "alix").await;
-    assert_eq!(threads.get(child).await.unwrap().unwrap().owner, "alix");
-    assert_eq!(homes_aside(&homes[1], "marie").len(), 0, "no home to move");
-}
-
-/// A thread is made under a parent only for the parent's owner: a sub-agent is its root's
-/// owner's, whoever asks.
-#[tokio::test]
-async fn a_thread_under_another_persons_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let threads = open_people(dir.path(), &["alix", "marie"], "alix").await;
-    let error = threads
-        .create(
-            "marie",
-            StartedBy::Thread(ThreadId::MAIN),
-            Some(ThreadId::MAIN),
-            "Mesurer",
-        )
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("is alix's"), "{error}");
-}
-
-/// A sub-agent's result goes to its parent only when both are one person's: a sub-agent left
-/// another person's (as an earlier version may have left it) never wakes the parent.
-#[tokio::test]
-async fn a_result_never_wakes_another_persons_thread() {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector(FakeScript {
-        updates: vec![text_chunk("Trois vols.")],
-        ..FakeScript::default()
-    });
-    let db = fronde_db::open(dir.path()).await.unwrap();
-    let mut accounts = Accounts::default();
-    for name in ["alix", "marie"] {
-        accounts.insert(Binding {
-            account: name.into(),
-            provider: "claude".into(),
-            token: None,
-        });
-    }
-    accounts.set_default("claude", "alix");
-    let people = People {
-        users: [
-            alix(),
-            User {
-                name: "marie".into(),
-                admin: false,
-            },
-        ]
-        .into_iter()
-        .collect(),
-        owner: "alix".into(),
-        prompt: None,
-        accounts,
-    };
-    let threads = Threads::open_for(db, dir.path(), spec(), connector, people, Budget::default())
-        .await
-        .unwrap();
-    let child = threads
-        .create(
-            "alix",
-            StartedBy::Thread(ThreadId::MAIN),
-            Some(ThreadId::MAIN),
-            "Mesurer",
-        )
-        .await
-        .unwrap()
-        .id;
-    give(dir.path(), child, "marie").await;
-    let assistant = threads.assistant(child).await.unwrap().unwrap();
-    assistant.send("Cherche des vols".into()).await;
-    wait_for_turns(&assistant, 1).await;
-    until_done(&assistant).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(children_ended(&events(&threads.main())), 0);
-}
-
-/// `reassign` gives a removed person's conversations back, sub-agents included, with their
-/// cards; to the same person, their sessions and homes stay. Given to someone else, each forgets
-/// its session and its home is moved aside. The main thread is never given.
-#[tokio::test]
-async fn reassign_gives_threads_back() {
-    let dir = tempfile::tempdir().unwrap();
-    let threads = open_people(dir.path(), &["alix", "paul"], "alix").await;
-    let his = threads
-        .create("paul", StartedBy::User, None, "La sienne")
-        .await
-        .unwrap()
-        .id;
-    let under = threads
-        .create("paul", StartedBy::Thread(his), Some(his), "Mesurer")
-        .await
-        .unwrap()
-        .id;
-    drop(threads);
-    set_session(dir.path(), his, "session-of-paul").await;
-    let home = fronde_agent::threads::thread_dirs(dir.path(), his).home;
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    // Paul leaves: his threads are buried.
-    drop(open_people(dir.path(), &["alix"], "alix").await);
-    let db = fronde_db::open(dir.path()).await.unwrap();
-    for refused in [
-        fronde_agent::threads::reassign(&db, dir.path(), "paul", "paul").await,
-        fronde_agent::threads::reassign(&db, dir.path(), "paul", "removed:paul").await,
-        fronde_agent::threads::reassign(&db, dir.path(), "alix", "paul").await,
-        fronde_agent::threads::reassign(&db, dir.path(), "zoe", "paul").await,
-    ] {
-        refused.unwrap_err();
-    }
-    assert_eq!(
-        fronde_agent::threads::reassign(&db, dir.path(), "removed:paul", "paul")
-            .await
-            .unwrap(),
-        2
-    );
-    let row = |id: ThreadId| {
-        let db = db.clone();
-        async move {
-            fronde_entity::threads::Entity::find_by_id(id.0)
-                .one(&db)
-                .await
-                .unwrap()
-                .unwrap()
-        }
-    };
-    for id in [his, under] {
-        assert_eq!(row(id).await.owner, "paul", "thread {id}");
-    }
-    assert_eq!(
-        row(his).await.session_id.as_deref(),
-        Some("session-of-paul")
-    );
-    assert!(home.join(".claude").is_dir());
-    assert_eq!(row(ThreadId::MAIN).await.owner, "alix");
-    let threads = open_people(dir.path(), &["alix", "paul"], "alix").await;
-    let paul = User {
-        name: "paul".into(),
-        admin: false,
-    };
-    assert!(threads.visible(his, &paul).await.is_ok());
-    drop(threads);
-
-    // To someone else: a new conversation, in a new home.
-    assert_eq!(
-        fronde_agent::threads::reassign(&db, dir.path(), "paul", "marie")
-            .await
-            .unwrap(),
-        2
-    );
-    assert_eq!(row(his).await.owner, "marie");
-    assert_eq!(row(under).await.owner, "marie");
-    assert_eq!(row(his).await.session_id, None);
-    assert_eq!(homes_aside(&home, "paul").len(), 1);
-    assert!(!home.exists());
-}
-
 /// The account's token is read again at each start of an agent: a token rotated between two
 /// starts signs the second in, the first never read again.
 #[tokio::test]
@@ -4326,7 +3696,7 @@ async fn the_token_is_read_again_at_each_start() {
         move |spec: &AgentSpec, resume, events| {
             let (spec, read) = (spec.clone(), read.clone());
             Box::pin(async move {
-                let token = spec.oauth_token.as_ref().expect("her account's token")().await?;
+                let token = spec.oauth_token.as_ref().expect("the account's token")().await?;
                 read.lock().unwrap().push(token.expose_secret().to_owned());
                 let (transport, _handle) = fake_agent(FakeScript::default());
                 AgentClient::connect(transport, &spec, resume, events).await
@@ -4345,26 +3715,20 @@ async fn the_token_is_read_again_at_each_start() {
             }
         })),
     });
-    let people = People {
-        users: [
-            alix(),
-            User {
-                name: "marie".into(),
-                admin: false,
-            },
-        ]
-        .into_iter()
-        .collect(),
-        owner: "alix".into(),
-        prompt: None,
-        accounts,
-    };
+    accounts.set_default("claude", "marie");
     let db = fronde_db::open(dir.path()).await.unwrap();
-    let threads = Threads::open_for(db, dir.path(), spec(), connector, people, Budget::default())
-        .await
-        .unwrap();
+    let threads = Threads::open_accounts(
+        db,
+        dir.path(),
+        spec(),
+        connector,
+        accounts,
+        Budget::default(),
+    )
+    .await
+    .unwrap();
     let hers = threads
-        .create("marie", StartedBy::User, None, "La sienne")
+        .create(StartedBy::User, None, "Une autre")
         .await
         .unwrap()
         .id;
@@ -4372,7 +3736,7 @@ async fn the_token_is_read_again_at_each_start() {
     assistant.send("Salut".into()).await;
     wait_for_turns(&assistant, 1).await;
     until_done(&assistant).await;
-    assert!(assistant.stop_agent().await, "her agent was not running");
+    assert!(assistant.stop_agent().await, "its agent was not running");
     *current.lock().unwrap() = "second-token-of-marie";
     assistant.send("Encore".into()).await;
     wait_for_turns(&assistant, 2).await;
@@ -4380,284 +3744,6 @@ async fn the_token_is_read_again_at_each_start() {
         *read.lock().unwrap(),
         ["first-token-of-marie", "second-token-of-marie"]
     );
-}
-
-/// When the main tree changes owner, the cards its threads asked of the earlier owner are
-/// cancelled, their end shown: the earlier owner, still a member, can never answer one into
-/// the new owner's agent.
-#[tokio::test]
-async fn a_moved_tree_cancels_the_earlier_owners_cards() {
-    let dir = tempfile::tempdir().unwrap();
-    let threads = open_people(dir.path(), &["me"], "me").await;
-    let db = fronde_db::open(dir.path()).await.unwrap();
-    let requests = Requests::open(db, threads.clone()).await.unwrap();
-    threads.set_requests(&requests).await;
-    // A question of the main thread's agent, whose answer would reach it late.
-    let waiter = requests
-        .ask(Ask {
-            caller: Caller::Thread(ThreadId::MAIN),
-            turn: Some(1),
-            for_user: "me".into(),
-            ..ask(TOPIC)
-        })
-        .await
-        .unwrap();
-    let id = waiter.id();
-    drop((waiter, requests));
-    drop(threads);
-
-    let threads = open_people(dir.path(), &["alix", "me"], "alix").await;
-    let db = fronde_db::open(dir.path()).await.unwrap();
-    let requests = Requests::open(db, threads.clone()).await.unwrap();
-    threads.set_requests(&requests).await;
-    let me = User {
-        name: "me".into(),
-        admin: false,
-    };
-    assert_eq!(
-        requests.answer(id, perso(), &me).await,
-        Err(fronde_requests::Refusal::Closed)
-    );
-    assert!(requests.answer(id, perso(), &alix()).await.is_err());
-    let shown = events(&threads.main());
-    assert!(
-        shown.iter().any(|event| matches!(
-            event,
-            Event::RequestClosed { id: closed, outcome: Outcome::Cancelled, .. } if *closed == id
-        )),
-        "{shown:?}"
-    );
-}
-
-/// `reassign` never gives a tree holding another person's thread: refused whole, nothing
-/// given, that person's thread keeping its owner, session and directories.
-#[tokio::test]
-async fn reassign_refuses_a_tree_with_another_persons_thread() {
-    let dir = tempfile::tempdir().unwrap();
-    let threads = open_people(dir.path(), &["alix", "alice"], "alix").await;
-    let hers = threads
-        .create("alice", StartedBy::User, None, "La sienne")
-        .await
-        .unwrap()
-        .id;
-    let under = threads
-        .create("alice", StartedBy::Thread(hers), Some(hers), "Mesurer")
-        .await
-        .unwrap()
-        .id;
-    drop(threads);
-    give(dir.path(), under, "carol").await;
-    set_session(dir.path(), under, "session-of-carol").await;
-    let home = fronde_agent::threads::thread_dirs(dir.path(), under).home;
-    std::fs::create_dir_all(&home).unwrap();
-    // Alice leaves, and comes back.
-    drop(open_people(dir.path(), &["alix"], "alix").await);
-    let db = fronde_db::open(dir.path()).await.unwrap();
-    let error = fronde_agent::threads::reassign(&db, dir.path(), "removed:alice", "alice")
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains(&format!("thread {under}")) && error.contains("removed:carol's"),
-        "{error}"
-    );
-    let row = |id: ThreadId| {
-        let db = db.clone();
-        async move {
-            fronde_entity::threads::Entity::find_by_id(id.0)
-                .one(&db)
-                .await
-                .unwrap()
-                .unwrap()
-        }
-    };
-    assert_eq!(row(hers).await.owner, "removed:alice");
-    assert_eq!(row(under).await.owner, "removed:carol");
-    assert_eq!(
-        row(under).await.session_id.as_deref(),
-        Some("session-of-carol")
-    );
-    assert!(home.is_dir());
-}
-
-/// Archiving a thread stops and retires only what under it is its owner's, and archiving a
-/// thread tells only a parent of the same person: a thread of another person left under it
-/// (as an earlier version may have left it) is neither stopped nor tells anyone.
-#[tokio::test]
-async fn an_archive_never_reaches_another_persons_thread() {
-    let dir = tempfile::tempdir().unwrap();
-    let gate = Arc::new(Notify::new());
-    let (connector, _) = fake_connector(FakeScript {
-        updates: vec![text_chunk("Je regarde.")],
-        pause: Some((1, gate.clone())),
-        ..FakeScript::default()
-    });
-    let db = fronde_db::open(dir.path()).await.unwrap();
-    let mut accounts = Accounts::default();
-    for name in ["alix", "marie"] {
-        accounts.insert(Binding {
-            account: name.into(),
-            provider: "claude".into(),
-            token: None,
-        });
-    }
-    accounts.set_default("claude", "alix");
-    let people = People {
-        users: [
-            alix(),
-            User {
-                name: "marie".into(),
-                admin: false,
-            },
-        ]
-        .into_iter()
-        .collect(),
-        owner: "alix".into(),
-        prompt: None,
-        accounts,
-    };
-    let threads = Threads::open_for(db, dir.path(), spec(), connector, people, Budget::default())
-        .await
-        .unwrap();
-    let his = threads
-        .create("alix", StartedBy::User, None, "La sienne")
-        .await
-        .unwrap()
-        .id;
-    let stray = threads
-        .create("alix", StartedBy::Thread(his), Some(his), "L'autre")
-        .await
-        .unwrap()
-        .id;
-    give(dir.path(), stray, "marie").await;
-    let theirs = threads.assistant(stray).await.unwrap().unwrap();
-    theirs.send("Cherche".into()).await;
-    timeout(WAIT, async {
-        while theirs.status() != ThreadStatus::Running {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("her turn never ran");
-    threads.set_archived(his, true).await.unwrap();
-    assert_eq!(
-        theirs.status(),
-        ThreadStatus::Running,
-        "her turn was stopped"
-    );
-    threads.set_archived(stray, true).await.unwrap();
-    let parent = threads.assistant(his).await.unwrap().unwrap();
-    assert_eq!(children_ended(&events(&parent)), 0, "{:?}", events(&parent));
-    gate.notify_waiters();
-}
-
-/// The owner's home conversation is thread 1, the main thread: asking for it makes nothing.
-#[tokio::test]
-async fn owner_home_is_thread_one() {
-    let dir = tempfile::tempdir().unwrap();
-    let threads = open_people(dir.path(), &["alix", "marie"], "alix").await;
-    let alix = threads.user_of("alix");
-    assert_eq!(threads.home(&alix).await.unwrap(), ThreadId::MAIN);
-    assert_eq!(threads.home(&alix).await.unwrap(), ThreadId::MAIN);
-    assert_eq!(threads.list(true).await.unwrap().len(), 1);
-}
-
-/// Another person's home is a root thread of theirs, made the first time it is asked for, once
-/// even when two pages ask at once, and the same after a restart. It is hers alone: listed for
-/// her and for an admin, refused to anyone else as any thread not theirs. A home given to
-/// someone else (`fronde threads reassign`) is no longer hers: she gets a new one, and the one
-/// given is an ordinary thread of its new owner, archived like any.
-#[tokio::test]
-async fn member_home_is_made_once_and_hers() {
-    let dir = tempfile::tempdir().unwrap();
-    let threads = open_people(dir.path(), &["alix", "marie", "paul"], "alix").await;
-    let marie = threads.user_of("marie");
-    let paul = threads.user_of("paul");
-    let changes = threads.changes();
-    let (first, second) = tokio::join!(threads.home(&marie), threads.home(&marie));
-    let home = first.unwrap();
-    assert_eq!(second.unwrap(), home);
-    assert_ne!(home, ThreadId::MAIN);
-    assert!(changes.has_changed().unwrap(), "the list was not told");
-    let row = threads.get(home).await.unwrap().unwrap();
-    assert_eq!(row.owner, "marie");
-    assert_eq!(row.parent, None);
-    assert_eq!(row.started_by, StartedBy::User);
-    assert_eq!(row.archived_at, None);
-    // Only thread 1 and her home exist.
-    assert_eq!(threads.list(true).await.unwrap().len(), 2);
-    let listed: Vec<ThreadId> = threads
-        .summaries(&marie)
-        .await
-        .unwrap()
-        .iter()
-        .map(|thread| thread.id)
-        .collect();
-    assert_eq!(listed, [home]);
-    assert_eq!(
-        threads
-            .visible(home, &paul)
-            .await
-            .unwrap_err()
-            .downcast::<Refusal>()
-            .unwrap(),
-        Refusal::NotFound
-    );
-    let alix = threads.user_of("alix");
-    assert_eq!(threads.visible(home, &alix).await.unwrap().id, home);
-    // Paul's is his own.
-    let his = threads.home(&paul).await.unwrap();
-    assert!(his != home && his != ThreadId::MAIN);
-    drop(threads);
-
-    let threads = open_people(dir.path(), &["alix", "marie", "paul"], "alix").await;
-    assert_eq!(threads.home(&marie).await.unwrap(), home);
-    assert_eq!(threads.list(true).await.unwrap().len(), 3);
-    drop(threads);
-
-    let db = fronde_db::open(dir.path()).await.unwrap();
-    fronde_agent::threads::reassign(&db, dir.path(), "marie", "paul")
-        .await
-        .unwrap();
-    drop(db);
-    let threads = open_people(dir.path(), &["alix", "marie", "paul"], "alix").await;
-    let new = threads.home(&marie).await.unwrap();
-    assert!(new != home && new != his && new != ThreadId::MAIN);
-    assert_eq!(threads.get(new).await.unwrap().unwrap().owner, "marie");
-    assert_eq!(threads.home(&paul).await.unwrap(), his);
-    threads.set_archived(home, true).await.unwrap();
-}
-
-/// A home is never archived: thread 1, the owner's, nor another person's, whoever asks; their
-/// other threads are, as before.
-#[tokio::test]
-async fn home_cannot_be_archived() {
-    let dir = tempfile::tempdir().unwrap();
-    let threads = open_people(dir.path(), &["alix", "marie"], "alix").await;
-    let marie = threads.user_of("marie");
-    let home = threads.home(&marie).await.unwrap();
-    let other = threads
-        .create("marie", StartedBy::User, None, "Garage")
-        .await
-        .unwrap()
-        .id;
-    for id in [ThreadId::MAIN, home] {
-        let error = threads.set_archived(id, true).await.unwrap_err();
-        assert_eq!(error.downcast::<Refusal>().unwrap(), Refusal::Main);
-        assert_eq!(threads.get(id).await.unwrap().unwrap().archived_at, None);
-    }
-    threads.set_archived(other, true).await.unwrap();
-    assert!(
-        threads
-            .get(other)
-            .await
-            .unwrap()
-            .unwrap()
-            .archived_at
-            .is_some()
-    );
-    // Asked for again, the home is the same thread.
-    assert_eq!(threads.home(&marie).await.unwrap(), home);
 }
 
 /// An account of `provider`, without a token.
@@ -4694,117 +3780,4 @@ fn for_thread_follows_the_pick_else_the_default() {
         Some("alix")
     );
     assert_eq!(accounts.names(), ["alix", "elsewhere", "work"]);
-}
-
-/// Sets thread `id`'s stored account in the database of `dir`.
-async fn set_pick(dir: &Path, id: ThreadId, account: &str) {
-    use sea_orm::{ColumnTrait, QueryFilter, sea_query::Expr};
-    let db = fronde_db::open(dir).await.unwrap();
-    fronde_entity::threads::Entity::update_many()
-        .col_expr(
-            fronde_entity::threads::Column::Account,
-            Expr::value(account.to_owned()),
-        )
-        .filter(fronde_entity::threads::Column::Id.eq(id.0))
-        .exec(&db)
-        .await
-        .unwrap();
-}
-
-/// A pick is its person's: a thread given to someone else forgets it, back on its new owner's
-/// default, whether `ensure_main` gives thread 1's tree to `[data] user` or `reassign` gives a
-/// person's conversations away. Given back to the same person, it keeps it.
-#[tokio::test]
-async fn a_thread_given_away_forgets_its_pick() {
-    let dir = tempfile::tempdir().unwrap();
-    let threads = open_people(dir.path(), &["me", "paul"], "me").await;
-    let child = threads
-        .create(
-            "me",
-            StartedBy::Thread(ThreadId::MAIN),
-            Some(ThreadId::MAIN),
-            "Mesurer",
-        )
-        .await
-        .unwrap()
-        .id;
-    let his = threads
-        .create("paul", StartedBy::User, None, "La sienne")
-        .await
-        .unwrap()
-        .id;
-    let under = threads
-        .create("paul", StartedBy::Thread(his), Some(his), "Compter")
-        .await
-        .unwrap()
-        .id;
-    drop(threads);
-    for id in [ThreadId::MAIN, child, his, under] {
-        set_pick(dir.path(), id, "famille").await;
-    }
-    let account = |id: ThreadId| {
-        let dir = dir.path().to_path_buf();
-        async move {
-            let db = fronde_db::open(&dir).await.unwrap();
-            fronde_entity::threads::Entity::find_by_id(id.0)
-                .one(&db)
-                .await
-                .unwrap()
-                .unwrap()
-                .account
-        }
-    };
-    // The main tree goes to the new `[data] user`, Paul leaves.
-    drop(open_people(dir.path(), &["alix"], "alix").await);
-    for id in [ThreadId::MAIN, child] {
-        assert_eq!(account(id).await, None, "thread {id}");
-    }
-    let db = fronde_db::open(dir.path()).await.unwrap();
-    // Back to Paul himself: his picks stay.
-    fronde_agent::threads::reassign(&db, dir.path(), "removed:paul", "paul")
-        .await
-        .unwrap();
-    for id in [his, under] {
-        assert_eq!(account(id).await.as_deref(), Some("famille"), "thread {id}");
-    }
-    // To Marie: hers to pick.
-    fronde_agent::threads::reassign(&db, dir.path(), "paul", "marie")
-        .await
-        .unwrap();
-    for id in [his, under] {
-        assert_eq!(account(id).await, None, "thread {id}");
-    }
-}
-
-/// A person removed from the configuration leaves her home buried with her other threads: a new
-/// person configured later under the same name gets a home of her own, never the buried one.
-#[tokio::test]
-async fn a_new_person_of_a_removed_name_gets_a_fresh_home() {
-    let dir = tempfile::tempdir().unwrap();
-    let threads = open_people(dir.path(), &["alix", "marie"], "alix").await;
-    let buried = threads.home(&threads.user_of("marie")).await.unwrap();
-    drop(threads);
-
-    let threads = open_people(dir.path(), &["alix"], "alix").await;
-    assert_eq!(
-        threads.get(buried).await.unwrap().unwrap().owner,
-        "removed:marie"
-    );
-    drop(threads);
-
-    let threads = open_people(dir.path(), &["alix", "marie"], "alix").await;
-    let marie = threads.user_of("marie");
-    let home = threads.home(&marie).await.unwrap();
-    assert!(home != buried && home != ThreadId::MAIN);
-    assert_eq!(threads.get(home).await.unwrap().unwrap().owner, "marie");
-    assert_eq!(
-        threads
-            .visible(buried, &marie)
-            .await
-            .unwrap_err()
-            .downcast::<Refusal>()
-            .unwrap(),
-        Refusal::NotFound
-    );
-    assert_eq!(threads.home(&marie).await.unwrap(), home);
 }

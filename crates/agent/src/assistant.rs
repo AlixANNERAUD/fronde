@@ -22,7 +22,7 @@ use fronde_protocol::usage::Background;
 use fronde_protocol::{
     Card, HoldReason, Outcome, PermissionKind, RequestId, ThreadStatus, WokenBy,
 };
-use fronde_requests::{Ask, Caller, LateAnswer, Requests, Resolution, User, Waiter};
+use fronde_requests::{Ask, Caller, LateAnswer, Requests, Resolution, Waiter};
 use futures::future::BoxFuture;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,11 +39,8 @@ const NO_START: &str = "L'agent ne répond pas au démarrage.";
 /// No account is configured on the thread's provider.
 pub const NO_ACCOUNT: &str =
     "Aucun abonnement Claude n'est configuré : ajoute un compte dans [accounts].";
-/// The owner's subscription is named, its token not stored yet.
-pub const NOT_CONNECTED: &str =
-    "Ton abonnement Claude n'est pas encore connecté : demande à l'administrateur.";
-/// The thread's owner is no longer a user.
-pub const NO_OWNER: &str = "Cette conversation appartient à une personne qui n'a plus de compte : elle est en lecture seule.";
+/// The subscription is named, its token not stored yet.
+pub const NOT_CONNECTED: &str = "Ton abonnement Claude n'est pas encore connecté : enregistre son jeton avec « fronde secret set ».";
 const NOT_INSTALLED: &str = "Impossible de démarrer l'agent : lance `mise run agent` ou indique son chemin dans [agent] command.";
 const SIGNED_OUT: &str =
     "L'agent n'est pas connecté à Claude : voir le README (claude setup-token).";
@@ -131,8 +128,6 @@ pub struct Assistant {
     tokens: Tokens,
     /// Where its agent gets a place among those running at once.
     pool: Arc<Pool>,
-    /// The owner started this thread: its agent may take the pool's last slot.
-    owners: bool,
     log: ConversationLog,
     db: DatabaseConnection,
     /// The thread is archived: it refuses messages.
@@ -146,9 +141,8 @@ pub struct Assistant {
     /// The running turn; `None` when idle.
     turn: tokio::sync::Mutex<Option<Turn>>,
     /// The requests a turn asks through, the agent's permissions among them, cancelled when it
-    /// ends or is stopped, and the user they are for. Weak: they hold the threads, this one's
-    /// among them, as their journal.
-    requests: OnceLock<(Weak<Requests>, User)>,
+    /// ends or is stopped. Weak: they hold the threads, this one's among them, as their journal.
+    requests: OnceLock<Weak<Requests>>,
     /// How long a permission card waits for an answer.
     permission_timeout: Mutex<Duration>,
     /// How long an elicitation's card waits for an answer.
@@ -283,9 +277,8 @@ impl Session {
 impl Assistant {
     /// Opens the conversation of `thread`, stored in `db` under `topic`; the agent is started on
     /// the first message. [`Threads`](crate::threads::Threads) opens each thread once.
-    /// `owners`: the owner started the thread. `parent`: the thread whose agent started this
-    /// one, which its results wake. `turn_timeout`: how long each of its turns may run, a
-    /// sub-agent's.
+    /// `parent`: the thread whose agent started this one, which its results wake.
+    /// `turn_timeout`: how long each of its turns may run, a sub-agent's.
     ///
     /// A turn a stop left open is closed as interrupted, unless it is a wake whose prompt never
     /// went out: that one runs again, once the requests are set, and the wakes logged after it
@@ -299,7 +292,6 @@ impl Assistant {
         signer: Signer,
         shared: Shared,
         archived: bool,
-        owners: bool,
         parent: Option<ThreadId>,
         turn_timeout: Option<Duration>,
     ) -> anyhow::Result<(Arc<Self>, Option<String>)> {
@@ -322,7 +314,6 @@ impl Assistant {
             connector,
             tokens,
             pool,
-            owners,
             log,
             db,
             archived: AtomicBool::new(archived),
@@ -509,15 +500,11 @@ impl Assistant {
         self.archived.store(archived, Ordering::SeqCst);
     }
 
-    /// The requests the assistant's turns ask through, for `owner`: the agent's permissions
-    /// become cards there, and a turn that ends or is stopped cancels those still pending. Set
-    /// once; until then, every permission is refused.
-    pub fn set_requests(&self, requests: &Arc<Requests>, owner: User) {
-        if self
-            .requests
-            .set((Arc::downgrade(requests), owner))
-            .is_err()
-        {
+    /// The requests the assistant's turns ask through: the agent's permissions become cards
+    /// there, and a turn that ends or is stopped cancels those still pending. Set once; until
+    /// then, every permission is refused.
+    pub fn set_requests(&self, requests: &Arc<Requests>) {
+        if self.requests.set(Arc::downgrade(requests)).is_err() {
             tracing::warn!("the assistant's requests were already set");
         }
         self.requests_set.notify_waiters();
@@ -1129,11 +1116,6 @@ impl Assistant {
         *lock(&self.last_active)
     }
 
-    /// Whether the owner started this thread: its agent may take the pool's last slot.
-    pub(crate) fn owners(&self) -> bool {
-        self.owners
-    }
-
     /// Stops the agent once it has been idle for the pool's `idle_stop`, unless a turn starts
     /// first; a running agent only.
     fn arm_idle_stop(self: &Arc<Self>) {
@@ -1281,21 +1263,13 @@ impl Assistant {
         if self.parent.is_some() && ask.admin_only {
             return Err(AdminFromSubAgent.into());
         }
-        // Nor does a thread whose owner is not an admin: it acts for them, and they grant
-        // nothing lasting.
-        let admin = self.requests.get().is_some_and(|(_, owner)| owner.admin);
-        if ask.admin_only && !admin {
-            return Err(AdminFromMember.into());
-        }
         let waiter = requests.ask(ask).await?;
         drop(turn);
         Ok(Some(waiter))
     }
 
     fn requests(&self) -> Option<Arc<Requests>> {
-        self.requests
-            .get()
-            .and_then(|(requests, _)| requests.upgrade())
+        self.requests.get().and_then(Weak::upgrade)
     }
 
     /// Shows the agent's permission request as a card of the running turn, and answers the
@@ -1311,7 +1285,7 @@ impl Assistant {
         if reply.is_answered() {
             return;
         }
-        let Some((_, owner)) = self.requests.get() else {
+        if self.requests.get().is_none() {
             tracing::warn!("a permission request came with no requests to show it: refused");
             reply.send(permission::denial(&options));
             return;
@@ -1324,8 +1298,7 @@ impl Assistant {
             return;
         };
         let rules = &self.spec.provider.permissions;
-        let Some(card) = permission::card(rules, &tool_call, &options, owner.admin && !woken)
-        else {
+        let Some(card) = permission::card(rules, &tool_call, &options, !woken) else {
             tracing::warn!("a permission request offered nothing the card can show: refused");
             reply.send(permission::denial(&options));
             return;
@@ -1406,7 +1379,7 @@ impl Assistant {
         made_for: Option<u64>,
         answer: impl FnOnce(&Resolution) -> T + Send + 'static,
     ) {
-        let (Some(requests), Some((_, owner))) = (self.requests(), self.requests.get()) else {
+        let Some(requests) = self.requests() else {
             tracing::warn!("a {what} request came with no requests to show it: refused");
             reply.send(refusal);
             return;
@@ -1430,7 +1403,6 @@ impl Assistant {
                 caller: Caller::Thread(self.thread),
                 client_request_id: None,
                 card,
-                for_user: owner.name.clone(),
                 admin_only: false,
                 timeout,
                 // The agent's call alone waits on it.
@@ -1951,21 +1923,6 @@ impl std::fmt::Display for AdminFromSubAgent {
 
 impl std::error::Error for AdminFromSubAgent {}
 
-/// The agent of a thread whose owner is not an admin asked for something only an admin grants
-/// (an integration's setup): refused, whatever its turn. The text is for the agent.
-#[derive(Debug)]
-pub struct AdminFromMember;
-
-impl std::fmt::Display for AdminFromMember {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(
-            "this conversation's owner is not an admin, and only an admin grants a lasting change such as setting up an integration; answer without it",
-        )
-    }
-}
-
-impl std::error::Error for AdminFromMember {}
-
 /// The agent did not start within [`START_TIMEOUT`].
 #[derive(Debug)]
 struct StartTimeout;
@@ -2042,12 +1999,6 @@ fn notice_for(error: &anyhow::Error) -> String {
         .any(|cause| cause.is::<crate::acp::SignInMissing>())
     {
         return NOT_CONNECTED.into();
-    }
-    if error
-        .chain()
-        .any(|cause| cause.is::<crate::threads::NoOwner>())
-    {
-        return NO_OWNER.into();
     }
     // A limit says when turns run again.
     if let Some(limited) = error.downcast_ref::<crate::usage::RateLimited>() {

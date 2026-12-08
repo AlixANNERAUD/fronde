@@ -249,13 +249,10 @@ mod tests {
         assert!(none.next.unwrap().contains("Rephrase"));
     }
 
-    /// The owner, `[data] user`, calling from outside.
-    fn owner() -> crate::tools::CallContext {
+    /// An outside client calling.
+    fn outside() -> crate::tools::CallContext {
         crate::tools::CallContext {
             caller: fronde_requests::Caller::Mcp("claude-code".into()),
-            user: "alix".into(),
-            admin: true,
-            owner: true,
             topic: "conversation".into(),
             turn: None,
             cancelled: tokio_util::sync::CancellationToken::new(),
@@ -267,7 +264,7 @@ mod tests {
         let r = registry_with_echo();
         let out = r
             .call_as(
-                &owner(),
+                &outside(),
                 "use_tool",
                 json!({"name": "mcphub_echo", "arguments": {"x": 1}}),
             )
@@ -275,7 +272,7 @@ mod tests {
         assert_eq!(out.value, json!({"x": 1}));
         let missing = r
             .call_as(
-                &owner(),
+                &outside(),
                 "use_tool",
                 json!({"name": "nope", "arguments": {}}),
             )

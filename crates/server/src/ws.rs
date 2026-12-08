@@ -1,8 +1,7 @@
 //! The chat WebSocket: a thread's log streamed to the page, the thread list kept up to date,
-//! and the page's messages passed to Fronde. Every thread a page names is checked against its
-//! user: a thread id is only a selector, never an identity.
+//! and the page's messages passed to Fronde.
 
-use crate::web::{Web, renew, same_origin, signed_in_as};
+use crate::web::{Web, renew, same_origin, signed_in};
 use anyhow::bail;
 use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
@@ -14,7 +13,6 @@ use fronde_protocol::{
     CLOSE_SIGNED_OUT, ClientMsg, Entry, MAX_CLIENT_ID, ServerMsg, ThreadId, ThreadSummary,
     check_title,
 };
-use fronde_requests::User;
 use std::sync::Arc;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::watch;
@@ -30,9 +28,7 @@ pub async fn upgrade(
     if !same_origin(&headers, web.secure_cookie) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    // The socket is the session's user's, and nobody else's, for as long as it lives: nothing the
-    // page sends names a user.
-    let Some(user) = signed_in_as(&session, &web).await else {
+    if !signed_in(&session, &web).await {
         return upgrade.on_upgrade(|mut socket| async move {
             let close = CloseFrame {
                 code: CLOSE_SIGNED_OUT,
@@ -40,7 +36,7 @@ pub async fn upgrade(
             };
             let _ = socket.send(Message::Close(Some(close))).await;
         });
-    };
+    }
     let Some(id) = session.id() else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
@@ -49,7 +45,7 @@ pub async fn upgrade(
     renew(&session);
     upgrade
         .max_message_size(MAX_MESSAGE)
-        .on_upgrade(move |socket| chat(socket, web, user, ended))
+        .on_upgrade(move |socket| chat(socket, web, ended))
 }
 
 /// The largest message a page may send: a message to Fronde or a card's answer is far smaller,
@@ -57,11 +53,9 @@ pub async fn upgrade(
 const MAX_MESSAGE: usize = 64 * 1024;
 
 /// Streams a thread's log once the page said hello, and passes the page's messages to Fronde.
-async fn chat(mut socket: WebSocket, web: Arc<Web>, user: User, mut ended: watch::Receiver<()>) {
+async fn chat(mut socket: WebSocket, web: Arc<Web>, mut ended: watch::Receiver<()>) {
     let mut talk = Talk {
         web: &web,
-        user: &user,
-        home: None,
         current: None,
         live: None,
         last_sent: 0,
@@ -140,20 +134,15 @@ async fn chat(mut socket: WebSocket, web: Arc<Web>, user: User, mut ended: watch
     }
 }
 
-/// One page's socket: the user it is signed in as, the thread it streams, and the thread list
-/// it was last sent.
+/// One page's socket: the thread it streams and the thread list it was last sent.
 struct Talk<'a> {
     web: &'a Web,
-    user: &'a User,
-    /// The user's home conversation, once asked for: see [`Threads::home`].
-    home: Option<ThreadId>,
     /// The thread streamed, once the page said hello.
     current: Option<Arc<Assistant>>,
     live: Option<broadcast::Receiver<Entry>>,
     last_sent: u64,
-    /// The thread list's changes, once a hello named a thread or asked for the list: a page that
-    /// does neither knows nothing of threads, and gets its user's home's log only, as before
-    /// threads.
+    /// The thread list's changes, once a hello named a thread: a page that names none knows
+    /// nothing of threads, and gets the main thread's log only, as before threads.
     list: Option<watch::Receiver<u64>>,
     /// The thread list last sent.
     shown: Option<Vec<ThreadSummary>>,
@@ -184,38 +173,31 @@ impl Talk<'_> {
                 last_seq,
                 log_id,
                 thread,
-                list,
-            } => self.hello(socket, last_seq, log_id, thread, list).await,
-            // A refusal names the thread as the page did: none, for a page that named none.
+            } => self.hello(socket, last_seq, log_id, thread).await,
             ClientMsg::Send { text, thread } => {
-                let id = match self.addressed(thread).await {
-                    Ok(id) => id,
-                    Err(error) => return refuse(socket, thread, None, &error).await,
-                };
+                let id = thread.unwrap_or(ThreadId::MAIN);
                 match self.writable(id).await {
                     Ok(assistant) => {
                         assistant.send(text).await;
                         Ok(())
                     }
-                    Err(error) => refuse(socket, thread, None, &error).await,
+                    Err(error) => refuse(socket, Some(id), None, &error).await,
                 }
             }
             ClientMsg::Cancel { thread } => {
-                let id = match self.addressed(thread).await {
-                    Ok(id) => id,
-                    Err(error) => return refuse(socket, thread, None, &error).await,
-                };
+                let id = thread.unwrap_or(ThreadId::MAIN);
                 match self.assistant(id).await {
                     Ok((_, assistant)) => {
                         assistant.cancel().await;
                         Ok(())
                     }
-                    Err(error) => refuse(socket, thread, None, &error).await,
+                    Err(error) => refuse(socket, Some(id), None, &error).await,
                 }
             }
             ClientMsg::Answer { id, response } => {
                 // A refusal is for this page alone: the request did not change.
-                if let Err(refusal) = self.web.requests.answer(id, response, self.user).await {
+                let answered = self.web.requests.answer(id, response, &self.web.owner);
+                if let Err(refusal) = answered.await {
                     let refused = ServerMsg::Refused {
                         id,
                         reason: refusal.to_string(),
@@ -227,7 +209,7 @@ impl Talk<'_> {
             ClientMsg::Create { client_id, text } => self.create(socket, client_id, text).await,
             ClientMsg::Rename { thread, title } => {
                 let renamed = async {
-                    let row = self.web.threads.visible(thread, self.user).await?;
+                    let row = self.web.threads.existing(thread).await?;
                     if row.archived_at.is_some() {
                         bail!(Refusal::Archived);
                     }
@@ -241,8 +223,7 @@ impl Talk<'_> {
             }
             ClientMsg::Archive { thread, archived } => {
                 let done = async {
-                    self.web.threads.visible(thread, self.user).await?;
-                    // A home, thread 1 or anyone's, is refused there.
+                    self.web.threads.existing(thread).await?;
                     self.web.threads.set_archived(thread, archived).await
                 };
                 match done.await {
@@ -253,49 +234,33 @@ impl Talk<'_> {
         }
     }
 
-    /// Streams thread `thread` (the user's home when none): the entries after `last_seq`, then
-    /// the live ones; and, when the page named a thread or asked for the `list`, the thread list.
-    /// The user's meter follows, refused or not.
+    /// Streams thread `thread` (the main one when none): the entries after `last_seq`, then the
+    /// live ones; and, when the page named a thread, the thread list.
     async fn hello(
         &mut self,
         socket: &mut WebSocket,
         last_seq: u64,
         log_id: Option<String>,
         thread: Option<ThreadId>,
-        list: bool,
     ) -> Result<(), ()> {
-        let list = list || thread.is_some();
-        let opened = async {
-            let id = self.thread_or_home(thread).await?;
-            let (_, assistant) = self.assistant(id).await?;
-            anyhow::Ok(assistant)
-        };
-        let assistant = match opened.await {
-            Ok(opened) => opened,
+        let id = thread.unwrap_or(ThreadId::MAIN);
+        let assistant = match self.assistant(id).await {
+            Ok((_, assistant)) => assistant,
             Err(error) => {
                 // The page now shows the thread it named: the one streamed until now must not
                 // reach it any more.
                 self.current = None;
                 self.live = None;
-                refuse(socket, thread, None, &error).await?;
-                // The list still comes, so that the page offers the threads that are the user's,
-                // and so does the meter.
-                if list {
+                refuse(socket, Some(id), None, &error).await?;
+                // The list still comes, so that the page offers the threads there are, and so
+                // does the meter.
+                if thread.is_some() {
                     if self.list.is_none() {
                         self.list = Some(self.web.threads.changes());
                     }
                     self.send_list(socket).await?;
                 }
                 return self.start_usage(socket).await;
-            }
-        };
-        // Made now if it was not yet: the hello tells the page which it is. Its failure costs the
-        // page only that, not the thread it named.
-        let home = match self.thread_or_home(None).await {
-            Ok(home) => Some(home),
-            Err(error) => {
-                tracing::error!("cannot make a home conversation: {error:#}");
-                None
             }
         };
         // Subscribed first, so nothing falls between the replay and the stream.
@@ -313,15 +278,12 @@ impl Talk<'_> {
         let hello = ServerMsg::Hello {
             log_id: log.log_id().to_owned(),
             last_seq: newest,
-            user: Some(self.user.name.clone()),
-            admin: self.user.admin,
+            user: Some(self.web.owner.clone()),
             thread,
-            // Absent for the owner, as before homes: thread 1.
-            home: home.filter(|home| *home != ThreadId::MAIN),
         };
         self.current = Some(assistant);
         send(socket, &hello).await?;
-        if list {
+        if thread.is_some() {
             if self.list.is_none() {
                 self.list = Some(self.web.threads.changes());
             }
@@ -341,29 +303,6 @@ impl Talk<'_> {
         }
         self.usage_sent = None;
         self.send_usage(socket).await
-    }
-
-    /// `thread`, or the user's home conversation when it is none: made now if it was not yet.
-    async fn thread_or_home(&mut self, thread: Option<ThreadId>) -> anyhow::Result<ThreadId> {
-        if let Some(thread) = thread {
-            return Ok(thread);
-        }
-        if let Some(home) = self.home {
-            return Ok(home);
-        }
-        let home = self.web.threads.home(self.user).await?;
-        self.home = Some(home);
-        Ok(home)
-    }
-
-    /// The thread a `send` or `cancel` is for: the one it names; else the one this socket
-    /// streams, which a page of before homes named in its hello only (thread 1, at `/`); else
-    /// the user's home.
-    async fn addressed(&mut self, thread: Option<ThreadId>) -> anyhow::Result<ThreadId> {
-        match (thread, &self.current) {
-            (None, Some(streamed)) => Ok(streamed.thread()),
-            _ => self.thread_or_home(thread).await,
-        }
     }
 
     /// Sends the meter's usage, if there is one and it changed since last sent.
@@ -399,11 +338,7 @@ impl Talk<'_> {
             if text.trim().is_empty() {
                 bail!(Invalid("Le premier message est vide."));
             }
-            let (row, fresh) = self
-                .web
-                .threads
-                .create_for(self.user, &client_id, &text)
-                .await?;
+            let (row, fresh) = self.web.threads.create_from_chat(&client_id, &text).await?;
             let assistant = self
                 .web
                 .threads
@@ -425,9 +360,9 @@ impl Talk<'_> {
         }
     }
 
-    /// Thread `id`'s row and assistant, if the page's user may see it.
+    /// Thread `id`'s row and assistant.
     async fn assistant(&self, id: ThreadId) -> anyhow::Result<(ThreadRow, Arc<Assistant>)> {
-        let row = self.web.threads.visible(id, self.user).await?;
+        let row = self.web.threads.existing(id).await?;
         let assistant = self
             .web
             .threads
@@ -437,15 +372,11 @@ impl Talk<'_> {
         Ok((row, assistant))
     }
 
-    /// Thread `id`'s assistant, if the page's user may write to it: theirs, not archived, and
-    /// owned by a configured user.
+    /// Thread `id`'s assistant, if a page may write to it: not archived.
     async fn writable(&self, id: ThreadId) -> anyhow::Result<Arc<Assistant>> {
         let (row, assistant) = self.assistant(id).await?;
         if row.archived_at.is_some() {
             bail!(Refusal::Archived);
-        }
-        if !self.web.threads.configured(&row) {
-            bail!(Refusal::NoOwner);
         }
         Ok(assistant)
     }
@@ -464,7 +395,7 @@ impl Talk<'_> {
 
     /// Sends the thread list, unless the page has it as it is.
     async fn send_list(&mut self, socket: &mut WebSocket) -> Result<(), ()> {
-        let threads = match self.web.threads.summaries(self.user).await {
+        let threads = match self.web.threads.summaries().await {
             Ok(threads) => threads,
             Err(error) => {
                 tracing::error!("cannot list the threads: {error:#}");

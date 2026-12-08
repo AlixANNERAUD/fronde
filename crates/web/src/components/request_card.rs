@@ -105,9 +105,6 @@ pub fn RequestCard(
     by: Option<String>,
     /// The socket is open: an answer can go out.
     open: bool,
-    /// The page's user is an admin, who may keep a secret for good.
-    #[props(default)]
-    admin: bool,
     on_send: EventHandler<Outgoing>,
 ) -> Element {
     let (message, fields, submit, truncated, replaced, during) = match card {
@@ -161,7 +158,6 @@ pub fn RequestCard(
                     placeholder,
                     url,
                     remember,
-                    admin,
                     status,
                     refusal,
                     by,
@@ -511,7 +507,6 @@ fn SecretCard(
     placeholder: Option<String>,
     url: Option<String>,
     remember: Option<Remember>,
-    admin: bool,
     status: RequestStatus,
     refusal: Option<String>,
     by: Option<String>,
@@ -528,7 +523,6 @@ fn SecretCard(
                 placeholder,
                 url,
                 remember,
-                admin,
                 refusal,
                 open,
                 on_send,
@@ -565,7 +559,6 @@ fn OpenSecretCard(
     placeholder: Option<String>,
     url: Option<String>,
     remember: Option<Remember>,
-    admin: bool,
     refusal: Option<String>,
     open: bool,
     on_send: EventHandler<Outgoing>,
@@ -589,8 +582,8 @@ fn OpenSecretCard(
     });
     let dropped = use_callback(move |()| lost.set(true));
     let disabled = !open || sent() && refusal.is_none();
-    // Only an admin keeps a secret for good, and only where the asker offered it.
-    let keepable = remember.clone().filter(|_| admin);
+    // A secret is kept for good only where the asker offered it.
+    let keepable = remember.clone();
     let card = Card::Secret {
         label: label.clone(),
         reason: reason.clone(),
@@ -1706,7 +1699,6 @@ mod tests {
         status: RequestStatus,
         refusal: Option<String>,
         open: bool,
-        admin: bool,
         deliver: bool,
     ) -> Element {
         rsx! {
@@ -1717,7 +1709,6 @@ mod tests {
                 status,
                 refusal,
                 open,
-                admin,
                 on_send: move |outgoing: Outgoing| {
                     SENT.with_borrow_mut(|sent| sent.push(outgoing.message));
                     let done = if deliver { outgoing.sent } else { outgoing.dropped };
@@ -1735,7 +1726,6 @@ mod tests {
             status: RequestStatus::Open,
             refusal: None,
             open: true,
-            admin: false,
             deliver: true,
         }
     }
@@ -2293,13 +2283,6 @@ mod tests {
         }
     }
 
-    fn admin(card: Card) -> HarnessProps {
-        HarnessProps {
-            admin: true,
-            ..props(card)
-        }
-    }
-
     #[test]
     fn secret_card_input_is_a_password() {
         let mut card = Live::new(props(secret_card(None, false)));
@@ -2401,7 +2384,7 @@ mod tests {
         for (outcome, text) in cases {
             let page = render(HarnessProps {
                 status: RequestStatus::Closed(outcome),
-                ..admin(secret_card(Some("https://cloud.example/"), true))
+                ..props(secret_card(Some("https://cloud.example/"), true))
             });
             assert!(page.contains(text), "{text}: {page}");
             assert!(page.contains("Mot de passe Nextcloud"), "{page}");
@@ -2413,16 +2396,11 @@ mod tests {
     }
 
     #[test]
-    fn remember_checkbox_only_for_admin() {
-        // Offered by the asker, but the page's user is no admin.
-        let page = render(props(secret_card(None, true)));
-        assert!(tag(&page, "r7-keep").is_none(), "{page}");
-        assert!(!page.contains("Garder pour"), "{page}");
-        // An admin, but nothing offered.
-        let page = render(admin(secret_card(None, false)));
+    fn remember_checkbox_only_when_offered() {
+        let page = render(props(secret_card(None, false)));
         assert!(tag(&page, "r7-keep").is_none(), "{page}");
 
-        let mut card = Live::new(admin(secret_card(None, true)));
+        let mut card = Live::new(props(secret_card(None, true)));
         assert!(card.html().contains("Garder pour https://cloud.example"));
         assert!(!checked(&card.html(), "r7-keep"), "never kept by default");
         card.click("r7-keep");
@@ -2438,7 +2416,7 @@ mod tests {
         assert_eq!(sent(), [secret_answer(CANARY, Keep::Stored)]);
 
         // Without ticking it, for the conversation only.
-        let mut card = Live::new(admin(secret_card(None, true)));
+        let mut card = Live::new(props(secret_card(None, true)));
         secret_box::type_in("r7-secret", CANARY);
         card.click("r7-send");
         assert_eq!(sent(), [secret_answer(CANARY, Keep::Conversation)]);
@@ -2447,7 +2425,7 @@ mod tests {
     #[test]
     fn secret_card_says_when_it_replaces_a_kept_secret() {
         let notice = "Remplace le secret « nextcloud » déjà gardé pour https://cloud.example";
-        let page = render(admin(secret_card(None, true)));
+        let page = render(props(secret_card(None, true)));
         assert!(!page.contains("Remplace"), "{page}");
         let mut card = secret_card(None, true);
         if let Card::Secret {
@@ -2457,11 +2435,8 @@ mod tests {
         {
             remember.replaces = true;
         }
-        let page = render(admin(card.clone()));
+        let page = render(props(card.clone()));
         assert!(page.contains(notice), "{page}");
-        // Only beside the box that keeps it, which only an admin gets.
-        let page = render(props(card));
-        assert!(!page.contains("Remplace"), "{page}");
     }
 
     #[test]
@@ -2989,7 +2964,6 @@ mod tests {
                             refusal: None,
                             by: None,
                             open: true,
-                            admin: true,
                             on_send: |_| {},
                         }
                     }

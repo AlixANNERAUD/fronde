@@ -18,7 +18,7 @@ use fronde_hub::tools::{CallContext, ToolOutput};
 use fronde_protocol::{
     Card, Field, FieldValue, Outcome, RequestId, Response, SecretAnswer, SecretValue,
 };
-use fronde_requests::{Caller, Journal, Refusal, Requests, SecretStore, ThreadId, User};
+use fronde_requests::{Caller, Journal, Refusal, Requests, SecretStore, ThreadId};
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -182,22 +182,13 @@ async fn bench_writing(
     }
 }
 
-fn context(user: &str) -> CallContext {
+/// The main thread's agent, during its turn.
+fn context() -> CallContext {
     CallContext {
         caller: Caller::Thread(ThreadId::MAIN),
-        user: user.into(),
-        admin: true,
-        owner: true,
         topic: "conversation".into(),
         turn: Some(3),
         cancelled: tokio_util::sync::CancellationToken::new(),
-    }
-}
-
-fn alix() -> User {
-    User {
-        name: "alix".into(),
-        admin: true,
     }
 }
 
@@ -319,7 +310,7 @@ fn mode(path: &Path) -> u32 {
 #[tokio::test]
 async fn setup_card_from_manifest() {
     let mut bench = bench().await;
-    let call = bench.call(context("alix"), calendar_prefill());
+    let call = bench.call(context(), calendar_prefill());
     let shown = bench.card().await;
     assert_eq!(shown.topic, "conversation");
     let fields = fields(&shown.card);
@@ -385,30 +376,9 @@ async fn setup_card_from_manifest() {
         message.contains("URL suggérées par l'agent : vérifie-les"),
         "{message}"
     );
-    // Only the admin answers it: neither another user, nor the admin's own name without the
-    // admin's rights.
-    for not_admin in [
-        User {
-            name: "lea".into(),
-            admin: false,
-        },
-        User {
-            name: "alix".into(),
-            admin: false,
-        },
-    ] {
-        assert_eq!(
-            bench
-                .requests
-                .answer(shown.id, Response::Decline, &not_admin)
-                .await,
-            Err(Refusal::NotYours),
-            "{not_admin:?}"
-        );
-    }
     bench
         .requests
-        .answer(shown.id, Response::Decline, &alix())
+        .answer(shown.id, Response::Decline, "alix")
         .await
         .unwrap();
     assert_eq!(result(call).await["result"]["status"], "declined");
@@ -429,11 +399,11 @@ async fn setup_writes_toml_keeping_comments() {
         .unwrap();
     })
     .await;
-    let call = bench.call(context("alix"), calendar_prefill());
+    let call = bench.call(context(), calendar_prefill());
     let shown = bench.card().await;
     bench
         .requests
-        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), &alix())
+        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), "alix")
         .await
         .unwrap();
     let out = result(call).await;
@@ -484,11 +454,11 @@ fn read_only(_: &Path, _: &str, _: u32) -> std::io::Result<()> {
 #[tokio::test]
 async fn setup_read_only_config_gives_snippet() {
     let mut bench = bench_writing(|_| {}, Some(read_only)).await;
-    let call = bench.call(context("alix"), calendar_prefill());
+    let call = bench.call(context(), calendar_prefill());
     let shown = bench.card().await;
     bench
         .requests
-        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), &alix())
+        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), "alix")
         .await
         .unwrap();
     let out = result(call).await;
@@ -513,11 +483,11 @@ async fn setup_read_only_config_gives_snippet() {
 #[tokio::test]
 async fn setup_secret_fields_reach_the_store_only() {
     let mut bench = bench().await;
-    let call = bench.call(context("alix"), calendar_prefill());
+    let call = bench.call(context(), calendar_prefill());
     let shown = bench.card().await;
     bench
         .requests
-        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), &alix())
+        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), "alix")
         .await
         .unwrap();
     let out = output(call).await;
@@ -557,74 +527,6 @@ async fn setup_secret_fields_reach_the_store_only() {
     );
 }
 
-/// Only the owner's agent may ask for a setup: an integration brings the owner's own tools. A
-/// family member's, or another admin's, is answered as if there were no such tool, directly
-/// or through `use_tool`, and no card is shown. The owner's card is the owner's alone to answer.
-#[tokio::test]
-async fn family_setup_goes_to_admin() {
-    let mut bench = bench().await;
-    for admin in [false, true] {
-        let lea = CallContext {
-            admin,
-            owner: false,
-            ..context("lea")
-        };
-        for refused in [
-            bench
-                .hub
-                .registry
-                .call_as(&lea, TOOL, json!({"integration": "echo"}))
-                .await,
-            bench
-                .hub
-                .registry
-                .call_as(
-                    &lea,
-                    "use_tool",
-                    json!({"name": TOOL, "arguments": {"integration": "echo"}}),
-                )
-                .await,
-        ] {
-            assert!(refused.is_error, "{}", refused.to_text());
-            assert!(
-                refused
-                    .value
-                    .as_str()
-                    .is_some_and(|error| error.contains(&format!("unknown tool {TOOL:?}"))),
-                "{}",
-                refused.to_text()
-            );
-        }
-        bench.no_card();
-    }
-    let call = bench.call(context("alix"), json!({"integration": "echo"}));
-    let shown = bench.card().await;
-    for lea in [
-        User {
-            name: "lea".into(),
-            admin: false,
-        },
-        User {
-            name: "lea".into(),
-            admin: true,
-        },
-    ] {
-        assert_eq!(
-            bench
-                .requests
-                .answer(shown.id, Response::Decline, &lea)
-                .await,
-            Err(Refusal::NotYours)
-        );
-    }
-    bench
-        .requests
-        .answer(shown.id, Response::Decline, &alix())
-        .await
-        .unwrap();
-    assert_eq!(result(call).await["result"]["status"], "declined");
-}
-
 /// Once answered, the component runs and its tools are in the registry, which the tool returns;
 /// `search_tools` listed it as available before, and no longer does.
 #[tokio::test]
@@ -635,7 +537,7 @@ async fn setup_tools_appear_after_answer() {
             .hub
             .registry
             .call_as(
-                &context("alix"),
+                &context(),
                 "search_tools",
                 json!({"need": "echo some text"}),
             )
@@ -650,7 +552,7 @@ async fn setup_tools_appear_after_answer() {
         "{found}"
     );
     assert!(bench.hub.registry.get("echo_text").is_none());
-    let call = bench.call(context("alix"), json!({"integration": "echo"}));
+    let call = bench.call(context(), json!({"integration": "echo"}));
     let shown = bench.card().await;
     assert!(!shown.card.asks_secret());
     bench
@@ -660,7 +562,7 @@ async fn setup_tools_appear_after_answer() {
             Response::Form {
                 values: Default::default(),
             },
-            &alix(),
+            "alix",
         )
         .await
         .unwrap();
@@ -680,7 +582,7 @@ async fn setup_tools_appear_after_answer() {
         .hub
         .registry
         .call_as(
-            &context("alix"),
+            &context(),
             "search_tools",
             json!({"need": "echo some text"}),
         )
@@ -688,7 +590,7 @@ async fn setup_tools_appear_after_answer() {
         .to_text();
     assert!(!found.contains(r#""integration":"echo""#), "{found}");
     // Asked again, it is set up already.
-    let again = output(bench.call(context("alix"), json!({"integration": "echo"}))).await;
+    let again = output(bench.call(context(), json!({"integration": "echo"}))).await;
     assert!(
         again.is_error && again.to_text().contains("no integration"),
         "{}",
@@ -719,7 +621,7 @@ async fn prefill_sets_no_secret_and_no_value_outside_the_schema() {
     ];
     for (prefill, why) in cases {
         let out = output(bench.call(
-            context("alix"),
+            context(),
             json!({"integration": "calendar", "prefill": prefill}),
         ))
         .await;
@@ -732,17 +634,17 @@ async fn prefill_sets_no_secret_and_no_value_outside_the_schema() {
     for context in [
         CallContext {
             caller: Caller::Mcp("Codex".into()),
-            ..context("alix")
+            ..context()
         },
         CallContext {
             turn: None,
-            ..context("alix")
+            ..context()
         },
     ] {
         let out = output(bench.call(context, calendar_prefill())).await;
         assert!(out.is_error, "{}", out.to_text());
     }
-    let unknown = output(bench.call(context("alix"), json!({"integration": "github"}))).await;
+    let unknown = output(bench.call(context(), json!({"integration": "github"}))).await;
     assert!(
         unknown
             .to_text()
@@ -802,11 +704,11 @@ async fn a_local_server_needs_the_toggle() {
         "integration": "calendar",
         "prefill": {"events_url": LOCAL, "reminders_url": LOCAL},
     });
-    let call = bench.call(context("alix"), prefill.clone());
+    let call = bench.call(context(), prefill.clone());
     let shown = bench.card().await;
     bench
         .requests
-        .answer(shown.id, calendar_answer(LOCAL, LOCAL, false), &alix())
+        .answer(shown.id, calendar_answer(LOCAL, LOCAL, false), "alix")
         .await
         .unwrap();
     let out = output(call).await;
@@ -825,11 +727,11 @@ async fn a_local_server_needs_the_toggle() {
             .is_none(),
         "nothing kept"
     );
-    let call = bench.call(context("alix"), prefill);
+    let call = bench.call(context(), prefill);
     let shown = bench.card().await;
     bench
         .requests
-        .answer(shown.id, calendar_answer(LOCAL, LOCAL, true), &alix())
+        .answer(shown.id, calendar_answer(LOCAL, LOCAL, true), "alix")
         .await
         .unwrap();
     let confirm = bench.card().await;
@@ -851,7 +753,7 @@ async fn a_local_server_needs_the_toggle() {
     );
     bench
         .requests
-        .answer(confirm.id, confirmed(), &alix())
+        .answer(confirm.id, confirmed(), "alix")
         .await
         .unwrap();
     let out = result(call).await;
@@ -869,11 +771,11 @@ async fn a_local_server_needs_the_toggle() {
 async fn another_origin_than_shown_is_confirmed() {
     const OTHER: &str = "https://dav.example.org/calendars/alix/";
     let mut bench = bench().await;
-    let call = bench.call(context("alix"), calendar_prefill());
+    let call = bench.call(context(), calendar_prefill());
     let shown = bench.card().await;
     bench
         .requests
-        .answer(shown.id, calendar_answer(OTHER, OTHER, false), &alix())
+        .answer(shown.id, calendar_answer(OTHER, OTHER, false), "alix")
         .await
         .unwrap();
     let confirm = bench.card().await;
@@ -894,7 +796,7 @@ async fn another_origin_than_shown_is_confirmed() {
     );
     bench
         .requests
-        .answer(confirm.id, Response::Decline, &alix())
+        .answer(confirm.id, Response::Decline, "alix")
         .await
         .unwrap();
     let out = output(call).await;
@@ -935,11 +837,11 @@ async fn stored(bench: &Bench, name: &str, origin: &str) -> Option<String> {
 #[tokio::test]
 async fn the_local_toggle_is_refused_for_a_public_host() {
     let mut bench = bench().await;
-    let call = bench.call(context("alix"), calendar_prefill());
+    let call = bench.call(context(), calendar_prefill());
     let shown = bench.card().await;
     bench
         .requests
-        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, true), &alix())
+        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, true), "alix")
         .await
         .unwrap();
     let out = output(call).await;
@@ -968,7 +870,7 @@ async fn the_local_toggle_is_refused_for_a_public_host() {
 #[tokio::test]
 async fn a_hand_added_entry_of_the_same_name_is_refused() {
     let mut bench = bench().await;
-    let call = bench.call(context("alix"), json!({"integration": "echo"}));
+    let call = bench.call(context(), json!({"integration": "echo"}));
     let shown = bench.card().await;
     let by_hand = format!(
         "{CONFIG}\n[[sources]]\nkind = \"component\"\nname = \"echo\"\npath = {:?}\n",
@@ -980,7 +882,7 @@ async fn a_hand_added_entry_of_the_same_name_is_refused() {
     std::fs::write(&bench.config, &by_hand).unwrap();
     bench
         .requests
-        .answer(shown.id, confirmed(), &alix())
+        .answer(shown.id, confirmed(), "alix")
         .await
         .unwrap();
     let out = output(call).await;
@@ -1009,14 +911,14 @@ async fn a_hand_added_entry_of_the_same_name_is_refused() {
 #[tokio::test]
 async fn an_entry_is_written_only_to_a_file_that_still_loads() {
     let mut bench = bench().await;
-    let call = bench.call(context("alix"), json!({"integration": "echo"}));
+    let call = bench.call(context(), json!({"integration": "echo"}));
     let shown = bench.card().await;
     let broken =
         format!("{CONFIG}\n[[sources]]\nkind = \"mcp\"\nname = \"hub\"\ncommand = [\"x\"]\n");
     std::fs::write(&bench.config, &broken).unwrap();
     bench
         .requests
-        .answer(shown.id, confirmed(), &alix())
+        .answer(shown.id, confirmed(), "alix")
         .await
         .unwrap();
     let out = output(call).await;
@@ -1040,11 +942,11 @@ async fn setup_refuses_to_write_through_a_link() {
         std::os::unix::fs::symlink("real.toml", dir.join("fronde.toml")).unwrap();
     })
     .await;
-    let call = bench.call(context("alix"), json!({"integration": "echo"}));
+    let call = bench.call(context(), json!({"integration": "echo"}));
     let shown = bench.card().await;
     bench
         .requests
-        .answer(shown.id, confirmed(), &alix())
+        .answer(shown.id, confirmed(), "alix")
         .await
         .unwrap();
     let out = result(call).await;
@@ -1070,9 +972,9 @@ async fn setup_refuses_to_write_through_a_link() {
 #[tokio::test]
 async fn concurrent_setups_never_store_over_each_other() {
     let mut bench = bench().await;
-    let first = bench.call(context("alix"), calendar_prefill());
+    let first = bench.call(context(), calendar_prefill());
     let first_card = bench.card().await;
-    let second = bench.call(context("alix"), calendar_prefill());
+    let second = bench.call(context(), calendar_prefill());
     let second_card = bench.card().await;
     // The later one may see the first one's secret stored before its own turn, and ask to
     // confirm replacing it: confirmed, it still finds the integration set up meanwhile.
@@ -1081,21 +983,20 @@ async fn concurrent_setups_never_store_over_each_other() {
         let requests = bench.requests.clone();
         async move {
             while let Some(card) = cards.recv().await {
-                let _ = requests.answer(card.id, confirmed(), &alix()).await;
+                let _ = requests.answer(card.id, confirmed(), "alix").await;
             }
         }
     });
-    let admin = alix();
     let (answered_first, answered_second) = tokio::join!(
         bench.requests.answer(
             first_card.id,
             calendar_answer_with("first-password"),
-            &admin
+            "alix"
         ),
         bench.requests.answer(
             second_card.id,
             calendar_answer_with("second-password"),
-            &admin
+            "alix"
         ),
     );
     answered_first.unwrap();
@@ -1145,7 +1046,7 @@ async fn the_card_says_which_stored_secret_it_replaces() {
         )
         .await
         .unwrap();
-    let call = bench.call(context("alix"), calendar_prefill());
+    let call = bench.call(context(), calendar_prefill());
     let shown = bench.card().await;
     let text = message(&shown.card);
     assert!(
@@ -1156,7 +1057,7 @@ async fn the_card_says_which_stored_secret_it_replaces() {
     );
     bench
         .requests
-        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), &alix())
+        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), "alix")
         .await
         .unwrap();
     let out = result(call).await;
@@ -1175,7 +1076,7 @@ async fn the_card_says_which_stored_secret_it_replaces() {
 async fn a_typed_user_name_is_checked() {
     let mut bench = bench().await;
     for (username, why) in [("al:ix", "':'"), ("al\nix", "one line")] {
-        let call = bench.call(context("alix"), calendar_prefill());
+        let call = bench.call(context(), calendar_prefill());
         let shown = bench.card().await;
         let Response::Form { mut values } = calendar_answer(EVENTS, REMINDERS, false) else {
             unreachable!()
@@ -1183,7 +1084,7 @@ async fn a_typed_user_name_is_checked() {
         values.insert("caldav.username".to_owned(), text(username));
         bench
             .requests
-            .answer(shown.id, Response::Form { values }, &alix())
+            .answer(shown.id, Response::Form { values }, "alix")
             .await
             .unwrap();
         let out = output(call).await;
@@ -1209,17 +1110,17 @@ async fn a_typed_user_name_is_checked() {
 async fn a_confirmed_new_origin_stores_the_secret_for_it_only() {
     const OTHER: &str = "https://dav.example.org/calendars/alix/";
     let mut bench = bench().await;
-    let call = bench.call(context("alix"), calendar_prefill());
+    let call = bench.call(context(), calendar_prefill());
     let shown = bench.card().await;
     bench
         .requests
-        .answer(shown.id, calendar_answer(OTHER, OTHER, false), &alix())
+        .answer(shown.id, calendar_answer(OTHER, OTHER, false), "alix")
         .await
         .unwrap();
     let confirm = bench.card().await;
     bench
         .requests
-        .answer(confirm.id, confirmed(), &alix())
+        .answer(confirm.id, confirmed(), "alix")
         .await
         .unwrap();
     let out = result(call).await;
@@ -1247,14 +1148,14 @@ async fn a_confirmed_new_origin_stores_the_secret_for_it_only() {
 #[tokio::test]
 async fn a_cut_call_stores_and_writes_nothing() {
     let mut bench = bench().await;
-    let context = context("alix");
+    let context = context();
     let token = context.cancelled.clone();
     let call = bench.call(context, calendar_prefill());
     let shown = bench.card().await;
     *bench.cut.lock().unwrap() = Some(token);
     bench
         .requests
-        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), &alix())
+        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), "alix")
         .await
         .unwrap();
     let out = output(call).await;
@@ -1287,7 +1188,7 @@ async fn a_cut_call_stores_and_writes_nothing() {
 #[tokio::test]
 async fn a_restart_expires_the_setup_card() {
     let mut bench = bench().await;
-    let call = bench.call(context("alix"), calendar_prefill());
+    let call = bench.call(context(), calendar_prefill());
     let shown = bench.card().await;
     // Fronde starts again on the same database.
     let db = fronde_db::open(&bench.dir.path().join("data"))
@@ -1310,7 +1211,7 @@ async fn a_restart_expires_the_setup_card() {
     );
     assert_eq!(
         restarted
-            .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), &alix())
+            .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), "alix")
             .await,
         Err(Refusal::Closed)
     );
@@ -1397,14 +1298,12 @@ async fn search_tools_lists_integrations_to_threads_only() {
         }
     };
     assert!(
-        search(context("alix"))
-            .await
-            .contains(r#""integration":"echo""#),
+        search(context()).await.contains(r#""integration":"echo""#),
         "a thread's agent is told"
     );
     let outside = search(CallContext {
         caller: Caller::Mcp("Codex".into()),
-        ..context("alix")
+        ..context()
     })
     .await;
     assert!(!outside.contains(r#""integration":"#), "{outside}");
@@ -1448,7 +1347,7 @@ async fn no_setup_without_the_threads() {
     let found = hub
         .registry
         .call_as(
-            &context("alix"),
+            &context(),
             "search_tools",
             json!({"need": "echo some text"}),
         )
@@ -1471,11 +1370,11 @@ fn read_only_once(path: &Path, text: &str, mode: u32) -> std::io::Result<()> {
 #[tokio::test]
 async fn an_entry_running_from_memory_is_never_set_up_twice() {
     let mut bench = bench_writing(|_| {}, Some(read_only_once)).await;
-    let call = bench.call(context("alix"), json!({"integration": "echo"}));
+    let call = bench.call(context(), json!({"integration": "echo"}));
     let shown = bench.card().await;
     bench
         .requests
-        .answer(shown.id, confirmed(), &alix())
+        .answer(shown.id, confirmed(), "alix")
         .await
         .unwrap();
     let out = result(call).await;
@@ -1483,11 +1382,11 @@ async fn an_entry_running_from_memory_is_never_set_up_twice() {
     let paste = bench.card().await;
     assert!(fields(&paste.card).is_empty());
     // The next setup writes the file, which has no echo entry.
-    let call = bench.call(context("alix"), calendar_prefill());
+    let call = bench.call(context(), calendar_prefill());
     let shown = bench.card().await;
     bench
         .requests
-        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), &alix())
+        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), "alix")
         .await
         .unwrap();
     let out = result(call).await;
@@ -1501,7 +1400,7 @@ async fn an_entry_running_from_memory_is_never_set_up_twice() {
             .iter()
             .all(|i| i.name != "echo")
     );
-    let again = output(bench.call(context("alix"), json!({"integration": "echo"}))).await;
+    let again = output(bench.call(context(), json!({"integration": "echo"}))).await;
     assert!(
         again.is_error && again.to_text().contains("no integration"),
         "{}",
@@ -1550,15 +1449,15 @@ static HELD: (std::sync::Mutex<(bool, bool)>, std::sync::Condvar) = (
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_cut_while_waiting_for_the_lock_stops() {
     let mut bench = bench_writing(|_| {}, Some(held_write)).await;
-    let first = bench.call(context("alix"), json!({"integration": "echo"}));
+    let first = bench.call(context(), json!({"integration": "echo"}));
     let first_card = bench.card().await;
-    let second_context = context("alix");
+    let second_context = context();
     let cut = second_context.cancelled.clone();
     let second = bench.call(second_context, json!({"integration": "echo"}));
     let second_card = bench.card().await;
     bench
         .requests
-        .answer(first_card.id, confirmed(), &alix())
+        .answer(first_card.id, confirmed(), "alix")
         .await
         .unwrap();
     // The first setup holds the lock, writing.
@@ -1573,7 +1472,7 @@ async fn a_call_cut_while_waiting_for_the_lock_stops() {
     .unwrap();
     bench
         .requests
-        .answer(second_card.id, confirmed(), &alix())
+        .answer(second_card.id, confirmed(), "alix")
         .await
         .unwrap();
     // Time to reach the lock, then the cut.
@@ -1613,7 +1512,7 @@ async fn a_hand_added_entry_leaves_the_stored_secrets_alone() {
         )
         .await
         .unwrap();
-    let call = bench.call(context("alix"), calendar_prefill());
+    let call = bench.call(context(), calendar_prefill());
     let shown = bench.card().await;
     assert!(message(&shown.card).contains("remplace le secret"));
     let by_hand = format!(
@@ -1622,7 +1521,7 @@ async fn a_hand_added_entry_leaves_the_stored_secrets_alone() {
     std::fs::write(&bench.config, &by_hand).unwrap();
     bench
         .requests
-        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), &alix())
+        .answer(shown.id, calendar_answer(EVENTS, REMINDERS, false), "alix")
         .await
         .unwrap();
     let out = output(call).await;

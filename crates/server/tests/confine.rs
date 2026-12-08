@@ -101,7 +101,6 @@ impl Setup {
             system_prompt: String::new(),
             builtin_tools: Vec::new(),
             usage: None,
-            owners_grants: true,
             account: Some("claude".into()),
         }
     }
@@ -253,29 +252,18 @@ fn check_environment(sandbox: bool) {
     );
 }
 
-/// `[agent] read` is the owner's to grant: only an agent whose thread is the owner's reads it.
+/// `[agent] read` is a read grant of every agent.
 #[test]
-fn agent_read_is_for_the_owners_agents_only() {
+fn agent_read_is_granted() {
     let granted = tempfile::tempdir().unwrap();
     let setup = setup(&format!(
         "read = [{:?}]",
         granted.path().display().to_string()
     ));
+    let spec = setup.spec(&shell("true"), &[]);
+    let policy = setup.confine.command(&spec).unwrap().policy;
     let dir = granted.path().canonicalize().unwrap();
-    let mut spec = setup.spec(&shell("true"), &[]);
-    let reads = |spec: &AgentSpec| {
-        setup
-            .confine
-            .command(spec)
-            .unwrap()
-            .policy
-            .sandbox
-            .unwrap()
-            .read
-    };
-    assert!(reads(&spec).contains(&dir));
-    spec.owners_grants = false;
-    assert!(!reads(&spec).contains(&dir));
+    assert!(policy.sandbox.unwrap().read.contains(&dir));
 }
 
 #[test]
@@ -1478,8 +1466,7 @@ async fn slice_budget_is_set_at_start() {
     assert_eq!(fake.calls("systemctl")[1], set);
     assert_eq!(
         fronde::pool_line(&setup.config, Some(&scope)),
-        "at most 3 at once (one kept for your own threads), stopped after 10m idle, 4 GiB for \
-         all of them (2 GiB each)"
+        "at most 3 at once, stopped after 10m idle, 4 GiB for all of them (2 GiB each)"
     );
 
     let (setup, _) = acp_setup(
@@ -1529,8 +1516,8 @@ async fn slice_budget_is_set_at_start() {
     // the budget.
     assert_eq!(
         fronde::pool_line(&setup.config, None),
-        "at most 3 at once (one kept for your own threads), stopped after 10m idle, their \
-         memory capped only by the container's or the service's limits"
+        "at most 3 at once, stopped after 10m idle, their memory capped only by the \
+         container's or the service's limits"
     );
 }
 
@@ -1842,10 +1829,9 @@ async fn turns_done(assistant: &fronde_agent::assistant::Assistant, count: usize
 /// account and its sub-agent that one's, never the default's.
 #[tokio::test]
 async fn each_agent_environment_holds_its_accounts_token_only() {
-    use fronde_agent::threads::{Accounts, Binding, Budget, ChildTask, People, StartedBy, Threads};
-    use fronde_requests::User;
+    use fronde_agent::threads::{Accounts, Binding, Budget, ChildTask, StartedBy, Threads};
     const ALIX: &str = "token-of-alix";
-    const MARIE: &str = "token-of-marie";
+    const FAMILY: &str = "token-of-family";
     let exe = std::env::current_exe().unwrap();
     // The environment is the helper's to make, with the sandbox or without: off here, so that
     // any kernel runs it.
@@ -1857,7 +1843,7 @@ async fn each_agent_environment_holds_its_accounts_token_only() {
         &[("FRONDE_ACP_CHILD", "1")],
     );
     let mut accounts = Accounts::default();
-    for (account, token) in [("alix", ALIX), ("marie", MARIE)] {
+    for (account, token) in [("alix", ALIX), ("family", FAMILY)] {
         accounts.insert(Binding {
             account: account.into(),
             provider: "claude".into(),
@@ -1867,30 +1853,13 @@ async fn each_agent_environment_holds_its_accounts_token_only() {
         });
     }
     accounts.set_default("claude", "alix");
-    let people = People {
-        users: [
-            User {
-                name: "alix".into(),
-                admin: true,
-            },
-            User {
-                name: "marie".into(),
-                admin: false,
-            },
-        ]
-        .into_iter()
-        .collect(),
-        owner: "alix".into(),
-        prompt: None,
-        accounts,
-    };
     let db = fronde_db::open(&setup.data).await.unwrap();
-    let threads = Threads::open_for(
+    let threads = Threads::open_accounts(
         db,
         &setup.data,
         spec,
         fronde_agent::assistant::confined_connector(setup.confine.clone()),
-        people,
+        accounts,
         Budget::default(),
     )
     .await
@@ -1898,25 +1867,18 @@ async fn each_agent_environment_holds_its_accounts_token_only() {
     let main = threads.main();
     main.send("Bonjour".into()).await;
     turns_done(&main, 1).await;
-    let hers = threads
-        .create("marie", StartedBy::User, None, "La sienne")
+    let picked = threads
+        .create(StartedBy::User, None, "Une autre")
         .await
         .unwrap()
         .id;
-    let marie = User {
-        name: "marie".into(),
-        admin: false,
-    };
-    threads
-        .set_account(hers, Some("marie"), &marie)
-        .await
-        .unwrap();
-    let assistant = threads.assistant(hers).await.unwrap().unwrap();
+    threads.set_account(picked, Some("family")).await.unwrap();
+    let assistant = threads.assistant(picked).await.unwrap().unwrap();
     assistant.send("Bonjour".into()).await;
     turns_done(&assistant, 1).await;
     let child = threads
         .start_child(
-            hers,
+            picked,
             None,
             ChildTask {
                 task: "Cherche des vols".into(),
@@ -1937,33 +1899,31 @@ async fn each_agent_environment_holds_its_accounts_token_only() {
     };
     let (env, _) = env_of(ThreadId::MAIN);
     assert_eq!(env["CLAUDE_CODE_OAUTH_TOKEN"], ALIX);
-    for id in [hers, child] {
+    for id in [picked, child] {
         let (env, text) = env_of(id);
-        assert_eq!(env["CLAUDE_CODE_OAUTH_TOKEN"], MARIE, "thread {id}");
+        assert_eq!(env["CLAUDE_CODE_OAUTH_TOKEN"], FAMILY, "thread {id}");
         assert!(!text.contains(ALIX), "thread {id}:\n{text}");
     }
 }
 
-/// Two people on one account, through the real helper and its sandbox: both agents get that
-/// account's token, and nothing else of each other's. Marie's agent has its own `HOME`,
-/// and reading Alix's agent's transcript or credentials file in Alix's thread's home is refused
+/// Two threads, through the real helper and its sandbox: each agent has its own `HOME`, and
+/// reading the other thread's transcript or credentials file in that thread's home is refused
 /// (`EACCES`); Fronde writes no credentials file in any home.
 #[tokio::test]
 async fn agents_cannot_read_each_others_home() {
-    use fronde_agent::threads::{Accounts, Binding, Budget, People, StartedBy, Threads};
-    use fronde_requests::User;
-    const FAMILLE: &str = "token-of-famille";
+    use fronde_agent::threads::{Accounts, Binding, Budget, StartedBy, Threads};
+    const TOKEN: &str = "token-of-the-account";
     let exe = std::env::current_exe().unwrap();
     let exe_dir = exe.parent().unwrap().display().to_string();
     let setup = setup(&format!("read = [{exe_dir:?}]"));
     if !landlock() {
         return;
     }
-    // Thread 2 is Alix's, thread 3 Marie's.
-    let alix_home = thread_dirs(&setup.data, ThreadId(2)).home;
+    // Thread 2 leaves files in its home; thread 3 tries to read them.
+    let first_home = thread_dirs(&setup.data, ThreadId(2)).home;
     let planted = [
-        alix_home.join(".claude/projects/t.jsonl"),
-        alix_home.join(".claude/.credentials.json"),
+        first_home.join(".claude/projects/t.jsonl"),
+        first_home.join(".claude/.credentials.json"),
     ];
     let script = format!(
         r#"env > "$PWD/env.txt"; for f in {:?} {:?}; do LC_ALL=C cat "$f" >> "$PWD/read.txt" 2>&1; done; "$0" --exact acp_child --nocapture | grep --line-buffered '^{{'"#,
@@ -1974,97 +1934,60 @@ async fn agents_cannot_read_each_others_home() {
         &["/bin/sh", "-c", &script, exe.to_str().unwrap()],
         &[("FRONDE_ACP_CHILD", "1")],
     );
-    let reading = |value: &'static str| {
-        Some(fronde_agent::acp::oauth_token(move || async move {
-            Ok(SecretString::from(value))
-        }))
-    };
     let mut accounts = Accounts::default();
     accounts.insert(Binding {
         account: "claude".into(),
         provider: "claude".into(),
-        token: reading("token-of-alix"),
+        token: Some(fronde_agent::acp::oauth_token(|| async {
+            Ok(SecretString::from(TOKEN))
+        })),
     });
-    accounts.insert(Binding {
-        account: "famille".into(),
-        provider: "claude".into(),
-        token: reading(FAMILLE),
-    });
-    accounts.set_default("claude", "claude");
-    let (alix, marie) = (
-        User {
-            name: "alix".into(),
-            admin: true,
-        },
-        User {
-            name: "marie".into(),
-            admin: false,
-        },
-    );
-    let people = People {
-        users: [alix.clone(), marie.clone()].into_iter().collect(),
-        owner: "alix".into(),
-        prompt: None,
-        accounts,
-    };
     let db = fronde_db::open(&setup.data).await.unwrap();
-    let threads = Threads::open_for(
+    let threads = Threads::open_accounts(
         db,
         &setup.data,
         spec,
         fronde_agent::assistant::confined_connector(setup.confine.clone()),
-        people,
+        accounts,
         Budget::default(),
     )
     .await
     .unwrap();
-    let his = threads
-        .create("alix", StartedBy::User, None, "La sienne")
+    let first = threads
+        .create(StartedBy::User, None, "La première")
         .await
         .unwrap()
         .id;
-    assert_eq!(his, ThreadId(2));
-    threads
-        .set_account(his, Some("famille"), &alix)
-        .await
-        .unwrap();
-    let assistant = threads.assistant(his).await.unwrap().unwrap();
+    assert_eq!(first, ThreadId(2));
+    let assistant = threads.assistant(first).await.unwrap().unwrap();
     assistant.send("Bonjour".into()).await;
-    turns_ended(&assistant).await;
-    // What Alix's agent left in its home: its transcript and a sign-in of its own.
+    turns_done(&assistant, 1).await;
+    // What the first thread's agent left in its home: its transcript and a sign-in of its own.
     for file in &planted {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, "secret of alix").unwrap();
+        std::fs::write(file, "secret of the first thread").unwrap();
     }
-    let hers = threads
-        .create("marie", StartedBy::User, None, "La sienne")
+    let second = threads
+        .create(StartedBy::User, None, "La seconde")
         .await
         .unwrap()
         .id;
-    assert_eq!(hers, ThreadId(3));
-    threads
-        .set_account(hers, Some("famille"), &marie)
-        .await
-        .unwrap();
-    let assistant = threads.assistant(hers).await.unwrap().unwrap();
+    assert_eq!(second, ThreadId(3));
+    let assistant = threads.assistant(second).await.unwrap().unwrap();
     assistant.send("Bonjour".into()).await;
-    // Her agent cannot run the fake adapter (`[agent] read`, which lets it reach this test's
-    // binary, is the owner's alone): its turn fails once the script has run.
-    turns_ended(&assistant).await;
+    turns_done(&assistant, 1).await;
 
     let env_of = |id: ThreadId| {
         let file = thread_dirs(&setup.data, id).work.join("env.txt");
         variables(&std::fs::read_to_string(&file).unwrap())
     };
-    let (his_env, her_env) = (env_of(his), env_of(hers));
-    assert_eq!(his_env["CLAUDE_CODE_OAUTH_TOKEN"], FAMILLE);
-    assert_eq!(her_env["CLAUDE_CODE_OAUTH_TOKEN"], FAMILLE);
-    let her_home = thread_dirs(&setup.data, hers).home;
-    assert_eq!(her_env["HOME"], her_home.display().to_string());
-    assert_eq!(his_env["HOME"], alix_home.display().to_string());
+    let (first_env, second_env) = (env_of(first), env_of(second));
+    assert_eq!(first_env["HOME"], first_home.display().to_string());
+    let second_home = thread_dirs(&setup.data, second).home;
+    assert_eq!(second_env["HOME"], second_home.display().to_string());
     let read =
-        std::fs::read_to_string(thread_dirs(&setup.data, hers).work.join("read.txt")).unwrap();
-    assert!(!read.contains("secret of alix"), "{read}");
+        std::fs::read_to_string(thread_dirs(&setup.data, second).work.join("read.txt")).unwrap();
+    assert!(!read.contains("secret of the first thread"), "{read}");
     assert_eq!(read.matches("Permission denied").count(), 2, "{read}");
     // The token went in by environment only: no home holds a credentials file Fronde wrote.
     let mut credentials = Vec::new();
@@ -2080,27 +2003,4 @@ async fn agents_cannot_read_each_others_home() {
         }
     }
     assert_eq!(credentials, [planted[1].clone()]);
-}
-
-/// Waits until thread `assistant`'s log holds an ended turn, however it ended.
-async fn turns_ended(assistant: &fronde_agent::assistant::Assistant) {
-    use fronde_agent::log::Event;
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while !assistant
-            .log()
-            .since(0)
-            .iter()
-            .any(|entry| matches!(entry.event, Event::TurnEnded { .. }))
-        {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| {
-        panic!(
-            "thread {}: {:?}",
-            assistant.thread(),
-            assistant.log().since(0)
-        )
-    });
 }

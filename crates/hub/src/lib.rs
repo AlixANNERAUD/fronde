@@ -100,14 +100,10 @@ impl Hub {
         let integrations = integrations.filter(|_| requests.is_some() && threads.is_some());
         let mut own = meta_tools(&registry, integrations.clone(), threads.clone());
         own.extend(memory_tools(memory.clone(), index, config.memory.git));
-        // Upstream servers' forms go to the admin; the one user so far is the owner, an admin.
-        let asking = requests.as_ref().map(|requests| {
-            upstream::Asking::new(
-                requests.clone(),
-                config.data.user.clone(),
-                mcp::TOPIC.to_owned(),
-            )
-        });
+        // Upstream servers' forms go to the user.
+        let asking = requests
+            .as_ref()
+            .map(|requests| upstream::Asking::new(requests.clone(), mcp::TOPIC.to_owned()));
         if let Some(requests) = requests {
             if let Some(integrations) = integrations {
                 own.extend(integrations::integration_tools(integrations::Setup {
@@ -116,7 +112,6 @@ impl Hub {
                     integrations,
                     sources: sources.clone(),
                     registry: registry.clone(),
-                    admin: config.data.user.clone(),
                     setting_up: integrations::SettingUp::default(),
                 }));
             }

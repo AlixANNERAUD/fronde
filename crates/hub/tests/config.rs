@@ -35,8 +35,7 @@ fn loads_example() {
         std::path::Path::new("/keys/master.key")
     );
     assert!(c.web.is_some());
-    assert!(c.users().get("alix").unwrap().admin);
-    assert_eq!(c.password_of("alix").unwrap().0, "[users.alix] password");
+    assert!(c.web.as_ref().unwrap().password.is_some());
     let accounts = c.accounts();
     assert_eq!(accounts.len(), 1);
     assert_eq!(
@@ -1452,118 +1451,9 @@ fn unknown_provider_refused() {
     );
 }
 
-/// Two accounts reading one token would sign two people in with it: refused, whether the
-/// token is stored, in a file (however its path is written) or in a variable.
-#[test]
-fn two_accounts_cannot_name_one_secret() {
-    // A real file, reached through a link and through `..`: the same file however it is named.
-    let dir = tempfile::tempdir().unwrap();
-    let token = dir.path().join("token");
-    fronde_hub::private::write(&token, "token-of-alix").unwrap();
-    std::fs::create_dir(dir.path().join("sub")).unwrap();
-    let link = dir.path().join("link");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&token, &link).unwrap();
-    let file = |path: &std::path::Path| format!("{{ file = {:?} }}", path.display().to_string());
-    let mut cases = vec![
-        (
-            "{ stored = \"claude\" }".to_owned(),
-            "{ stored = \"claude\" }".to_owned(),
-            "the stored secret claude",
-        ),
-        (
-            "{ file = \"token\" }".to_owned(),
-            "{ file = \"./token\" }".to_owned(),
-            "the file ",
-        ),
-        (
-            "{ file = \"token\" }".to_owned(),
-            "{ file = \"sub/../token\" }".to_owned(),
-            "the file ",
-        ),
-        (
-            file(&token),
-            file(&dir.path().join("sub/../token")),
-            "the file ",
-        ),
-        (
-            "{ env = \"CLAUDE\" }".to_owned(),
-            "{ env = \"CLAUDE\" }".to_owned(),
-            "the environment variable CLAUDE",
-        ),
-    ];
-    #[cfg(unix)]
-    cases.push((file(&token), file(&link), "the file "));
-    for (a, b, place) in cases {
-        let e = refused(&owned_by_alix(&format!(
-            "{USERS}\
-             [accounts.alix]\nprovider = \"claude\"\noauth_token = {a}\n\
-             [accounts.other]\nprovider = \"claude\"\noauth_token = {b}\n"
-        )));
-        assert!(
-            e.contains(
-                "[accounts.alix] oauth_token and [accounts.other] oauth_token both read their \
-                 secret from"
-            ) && e.contains(place)
-                && e.contains("never shared"),
-            "{a} {b}: {e}"
-        );
-    }
-}
-
-/// A person's credentials (`server.token`, each password, each account's token, the master key)
-/// share nothing with each other: not a variable, not a file however it is named.
-#[test]
-fn people_never_share_a_secret() {
-    let account =
-        |token: &str| format!("[accounts.marie]\nprovider = \"claude\"\noauth_token = {token}\n");
-    for (rest, keys) in [
-        // Two passwords.
-        (
-            USERS
-                .replace("MARIE_PASSWORD", "SHARED")
-                .replace("{ file = \"alix.password\" }", "{ env = \"SHARED\" }"),
-            ["[users.alix] password", "[users.marie] password"],
-        ),
-        (
-            USERS.replace(
-                "{ env = \"MARIE_PASSWORD\" }",
-                "{ file = \"./alix.password\" }",
-            ),
-            ["[users.alix] password", "[users.marie] password"],
-        ),
-        // A token and a password.
-        (
-            format!("{USERS}{}", account("{ env = \"MARIE_PASSWORD\" }")),
-            ["[users.marie] password", "[accounts.marie] oauth_token"],
-        ),
-        (
-            format!("{USERS}{}", account("{ file = \"alix.password\" }")),
-            ["[users.alix] password", "[accounts.marie] oauth_token"],
-        ),
-        // The server's token and a password; the master key and a token.
-        (
-            USERS.replace("MARIE_PASSWORD", "T"),
-            ["server.token", "[users.marie] password"],
-        ),
-        (
-            format!("{USERS}{}", account("{ file = \"master.key\" }")),
-            ["[accounts.marie] oauth_token", "[secrets] master_key"],
-        ),
-    ] {
-        let e = refused(&owned_by_alix(&rest));
-        assert!(
-            e.contains(&format!(
-                "{} and {} both read their secret from",
-                keys[0], keys[1]
-            )) && e.contains("never shared"),
-            "{rest}: {e}"
-        );
-    }
-}
-
-/// What an account's token or a password is read from is named by nothing else: no source's
-/// credential or token, no variable `[agent] env` sets.
+/// A source never reads one of Fronde's own secrets (`server.token`, `web.password`, an
+/// account's token, the master key): not a stored name, a variable, or a file however it is
+/// named. `[agent] env` sets none of their variables.
 #[test]
 fn account_secrets_are_named_nowhere_else() {
     let account = "[accounts.alix]\nprovider = \"claude\"\n";
@@ -1592,7 +1482,7 @@ fn account_secrets_are_named_nowhere_else() {
         ),
         (
             "{ file = \"alix.token\" }",
-            component("{ file = \"alix.token\" }"),
+            component("{ file = \"./alix.token\" }"),
             "source \"calendar\": the credential for https://cloud.example",
         ),
     ] {
@@ -1606,14 +1496,17 @@ fn account_secrets_are_named_nowhere_else() {
             "{token}: {e}"
         );
     }
-    // A password's variable, set by [agent] env.
-    let e = refused(&owned_by_alix(&format!(
-        "[agent]\nenv = {{ MARIE_PASSWORD = \"x\" }}\n{USERS}"
-    )));
+    let e = refused(&owned_by_alix(&upstream("{ env = \"T\" }")));
     assert!(
-        e.contains(
-            "[agent] env sets MARIE_PASSWORD, the variable [users.marie] password is read from"
-        ),
+        e.contains("server.token and source \"up\": token both read their secret from"),
+        "{e}"
+    );
+    // A password's variable, set by [agent] env.
+    let e = refused(&owned_by_alix(
+        "[web]\npassword = { env = \"WEB_PASSWORD\" }\n[agent]\nenv = { WEB_PASSWORD = \"x\" }\n",
+    ));
+    assert!(
+        e.contains("[agent] env sets WEB_PASSWORD, the variable web.password is read from"),
         "{e}"
     );
     // Two sources may still share one.
@@ -1623,54 +1516,6 @@ fn account_secrets_are_named_nowhere_else() {
         component("{ env = \"SHARED\" }")
     ))
     .unwrap();
-}
-
-/// Two names that could be taken one for the other are never two people: the same letters in
-/// another case, composed otherwise (NFD), or in another script that looks the same.
-#[test]
-fn user_names_never_look_alike() {
-    for (a, b) in [
-        ("marie", "Marie"),
-        ("Andr\u{e9}", "Andre\u{301}"),
-        ("marie", "m\u{430}rie"),
-        ("paul", "\u{440}aul"),
-        ("ﬁona", "fiona"),
-    ] {
-        let e = refused(&format!(
-            "{MIN}user = {}\n[users.{}]\nadmin = true\npassword = {{ file = \"p\" }}\n\
-             [users.{}]\npassword = {{ file = \"q\" }}\n",
-            toml::Value::String(a.to_owned()),
-            toml::Value::String(a.to_owned()),
-            toml::Value::String(b.to_owned()),
-        ));
-        assert!(e.contains("look alike"), "{a:?} {b:?}: {e}");
-    }
-}
-
-/// A name never holds a path's separators: it names a session, and may name a directory. The
-/// legacy form's `[data] user` follows the same rules.
-#[test]
-fn user_names_are_no_paths() {
-    for name in ["ma/rie", "ma\\rie", "ma:rie", "..", "a..b"] {
-        let quoted = toml::Value::String(name.to_owned());
-        let e = refused(&format!(
-            "{MIN}user = \"alix\"\n[users.alix]\nadmin = true\npassword = {{ file = \"p\" }}\n\
-             [users.{quoted}]\npassword = {{ file = \"q\" }}\n"
-        ));
-        assert!(e.contains("a user's name may not hold"), "{name:?}: {e}");
-        let e = refused(&format!("{MIN}user = {quoted}\n"));
-        assert!(
-            e.contains("[data] user: a user's name may not hold"),
-            "{name:?}: {e}"
-        );
-    }
-    for hidden in ["al\u{200b}ix", " alix"] {
-        let e = refused(&format!(
-            "{MIN}user = {}\n",
-            toml::Value::String(hidden.to_owned())
-        ));
-        assert!(e.contains("[data] user: a user's name"), "{hidden:?}: {e}");
-    }
 }
 
 /// `[agent] env` never sets a variable an agent signs in with, accounts or not.
@@ -1714,176 +1559,43 @@ fn declared_account_needs_a_token() {
     );
 }
 
-/// Two people: the owner, an admin, and a member, each with a password.
-const USERS: &str = "[users.alix]\nadmin = true\npassword = { file = \"alix.password\" }\n\
-                     [users.marie]\npassword = { env = \"MARIE_PASSWORD\" }\n";
-
 /// `MIN` with `[data] user = "alix"` and `rest` after it.
 fn owned_by_alix(rest: &str) -> String {
     format!("{MIN}user = \"alix\"\n{rest}")
 }
 
-/// `[users.<name>]`: an admin flag and a password, each password anchored and listed with the
-/// other secrets.
+/// One person per node: a file with `[users]` is refused with the way to fix it, and `[web]`
+/// needs its password.
 #[test]
-fn users_parse() {
-    let c = load_str(&owned_by_alix(&format!(
-        "[web]\nsecure_cookie = true\n{USERS}"
-    )))
-    .unwrap();
-    let users = c.users();
-    assert_eq!(users.len(), 2);
-    let alix = users.get("alix").unwrap();
-    assert!(alix.admin);
-    assert!(!users.get("marie").unwrap().admin);
-    // Names are compared exactly.
-    assert!(users.get("Marie").is_none());
-    let base = c.path().unwrap().parent().unwrap().to_path_buf();
-    let (key, password) = c.password_of("alix").unwrap();
-    assert_eq!(key, "[users.alix] password");
-    assert!(matches!(password, Secret::File { file } if file == &base.join("alix.password")));
-    assert!(c.secret_files().contains(&base.join("alix.password")));
-    assert!(c.secret_env_names().contains(&"MARIE_PASSWORD".to_owned()));
-    assert!(c.password_of("paul").is_none());
-    assert!(c.web.unwrap().secure_cookie);
-    // A name with spaces and accents is a name.
-    let c = load_str(&format!(
-        "{MIN}user = \"Anne-Sophie Dupré\"\n\
-         [users.\"Anne-Sophie Dupré\"]\nadmin = true\npassword = {{ file = \"p\" }}\n"
-    ))
-    .unwrap();
-    assert_eq!(
-        c.password_of("Anne-Sophie Dupré").unwrap().0,
-        "[users.\"Anne-Sophie Dupré\"] password"
-    );
-    // No key but these, never a stored password, never one written in the file.
-    for bad in [
-        "[users.alix]\nadmin = true\npassword = { file = \"p\" }\nrole = \"x\"\n",
-        "[users.alix]\nadmin = true\npassword = { stored = \"p\" }\n",
-        "[users.alix]\nadmin = true\npassword = \"hunter2\"\n",
-    ] {
-        assert!(load_str(&owned_by_alix(bad)).is_err(), "{bad}");
-    }
+fn users_are_refused_and_web_needs_a_password() {
     let e = refused(&owned_by_alix(
-        "[users.alix]\nadmin = true\npassword = { stored = \"p\" }\n",
+        "[users.alix]\nadmin = true\npassword = { file = \"p\" }\n",
     ));
     assert!(
-        e.contains("[users.alix] password = { stored = \"p\" }"),
+        e.contains("[users] is gone: one Fronde serves one person") && e.contains("[web] password"),
         "{e}"
     );
-}
-
-/// Without `[users]`, `[data] user` is the one user, an admin signing in with `[web] password`.
-#[test]
-fn legacy_password_is_the_owner() {
-    let c = load_str(&owned_by_alix("[web]\npassword = { env = \"P\" }\n")).unwrap();
-    let users = c.users();
-    assert_eq!(users.len(), 1);
-    assert_eq!(
-        users.get("alix"),
-        Some(&fronde_requests::User {
-            name: "alix".into(),
-            admin: true,
-        })
-    );
-    let (key, password) = c.password_of("alix").unwrap();
-    assert_eq!(key, "web.password");
-    assert!(matches!(password, Secret::Env { env } if env == "P"));
-    assert!(c.password_of("me").is_none());
-    // Without [web], the one user has no password: nobody signs in to a page.
-    let c = load_str(&owned_by_alix("")).unwrap();
-    assert_eq!(c.user_names(), ["alix"]);
-    assert!(c.password_of("alix").is_none());
-    // [web] needs a password when no [users] gives one.
     let e = refused(&owned_by_alix("[web]\nsecure_cookie = true\n"));
-    assert!(
-        e.contains("[web] has no password") && e.contains("[users.<name>]"),
-        "{e}"
-    );
+    assert!(e.contains("[web] has no password"), "{e}");
+    load_str(&owned_by_alix("[web]\npassword = { env = \"P\" }\n")).unwrap();
 }
 
+/// An unconfined agent may be chosen with one account, not with two.
 #[test]
-fn web_password_and_users_are_refused_together() {
-    let e = refused(&owned_by_alix(&format!(
-        "[web]\npassword = {{ file = \"p\" }}\n{USERS}"
-    )));
+fn no_unconfined_agent_with_two_accounts() {
+    let two = "[accounts.alix]\nprovider = \"claude\"\ndefault = true\n\
+               oauth_token = { file = \"alix.token\" }\n\
+               [accounts.work]\nprovider = \"claude\"\noauth_token = { file = \"work.token\" }\n";
+    let e = refused(&owned_by_alix(&format!("[agent]\nsandbox = false\n{two}")));
     assert!(
-        e.contains("[web] password and [users] are both set")
-            && e.contains("move the password to [users.alix] password"),
+        e.contains("[agent] sandbox = false with [accounts.alix] and [accounts.work]"),
         "{e}"
     );
+    load_str(&owned_by_alix("[agent]\nsandbox = false\n")).unwrap();
 }
 
-/// `[data] user` is the owner: listed in `[users]`, an admin.
-#[test]
-fn owner_must_be_an_admin_user() {
-    let e = refused(&format!("{MIN}user = \"paul\"\n{USERS}"));
-    assert!(
-        e.contains("[data] user = \"paul\" is not in [users]")
-            && e.contains("add [users.paul] with admin = true")
-            && e.contains("alix, marie"),
-        "{e}"
-    );
-    let e = refused(&format!("{MIN}user = \"marie\"\n{USERS}"));
-    assert!(
-        e.contains("[data] user = \"marie\" is the owner, an admin")
-            && e.contains("set admin = true in [users.marie]"),
-        "{e}"
-    );
-    // The default [data] user, too.
-    let e = refused(&format!("{MIN}{USERS}"));
-    assert!(e.contains("[data] user = \"me\" is not in [users]"), "{e}");
-}
-
-#[test]
-fn user_needs_a_sign_in_method() {
-    let e = refused(&owned_by_alix("[users.alix]\nadmin = true\n"));
-    assert!(
-        e.contains("[users.alix] has no way to sign in")
-            && e.contains("password = { file = \"…\" }"),
-        "{e}"
-    );
-}
-
-/// A name is 1 to 64 visible characters, without spaces around it: two names that look alike
-/// are never two people.
-#[test]
-fn user_name_refuses_hidden_characters() {
-    let user = |name: &str| {
-        refused(&format!(
-            "{MIN}user = \"alix\"\n[users.alix]\nadmin = true\npassword = {{ file = \"p\" }}\n\
-             [users.{}]\npassword = {{ file = \"q\" }}\n",
-            toml::Value::String(name.to_owned())
-        ))
-    };
-    for hidden in ["mar\u{200b}ie", "marie\u{202e}", "ma\trie", "ma\u{ad}rie"] {
-        let e = user(hidden);
-        assert!(
-            e.contains("may not hold a hidden character"),
-            "{hidden:?}: {e}"
-        );
-    }
-    for spaced in [" marie", "marie "] {
-        let e = user(spaced);
-        assert!(
-            e.contains("may not start or end with a space"),
-            "{spaced:?}: {e}"
-        );
-    }
-    let e = user("");
-    assert!(e.contains("1 to 64 characters"), "{e}");
-    let e = user(&"é".repeat(65));
-    assert!(e.contains("1 to 64 characters"), "{e}");
-    load_str(&format!(
-        "{MIN}user = \"{}\"\n[users.\"{}\"]\nadmin = true\npassword = {{ file = \"p\" }}\n",
-        "é".repeat(64),
-        "é".repeat(64)
-    ))
-    .unwrap();
-}
-
-/// `python` names `[python]`'s source, whose one tool, `code_run_python`, anyone may use: no
-/// other source may take that name, with `[python]` or without.
+/// `python` names `[python]`'s source: no other source may take that name, with `[python]` or
+/// without.
 #[test]
 fn python_source_name_is_always_reserved() {
     let e = refused(&format!(
@@ -1893,70 +1605,6 @@ fn python_source_name_is_always_reserved() {
         e.contains("source name \"python\" is reserved") && e.contains("pick another name"),
         "{e}"
     );
-}
-
-/// An unconfined agent reads everything Fronde can: never once someone who is not an admin
-/// signs in.
-#[test]
-fn no_unconfined_agent_for_members() {
-    let e = refused(&owned_by_alix(&format!(
-        "[agent]\nsandbox = false\n{USERS}"
-    )));
-    assert!(
-        e.contains("[agent] sandbox = false with [users.marie], who is not an admin"),
-        "{e}"
-    );
-    // Alone, the owner may still choose it.
-    load_str(&owned_by_alix(
-        "[agent]\nsandbox = false\n[users.alix]\nadmin = true\npassword = { file = \"alix.password\" }\n",
-    ))
-    .unwrap();
-    load_str(&format!("{MIN}[agent]\nsandbox = false\n")).unwrap();
-}
-
-/// A second person, an admin too, or a second account is someone whose files and token an
-/// unconfined agent of the other could read: refused, the key named.
-#[test]
-fn no_unconfined_agent_for_a_second_person_or_account() {
-    let admins = USERS.replace("[users.marie]\n", "[users.marie]\nadmin = true\n");
-    let e = refused(&owned_by_alix(&format!(
-        "[agent]\nsandbox = false\n{admins}"
-    )));
-    assert!(
-        e.contains("[agent] sandbox = false")
-            && e.contains("[users.alix] and [users.marie]")
-            && e.contains("keep the sandbox on"),
-        "{e}"
-    );
-    let accounts = "[accounts.alix]\nprovider = \"claude\"\ndefault = true\n\
-                    oauth_token = { file = \"alix.token\" }\n\
-                    [accounts.marie]\nprovider = \"claude\"\n\
-                    oauth_token = { file = \"marie.token\" }\n";
-    let e = refused(&owned_by_alix(&format!(
-        "[agent]\nsandbox = false\n{admins}{accounts}"
-    )));
-    assert!(e.contains("[agent] sandbox = false"), "{e}");
-    // One person with one account keeps the choice.
-    load_str(&owned_by_alix(
-        "[agent]\nsandbox = false\n[users.alix]\nadmin = true\npassword = { file = \"alix.password\" }\n\
-         [accounts.alix]\nprovider = \"claude\"\noauth_token = { file = \"alix.token\" }\n",
-    ))
-    .unwrap();
-}
-
-/// Full case folding: names that differ only by a letter's folded form look alike.
-#[test]
-fn user_names_fold_fully() {
-    for (a, b) in [("Straße", "STRASSE"), ("ǅana", "džana")] {
-        let e = refused(&format!(
-            "{MIN}user = {}\n[users.{}]\nadmin = true\npassword = {{ file = \"p\" }}\n\
-             [users.{}]\npassword = {{ file = \"q\" }}\n",
-            toml::Value::String(a.to_owned()),
-            toml::Value::String(a.to_owned()),
-            toml::Value::String(b.to_owned()),
-        ));
-        assert!(e.contains("look alike"), "{a:?} {b:?}: {e}");
-    }
 }
 
 /// No upstream server is handed a sign-in variable: not as its token, nor set by its command

@@ -109,9 +109,7 @@ database, with its own agent session, whose id the row keeps. The chat is the ma
 thread 1, over the topic `conversation`, the stream it had before threads existed. Fronde opens a
 thread's conversation the first time it is needed, and at start any thread a stop left in the
 middle of a turn, to close that turn. A request is shown in the stream of the thread it was asked
-in. An archived thread refuses messages. Each person has a **home conversation**, their `/`:
-the main thread for the owner, a root thread of their own for anyone else, made the first time
-it is needed, its id kept in the key-value table (`user/<name>`, `home`). A home is never
+in. An archived thread refuses messages. The main thread is the chat's `/`, and is never
 archived.
 
 Each thread has its own agent process, started on the thread's first message, in its own
@@ -156,7 +154,7 @@ Anything that waits on a human is a **request**: a row in the `requests` table, 
 the conversation and answered once, from whichever signed-in page. The agent's permission requests
 and forms (Claude's `AskUserQuestion`, as ACP elicitations) are cards of its running turn,
 `user_ask` asks questions this way, and `user_secret` one secret, which goes to the secret store
-and never to the agent. An upstream MCP server's form is a card for the admin. A thread's question
+and never to the agent. An upstream MCP server's form is a card too. A thread's question
 or secret outlives the call that asked: answered after a restart or a cut call, it reaches that
 thread's agent as a message. A tray above the message box and the tab's title count the open
 cards. See [Requests and cards](requests.md).

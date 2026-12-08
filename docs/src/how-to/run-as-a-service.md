@@ -85,8 +85,8 @@ systemctl --user show fronde-agents.slice -p MemoryCurrent -p MemoryMax -p Memor
 systemctl --user list-units 'fronde-agent-*'
 ```
 
-The start log and `fronde check` say `agents: at most 3 at once (one kept for your own
-threads), stopped after 10m idle, 4 GiB for all of them (2 GiB each)`.
+The start log and `fronde check` say `agents: at most 3 at once, stopped after 10m idle, 4 GiB
+for all of them (2 GiB each)`.
 
 ## 5. Upgrade
 

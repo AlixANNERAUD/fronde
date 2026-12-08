@@ -521,8 +521,6 @@ pub enum Delegation {
     TurnOver,
     /// No account is configured for the provider: no sub-agent runs on it.
     NoAccount { provider: String },
-    /// The thread's owner is no longer a user: it is read-only.
-    NoOwner,
     /// The owner's reserve of a subscription window is reached (`[threads] reserve`): `window`,
     /// its use in percent and status as read, the reserve in percent and when the window resets.
     Reserve {
@@ -600,9 +598,6 @@ impl std::fmt::Display for Delegation {
             ),
             Self::TurnOver => f.write_str(
                 "your turn ended before this call went through: nothing was started or sent",
-            ),
-            Self::NoOwner => f.write_str(
-                "this thread belongs to someone who is no longer a user: it is read-only",
             ),
             Self::NoAccount { provider } => write!(
                 f,
@@ -717,15 +712,14 @@ impl Threads {
         self.spec.usage.as_ref().map(|book| book.changes())
     }
 
-    /// The account a thread of `owner` on `provider` picked onto `chosen` runs on
+    /// The account a thread on `provider` picked onto `chosen` runs on
     /// ([`Threads::account_on`]), or [`Delegation::NoAccount`].
     fn account_or_refuse(
         &self,
-        owner: &str,
         provider: &str,
         chosen: Option<&str>,
     ) -> Result<String, Delegation> {
-        self.account_on(owner, provider, chosen)
+        self.account_on(provider, chosen)
             .ok_or_else(|| Delegation::NoAccount {
                 provider: provider.to_owned(),
             })
@@ -768,9 +762,6 @@ impl Threads {
     /// Whether thread `row` may start and drive sub-agents: neither it nor a thread above it
     /// is archived, and it is less deep than [`Threads::max_depth`].
     async fn delegates(&self, row: &ThreadRow) -> anyhow::Result<()> {
-        if !self.configured(row) {
-            bail!(Delegation::NoOwner);
-        }
         if row.archived_at.is_some() || self.chain_archived(row.id).await? {
             bail!(Delegation::CallerArchived);
         }
@@ -814,9 +805,8 @@ impl Threads {
         account: &str,
         since: chrono::DateTime<Utc>,
     ) -> anyhow::Result<u64> {
-        let started: Vec<(String, String, Option<String>)> = threads::Entity::find()
+        let started: Vec<(String, Option<String>)> = threads::Entity::find()
             .select_only()
-            .column(threads::Column::Owner)
             .column(threads::Column::Provider)
             .column(threads::Column::Account)
             .filter(threads::Column::StartedBy.starts_with("thread:"))
@@ -826,10 +816,8 @@ impl Threads {
             .await?;
         let on_account = started
             .iter()
-            .filter(|(owner, provider, chosen)| {
-                self.account_on(owner, provider, chosen.as_deref())
-                    .as_deref()
-                    == Some(account)
+            .filter(|(provider, chosen)| {
+                self.account_on(provider, chosen.as_deref()).as_deref() == Some(account)
             })
             .count();
         Ok(u64::try_from(on_account).unwrap_or(u64::MAX))
@@ -860,17 +848,14 @@ impl Threads {
         let accounts: HashMap<String, Option<String>> = threads::Entity::find()
             .select_only()
             .column(threads::Column::Topic)
-            .column(threads::Column::Owner)
             .column(threads::Column::Provider)
             .column(threads::Column::Account)
             .filter(threads::Column::Topic.is_in(by_topic.iter().map(|(topic, _)| topic.clone())))
-            .into_tuple::<(String, String, String, Option<String>)>()
+            .into_tuple::<(String, String, Option<String>)>()
             .all(&self.db)
             .await?
             .into_iter()
-            .map(|(topic, owner, provider, chosen)| {
-                (topic, self.account_on(&owner, &provider, chosen.as_deref()))
-            })
+            .map(|(topic, provider, chosen)| (topic, self.account_on(&provider, chosen.as_deref())))
             .collect();
         Ok(by_topic
             .into_iter()
@@ -925,21 +910,12 @@ impl Threads {
         self.children.handoff.waiting(child)
     }
 
-    /// Thread `target` if `caller` may reach it ([`may_access`]) and both are one person's;
-    /// else [`Delegation::NoSuchThread`], as when there is no such thread. An agent never
-    /// reaches another person's thread, whatever the tree says.
+    /// Thread `target` if `caller` may reach it ([`may_access`]); else
+    /// [`Delegation::NoSuchThread`], as when there is no such thread.
     async fn reachable(&self, caller: ThreadId, target: ThreadId) -> anyhow::Result<ThreadRow> {
-        let (Some(row), Some(calling)) = (self.get(target).await?, self.get(caller).await?) else {
+        let Some(row) = self.get(target).await? else {
             bail!(Delegation::NoSuchThread);
         };
-        if row.owner != calling.owner {
-            tracing::warn!(
-                "thread {caller}, {}'s, reached for thread {target}, {}'s: refused",
-                calling.owner,
-                row.owner
-            );
-            bail!(Delegation::NoSuchThread);
-        }
         let mut parents = HashMap::from([(row.id, row.parent)]);
         let mut next = row.parent;
         for _ in 0..MAX_CHAIN {
@@ -963,10 +939,6 @@ impl Threads {
         let row = self.reachable(caller, target).await?;
         if row.id == caller {
             bail!(Delegation::Itself);
-        }
-        // Read-only: nothing drives a thread whose owner is no longer a user.
-        if !self.configured(&row) {
-            bail!(Delegation::NoOwner);
         }
         Ok(row)
     }
@@ -1044,7 +1016,7 @@ impl Threads {
             .account
             .as_deref()
             .filter(|_| provider == parent_row.provider);
-        let account = self.account_or_refuse(&parent_row.owner, &provider, chosen)?;
+        let account = self.account_or_refuse(&provider, chosen)?;
         let counts = self.check_reserve(&account)?;
         let limits = self.limits();
         let kept = self.kept_children(parent).await?;
@@ -1073,7 +1045,6 @@ impl Threads {
         let mut row = self
             .insert(
                 &transaction,
-                &parent_row.owner,
                 started_by,
                 Some(parent),
                 &title,
@@ -1193,7 +1164,7 @@ impl Threads {
         // sub-agent itself is idle, or the send is refused below as busy.
         let _starting = self.children.starting.lock().await;
         self.check_delegate(caller).await?;
-        let account = self.account_or_refuse(&row.owner, &row.provider, row.account.as_deref())?;
+        let account = self.account_or_refuse(&row.provider, row.account.as_deref())?;
         let counts = self.check_reserve(&account)?;
         let kept = self.kept_children(caller).await?;
         let limit = self.limits().children_running;
@@ -1234,7 +1205,7 @@ impl Threads {
         &self,
         caller: ThreadId,
     ) -> anyhow::Result<(Vec<(ThreadRow, ThreadSummary)>, usize)> {
-        let mut rows = self.own_descendants(caller).await?;
+        let mut rows = self.descendants(caller).await?;
         rows.sort_by_key(|row| std::cmp::Reverse(row.id));
         let more = rows.len().saturating_sub(MAX_LISTED);
         rows.truncate(MAX_LISTED);
@@ -1251,19 +1222,8 @@ impl Threads {
         Ok((listed, more))
     }
 
-    /// Every descendant of `id` that is `id`'s owner's, archived ones included: what an agent
-    /// of `id` may list or stop.
-    pub(super) async fn own_descendants(&self, id: ThreadId) -> anyhow::Result<Vec<ThreadRow>> {
-        let Some(row) = self.get(id).await? else {
-            return Ok(Vec::new());
-        };
-        let mut rows = self.descendants(id).await?;
-        rows.retain(|descendant| descendant.owner == row.owner);
-        Ok(rows)
-    }
-
     /// Every descendant of `id`, archived ones included.
-    async fn descendants(&self, id: ThreadId) -> anyhow::Result<Vec<ThreadRow>> {
+    pub(super) async fn descendants(&self, id: ThreadId) -> anyhow::Result<Vec<ThreadRow>> {
         let mut found = Vec::new();
         let mut seen = HashSet::from([id]);
         let mut frontier = vec![id.0];
@@ -1334,10 +1294,8 @@ impl Threads {
         _starting: &tokio::sync::MutexGuard<'_, ()>,
     ) -> anyhow::Result<bool> {
         let mut tree = vec![(root, super::topic_of(root))];
-        // Only what is the thread's owner's: neither an archive nor an agent's cancel stops
-        // another person's thread.
         tree.extend(
-            self.own_descendants(root)
+            self.descendants(root)
                 .await?
                 .into_iter()
                 .map(|row| (row.id, row.topic)),

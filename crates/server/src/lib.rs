@@ -10,7 +10,6 @@ pub mod service;
 pub mod sessions;
 mod stdio;
 pub mod thread_control;
-pub mod threads_cmd;
 mod web;
 pub use web::session_binding;
 mod ws;
@@ -211,7 +210,6 @@ async fn require_token(
             id: holder.thread,
             topic: holder.topic,
             turn: holder.turn,
-            user: holder.owner,
         },
         (true, None) => McpCaller::Outside,
         (false, None) => return Err(StatusCode::UNAUTHORIZED),
@@ -516,25 +514,13 @@ pub fn agent_confine(config: &Config, helper: &Path) -> anyhow::Result<Confine> 
         for dir in [&main.work, &main.home] {
             write_grant(dir, &protected)?;
         }
-        Some(agent_sandbox(config, &[], &[])?)
+        Some(agent_sandbox(config, &[], &config.agent.read)?)
     } else {
         tracing::warn!(
             "[agent] sandbox = false: the agent runs unconfined, with access to every file your \
              user can read and write, Fronde's data and configuration included"
         );
         None
-    };
-    // `[agent] read` is the owner's to grant to their own agents: anyone else's get only the
-    // system's, their program's and their thread's own. Checked as every grant is.
-    let owner_read = match &sandbox {
-        Some(base) if !config.agent.read.is_empty() => {
-            let with = agent_sandbox(config, &[], &config.agent.read)?;
-            with.read
-                .into_iter()
-                .filter(|dir| !base.read.contains(dir))
-                .collect()
-        }
-        _ => Vec::new(),
     };
     Ok(Confine {
         helper: helper.to_path_buf(),
@@ -548,7 +534,6 @@ pub fn agent_confine(config: &Config, helper: &Path) -> anyhow::Result<Confine> 
         protected,
         // `start` adds it: whether systemd-run is there is the machine's, not the configuration's.
         scope: None,
-        owner_read,
     })
 }
 
@@ -726,15 +711,9 @@ pub fn usage_line(
 }
 
 /// The pool of agents and their memory together, for the start log and `fronde check`:
-/// `at most 3 at once (one kept for your own threads), stopped after 10m idle, 4 GiB for all of
-/// them (2 GiB each)`.
+/// `at most 3 at once, stopped after 10m idle, 4 GiB for all of them (2 GiB each)`.
 pub fn pool_line(config: &Config, scope: Option<&Scope>) -> String {
     let threads = &config.threads;
-    let kept = if threads.max_running > 1 {
-        " (one kept for your own threads)"
-    } else {
-        ""
-    };
     let idle = fronde_hub::config::duration_text(threads.idle_stop);
     let memory = match scope {
         Some(scope) => {
@@ -751,7 +730,7 @@ pub fn pool_line(config: &Config, scope: Option<&Scope>) -> String {
         None => "their memory capped only by the container's or the service's limits".to_owned(),
     };
     format!(
-        "at most {} at once{kept}, stopped after {idle} idle, {memory}",
+        "at most {} at once, stopped after {idle} idle, {memory}",
         threads.max_running
     )
 }
@@ -908,55 +887,6 @@ fn drop_env(config: &Config) -> Vec<String> {
     dropped
 }
 
-/// Refuses two of `values` that are equal, naming their keys and never the values: a person's
-/// credential shared with another's under two names (two files with the same content, a file
-/// and a variable). Compares SHA-256 digests in memory.
-pub(crate) fn refuse_equal(values: &[(String, SecretString)]) -> anyhow::Result<()> {
-    let mut seen: std::collections::HashMap<[u8; 32], &str> = std::collections::HashMap::new();
-    for (key, value) in values {
-        let digest: [u8; 32] = Sha256::digest(value.expose_secret().as_bytes()).into();
-        if let Some(other) = seen.insert(digest, key) {
-            bail!(
-                "{other} and {key} hold the same value: one would open the other, so a person's \
-                 credential is never shared; give each its own"
-            );
-        }
-    }
-    Ok(())
-}
-
-/// The value of every person's credential that reads now: `server.token`, each user's
-/// password and each account's token, a stored one through `stored`. One that does not read is
-/// left out: it fails where it is used.
-pub(crate) fn readable_credentials(
-    config: &Config,
-    stored: impl Fn(&str) -> Option<SecretString>,
-) -> Vec<(String, SecretString)> {
-    let mut values = Vec::new();
-    if let Ok(token) = config.server.token.resolve() {
-        values.push(("server.token".to_owned(), token));
-    }
-    for user in config.users().iter() {
-        if let Some((key, password)) = config.password_of(&user.name)
-            && let Ok(password) = password.resolve()
-        {
-            values.push((key, password));
-        }
-    }
-    for account in config.accounts() {
-        let key = format!("account {}: oauth_token", account.name);
-        let value = match &account.token {
-            Some(fronde_hub::config::Secret::Stored { stored: name }) => stored(name),
-            Some(token) => token.resolve().ok(),
-            None => None,
-        };
-        if let Some(value) = value {
-            values.push((key, value));
-        }
-    }
-    values
-}
-
 /// The stored names of the accounts' tokens: no card may keep, replace or remove them.
 fn account_secrets(config: &Config) -> Vec<String> {
     config
@@ -1085,8 +1015,8 @@ pub fn refuse_this_testing_build() -> anyhow::Result<()> {
 pub fn sandbox_line(confine: &Confine, hub_port: u16) -> (String, bool) {
     let Some(sandbox) = &confine.policy.sandbox else {
         return (
-            "off ([agent] sandbox = false): the agent runs unconfined, which only one person \
-             with one account may choose"
+            "off ([agent] sandbox = false): the agent runs unconfined, which only a \
+             configuration with one account may choose"
                 .to_owned(),
             true,
         );
@@ -1115,20 +1045,15 @@ async fn start_with_stdio(
 ) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
     let token = config.server.token.resolve().context("server.token")?;
     check_token(&token)?;
-    // Each person signs in with their own password, read once here.
+    // The password is read once, here.
     let password = match &config.web {
         Some(web) => {
-            let mut by_name = std::collections::HashMap::new();
-            for person in config.users().iter() {
-                let (key, password) = config
-                    .password_of(&person.name)
-                    .with_context(|| format!("{} has no password to sign in with", person.name))?;
-                let password = password.resolve().context(key.clone())?;
-                if let Some(warning) = check_password(&password, &key)? {
-                    tracing::warn!("{warning}");
-                }
-                by_name.insert(person.name.clone(), password);
+            let password = web.password.as_ref().context("[web] has no password")?;
+            let password = password.resolve().context("web.password")?;
+            if let Some(warning) = check_password(&password, "web.password")? {
+                tracing::warn!("{warning}");
             }
+            let by_name = [(config.data.user.clone(), password)].into_iter().collect();
             Some((web::Passwords::new(by_name, &token)?, web.secure_cookie))
         }
         None => None,
@@ -1136,7 +1061,6 @@ async fn start_with_stdio(
     let listen = config.server.listen;
     let data_dir = config.data.dir.clone();
     let user = config.data.user.clone();
-    let users = config.users();
     let timezone = config.data.timezone;
     let agent = config.agent.clone();
     // The configuration is read once per run: a future reload must restart the agents of every
@@ -1172,14 +1096,6 @@ async fn start_with_stdio(
     if let Some(key) = &key {
         fronde_db::secrets::upgrade_key_check(&db, key).await?;
     }
-    // No two people's credentials hold the same value, the stored ones included.
-    let sealed = fronde_db::secrets::load_sealed(&db, fronde_db::secrets::SOURCES).await?;
-    let stored = |name: &str| {
-        let row = sealed.iter().find(|row| row.name == name)?;
-        row.open(key.as_ref()?).ok()
-    };
-    refuse_equal(&readable_credentials(&config, stored))?;
-    drop(sealed);
     let components = wasm_sources(&config, &db).await?;
     // The store creates its own table, `tower_sessions`, which the entities leave out.
     let sessions = Sessions::new(db.get_sqlite_connection_pool().clone());
@@ -1189,23 +1105,18 @@ async fn start_with_stdio(
             fronde_db::path(&data_dir).display()
         )
     })?;
-    // Everyone signs in as a configured person with their current password: a session from
-    // before names, of a person no longer configured or of an older password, is deleted, so
-    // that nobody later configured under that name with a password of their own gets it.
-    // Without `[web]` no binding can be checked, and no session is of use: all go.
+    // A session from before this password, or of another name, is deleted. Without `[web]` no
+    // binding can be checked, and no session is of use: all go.
     let signed_out = sessions
         .keep_signed_in(|name, binding| {
-            password.as_ref().is_some_and(|(passwords, _)| {
-                users.get(name).is_some() && passwords.binds(name, binding)
-            })
+            password
+                .as_ref()
+                .is_some_and(|(passwords, _)| passwords.binds(name, binding))
         })
         .await
         .context("cannot read the web sessions")?;
     if signed_out > 0 {
-        tracing::info!(
-            "{signed_out} web session(s) signed out: from before names, of someone no longer \
-             in [users], or of a password or server.token changed since; they sign in again"
-        );
+        tracing::info!("{signed_out} web session(s) signed out: they sign in again");
     }
     // Secrets given in a card "for this conversation": in memory only.
     let ephemeral = Arc::new(EphemeralSecrets::new());
@@ -1262,14 +1173,12 @@ async fn start_with_stdio(
                 home: main.home,
                 hub_url: format!("http://{}/mcp", reachable(addr)),
                 hub_token: SecretString::from(String::new()),
-                // Each thread's is its account's: see `Threads::open_for`.
+                // Each thread's is its account's: see `Threads::open_accounts`.
                 oauth_token: None,
                 system_prompt: system_prompt(&user),
                 builtin_tools: agent.builtin_tools,
                 // The latest usage reading per account, from every agent process.
                 usage: Some(fronde_agent::usage::UsageBook::load(db.clone(), &accounts).await),
-                // `Threads::open_for` gives each thread its owner's.
-                owners_grants: true,
                 account: None,
             };
             // One line per account, each its own subscription.
@@ -1286,17 +1195,9 @@ async fn start_with_stdio(
                     );
                 }
             }
-            // Each thread acts for its row's owner, among the configured users; the main thread
-            // is the owner's, `[data] user`.
-            let prompt: fronde_agent::threads::SystemPrompt = Arc::new(system_prompt);
-            let people = fronde_agent::threads::People {
-                users: users.clone(),
-                owner: user.clone(),
-                prompt: Some(prompt),
-                accounts: bindings,
-            };
             let threads =
-                Threads::open_for(db.clone(), &data_dir, spec, connector, people, budget).await?;
+                Threads::open_accounts(db.clone(), &data_dir, spec, connector, bindings, budget)
+                    .await?;
             let secrets = SecretStore::new(backends.clone(), ephemeral.clone())
                 .reserving(account_secrets(&config), [claude_origin()?]);
             let requests = Requests::open_with(db.clone(), threads.clone(), Some(secrets)).await?;
@@ -1344,7 +1245,7 @@ async fn start_with_stdio(
             web::Web {
                 threads,
                 requests,
-                users,
+                owner: user,
                 passwords: password,
                 throttle: std::sync::Mutex::new(web::Throttle::new()?),
                 secure_cookie,

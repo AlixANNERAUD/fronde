@@ -48,16 +48,17 @@ const DIFF_LINES: usize = 8;
 /// The card for a permission request on the tool call `tool`, with the agent's `options`, under
 /// its provider's `rules`.
 ///
-/// One-time options are offered as the agent gives them. A lasting option (`*_always`) only to
-/// an admin, and only one whose effect Fronde knows ([`PermissionRules::lasting`]). On a tool
-/// call that switches the session's mode, only [`PermissionRules::mode_switch_options`]: none for
-/// a provider Fronde has not read. An id the agent gives with two kinds is left out: which one it
-/// grants cannot be told. `None` when no option is left.
+/// One-time options are offered as the agent gives them. A lasting option (`*_always`) only when
+/// `lasting` is set (not in a turn of wake origin), and only one whose effect Fronde knows
+/// ([`PermissionRules::lasting`]). On a tool call that switches the session's mode, only
+/// [`PermissionRules::mode_switch_options`]: none for a provider Fronde has not read. An id the
+/// agent gives with two kinds is left out: which one it grants cannot be told. `None` when no
+/// option is left.
 pub fn card(
     rules: &PermissionRules,
     tool: &ToolCallUpdateFields,
     options: &[PermissionOption],
-    admin: bool,
+    lasting: bool,
 ) -> Option<Card> {
     let switches_mode = tool.kind == Some(AcpToolKind::SwitchMode)
         || options
@@ -81,7 +82,7 @@ pub fn card(
         let offered = if switches_mode {
             rules.mode_switch_options.contains(&id.as_str())
         } else if kind.lasts() {
-            admin && rules.lasting.allows(tool.name.as_deref(), &id)
+            lasting && rules.lasting.allows(tool.name.as_deref(), &id)
         } else {
             true
         };

@@ -194,8 +194,6 @@ pub struct Setup {
     pub integrations: Arc<dyn Integrations>,
     pub sources: Supervisor,
     pub registry: Arc<Registry>,
-    /// The admin, who answers every setup card, whoever the caller acts for.
-    pub admin: String,
     /// Held per integration from the first secret stored to the entry added, so that two
     /// setups of one integration answered at once never store over each other.
     pub(crate) setting_up: SettingUp,
@@ -611,15 +609,6 @@ async fn request_setup(setup: &Setup, context: CallContext, args: SetupArgs) -> 
             "integrations_request_setup needs Fronde's threads, which are not running; the owner adds a [[sources]] entry to fronde.toml instead",
         );
     }
-    // An integration brings the owner's own tools, and only an admin grants what lasts: only
-    // the owner's threads are offered the tool, and anyone else's call is refused here too.
-    if !(context.owner && context.admin) {
-        return ToolOutput::error(format!(
-            "only the owner's conversations may ask for an integration's setup, and this one is \
-             {}'s; answer without it",
-            context.user
-        ));
-    }
     match &context.caller {
         Caller::Thread(_) if context.turn.is_some() => {}
         Caller::Thread(_) => {
@@ -727,7 +716,6 @@ async fn ask(
         caller: context.caller.clone(),
         client_request_id: None,
         card,
-        for_user: setup.admin.clone(),
         admin_only: true,
         timeout,
         // Only this call acts on the answer: after a restart, or once the call is cut, nobody
@@ -1315,7 +1303,6 @@ async fn show_snippet(setup: &Setup, context: &CallContext, name: &str, snippet:
         caller: context.caller.clone(),
         client_request_id: None,
         card,
-        for_user: setup.admin.clone(),
         admin_only: true,
         timeout: SNIPPET_TIMEOUT,
         tied: true,

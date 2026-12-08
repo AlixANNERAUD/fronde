@@ -154,9 +154,8 @@ const ALLOWED: &[(&str, usize)] = &[
     // The upstream MCP token handed to rmcp's transport.
     ("crates/hub/src/upstream.rs", 1),
     // `check_token`'s length, `check_password`'s length, `same_secret`'s digest, which
-    // compares the `/mcp` token in constant time, and `refuse_equal`'s digests, which tell two
-    // people's credentials holding one value apart, never shown.
-    ("crates/server/src/lib.rs", 5),
+    // compares the `/mcp` token in constant time, and `one_line`'s check of an account token.
+    ("crates/server/src/lib.rs", 4),
     // A command source's declared variables, passed to the confinement helper.
     ("crates/server/src/stdio.rs", 1),
     // The web sign-in: each password's digest and session binding, made once at start (the
@@ -333,7 +332,6 @@ fn no_secret_in_debug() {
         system_prompt: "You are Fronde.".into(),
         builtin_tools: Vec::new(),
         usage: None,
-        owners_grants: true,
         account: Some("claude".into()),
     };
 

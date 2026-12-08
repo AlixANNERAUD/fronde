@@ -148,9 +148,6 @@ pub struct Confine {
     /// The systemd scope that caps the agent's resources, when `systemd-run` is there; whether
     /// the user manager answers is checked at each start ([`Confine::ready`]).
     pub scope: Option<Scope>,
-    /// Read grants for the owner's agents only (`[agent] read`), canonical: an agent whose spec
-    /// has `owners_grants` gets them besides the policy's, any other none of them.
-    pub owner_read: Vec<PathBuf>,
 }
 
 /// The command that starts an agent through the helper.
@@ -222,16 +219,10 @@ impl Confine {
             .collect();
         let mut policy = self.policy.clone();
         policy.cwd = spec.cwd.clone();
-        // The agent writes its thread's directories, and no other thread's; it reads what only
-        // the owner granted when its thread is the owner's.
+        // The agent writes its thread's directories, and no other thread's.
         if let Some(sandbox) = &mut policy.sandbox {
             for dir in [&spec.cwd, &spec.home] {
                 push(&mut sandbox.write, write_grant(dir, &self.protected)?);
-            }
-            if spec.owners_grants {
-                for dir in &self.owner_read {
-                    push(&mut sandbox.read, dir.clone());
-                }
             }
         }
         for (name, _) in &env {
@@ -1029,7 +1020,6 @@ mod tests {
             system_prompt: String::new(),
             builtin_tools: Vec::new(),
             usage: None,
-            owners_grants: true,
             account: Some("claude".into()),
         }
     }
@@ -1050,7 +1040,6 @@ mod tests {
             },
             protected: Vec::new(),
             scope: None,
-            owner_read: Vec::new(),
         }
     }
 

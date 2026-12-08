@@ -21,18 +21,6 @@ pub fn instructions(user: &str, tools: &[ToolDef], core: &Core) -> String {
     s
 }
 
-/// The hub's instructions for a member (a user who is not an admin), from the tools they are
-/// offered: no memory, which is the owner's until each person has their own.
-pub fn member_instructions(user: &str, tools: &[ToolDef]) -> String {
-    let mut s = format!(
-        "Tools hub for {user}.\n\
-         - By default, answer without tools. Use one only when the request needs data or an action.\n\
-         - You have no memory tools: nothing is kept between conversations.\n"
-    );
-    s.push_str(&tool_rules(tools));
-    s
-}
-
 /// The rules for the tools offered, and the deferred ones listed by source.
 fn tool_rules(tools: &[ToolDef]) -> String {
     let mut s = String::new();

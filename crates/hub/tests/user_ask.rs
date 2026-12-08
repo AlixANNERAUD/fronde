@@ -3,7 +3,7 @@ use fronde_hub::source::Tool;
 use fronde_hub::tools::{CallContext, Registry, ToolOutput};
 use fronde_hub::user::user_tools;
 use fronde_protocol::{Card, ChoiceAnswer, ChoiceOption, Field, Outcome, RequestId, Response};
-use fronde_requests::{Caller, Journal, LateAnswer, Requests, ThreadId, User};
+use fronde_requests::{Caller, Journal, LateAnswer, Requests, ThreadId};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -90,21 +90,13 @@ async fn bench() -> Bench {
 fn context() -> CallContext {
     CallContext {
         caller: Caller::Thread(fronde_requests::ThreadId::MAIN),
-        user: "alix".into(),
-        admin: true,
-        owner: true,
         topic: "conversation".into(),
         turn: Some(3),
         cancelled: tokio_util::sync::CancellationToken::new(),
     }
 }
 
-fn alix() -> User {
-    User {
-        name: "alix".into(),
-        admin: true,
-    }
-}
+const ALIX: &str = "alix";
 
 fn option(label: &str) -> Value {
     json!({"label": label, "description": format!("{label}, en bref")})
@@ -352,7 +344,7 @@ async fn user_ask_returns_typed_answers() {
         )]
         .into(),
     };
-    assert!(bench.requests.answer(id, bad, &alix()).await.is_err());
+    assert!(bench.requests.answer(id, bad, ALIX).await.is_err());
     assert!(!call.is_finished());
 
     let answer = Response::Form {
@@ -378,7 +370,7 @@ async fn user_ask_returns_typed_answers() {
         ]
         .into(),
     };
-    bench.requests.answer(id, answer, &alix()).await.unwrap();
+    bench.requests.answer(id, answer, ALIX).await.unwrap();
     assert_eq!(
         result(call).await,
         json!({"result": {"status": "answered", "answers": [
@@ -395,7 +387,7 @@ async fn user_ask_decline_and_expiry() {
     let (id, ..) = bench.card().await;
     bench
         .requests
-        .answer(id, Response::Decline, &alix())
+        .answer(id, Response::Decline, ALIX)
         .await
         .unwrap();
     assert_eq!(
@@ -438,7 +430,7 @@ async fn user_ask_retry_shows_one_card() {
         .into(),
     };
     // Whether the retry joined before or after the answer, it gets the same one.
-    bench.requests.answer(id, answer, &alix()).await.unwrap();
+    bench.requests.answer(id, answer, ALIX).await.unwrap();
     let (first, retry) = (result(first).await, result(retry).await);
     assert_eq!(first, retry);
     assert_eq!(first["result"]["answers"][0]["selected"], json!(["Seerr"]));
@@ -474,7 +466,7 @@ async fn user_ask_reused_id_gets_no_old_answer() {
         )]
         .into(),
     };
-    bench.requests.answer(id, answer, &alix()).await.unwrap();
+    bench.requests.answer(id, answer, ALIX).await.unwrap();
     result(first).await;
     // Once that one is answered, the other question gets its own card, not the old answer.
     let second = bench.ask(other);
@@ -585,7 +577,7 @@ async fn cut_tool_call_answer_is_delivered_late() {
     assert!(bench.late.lock().unwrap().is_empty());
     bench
         .requests
-        .answer(id, pick("Seerr"), &alix())
+        .answer(id, pick("Seerr"), ALIX)
         .await
         .unwrap();
     let late = bench.late.lock().unwrap().clone();
@@ -612,7 +604,7 @@ async fn cut_tool_call_answer_is_delivered_late() {
     cut.cancel();
     assert_eq!(result(call).await["result"]["status"], "cancelled");
     assert_eq!(
-        bench.requests.answer(id, pick("Seerr"), &alix()).await,
+        bench.requests.answer(id, pick("Seerr"), ALIX).await,
         Err(fronde_requests::Refusal::Closed)
     );
     assert_eq!(bench.late.lock().unwrap().len(), 1);

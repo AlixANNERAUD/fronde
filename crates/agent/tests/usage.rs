@@ -11,7 +11,6 @@ use fronde_agent::provider::Provider;
 use fronde_agent::threads::Threads;
 use fronde_agent::usage::{RateLimited, UsageBook, read_usage};
 use fronde_protocol::usage::{AccountUsage, LimitStatus, Window, WindowKind};
-use fronde_requests::User;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -35,7 +34,6 @@ fn spec(usage: Option<Arc<UsageBook>>) -> AgentSpec {
         system_prompt: "You are Fronde.".into(),
         builtin_tools: Vec::new(),
         usage,
-        owners_grants: true,
         account: Some("claude".into()),
     }
 }
@@ -137,7 +135,6 @@ async fn readings_go_to_the_agents_account() {
         ..FakeScript::default()
     };
     let spec = AgentSpec {
-        owners_grants: true,
         account: Some("claude:lea".into()),
         ..spec(Some(book.clone()))
     };
@@ -343,13 +340,6 @@ async fn other_prompt_errors_unchanged() {
 
 // Through the threads: what the owner sees, and what is kept.
 
-fn alix() -> User {
-    User {
-        name: "alix".into(),
-        admin: true,
-    }
-}
-
 fn connector(script: FakeScript) -> Connector {
     Arc::new(move |spec: &AgentSpec, resume, events| {
         let (spec, script) = (spec.clone(), script.clone());
@@ -364,7 +354,7 @@ fn connector(script: FakeScript) -> Connector {
 async fn open(dir: &Path, script: FakeScript) -> (Arc<Threads>, Arc<UsageBook>) {
     let db = fronde_db::open(dir).await.unwrap();
     let book = UsageBook::load(db.clone(), &["claude".to_owned()]).await;
-    let threads = Threads::open(db, dir, spec(Some(book.clone())), connector(script), alix())
+    let threads = Threads::open(db, dir, spec(Some(book.clone())), connector(script))
         .await
         .unwrap();
     (threads, book)

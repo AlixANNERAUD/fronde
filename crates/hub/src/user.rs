@@ -229,19 +229,12 @@ async fn user_secret(asking: &Asking, context: CallContext, args: SecretArgs) ->
         Ok(checked) => checked,
         Err(message) => return ToolOutput::error(message),
     };
-    // The stored secrets serve the owner's components: anyone else's secret is kept for the
-    // conversation only, and their agent learns nothing of the names stored.
-    if !context.owner
-        && let Card::Secret { remember, .. } = &mut card
-    {
-        *remember = None;
-    }
     if let Card::Secret {
         remember: Some(remember),
         ..
     } = &mut card
     {
-        // A person's provider sign-in is stored by `fronde secret set` alone.
+        // A provider account's sign-in is stored by `fronde secret set` alone.
         if requests.reserved(&remember.name, &remember.origin) {
             return ToolOutput::error(format!(
                 "remember {:?} for {} is a provider account's sign-in, which no card keeps; ask without remember, or pick another name for another origin",
@@ -273,7 +266,6 @@ async fn user_secret(asking: &Asking, context: CallContext, args: SecretArgs) ->
         caller: context.caller.clone(),
         client_request_id: args.client_request_id,
         card,
-        for_user: context.user.clone(),
         admin_only: false,
         timeout,
         // A question or secret outlives the call: a late answer reaches the thread's agent.
@@ -470,7 +462,6 @@ async fn user_ask(asking: &Asking, context: CallContext, args: AskArgs) -> ToolO
         caller: context.caller.clone(),
         client_request_id: args.client_request_id,
         card,
-        for_user: context.user.clone(),
         admin_only: false,
         timeout,
         // A question or secret outlives the call: a late answer reaches the thread's agent.

@@ -1,9 +1,8 @@
 # Use several conversations
 
 Fronde keeps several conversations, called threads, each with its own agent, history and files.
-The chat you land on at `/` is your home conversation; it is always there and is never archived.
-For the owner (`[data] user`) it is the main thread, thread 1. Anyone else gets a conversation of
-their own there, made the first time they open `/`, which only they (and an admin) see.
+The chat you land on at `/` is the main thread, thread 1; it is always there and is never
+archived.
 
 ## Open the list
 

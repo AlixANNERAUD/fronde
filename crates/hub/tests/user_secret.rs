@@ -4,7 +4,7 @@ use fronde_db::master_key::Backends;
 use fronde_hub::tools::{CallContext, Registry, ToolOutput};
 use fronde_hub::user::user_tools;
 use fronde_protocol::{Card, Keep, Outcome, Remember, RequestId, Response, SecretValue};
-use fronde_requests::{Caller, Journal, Requests, SecretStore, User};
+use fronde_requests::{Caller, Journal, Requests, SecretStore};
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -91,21 +91,13 @@ async fn bench_reserving(names: &[&str], origins: &[&str]) -> Bench {
 fn context() -> CallContext {
     CallContext {
         caller: Caller::Thread(fronde_requests::ThreadId::MAIN),
-        user: "alix".into(),
-        admin: true,
-        owner: true,
         topic: "conversation".into(),
         turn: Some(3),
         cancelled: tokio_util::sync::CancellationToken::new(),
     }
 }
 
-fn alix() -> User {
-    User {
-        name: "alix".into(),
-        admin: true,
-    }
-}
+const ALIX: &str = "alix";
 
 fn args() -> Value {
     json!({
@@ -281,7 +273,7 @@ async fn user_secret_returns_a_reference_not_the_value() {
     let (id, _, _) = bench.card().await;
     bench
         .requests
-        .answer(id, secret(CANARY, Keep::Conversation), &alix())
+        .answer(id, secret(CANARY, Keep::Conversation), ALIX)
         .await
         .unwrap();
     let out = output(call).await;
@@ -324,7 +316,7 @@ async fn a_reference_stays_in_its_thread() {
     let (id, _, _) = bench.card().await;
     bench
         .requests
-        .answer(id, secret(CANARY, Keep::Conversation), &alix())
+        .answer(id, secret(CANARY, Keep::Conversation), ALIX)
         .await
         .unwrap();
     let value = result(call).await;
@@ -365,7 +357,7 @@ async fn user_secret_returns_the_stored_name() {
     );
     bench
         .requests
-        .answer(id, secret(CANARY, Keep::Stored), &alix())
+        .answer(id, secret(CANARY, Keep::Stored), ALIX)
         .await
         .unwrap();
     let out = output(call).await;
@@ -424,7 +416,7 @@ async fn user_secret_decline_expiry_and_cancel() {
     let (id, _, _) = bench.card().await;
     bench
         .requests
-        .answer(id, Response::Decline, &alix())
+        .answer(id, Response::Decline, ALIX)
         .await
         .unwrap();
     let out = result(call).await;
@@ -454,7 +446,7 @@ async fn user_secret_decline_expiry_and_cancel() {
     assert_eq!(
         bench
             .requests
-            .answer(id, secret(CANARY, Keep::Conversation), &alix())
+            .answer(id, secret(CANARY, Keep::Conversation), ALIX)
             .await,
         Err(fronde_requests::Refusal::Closed)
     );
@@ -471,7 +463,7 @@ async fn user_secret_decline_expiry_and_cancel() {
     assert!(bench.requests.is_late(id).await.unwrap());
     bench
         .requests
-        .answer(id, Response::Decline, &alix())
+        .answer(id, Response::Decline, ALIX)
         .await
         .unwrap();
     assert!(bench.ephemeral.is_empty());

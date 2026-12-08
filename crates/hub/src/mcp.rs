@@ -3,8 +3,8 @@
 use crate::Hub;
 use crate::guide::instructions;
 use crate::tools::CallContext;
-use crate::tools::{ToolDef, anyone_may_use};
-use fronde_requests::{Caller, ThreadId, User};
+use crate::tools::ToolDef;
+use fronde_requests::{Caller, ThreadId};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     InitializeRequestParams, InitializeResult, ListToolsResult, PaginatedRequestParams,
@@ -15,7 +15,7 @@ use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde_json::Value;
 use std::sync::Arc;
 
-/// The stream where the owner sees what outside clients ask: the main thread's.
+/// The stream where the user sees what outside clients ask: the main thread's.
 pub const TOPIC: &str = "conversation";
 
 /// Who holds the bearer token of an HTTP request to `/mcp`, as the server's gate found it and
@@ -24,13 +24,11 @@ pub const TOPIC: &str = "conversation";
 pub enum McpCaller {
     /// The agent of thread `id`, known by the token its process was given; `topic` is the
     /// thread's stream and `turn` the seq of its running turn's user message. Nothing else in a
-    /// request (arguments, headers, `clientInfo`, `_meta`) names a thread. `user` is the
-    /// thread's owner, from its row: the agent acts for them.
+    /// request (arguments, headers, `clientInfo`, `_meta`) names a thread.
     Thread {
         id: ThreadId,
         topic: String,
         turn: Option<u64>,
-        user: User,
     },
     /// Any other MCP client, holding `server.token`.
     Outside,
@@ -58,13 +56,8 @@ impl HubServer {
             .and_then(|parts| parts.extensions.get::<McpCaller>())
             .cloned()
             .unwrap_or(McpCaller::Outside);
-        let (caller, topic, turn, user) = match holder {
-            McpCaller::Thread {
-                id,
-                topic,
-                turn,
-                user,
-            } => (Caller::Thread(id), topic, turn, user),
+        let (caller, topic, turn) = match holder {
+            McpCaller::Thread { id, topic, turn } => (Caller::Thread(id), topic, turn),
             McpCaller::Outside => {
                 let name = context
                     .peer
@@ -72,32 +65,14 @@ impl HubServer {
                     .map(|info| info.client_info.name.trim().to_owned())
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| "MCP".to_owned());
-                (Caller::Mcp(name), TOPIC.to_owned(), None, self.owner())
+                (Caller::Mcp(name), TOPIC.to_owned(), None)
             }
         };
-        let owner = user.name == self.hub.config.data.user;
         CallContext {
             caller,
-            user: user.name,
-            admin: user.admin,
-            owner,
             topic,
             turn,
             cancelled: context.ct.clone(),
-        }
-    }
-
-    /// The owner, `[data] user`, an admin: whom `server.token` acts for.
-    fn owner(&self) -> User {
-        let name = &self.hub.config.data.user;
-        User {
-            name: name.clone(),
-            admin: self
-                .hub
-                .config
-                .users()
-                .get(name)
-                .is_none_or(|user| user.admin),
         }
     }
 
@@ -109,26 +84,23 @@ impl HubServer {
         }
     }
 
-    /// The tools `context` is offered among `tools`: anyone but the owner only those
-    /// [`anyone_may_use`] allows, which the registry checks again at the call.
+    /// The tools `context` is offered among `tools`.
     async fn offered(&self, context: &CallContext, tools: Vec<ToolDef>) -> Vec<ToolDef> {
         let delegates = self.delegates(&context.caller).await;
         tools
             .into_iter()
             .filter(|d| Self::offers(&d.name, &context.caller, delegates))
-            .filter(|d| context.owner || anyone_may_use(d))
             .collect()
     }
 
-    /// The hub's instructions for the user `context` acts for, from the tools it is offered: the
-    /// owner's hold the memory, which is theirs; anyone else's hold none of it.
+    /// The hub's instructions for `context`, from the tools it is offered.
     async fn instructions_for(&self, context: &CallContext) -> String {
         let tools = self.offered(context, self.hub.registry.all()).await;
-        if context.owner {
-            instructions(&context.user, &tools, &self.hub.memory.core_now())
-        } else {
-            crate::guide::member_instructions(&context.user, &tools)
-        }
+        instructions(
+            &self.hub.config.data.user,
+            &tools,
+            &self.hub.memory.core_now(),
+        )
     }
 
     /// Whether `caller` is offered the tool `name`: the `threads_*` and `integrations_*` tools
@@ -403,7 +375,6 @@ mod tests {
             |context: CallContext, _: serde_json::Value| async move {
                 ToolOutput::ok(serde_json::json!({
                     "caller": context.caller.id(),
-                    "user": context.user,
                     "topic": context.topic,
                     "turn": context.turn,
                 }))
@@ -436,7 +407,6 @@ mod tests {
             value["result"],
             serde_json::json!({
                 "caller": "mcp:Codex",
-                "user": "alix",
                 "topic": "conversation",
                 "turn": null,
             })

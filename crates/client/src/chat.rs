@@ -126,8 +126,6 @@ pub struct Chat {
     generation: u32,
     /// Whom the page is signed in as, from the server's hello.
     viewer: Option<String>,
-    /// That user is an admin, who may keep a secret for good.
-    admin: bool,
     /// The thread whose log this is, to name in the hello; `None` for the main thread of a page
     /// that knows nothing of threads.
     thread: Option<ThreadId>,
@@ -159,11 +157,6 @@ impl Chat {
         self.running
     }
 
-    /// Whether the page's user is an admin, as the server's hello said.
-    pub fn admin(&self) -> bool {
-        self.admin
-    }
-
     /// The log the rows come from, to name in the next hello.
     pub fn log_id(&self) -> Option<&str> {
         self.log_id.as_deref()
@@ -176,9 +169,7 @@ impl Chat {
                 log_id,
                 last_seq,
                 user,
-                admin,
                 thread: _,
-                home: _,
             } => {
                 // Another log, or one shorter than what the page shows (deleted and started
                 // again): what the page shows is gone, the server replays the whole new log.
@@ -193,7 +184,6 @@ impl Chat {
                 }
                 self.log_id = Some(log_id.clone());
                 self.viewer = user.clone();
-                self.admin = *admin;
             }
             ServerMsg::Entry(entry) => self.apply_entry(entry.clone()),
             ServerMsg::Refused { id, reason } => {
@@ -529,9 +519,7 @@ mod tests {
             log_id: log_id.into(),
             last_seq,
             user: None,
-            admin: false,
             thread: None,
-            home: None,
         }
     }
 
@@ -978,17 +966,14 @@ mod tests {
     }
 
     #[test]
-    fn secret_request_closes_saved_and_admin_comes_from_hello() {
+    fn secret_request_closes_saved() {
         let mut chat = Chat::default();
         chat.apply(&ServerMsg::Hello {
             log_id: "a".into(),
             last_seq: 0,
             user: Some("alix".into()),
-            admin: true,
             thread: None,
-            home: None,
         });
-        assert!(chat.admin());
         let card = Card::Secret {
             label: "Mot de passe".into(),
             reason: "Pour l'agenda.".into(),
@@ -1033,9 +1018,6 @@ mod tests {
             request_status(&chat, 1),
             (RequestStatus::Closed(saved), None)
         );
-        // Another hello says who the page is now.
-        chat.apply(&hello("a", 3));
-        assert!(!chat.admin());
     }
 
     #[test]
@@ -1116,11 +1098,8 @@ mod tests {
             log_id: "a".into(),
             last_seq: 0,
             user: Some("alix".into()),
-            admin: true,
             thread: None,
-            home: None,
         });
-        assert!(chat.admin());
         apply_all(
             &mut chat,
             [

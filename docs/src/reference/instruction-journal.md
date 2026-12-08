@@ -16,7 +16,7 @@ does. Text shown only to people (card labels, page text, French chat notices) is
 
 - The persona: `system_prompt` in `crates/server/src/lib.rs`, and a sub-agent's `SYSTEM_PROMPT` in
   `crates/agent/src/threads/children.rs`.
-- The hub's MCP `instructions`: `instructions`, `member_instructions` and `tool_rules` in
+- The hub's MCP `instructions`: `instructions` and `tool_rules` in
   `crates/hub/src/guide.rs`, sent by `crates/hub/src/mcp.rs`.
 - Tool descriptions: the hub's `search_tools` and `use_tool` (`crates/hub/src/tools.rs`),
   `memory_*` (`crates/hub/src/memory/tools.rs`), `threads_*` (`crates/hub/src/threads.rs`),
@@ -106,6 +106,13 @@ the history gives no reason, the entry says so.
   Expected: a member's agent does not look for memory or promise to remember. Observed: not
   recorded. Scope: general (only Claude Code has read it). Evaluation: `hub/src/mcp.rs` and
   `server/tests/threads.rs`.
+- 2026-12-08, commit `refactor: serve one person per node`. Surface: `guide.rs`
+  `member_instructions` (removed); the setup refusal for anyone but the owner in
+  `integrations.rs`; `AdminFromMember` (`assistant.rs`) and the `threads_*` refusal for a thread
+  of a removed user (`children.rs`, both removed). Change: every agent gets the same instructions,
+  with the memory, and every tool. Rationale: one Fronde serves one person, so no agent acts for
+  anyone else. Expected: none beyond the removal. Observed: to observe. Scope: general (only
+  Claude Code has read it). Evaluation: `instructions_list_deferred_and_core`.
 
 ## Agent asks for secrets in plain chat
 
@@ -278,14 +285,18 @@ the history gives no reason, the entry says so.
   owner, not the configured user. Rationale: commit message: "each thread's cards are for its row's
   owner, its system prompt names them". Expected: the agent addresses the right person. Observed:
   not recorded. Scope: general (only Claude Code has read it). Evaluation: `server/tests/threads.rs`.
+- 2026-12-08, commit `refactor: serve one person per node`. Surface: `system_prompt`. Change: every
+  thread a user started gets the prompt for `[data] user` again, with the same wording. Rationale:
+  one Fronde serves one person. Expected: none. Observed: to observe. Scope: general (only Claude
+  Code has read it). Evaluation: none.
 
 ## Surfaces
 
 | Surface | File and symbol | Last journal entry |
 | --- | --- | --- |
-| Persona | `crates/server/src/lib.rs` `system_prompt` | 2026-11-18 |
+| Persona | `crates/server/src/lib.rs` `system_prompt` | 2026-12-08 |
 | Sub-agent persona | `crates/agent/src/threads/children.rs` `SYSTEM_PROMPT` | 2026-11-17 |
-| MCP instructions | `crates/hub/src/guide.rs` `instructions`, `member_instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-11-18 |
+| MCP instructions | `crates/hub/src/guide.rs` `instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-12-08 |
 | `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools` | 2026-11-16 |
 | Unknown tool answer | `crates/hub/src/tools.rs` `unknown_tool` | 2026-11-18 |
 | `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-11-16 |

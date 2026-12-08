@@ -1396,9 +1396,7 @@ async fn check_prints_usage_per_account() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     fronde_hub::private::write(path.join("token"), TOKEN).unwrap();
-    fronde_hub::private::write(path.join("alix.password"), "correct horse battery staple\n")
-        .unwrap();
-    fronde_hub::private::write(path.join("marie.password"), "un autre mot de passe\n").unwrap();
+    fronde_hub::private::write(path.join("password"), "correct horse battery staple\n").unwrap();
     fronde_hub::private::write(path.join("alix.token"), "token-of-alix\n").unwrap();
     fronde_hub::private::write(path.join("marie.token"), "token-of-marie\n").unwrap();
     let data = path.join("data");
@@ -1407,8 +1405,7 @@ async fn check_prints_usage_per_account() {
         "[server]\ntoken = {{ file = \"token\" }}\n[data]\ndir = {:?}\nuser = \"alix\"\n\
              timezone = \"Europe/Paris\"\n\
              [secrets]\nbackend = \"file\"\nmaster_key = {{ file = \"master.key\" }}\n[web]\n\
-             [users.alix]\nadmin = true\npassword = {{ file = \"alix.password\" }}\n\
-             [users.marie]\npassword = {{ file = \"marie.password\" }}\n\
+             password = {{ file = \"password\" }}\n\
              [accounts.alix]\nprovider = \"claude\"\ndefault = true\n\
              oauth_token = {{ file = \"alix.token\" }}\n\
              [accounts.marie]\nprovider = \"claude\"\n\
@@ -1476,7 +1473,7 @@ fn check_with(
     )
 }
 
-/// `fronde check` prints one line per account: its provider and owner, where its token comes
+/// `fronde check` prints one line per account: its provider, where its token comes
 /// from and whether it reads; never the token. The legacy form is read as one account.
 #[tokio::test]
 async fn check_reports_each_account() {
@@ -1522,7 +1519,7 @@ async fn check_reports_each_account() {
         "{shown}"
     );
 
-    // A declared account whose token is stored: missing, it fails the check, for the owner.
+    // A declared account whose token is stored: missing, it fails the check, for the default.
     let declared = format!(
         "{}[accounts.alix]\nprovider = \"claude\"\n\
          oauth_token = {{ stored = \"claude_alix\" }}\n",
@@ -1588,39 +1585,19 @@ async fn check_reports_each_account() {
     assert!(!shown.contains(ALIX), "{shown}");
 }
 
-/// `fronde check` lists who signs in and each account; the stored token of an account that is
-/// not the default, not stored yet, is a warning, not a failure. No password or token is
-/// printed.
+/// The stored token of an account that is not the default, not stored yet, is a warning, not a
+/// failure. No token is printed.
 #[tokio::test]
-async fn check_lists_users_and_their_accounts() {
+async fn check_warns_about_an_account_token_not_stored() {
     const ALIX: &str = "token-of-alix";
     let dir = tempfile::tempdir().unwrap();
     let (path, data) = with_web(dir.path());
-    let legacy = std::fs::read_to_string(&path).unwrap();
-
-    // The legacy form: the one user, an admin.
-    let (code, shown) = check_with(&path, &legacy, None);
-    assert_eq!(code, Some(0), "{shown}");
-    assert!(shown.contains("\nusers: me (admin)\n"), "{shown}");
-
-    for (name, value) in [
-        ("alix", "password-of-alix"),
-        ("marie", "password-of-marie"),
-        ("paul", "password-of-paul"),
-    ] {
-        fronde_hub::private::write(dir.path().join(format!("{name}.password")), value).unwrap();
-    }
-    let people = format!(
-        "{}[users.alix]\nadmin = true\npassword = {{ file = \"alix.password\" }}\n\
-         [users.marie]\npassword = {{ file = \"marie.password\" }}\n\
-         [users.paul]\npassword = {{ file = \"paul.password\" }}\n\
-         [accounts.alix]\nprovider = \"claude\"\ndefault = true\n\
+    let accounts = format!(
+        "{}[accounts.alix]\nprovider = \"claude\"\ndefault = true\n\
          oauth_token = {{ stored = \"claude_alix\" }}\n\
-         [accounts.marie]\nprovider = \"claude\"\n\
-         oauth_token = {{ stored = \"claude_marie\" }}\n",
-        legacy
-            .replace("[data]\n", "[data]\nuser = \"alix\"\n")
-            .replace("password = { file = \"password\" }\n", "")
+         [accounts.family]\nprovider = \"claude\"\n\
+         oauth_token = {{ stored = \"claude_family\" }}\n",
+        std::fs::read_to_string(&path).unwrap()
     );
     store_secret(
         &data,
@@ -1630,32 +1607,8 @@ async fn check_lists_users_and_their_accounts() {
         ALIX,
     )
     .await;
-    // Two people never share a password file: Paul reading Marie's is refused.
-    let shared = people.replace("\"paul.password\"", "\"marie.password\"");
-    let (code, shown) = check_with(&path, &shared, None);
-    assert_eq!(code, Some(1), "{shown}");
-    assert!(
-        shown.contains(
-            "[users.marie] password and [users.paul] password both read their secret from the \
-             file"
-        ),
-        "{shown}"
-    );
-    // Nor the same value in two files.
-    fronde_hub::private::write(dir.path().join("paul.password"), "password-of-marie").unwrap();
-    let (code, shown) = check_with(&path, &people, None);
-    assert_eq!(code, Some(1), "{shown}");
-    assert!(
-        shown.contains("[users.marie] password and [users.paul] password hold the same value"),
-        "{shown}"
-    );
-    fronde_hub::private::write(dir.path().join("paul.password"), "password-of-paul").unwrap();
-    let (code, shown) = check_with(&path, &people, None);
+    let (code, shown) = check_with(&path, &accounts, None);
     assert_eq!(code, Some(0), "{shown}");
-    assert!(
-        shown.contains("\nusers: alix (admin), marie, paul\n"),
-        "{shown}"
-    );
     assert!(
         shown.contains(
             "account alix (claude, default): stored secret claude_alix opens, for \
@@ -1665,55 +1618,26 @@ async fn check_lists_users_and_their_accounts() {
     );
     assert!(
         shown.contains(
-            "account marie (claude): warning: stored secret claude_marie not stored \
-             yet: store it with `fronde secret set claude_marie --origin \
+            "account family (claude): warning: stored secret claude_family not stored \
+             yet: store it with `fronde secret set claude_family --origin \
              https://api.anthropic.com --config <your fronde.toml>`"
         ),
         "{shown}"
     );
-    for secret in [
-        ALIX,
-        "password-of-alix",
-        "password-of-marie",
-        "password-of-paul",
-    ] {
-        assert!(!shown.contains(secret), "{secret}: {shown}");
-    }
+    assert!(!shown.contains(ALIX), "{shown}");
     // With accounts, a sign-in variable Fronde inherits and no account names stops the
     // check, named, its value never shown.
-    let (code, shown) = check_with(&path, &people, Some(ALIX));
+    let (code, shown) = check_with(&path, &accounts, Some(ALIX));
     assert_eq!(code, Some(1), "{shown}");
     assert!(
         shown.contains("Fronde's environment holds CLAUDE_CODE_OAUTH_TOKEN")
             && !shown.contains(ALIX),
         "{shown}"
     );
-    // A stored token holding a password's value is refused too.
-    store_secret(
-        &data,
-        &dir.path().join("master.key"),
-        "claude_marie",
-        "https://api.anthropic.com",
-        "password-of-paul",
-    )
-    .await;
-    let (code, shown) = check_with(&path, &people, None);
-    assert_eq!(code, Some(1), "{shown}");
-    assert!(
-        shown.contains("[users.paul] password and account marie: oauth_token hold the same value")
-            && !shown.contains("password-of-paul"),
-        "{shown}"
-    );
-
-    // A member's password that does not read fails the check, naming its key.
-    std::fs::remove_file(dir.path().join("marie.password")).unwrap();
-    let (code, shown) = check_with(&path, &people, None);
-    assert_eq!(code, Some(1), "{shown}");
-    assert!(shown.contains("[users.marie] password"), "{shown}");
 }
 
-/// `fronde check` says when the agent runs unconfined, which only one person with one account
-/// may choose: with a second person, an admin too, it fails naming the key.
+/// `fronde check` says when the agent runs unconfined, which only a configuration with one
+/// account may choose: with a second account it fails naming the key.
 #[test]
 fn check_says_who_may_run_an_unconfined_agent() {
     let dir = tempfile::tempdir().unwrap();
@@ -1727,204 +1651,18 @@ fn check_says_who_may_run_an_unconfined_agent() {
     assert!(
         shown.lines().any(|line| line
             == "agent sandbox: off ([agent] sandbox = false): the agent runs unconfined, which \
-                only one person with one account may choose"),
+                only a configuration with one account may choose"),
         "{shown}"
     );
-    for name in ["alix", "lea"] {
-        fronde_hub::private::write(
-            dir.path().join(format!("{name}.password")),
-            format!("password-of-{name}"),
-        )
-        .unwrap();
-    }
     let two = alone
-        .replace("[data]\n", "[data]\nuser = \"alix\"\n")
-        .replace("[web]\npassword = { file = \"password\" }\n", "[web]\n")
-        + "[users.alix]\nadmin = true\npassword = { file = \"alix.password\" }\n\
-           [users.lea]\nadmin = true\npassword = { file = \"lea.password\" }\n";
+        + "[accounts.alix]\nprovider = \"claude\"\ndefault = true\n\
+           oauth_token = { env = \"FRONDE_TEST_ALIX\" }\n\
+           [accounts.family]\nprovider = \"claude\"\n\
+           oauth_token = { env = \"FRONDE_TEST_FAMILY\" }\n";
     let (code, shown) = check_with(&path, &two, None);
     assert_eq!(code, Some(1), "{shown}");
     assert!(
-        shown.contains("[agent] sandbox = false with [users.alix] and [users.lea]"),
+        shown.contains("[agent] sandbox = false with [accounts."),
         "{shown}"
     );
-}
-
-/// `fronde threads reassign`: refused while Fronde runs and for anyone not configured; once
-/// stopped, a removed person's conversations go back to them.
-#[tokio::test]
-async fn threads_reassign_from_the_command_line() {
-    use fronde_agent::threads::{StartedBy, Threads};
-    let dir = tempfile::tempdir().unwrap();
-    let (path, data) = with_web(dir.path());
-    for name in ["alix", "paul"] {
-        fronde_hub::private::write(
-            dir.path().join(format!("{name}.password")),
-            format!("password-of-{name}"),
-        )
-        .unwrap();
-    }
-    let people = |paul: bool| {
-        let mut text = std::fs::read_to_string(dir.path().join("fronde.toml.base")).unwrap();
-        if paul {
-            text.push_str("[users.paul]\npassword = { file = \"paul.password\" }\n");
-        }
-        text
-    };
-    std::fs::write(
-        dir.path().join("fronde.toml.base"),
-        std::fs::read_to_string(&path)
-            .unwrap()
-            .replace("[data]\n", "[data]\nuser = \"alix\"\n")
-            .replace("[web]\npassword = { file = \"password\" }\n", "[web]\n")
-            + "[users.alix]\nadmin = true\npassword = { file = \"alix.password\" }\n",
-    )
-    .unwrap();
-    std::fs::write(&path, people(true)).unwrap();
-    // Paul's thread, made as `serve` makes it.
-    let config = fronde_hub::config::load(&path).unwrap();
-    fronde_hub::private::prepare_data_dir(&data).unwrap();
-    let dirs = fronde_agent::threads::thread_dirs(&data, fronde_agent::threads::ThreadId::MAIN);
-    let spec = fronde_agent::acp::AgentSpec {
-        thread: fronde_agent::threads::ThreadId::MAIN,
-        provider: &fronde_agent::provider::Provider::CLAUDE,
-        command: vec!["claude-agent-acp".into()],
-        env: Vec::new(),
-        cwd: dirs.work,
-        home: dirs.home,
-        hub_url: "http://127.0.0.1:1/mcp".into(),
-        hub_token: secrecy::SecretString::from(String::new()),
-        oauth_token: None,
-        system_prompt: String::new(),
-        builtin_tools: Vec::new(),
-        usage: None,
-        owners_grants: true,
-        account: None,
-    };
-    let connector: fronde_agent::assistant::Connector = std::sync::Arc::new(
-        |_: &fronde_agent::acp::AgentSpec,
-         _: Option<String>,
-         _: tokio::sync::mpsc::UnboundedSender<fronde_agent::acp::AgentEvent>| {
-            Box::pin(async {
-                Err::<fronde_agent::acp::AgentClient, _>(anyhow::anyhow!("no agent in this test"))
-            })
-        },
-    );
-    let threads = Threads::open_for(
-        fronde_db::open(&data).await.unwrap(),
-        &data,
-        spec,
-        connector,
-        fronde_agent::threads::People {
-            users: config.users(),
-            owner: "alix".into(),
-            prompt: None,
-            accounts: fronde_agent::threads::Accounts::default(),
-        },
-        fronde_agent::threads::Budget::default(),
-    )
-    .await
-    .unwrap();
-    let his = threads
-        .create("paul", StartedBy::User, None, "La sienne")
-        .await
-        .unwrap()
-        .id;
-    drop(threads);
-    // Paul leaves; `serve` buries his threads.
-    std::fs::write(&path, people(false)).unwrap();
-    let mut config = fronde_hub::config::load(&path).unwrap();
-    config.server.listen = "127.0.0.1:0".parse().unwrap();
-    let (_, server) = fronde::start(config).await.unwrap();
-    let owner = || {
-        let data = data.clone();
-        async move {
-            use sea_orm::EntityTrait;
-            let db = fronde_db::open(&data).await.unwrap();
-            fronde_entity::threads::Entity::find_by_id(his.0)
-                .one(&db)
-                .await
-                .unwrap()
-                .unwrap()
-                .owner
-        }
-    };
-    assert_eq!(owner().await, "removed:paul");
-    std::fs::write(&path, people(true)).unwrap();
-    let reassign = |to: &str| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_fronde"))
-            .env("FRONDE_KEYCHAIN", "off")
-            .args([
-                "threads",
-                "reassign",
-                "--from",
-                "removed:paul",
-                "--to",
-                to,
-                "--config",
-            ])
-            .arg(&path)
-            .output()
-            .unwrap();
-        (
-            out.status.code(),
-            format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ),
-        )
-    };
-    let (code, shown) = reassign("paul");
-    assert_eq!(code, Some(1), "{shown}");
-    assert!(shown.contains("Stop it first"), "{shown}");
-    server.abort();
-    let _ = server.await;
-    // `fronde check` counts what is kept of people gone.
-    let (code, shown) = check_with(&path, &people(true), None);
-    assert_eq!(code, Some(0), "{shown}");
-    assert!(
-        shown.contains(
-            "\nkept: 0 agent director(y/ies) set aside from earlier owners (*.previous-*, \
-             threads/<id>.old-*); 1 thread(s) of people no longer configured"
-        ),
-        "{shown}"
-    );
-    let (code, shown) = reassign("zoe");
-    assert_eq!(code, Some(1), "{shown}");
-    assert!(
-        shown.contains("--to \"zoe\" is not a user; name one of: alix, paul"),
-        "{shown}"
-    );
-    assert_eq!(owner().await, "removed:paul");
-    let (code, shown) = reassign("paul");
-    assert_eq!(code, Some(0), "{shown}");
-    assert!(
-        shown.contains("gave 1 thread(s) of removed:paul to paul"),
-        "{shown}"
-    );
-    assert_eq!(owner().await, "paul");
-}
-
-/// The agent directories set aside from earlier owners are counted, wherever they are kept.
-#[test]
-fn check_counts_the_directories_set_aside() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path();
-    for kept in [
-        "home.previous-me-20261120T000000.000000Z",
-        "agent.previous-me-20261120T000000.000000Z",
-        "threads/3.old-20261120T000000.000000Z",
-        "threads/4/home.previous-paul-20261120T000000.000000Z",
-        "threads/4/work.previous-paul-20261120T000000.000000Z",
-        // Not set aside: the threads' own and the main thread's.
-        "threads/4/home",
-        "threads/4/work",
-        "home",
-        "agent",
-    ] {
-        std::fs::create_dir_all(data.join(kept)).unwrap();
-    }
-    assert_eq!(fronde::check::earlier_dirs(data), 5);
-    assert_eq!(fronde::check::earlier_dirs(&data.join("nothing")), 0);
 }

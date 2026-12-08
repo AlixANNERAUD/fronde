@@ -145,45 +145,6 @@ async fn sign_in(addr: SocketAddr) -> String {
     cookie.split(';').next().unwrap().to_owned()
 }
 
-const MARIE_PASSWORD: &str = "password-of-marie";
-
-/// `[users]` Alix, the owner and an admin, with [`PASSWORD`], and marie, a member, with
-/// [`MARIE_PASSWORD`], each with a Claude account of their own, checked as `fronde serve` loads
-/// the file.
-fn two_people(dir: &Path) -> fronde_hub::config::Config {
-    people(dir, true)
-}
-
-/// [`two_people`], marie left out of `[users]` (and her account with her) unless `marie`.
-fn people(dir: &Path, marie: bool) -> fronde_hub::config::Config {
-    // Writes the server's token and the owner's password.
-    config(dir, false);
-    for (file, value) in [
-        ("marie.password", MARIE_PASSWORD),
-        ("alix.token", "token-of-alix"),
-        ("marie.token", "token-of-marie"),
-    ] {
-        fronde_hub::private::write(dir.join(file), value).unwrap();
-    }
-    let mut toml = "[server]\nlisten = \"127.0.0.1:0\"\ntoken = { file = \"token\" }\n\
-         [data]\ndir = \"data\"\ntimezone = \"Europe/Paris\"\nuser = \"Alix\"\n\
-         [memory]\ngit = false\n\
-         [secrets]\nbackend = \"file\"\nmaster_key = { file = \"master.key\" }\n\
-         [web]\n\
-         [users.Alix]\nadmin = true\npassword = { file = \"password\" }\n\
-         [accounts.alix]\nprovider = \"claude\"\ndefault = true\n\
-         oauth_token = { file = \"alix.token\" }\n"
-        .to_owned();
-    if marie {
-        toml.push_str(
-            "[users.marie]\npassword = { file = \"marie.password\" }\n\
-             [accounts.marie]\nprovider = \"claude\"\n\
-             oauth_token = { file = \"marie.token\" }\n",
-        );
-    }
-    fronde_hub::config::load_str(&toml, dir).unwrap()
-}
-
 /// Posts the sign-in form with `name` and `password`.
 async fn post_sign_in(addr: SocketAddr, name: &str, password: &str) -> reqwest::Response {
     let body = form_body(&[("name", name), ("password", password)]);
@@ -304,7 +265,6 @@ async fn hello(socket: &mut Socket, last_seq: u64, log_id: Option<&str>) -> (Str
             last_seq,
             log_id,
             thread: None,
-            list: false,
         },
     )
     .await;
@@ -394,47 +354,6 @@ async fn sign_in_sets_session_and_wrong_password_refused() {
     assert_eq!(get(addr, "/", Some(cookie)).await.status(), 303);
 }
 
-/// With `[users]` and `[accounts]`, a password opens only its own person's name: marie's
-/// password without her name, or with the owner's, opens nothing, and the owner's agents sign in
-/// with the owner's account.
-#[tokio::test]
-async fn a_password_signs_in_only_its_own_person() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path();
-    let (connector, seen) = fake_connector();
-    let addr = start_with(two_people(path), connector, &site(path)).await;
-
-    for (name, password) in [
-        ("", MARIE_PASSWORD),
-        ("Alix", MARIE_PASSWORD),
-        ("", PASSWORD),
-    ] {
-        let refused = post_sign_in(addr, name, password).await;
-        assert_eq!(refused.headers()[LOCATION], "/sign-in?error=1", "{name:?}");
-        assert!(refused.headers().get(SET_COOKIE).is_none());
-    }
-    sign_in_as(addr, "marie", MARIE_PASSWORD).await;
-    let cookie = sign_in_as(addr, "Alix", PASSWORD).await;
-    let mut socket = open_chat(addr, &cookie).await;
-    hello(&mut socket, 0, None).await;
-    say(
-        &mut socket,
-        ClientMsg::Send {
-            text: "Salut".into(),
-            thread: None,
-        },
-    )
-    .await;
-    until_turn_ended(&mut socket).await;
-    let spec = seen.lock().unwrap().clone().unwrap();
-    let read = spec.oauth_token.expect("the owner's account token");
-    let token = read().await.unwrap();
-    assert_eq!(
-        secrecy::ExposeSecret::expose_secret(&token),
-        "token-of-alix"
-    );
-}
-
 #[tokio::test]
 async fn session_is_renewed_by_use() {
     // Sessions expire after 30 days without a request, not 30 days after sign-in: each
@@ -518,7 +437,6 @@ async fn ws_send_runs_a_turn() {
             last_seq: 0,
             log_id: None,
             thread: None,
-            list: false,
         },
     )
     .await;
@@ -618,7 +536,6 @@ async fn ws_hello_replays_then_streams() {
             last_seq: 0,
             log_id: None,
             thread: None,
-            list: false,
         },
     )
     .await;
@@ -642,7 +559,6 @@ async fn ws_hello_replays_then_streams() {
             last_seq: 2,
             log_id: None,
             thread: None,
-            list: false,
         },
     )
     .await;
@@ -687,7 +603,6 @@ async fn hub_url_follows_the_listen_address() {
             last_seq: 0,
             log_id: None,
             thread: None,
-            list: false,
         },
     )
     .await;
@@ -1023,7 +938,6 @@ async fn reconnect_in_the_middle_of_an_answer_gets_the_rest_once() {
             last_seq: seen.seq,
             log_id: Some(log_id),
             thread: None,
-            list: false,
         },
     )
     .await;
@@ -1076,7 +990,6 @@ async fn hello_after_a_log_reset_replays_everything() {
             last_seq: 0,
             log_id: None,
             thread: None,
-            list: false,
         },
     )
     .await;
@@ -1096,7 +1009,6 @@ async fn hello_after_a_log_reset_replays_everything() {
             last_seq: 100,
             log_id: None,
             thread: None,
-            list: false,
         },
     )
     .await;
@@ -1127,7 +1039,6 @@ async fn relative_data_dir_gives_an_absolute_agent_cwd() {
             last_seq: 0,
             log_id: None,
             thread: None,
-            list: false,
         },
     )
     .await;
@@ -1452,7 +1363,6 @@ async fn oversized_message_closes_the_socket() {
             last_seq: 0,
             log_id: None,
             thread: None,
-            list: false,
         },
     )
     .await;
@@ -1981,7 +1891,6 @@ async fn hello_thread(
             last_seq,
             log_id: log_id.map(str::to_owned),
             thread: Some(thread),
-            list: false,
         },
     )
     .await;
@@ -2525,7 +2434,6 @@ async fn unknown_thread_is_refused() {
             last_seq: 0,
             log_id: None,
             thread: Some(unknown),
-            list: false,
         },
         ClientMsg::Send {
             text: "Salut".into(),
@@ -2644,161 +2552,6 @@ async fn old_page_still_talks_to_the_main_thread() {
         .unwrap();
 }
 
-/// A page of before homes names thread 1 in its hello at `/`, but no thread in what it sends: a
-/// `send` or `cancel` without a thread goes to the thread its socket streams, so that an admin's
-/// old tab never writes into her own home in its place, and only a socket that streams none yet
-/// writes to its user's home. A refusal of a message that named no thread names none either.
-#[tokio::test]
-async fn a_message_without_a_thread_stays_on_the_thread_streamed() {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector();
-    let addr = start_with(two_people(dir.path()), connector, &site(dir.path())).await;
-    let cookie = sign_in_as(addr, "marie", MARIE_PASSWORD).await;
-    let mut page = open_chat(addr, &cookie).await;
-    let garage = create(&mut page, "garage", "Range le garage").await;
-    hello_thread(&mut page, garage, 0, None).await;
-    until_turn_ended(&mut page).await;
-    say(
-        &mut page,
-        ClientMsg::Send {
-            text: "Et la cave".into(),
-            thread: None,
-        },
-    )
-    .await;
-    let events = events_of(until_turn_ended(&mut page).await);
-    assert_eq!(
-        events[0],
-        Event::User {
-            text: "Et la cave".into(),
-            by: None,
-        }
-    );
-    say(&mut page, ClientMsg::Cancel { thread: None }).await;
-    let quiet = until_quiet(&mut page).await;
-    assert!(
-        !quiet
-            .iter()
-            .any(|m| matches!(m, ServerMsg::ThreadRefused { .. })),
-        "{quiet:?}"
-    );
-    say(
-        &mut page,
-        ClientMsg::Archive {
-            thread: garage,
-            archived: true,
-        },
-    )
-    .await;
-    list_until(&mut page, |threads| {
-        listed(threads, garage).is_some_and(|thread| thread.archived)
-    })
-    .await;
-    say(
-        &mut page,
-        ClientMsg::Send {
-            text: "Encore".into(),
-            thread: None,
-        },
-    )
-    .await;
-    assert_eq!(
-        next_thread_refusal(&mut page).await,
-        (None, None, ARCHIVED_REFUSAL.into())
-    );
-
-    // A socket that streams nothing yet: her home, which got nothing of the above.
-    let mut fresh = open_chat(addr, &cookie).await;
-    say(
-        &mut fresh,
-        ClientMsg::Send {
-            text: "À la maison".into(),
-            thread: None,
-        },
-    )
-    .await;
-    say(&mut fresh, home_hello()).await;
-    let home = loop {
-        if let ServerMsg::Hello { home, .. } = next_message(&mut fresh).await {
-            break home.expect("her hello names her home");
-        }
-    };
-    assert_ne!(home, garage);
-    let events = events_of(until_turn_ended(&mut fresh).await);
-    assert_eq!(
-        events[0],
-        Event::User {
-            text: "À la maison".into(),
-            by: None,
-        }
-    );
-}
-
-/// A home that cannot be made costs a hello naming a thread the user may see only its `home`:
-/// the thread streams all the same. A hello naming no thread, which is for the home, is refused,
-/// naming no thread.
-#[tokio::test]
-async fn a_home_that_cannot_be_made_spares_a_hello_naming_a_thread() {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector();
-    let addr = start_with(two_people(dir.path()), connector, &site(dir.path())).await;
-    // Every home made from now on fails, as on a full disk.
-    let db = database(dir.path()).await;
-    sqlx::query(
-        "CREATE TRIGGER no_home BEFORE INSERT ON kv WHEN NEW.key = 'home' \
-         BEGIN SELECT RAISE(ABORT, 'no room for a home'); END",
-    )
-    .execute(db.get_sqlite_connection_pool())
-    .await
-    .unwrap();
-    db.close().await.unwrap();
-    let cookie = sign_in_as(addr, "marie", MARIE_PASSWORD).await;
-    let mut page = open_chat(addr, &cookie).await;
-    let garage = create(&mut page, "garage", "Range le garage").await;
-    say(
-        &mut page,
-        ClientMsg::Hello {
-            last_seq: 0,
-            log_id: None,
-            thread: Some(garage),
-            list: false,
-        },
-    )
-    .await;
-    let (thread, home) = loop {
-        match next_message(&mut page).await {
-            ServerMsg::Hello { thread, home, .. } => break (thread, home),
-            refused @ ServerMsg::ThreadRefused { .. } => panic!("refused: {refused:?}"),
-            _ => {}
-        }
-    };
-    assert_eq!((thread, home), (Some(garage), None));
-    let events = events_of(until_turn_ended(&mut page).await);
-    assert_eq!(
-        events[0],
-        Event::User {
-            text: "Range le garage".into(),
-            by: None,
-        }
-    );
-    say(&mut page, home_hello()).await;
-    let refused = loop {
-        match next_message(&mut page).await {
-            refused @ ServerMsg::ThreadRefused { .. } => break refused,
-            hello @ ServerMsg::Hello { .. } => panic!("not refused: {hello:?}"),
-            _ => {}
-        }
-    };
-    assert_eq!(
-        refused,
-        ServerMsg::ThreadRefused {
-            thread: None,
-            client_id: None,
-            reason: "Impossible pour le moment ; réessaie plus tard.".into(),
-        }
-    );
-}
-
 /// A Claude `rate_limit_info` with both windows: the 5-hour one at `session`, resetting in two
 /// hours, and the weekly one at 18 %.
 fn rate_limit(session: f64) -> serde_json::Value {
@@ -2876,534 +2629,6 @@ async fn usage_pushed_on_change() {
     assert_eq!(again, usage);
 }
 
-/// Stores a reading of `account` (its 5-hour window at `session`) in the database of `data`,
-/// as the server keeps it, before the server starts.
-async fn store_reading(data: &Path, account: &str, session: f64) {
-    use fronde_protocol::usage::{AccountUsage, LimitStatus, Window, WindowKind};
-    fronde_hub::private::create_dir_all(data).unwrap();
-    let db = fronde_db::open(data).await.unwrap();
-    let now = chrono::Utc::now();
-    let usage = AccountUsage {
-        account: account.into(),
-        known_since: now,
-        windows: vec![Window {
-            kind: WindowKind::Session,
-            used: Some(session),
-            status: Some(LimitStatus::Allowed),
-            resets_at: Some(now + chrono::TimeDelta::hours(2)),
-            as_of: now,
-            reset_since_reading: false,
-        }],
-    };
-    fronde_db::kv::set(
-        &db,
-        &format!("account/{account}"),
-        "usage",
-        serde_json::to_vec(&usage).unwrap(),
-        None,
-    )
-    .await
-    .unwrap();
-    db.close().await.unwrap();
-}
-
-/// Every message `socket` gets until a quiet moment.
-async fn until_quiet(socket: &mut Socket) -> Vec<ServerMsg> {
-    let mut seen = Vec::new();
-    drain(socket, &mut seen, Duration::from_millis(300)).await;
-    seen
-}
-
-/// A thread whose owner is no longer a user is read-only on the page: a message to it is
-/// refused, saying why, while the owner's own threads, thread 1 among them, take messages.
-#[tokio::test]
-async fn a_removed_owners_thread_refuses_messages() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path();
-    // First run: the legacy form, its one user "Alix", who starts a thread.
-    let (connector, _) = fake_connector();
-    let (addr, server) = timeout(
-        WAIT,
-        fronde::start_with(config(path, true), connector, &site(path)),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    let cookie = sign_in(addr).await;
-    let mut socket = open_chat(addr, &cookie).await;
-    hello(&mut socket, 0, None).await;
-    let theirs = create(&mut socket, "client-1", "Salut").await;
-    drop(socket);
-    server.abort();
-    let _ = server.await;
-
-    // Second run: the owner is now "alix", in [users]; "Alix" is no one.
-    let config = fronde_hub::config::load_str(
-        "[server]\nlisten = \"127.0.0.1:0\"\ntoken = { file = \"token\" }\n\
-         [data]\ndir = \"data\"\ntimezone = \"Europe/Paris\"\nuser = \"alix\"\n\
-         [memory]\ngit = false\n\
-         [secrets]\nbackend = \"file\"\nmaster_key = { file = \"master.key\" }\n\
-         [web]\n\
-         [users.alix]\nadmin = true\npassword = { file = \"password\" }\n",
-        path,
-    )
-    .unwrap();
-    let (connector, _) = fake_connector();
-    let addr = start_with(config, connector, &site(path)).await;
-    let cookie = sign_in(addr).await;
-    let mut socket = open_chat(addr, &cookie).await;
-    hello(&mut socket, 0, None).await;
-    say(
-        &mut socket,
-        ClientMsg::Send {
-            text: "Encore".into(),
-            thread: Some(theirs),
-        },
-    )
-    .await;
-    let (thread, _, reason) = next_thread_refusal(&mut socket).await;
-    assert_eq!(thread, Some(theirs));
-    assert_eq!(reason, fronde_agent::threads::Refusal::NoOwner.to_string());
-    // Thread 1 followed the owner: it takes messages.
-    say(
-        &mut socket,
-        ClientMsg::Send {
-            text: "Salut".into(),
-            thread: None,
-        },
-    )
-    .await;
-    until_turn_ended(&mut socket).await;
-}
-
-/// Every message `socket` gets until `done` returns true for one, kept in `seen`; the one that
-/// satisfied it is returned.
-async fn gather(
-    socket: &mut Socket,
-    seen: &mut Vec<ServerMsg>,
-    done: impl Fn(&ServerMsg) -> bool,
-) -> ServerMsg {
-    loop {
-        let message = next_message(socket).await;
-        seen.push(message.clone());
-        if done(&message) {
-            return message;
-        }
-    }
-}
-
-/// Every message `socket` gets within `quiet` of the one before, kept in `seen`.
-async fn drain(socket: &mut Socket, seen: &mut Vec<ServerMsg>, quiet: Duration) {
-    while let Ok(Some(Ok(message))) = timeout(quiet, socket.next()).await {
-        if let Message::Text(text) = message {
-            seen.push(serde_json::from_str(&text).unwrap());
-        }
-    }
-}
-
-/// Alix and marie signed in on a server with both, each with a socket; Alix's thread 2 made and
-/// streamed, marie's own thread made. Alix's agent sends a usage reading at each turn.
-struct TwoPages {
-    addr: SocketAddr,
-    alix: Socket,
-    marie: Socket,
-    alix_thread: ThreadId,
-    marie_thread: ThreadId,
-    /// Her home conversation, made by her first hello that was not refused.
-    marie_home: ThreadId,
-    /// Everything marie's socket got.
-    seen: Vec<ServerMsg>,
-    _dir: tempfile::TempDir,
-}
-
-async fn two_pages() -> TwoPages {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector_with(FakeScript {
-        updates: vec![
-            text_chunk("Bonjour"),
-            fronde_agent::fake::usage_update(rate_limit(0.42)),
-        ],
-        ..FakeScript::default()
-    });
-    let addr = start_with(two_people(dir.path()), connector, &site(dir.path())).await;
-    let alix_cookie = sign_in_as(addr, "Alix", PASSWORD).await;
-    let mut alix = open_chat(addr, &alix_cookie).await;
-    hello_thread(&mut alix, ThreadId::MAIN, 0, None).await;
-    let alix_thread = create(&mut alix, "alix-1", "message-of-alix").await;
-
-    let marie_cookie = sign_in_as(addr, "marie", MARIE_PASSWORD).await;
-    let mut marie = open_chat(addr, &marie_cookie).await;
-    let mut seen = Vec::new();
-    // Her `/` names thread 1, the owner's: refused as any thread not hers, the list following
-    // so that her page offers her own.
-    say(
-        &mut marie,
-        ClientMsg::Hello {
-            last_seq: 0,
-            log_id: None,
-            thread: Some(ThreadId::MAIN),
-            list: false,
-        },
-    )
-    .await;
-    let refused = gather(&mut marie, &mut seen, |m| {
-        matches!(m, ServerMsg::ThreadRefused { .. })
-    })
-    .await;
-    assert_eq!(
-        refused,
-        ServerMsg::ThreadRefused {
-            thread: Some(ThreadId::MAIN),
-            client_id: None,
-            reason: NOT_FOUND.into(),
-        }
-    );
-    let list = gather(&mut marie, &mut seen, |m| {
-        matches!(m, ServerMsg::Threads { .. })
-    })
-    .await;
-    assert_eq!(list, ServerMsg::Threads { threads: vec![] });
-    say(
-        &mut marie,
-        ClientMsg::Create {
-            client_id: "marie-1".into(),
-            text: "message-of-marie".into(),
-        },
-    )
-    .await;
-    let ServerMsg::Created {
-        thread: marie_thread,
-        ..
-    } = gather(&mut marie, &mut seen, |m| {
-        matches!(m, ServerMsg::Created { .. })
-    })
-    .await
-    else {
-        unreachable!()
-    };
-    say(
-        &mut marie,
-        ClientMsg::Hello {
-            last_seq: 0,
-            log_id: None,
-            thread: Some(marie_thread),
-            list: false,
-        },
-    )
-    .await;
-    let hello = gather(&mut marie, &mut seen, |m| {
-        matches!(m, ServerMsg::Hello { .. })
-    })
-    .await;
-    let ServerMsg::Hello {
-        user,
-        admin,
-        thread,
-        home,
-        ..
-    } = hello
-    else {
-        unreachable!()
-    };
-    assert_eq!(
-        (user.as_deref(), admin, thread),
-        (Some("marie"), false, Some(marie_thread))
-    );
-    let marie_home = home.expect("her hello names her home");
-    assert!(marie_home != ThreadId::MAIN && marie_home != marie_thread);
-    TwoPages {
-        addr,
-        alix,
-        marie,
-        alix_thread,
-        marie_thread,
-        marie_home,
-        seen,
-        _dir: dir,
-    }
-}
-
-/// A member's session is hers alone: her list holds her threads only; she cannot open, send to,
-/// stop, rename or archive the owner's threads, nor answer his cards; and her socket never gets
-/// his entries, his cards or his usage, while he chats, gets a card and a reading.
-#[tokio::test]
-async fn member_session_is_the_member() {
-    let mut pages = two_pages().await;
-    let TwoPages {
-        addr,
-        alix,
-        marie,
-        alix_thread,
-        marie_thread,
-        marie_home,
-        seen,
-        ..
-    } = &mut pages;
-    // The owner chats in thread 1, gets a reading and a card there.
-    hello_thread(alix, ThreadId::MAIN, 0, None).await;
-    say(
-        alix,
-        ClientMsg::Send {
-            text: "message-of-alix".into(),
-            thread: None,
-        },
-    )
-    .await;
-    loop {
-        if let ServerMsg::Usage { .. } = next_message(alix).await {
-            break;
-        }
-    }
-    let client = mcp_client(*addr, TOKEN, "Codex").await;
-    let asked = ask_in_background(&client);
-    let (card, _) = next_request(alix).await;
-
-    // Marie's turn ended; whatever else she gets meanwhile is kept.
-    gather(marie, seen, |m| {
-        matches!(
-            m,
-            ServerMsg::Entry(Entry {
-                event: Event::TurnEnded { .. },
-                ..
-            })
-        )
-    })
-    .await;
-    for id in [ThreadId::MAIN, *alix_thread] {
-        for message in [
-            ClientMsg::Hello {
-                last_seq: 0,
-                log_id: None,
-                thread: Some(id),
-                list: false,
-            },
-            ClientMsg::Send {
-                text: "from-marie".into(),
-                thread: Some(id),
-            },
-            ClientMsg::Cancel { thread: Some(id) },
-            ClientMsg::Rename {
-                thread: id,
-                title: "Pris".into(),
-            },
-            ClientMsg::Archive {
-                thread: id,
-                archived: true,
-            },
-        ] {
-            say(marie, message).await;
-            let refused = gather(marie, seen, |m| {
-                matches!(m, ServerMsg::ThreadRefused { .. })
-            })
-            .await;
-            assert_eq!(
-                refused,
-                ServerMsg::ThreadRefused {
-                    thread: Some(id),
-                    client_id: None,
-                    reason: NOT_FOUND.into(),
-                }
-            );
-        }
-    }
-    // A send without a thread is her home's, never thread 1's: checked below, in his log.
-    say(
-        marie,
-        ClientMsg::Send {
-            text: "from-marie".into(),
-            thread: None,
-        },
-    )
-    .await;
-    say(
-        marie,
-        ClientMsg::Answer {
-            id: card,
-            response: choose("Seerr"),
-        },
-    )
-    .await;
-    let refused = gather(marie, seen, |m| matches!(m, ServerMsg::Refused { .. })).await;
-    assert!(matches!(refused, ServerMsg::Refused { id, .. } if id == card));
-    // The card is still his to answer.
-    say(
-        alix,
-        ClientMsg::Answer {
-            id: card,
-            response: choose("Mealie"),
-        },
-    )
-    .await;
-    let answer = timeout(WAIT, asked).await.unwrap().unwrap();
-    assert!(answer.to_string().contains("Mealie"), "{answer}");
-    drain(marie, seen, Duration::from_millis(300)).await;
-
-    for message in seen.iter() {
-        match message {
-            ServerMsg::Entry(entry) => match &entry.event {
-                Event::User { text, .. } => assert_eq!(text, "message-of-marie"),
-                Event::Request { .. } => panic!("marie got a card: {entry:?}"),
-                _ => {}
-            },
-            ServerMsg::Threads { threads } => assert!(
-                threads
-                    .iter()
-                    .all(|thread| thread.id == *marie_thread || thread.id == *marie_home),
-                "{threads:?}"
-            ),
-            ServerMsg::Hello { user, admin, .. } => {
-                assert_eq!((user.as_deref(), *admin), (Some("marie"), false));
-            }
-            ServerMsg::Refused { .. }
-            | ServerMsg::ThreadRefused { .. }
-            | ServerMsg::Usage { .. }
-            | ServerMsg::Created { .. } => {}
-        }
-    }
-    // Nothing of his changed, and his thread 1 holds no message of hers.
-    let (_, _, threads) = hello_thread(alix, ThreadId::MAIN, 0, None).await;
-    let his = listed(&threads, *alix_thread).unwrap();
-    assert!(!his.archived);
-    assert_ne!(his.title, "Pris");
-    for message in until_quiet(alix).await {
-        if let ServerMsg::Entry(entry) = message
-            && let Event::User { text, .. } = entry.event
-        {
-            assert_ne!(text, "from-marie", "thread 1 got her message");
-        }
-    }
-    // Her home did.
-    let (_, _, _) = hello_thread(alix, *marie_home, 0, None).await;
-    let entries = until_turn_ended(alix).await;
-    assert!(
-        entries.iter().any(|entry| entry.event
-            == Event::User {
-                text: "from-marie".into(),
-                by: None,
-            }),
-        "{entries:?}"
-    );
-}
-
-/// The answer to [`ask_in_background`]'s question: `label`.
-fn choose(label: &str) -> Response {
-    Response::Form {
-        values: [(
-            "q1".to_owned(),
-            fronde_protocol::ChoiceAnswer {
-                selected: vec![label.into()],
-                ..Default::default()
-            }
-            .into(),
-        )]
-        .into(),
-    }
-}
-
-/// An admin's session sees every thread, a member's included, and may open it.
-#[tokio::test]
-async fn admin_session_sees_every_thread() {
-    let mut pages = two_pages().await;
-    let (_, _, threads) = hello_thread(&mut pages.alix, pages.marie_thread, 0, None).await;
-    for id in [ThreadId::MAIN, pages.alix_thread, pages.marie_thread] {
-        assert!(listed(&threads, id).is_some(), "{id:?} in {threads:?}");
-    }
-    let entry = next_entry(&mut pages.alix).await;
-    assert_eq!(
-        entry.event,
-        Event::User {
-            text: "message-of-marie".into(),
-            by: None,
-        }
-    );
-}
-
-/// An unknown name and a known name's wrong password get the same answer, after the same delay;
-/// so does the right password typed under another name.
-#[tokio::test]
-async fn wrong_name_and_wrong_password_look_alike() {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector();
-    let addr = start_with(two_people(dir.path()), connector, &site(dir.path())).await;
-    let attempts = [
-        ("zoe", PASSWORD),
-        ("marie", "nope"),
-        ("Alix", MARIE_PASSWORD),
-        ("ALIX", PASSWORD),
-        ("", MARIE_PASSWORD),
-    ];
-    let answers = futures::future::join_all(attempts.iter().map(|(name, password)| async move {
-        let before = std::time::Instant::now();
-        let response = post_sign_in(addr, name, password).await;
-        let elapsed = before.elapsed();
-        let status = response.status();
-        let mut headers: Vec<(String, String)> = response
-            .headers()
-            .iter()
-            .filter(|(name, _)| *name != reqwest::header::DATE)
-            .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
-            .collect();
-        headers.sort();
-        let body = response.bytes().await.unwrap();
-        (status, headers, body, elapsed)
-    }))
-    .await;
-    let first = &answers[0];
-    assert_eq!(first.0, 303);
-    assert!(
-        first
-            .1
-            .contains(&("location".to_owned(), "/sign-in?error=1".to_owned())),
-        "{:?}",
-        first.1
-    );
-    assert!(!first.1.iter().any(|(name, _)| name == "set-cookie"));
-    for (answer, (name, _)) in answers.iter().zip(attempts) {
-        assert_eq!(
-            (&answer.0, &answer.1, &answer.2),
-            (&first.0, &first.1, &first.2),
-            "{name:?}"
-        );
-        // Each waits the failure's second, whether the name is someone's or not.
-        assert!(
-            answer.3 >= Duration::from_secs(1),
-            "{name:?}: {:?}",
-            answer.3
-        );
-        assert!(
-            answer.3 < Duration::from_secs(5),
-            "{name:?}: {:?}",
-            answer.3
-        );
-    }
-}
-
-/// Five wrong passwords lock that name out, and that name only: the others still sign in, and a
-/// name that is no one's is told the same as anyone's.
-#[tokio::test]
-async fn one_name_locked_out_leaves_others_in() {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector();
-    let addr = start_with(two_people(dir.path()), connector, &site(dir.path())).await;
-    for name in ["marie", "zoe"] {
-        let wrong = futures::future::join_all(
-            (0..5).map(|_| async move { post_sign_in(addr, name, "nope").await }),
-        )
-        .await;
-        for response in wrong {
-            assert_eq!(response.headers()[LOCATION], "/sign-in?error=1");
-        }
-    }
-    for (name, password) in [("marie", MARIE_PASSWORD), ("zoe", "nope")] {
-        let locked = post_sign_in(addr, name, password).await;
-        assert_eq!(locked.headers()[LOCATION], "/sign-in?error=2", "{name}");
-        assert!(locked.headers().get(SET_COOKIE).is_none());
-    }
-    sign_in_as(addr, "Alix", PASSWORD).await;
-    let other = post_sign_in(addr, "paul", "nope").await;
-    assert_eq!(other.headers()[LOCATION], "/sign-in?error=1");
-}
-
 /// A session from before names (`signed_in` alone) signs no one in: one in the database at the
 /// upgrade is deleted at start, one written later is refused at its first request.
 #[tokio::test]
@@ -3459,7 +2684,6 @@ async fn opens(addr: SocketAddr, cookie: &str) -> bool {
             last_seq: 0,
             log_id: None,
             thread: None,
-            list: false,
         },
     )
     .await;
@@ -3473,31 +2697,6 @@ async fn opens(addr: SocketAddr, cookie: &str) -> bool {
     };
     assert_eq!(page, socket_opens);
     page
-}
-
-/// A person removed from `[users]` is signed out: their session is refused and deleted at the
-/// next start, so it never comes back, not even when someone is configured again under that name.
-#[tokio::test]
-async fn removed_user_is_signed_out() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path();
-    let (addr, server) = run(people(path, true), path).await;
-    let marie = sign_in_as(addr, "marie", MARIE_PASSWORD).await;
-    let alix = sign_in_as(addr, "Alix", PASSWORD).await;
-    assert!(opens(addr, &marie).await);
-    stop(server).await;
-
-    let (addr, server) = run(people(path, false), path).await;
-    assert_eq!(session_rows(path).await, 1);
-    assert!(!opens(addr, &marie).await);
-    assert!(opens(addr, &alix).await);
-    stop(server).await;
-
-    // Configured again under the same name: the old session is gone for good.
-    let (addr, _server) = run(people(path, true), path).await;
-    assert!(!opens(addr, &marie).await);
-    assert!(opens(addr, &alix).await);
-    sign_in_as(addr, "marie", MARIE_PASSWORD).await;
 }
 
 /// When `[data] user` changes (Alix, then bob, in the legacy form), Alix's session never acts as
@@ -3524,17 +2723,16 @@ async fn a_renamed_owners_session_never_acts_as_the_new_owner() {
             last_seq: 0,
             log_id: None,
             thread: None,
-            list: false,
         },
     )
     .await;
-    let ServerMsg::Hello { user, admin, .. } = next_message(&mut socket).await else {
+    let ServerMsg::Hello { user, .. } = next_message(&mut socket).await else {
         panic!("no hello");
     };
-    assert_eq!((user.as_deref(), admin), (Some("bob"), true));
+    assert_eq!(user.as_deref(), Some("bob"));
 }
 
-/// With a single person (the legacy form), the form without a name still signs in, as do their
+/// The form without a name still signs in, as do their
 /// name and the name with spaces around it; another name does not, even with the right password.
 #[tokio::test]
 async fn single_user_signs_in_without_a_name() {
@@ -3549,40 +2747,35 @@ async fn single_user_signs_in_without_a_name() {
                 last_seq: 0,
                 log_id: None,
                 thread: None,
-                list: false,
             },
         )
         .await;
-        let ServerMsg::Hello { user, admin, .. } = next_message(&mut socket).await else {
+        let ServerMsg::Hello { user, .. } = next_message(&mut socket).await else {
             panic!("no hello");
         };
-        assert_eq!((user.as_deref(), admin), (Some("Alix"), true), "{name:?}");
+        assert_eq!(user.as_deref(), Some("Alix"), "{name:?}");
     }
     let other = post_sign_in(addr, "Bob", PASSWORD).await;
     assert_eq!(other.headers()[LOCATION], "/sign-in?error=1");
     assert!(other.headers().get(SET_COOKIE).is_none());
 }
 
-/// `fronde serve` keeps the accounts' stored tokens out of every card: an outside client (acting
-/// for the owner, an admin) cannot offer to keep a secret under an account's stored name or for
-/// Claude's sign-in origin.
+/// `fronde serve` keeps the accounts' stored tokens out of every card: an outside client
+/// cannot offer to keep a secret under an account's stored name or for Claude's sign-in origin.
 #[tokio::test]
 async fn no_card_keeps_an_account_token() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
-    people(path, false);
+    // Writes the server's token and the password.
+    config(path, false);
     let config = fronde_hub::config::load_str(
         "[server]\nlisten = \"127.0.0.1:0\"\ntoken = { file = \"token\" }\n\
          [data]\ndir = \"data\"\ntimezone = \"Europe/Paris\"\nuser = \"Alix\"\n\
          [memory]\ngit = false\n\
          [secrets]\nbackend = \"file\"\nmaster_key = { file = \"master.key\" }\n\
-         [web]\n\
-         [users.Alix]\nadmin = true\npassword = { file = \"password\" }\n\
-         [users.marie]\npassword = { file = \"marie.password\" }\n\
-         [accounts.alix]\nprovider = \"claude\"\ndefault = true\n\
-         oauth_token = { file = \"alix.token\" }\n\
-         [accounts.marie]\nprovider = \"claude\"\n\
-         oauth_token = { stored = \"claude_marie\" }\n",
+         [web]\npassword = { file = \"password\" }\n\
+         [accounts.family]\nprovider = \"claude\"\n\
+         oauth_token = { stored = \"claude_family\" }\n",
         path,
     )
     .unwrap();
@@ -3590,7 +2783,7 @@ async fn no_card_keeps_an_account_token() {
     let addr = start_with(config, connector, &site(path)).await;
     let client = mcp_client(addr, TOKEN, "Codex").await;
     for remember in [
-        serde_json::json!({"name": "claude_marie", "origin": "https://cloud.example"}),
+        serde_json::json!({"name": "claude_family", "origin": "https://cloud.example"}),
         serde_json::json!({"name": "anthropic", "origin": "https://api.anthropic.com"}),
     ] {
         let args = serde_json::json!({
@@ -3701,71 +2894,38 @@ async fn signing_out_closes_the_sessions_other_sockets() {
     assert!(quiet.is_err(), "another session's socket was closed");
 }
 
-/// [`people`], with marie's password file holding `password` when Fronde starts.
-fn people_with_marie_password(dir: &Path, password: &str) -> fronde_hub::config::Config {
-    let config = people(dir, true);
-    fronde_hub::private::write(dir.join("marie.password"), password).unwrap();
-    config
-}
-
-/// Changing a person's password signs out every session they had: the owner's one way to
-/// revoke a browser left signed in.
+/// Changing the password signs out every session: the one way to revoke a browser left signed
+/// in.
 #[tokio::test]
-async fn a_password_change_signs_the_person_out() {
+async fn a_password_change_signs_out() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
-    let (addr, server) = run(people(path, true), path).await;
-    let marie = sign_in_as(addr, "marie", MARIE_PASSWORD).await;
-    let alix = sign_in_as(addr, "Alix", PASSWORD).await;
-    assert!(opens(addr, &marie).await);
+    let (addr, server) = run(config(path, true), path).await;
+    let first = sign_in(addr).await;
+    assert!(opens(addr, &first).await);
     stop(server).await;
 
-    let (addr, _server) = run(
-        people_with_marie_password(path, "a new password of marie"),
-        path,
-    )
-    .await;
-    assert!(!opens(addr, &marie).await);
-    assert!(opens(addr, &alix).await);
+    let changed = config(path, true);
+    fronde_hub::private::write(path.join("password"), "a new password to type").unwrap();
+    let (addr, _server) = run(changed, path).await;
+    assert!(!opens(addr, &first).await);
     assert_eq!(
         session_rows(path).await,
-        1,
-        "marie's old session is deleted at start"
+        0,
+        "the old session is deleted at start"
     );
-    sign_in_as(addr, "marie", "a new password of marie").await;
+    sign_in_as(addr, "Alix", "a new password to type").await;
 }
 
-/// A name given to someone else in one restart (`[users.marie]` now another person, with a
-/// password of her own) gets none of the first marie's sessions.
-#[tokio::test]
-async fn a_name_given_to_someone_else_gets_no_session() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path();
-    let (addr, server) = run(people(path, true), path).await;
-    let first = sign_in_as(addr, "marie", MARIE_PASSWORD).await;
-    stop(server).await;
-
-    let (addr, _server) = run(
-        people_with_marie_password(path, "the other marie's password"),
-        path,
-    )
-    .await;
-    assert!(!opens(addr, &first).await);
-    let second = sign_in_as(addr, "marie", "the other marie's password").await;
-    assert!(opens(addr, &second).await);
-}
-
-/// A session written while the server runs is read as no one's unless it names a configured
-/// person and carries the binding of that person's password: the session alone is checked at
-/// each request, not only at start.
+/// A session written while the server runs is read as no one's unless it carries the binding
+/// of the password: the session is checked at each request, not only at start.
 #[tokio::test]
 async fn a_session_planted_while_running_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
-    let (connector, _) = fake_connector();
-    let addr = start_with(two_people(path), connector, &site(path)).await;
+    let (addr, _) = start(path).await;
     let later = OffsetDateTime::now_utc() + time::Duration::days(1);
-    let paul = plant_session_with(
+    let other = plant_session_with(
         path,
         11,
         later,
@@ -3779,11 +2939,11 @@ async fn a_session_planted_while_running_is_refused() {
         path,
         12,
         later,
-        [("user", "marie".into()), ("binding", "0".repeat(64).into())],
+        [("user", "Alix".into()), ("binding", "0".repeat(64).into())],
     )
     .await;
-    let unbound = plant_session_with(path, 13, later, [("user", "marie".into())]).await;
-    for cookie in [&paul, &forged, &unbound] {
+    let unbound = plant_session_with(path, 13, later, [("user", "Alix".into())]).await;
+    for cookie in [&other, &forged, &unbound] {
         assert!(!opens(addr, cookie).await, "{cookie}");
     }
 }
@@ -3829,7 +2989,6 @@ async fn a_refused_hello_stops_the_previous_stream() {
             last_seq: 0,
             log_id: None,
             thread: Some(unknown),
-            list: false,
         },
     )
     .await;
@@ -3938,207 +3097,4 @@ async fn behind_https_only_https_pages_are_same_origin() {
     connect(addr, Some(&cookie), Some(&format!("https://{addr}")))
         .await
         .unwrap();
-}
-
-/// Thousands of made-up names posted at once, as an outsider would to keep everyone out, never
-/// keep a configured person out: their right password still opens, and opens again.
-#[tokio::test]
-async fn a_flood_of_made_up_names_never_keeps_a_person_out() {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector();
-    let addr = start_with(two_people(dir.path()), connector, &site(dir.path())).await;
-    let client = client();
-    let origin = format!("http://{addr}");
-    let flood = futures::stream::iter(0..4200)
-        .map(|n| {
-            let request = client
-                .post(format!("http://{addr}/auth/sign-in"))
-                .header(ORIGIN, &origin)
-                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(form_body(&[
-                    ("name", &format!("made-up-{n}")),
-                    ("password", "x"),
-                ]))
-                .send();
-            async move { request.await.unwrap().status() }
-        })
-        .buffer_unordered(512)
-        .collect::<Vec<_>>();
-    let statuses = timeout(Duration::from_secs(60), flood).await.unwrap();
-    assert!(statuses.iter().all(|status| *status == 303));
-    for _ in 0..2 {
-        sign_in_as(addr, "marie", MARIE_PASSWORD).await;
-        sign_in_as(addr, "Alix", PASSWORD).await;
-    }
-}
-
-/// The hello a page showing its user's home sends before it knows which thread that is.
-fn home_hello() -> ClientMsg {
-    ClientMsg::Hello {
-        last_seq: 0,
-        log_id: None,
-        thread: None,
-        list: true,
-    }
-}
-
-fn ids(threads: &[ThreadSummary]) -> Vec<ThreadId> {
-    threads.iter().map(|thread| thread.id).collect()
-}
-
-/// A member's `/` is her home, never thread 1: a hello that names no thread streams a thread of
-/// her own, made then, once even for two pages at once, named in the server's hello; her list
-/// comes with it. A message or a stop without a thread goes there, and nothing of it
-/// reaches the owner's thread 1. Her home is never archived, by her nor by an admin.
-#[tokio::test]
-async fn member_slash_never_shows_thread_one() {
-    let dir = tempfile::tempdir().unwrap();
-    store_reading(&dir.path().join("data"), "marie", 0.3).await;
-    store_reading(&dir.path().join("data"), "alix", 0.9).await;
-    let (connector, _) = fake_connector();
-    let addr = start_with(two_people(dir.path()), connector, &site(dir.path())).await;
-    let alix_cookie = sign_in_as(addr, "Alix", PASSWORD).await;
-    let mut alix = open_chat(addr, &alix_cookie).await;
-    hello_thread(&mut alix, ThreadId::MAIN, 0, None).await;
-    until_quiet(&mut alix).await;
-
-    let cookie = sign_in_as(addr, "marie", MARIE_PASSWORD).await;
-    let mut phone = open_chat(addr, &cookie).await;
-    let mut laptop = open_chat(addr, &cookie).await;
-    say(&mut phone, home_hello()).await;
-    say(&mut laptop, home_hello()).await;
-    let mut homes = Vec::new();
-    for socket in [&mut phone, &mut laptop] {
-        let seen = until_quiet(socket).await;
-        let Some(ServerMsg::Hello {
-            user,
-            admin,
-            thread,
-            home,
-            ..
-        }) = seen.first()
-        else {
-            panic!("expected the server's hello first: {seen:?}");
-        };
-        assert_eq!(
-            (user.as_deref(), *admin, *thread),
-            (Some("marie"), false, None)
-        );
-        let home = home.expect("her hello names her home");
-        assert_ne!(home, ThreadId::MAIN);
-        let lists: Vec<_> = seen
-            .iter()
-            .filter_map(|message| match message {
-                ServerMsg::Threads { threads } => Some(ids(threads)),
-                _ => None,
-            })
-            .collect();
-        assert!(!lists.is_empty(), "no list: {seen:?}");
-        assert!(lists.iter().all(|list| *list == [home]), "{seen:?}");
-        assert!(
-            !seen.iter().any(|m| matches!(m, ServerMsg::Entry(_))),
-            "{seen:?}"
-        );
-        homes.push(home);
-    }
-    assert_eq!(homes[0], homes[1], "two homes were made");
-    let home = homes[0];
-
-    say(
-        &mut phone,
-        ClientMsg::Send {
-            text: "Salut".into(),
-            thread: None,
-        },
-    )
-    .await;
-    let events = events_of(until_turn_ended(&mut phone).await);
-    assert_eq!(
-        events[0],
-        Event::User {
-            text: "Salut".into(),
-            by: None,
-        }
-    );
-    // The other page shows her home too.
-    let events = events_of(until_turn_ended(&mut laptop).await);
-    assert_eq!(
-        events[0],
-        Event::User {
-            text: "Salut".into(),
-            by: None,
-        }
-    );
-    say(&mut phone, ClientMsg::Cancel { thread: None }).await;
-    let quiet = until_quiet(&mut phone).await;
-    assert!(
-        !quiet
-            .iter()
-            .any(|m| matches!(m, ServerMsg::ThreadRefused { .. })),
-        "{quiet:?}"
-    );
-    // Thread 1 got nothing of hers.
-    let quiet = until_quiet(&mut alix).await;
-    assert!(
-        !quiet.iter().any(|m| matches!(m, ServerMsg::Entry(_))),
-        "{quiet:?}"
-    );
-
-    for socket in [&mut phone, &mut alix] {
-        say(
-            socket,
-            ClientMsg::Archive {
-                thread: home,
-                archived: true,
-            },
-        )
-        .await;
-        let (thread, _, reason) = next_thread_refusal(socket).await;
-        assert_eq!(thread, Some(home));
-        assert_eq!(reason, "La conversation principale ne s'archive pas.");
-    }
-    // Named, it is the same thread.
-    let (_, newest, threads) = hello_thread(&mut laptop, home, 0, None).await;
-    assert!(newest > 0);
-    assert_eq!(ids(&threads), [home]);
-    assert!(!listed(&threads, home).unwrap().archived);
-}
-
-/// The owner's `/` is thread 1, as before homes: the hello that names no thread says nothing
-/// of a home, and makes no thread.
-#[tokio::test]
-async fn owner_slash_is_thread_one() {
-    let dir = tempfile::tempdir().unwrap();
-    let (connector, _) = fake_connector();
-    let addr = start_with(two_people(dir.path()), connector, &site(dir.path())).await;
-    let cookie = sign_in_as(addr, "Alix", PASSWORD).await;
-    let mut socket = open_chat(addr, &cookie).await;
-    say(&mut socket, home_hello()).await;
-    let seen = until_quiet(&mut socket).await;
-    let Some(ServerMsg::Hello {
-        user, thread, home, ..
-    }) = seen.first()
-    else {
-        panic!("expected the server's hello first: {seen:?}");
-    };
-    assert_eq!(
-        (user.as_deref(), *thread, *home),
-        (Some("Alix"), None, None)
-    );
-    let Some(ServerMsg::Threads { threads }) = seen.get(1) else {
-        panic!("expected the list: {seen:?}");
-    };
-    assert_eq!(ids(threads), [ThreadId::MAIN]);
-    say(
-        &mut socket,
-        ClientMsg::Send {
-            text: "Salut".into(),
-            thread: None,
-        },
-    )
-    .await;
-    until_turn_ended(&mut socket).await;
-    let (_, newest, threads) = hello_thread(&mut socket, ThreadId::MAIN, 0, None).await;
-    assert!(newest > 0);
-    assert_eq!(ids(&threads), [ThreadId::MAIN]);
 }

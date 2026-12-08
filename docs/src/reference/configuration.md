@@ -26,7 +26,7 @@ A secret is never written in the file. It is one of:
 The settings below marked *secret* take one of these forms, except `{ stored = "…" }`, which only
 a component's credential, an upstream server's `token` or `env` values, and an account's
 `oauth_token` accept. Use `{ file = "…" }` or `{ env = "…" }` for `server.token`, `web.password`
-and the users' `password`.
+and `[web] password`.
 
 When secrets are stored, Fronde checks the master key as it starts: a key that is not the one
 that sealed them, no key at all, or a keychain that is locked or out of reach, stops it with an
@@ -60,7 +60,7 @@ Required.
 | --- | --- | --- | --- |
 | `dir` | path | `$XDG_DATA_HOME/fronde`, else `~/.local/share/fronde` (macOS and Windows: the platform's per-user data directory) | Where Fronde keeps its memory, index and conversation. Created (mode 0700) if missing; it must be writable by the user running Fronde. A relative path is read from the configuration file's directory. See [Data directory](data-directory.md). |
 | `timezone` | IANA name | required | Time zone of the journal, the calendar and reminders, such as `"Europe/Paris"`. |
-| `user` | string | `"me"` | The owner: what the assistant calls you, in its instructions and its system prompt, and whose the main conversation is. With [`[users]`](#usersname), the name of one of them, an admin. |
+| `user` | string | `"me"` | Your name: what the assistant calls you, in its instructions and its system prompt, and on a card you answered. |
 
 ## `[secrets]`
 
@@ -289,65 +289,16 @@ only the hub: `/health` and `/mcp`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `password` | secret | required without `[users]` | The legacy form of the owner's password (see [`[users.<name>]`](#usersname)): `[data] user` signs in with it. Must not be empty; `fronde check` warns when it is shorter than 12 characters. Refused with `[users]`, saying to move it to `[users.<name>] password`. |
+| `password` | secret | required | The password of the sign-in page, `{ file = "…" }` or `{ env = "…" }`, never stored. Must not be empty; `fronde check` warns when it is shorter than 12 characters. Changing it signs every browser out. |
 | `secure_cookie` | boolean | `false` | Mark the session cookie `Secure`. Set it to `true` when the page is served over https. |
 
-With `[users]`, `[web]` may be left empty (`[web]` alone) to serve the chat.
-
-## `[users.<name>]`
-
-Optional. The people who sign in to Fronde, one section per person, the section's name being
-theirs: each signs in with that name and their own password, and sees their own threads (an admin
-sees everyone's; see [Sign in to the chat](../how-to/sign-in-to-the-chat.md)). Until each person has spaces of their own, the memory, the calendar, the
-integrations and every other service are the owner's, not every admin's (see
-[Security model](../explanation/security.md#threads)). Once someone is no longer listed, Fronde
-gives their threads to `removed:<name>` at start, read-only for good, and deletes their web
-sessions. A session is bound to its person's name and password: changing someone's password
-signs them out everywhere at the next start, and so does giving the name to someone else with
-another password. Threads follow the name, though: to give a name to someone new, start Fronde
-once without it first, so that the threads of the person who had it are put aside.
-`fronde threads reassign --from removed:<name> --to <name>`, run while Fronde is stopped, gives
-put-aside threads back (see [Command line](command-line.md#fronde-threads)).
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `admin` | boolean | `false` | Whether they see and manage everything. The owner must be one. |
-| `password` | secret | required | Their password, `{ file = "…" }` or `{ env = "…" }`, never stored. Must not be empty; `fronde check` warns when it is shorter than 12 characters. Changing it signs the person out. Signing in with OIDC instead is **planned**. |
-
-A name is 1 to 64 characters, with no hidden character (a zero-width space, a direction mark, a
-control character), no space at either end, and none of `/`, `\`, `:` or `..`; quote it when it
-is more than letters, digits, `_` and `-` (`[users."Anne-Sophie Dupré"]`). Names are compared
-exactly, and two names that look alike are refused: the same once both are put in NFKC form and
-in lower case (`Marie` and `marie`, an accent composed or not), or once letters of another script
-that look the same are read as the Latin ones (UTS #39 confusable skeletons: a Cyrillic `а` for an
-`a`). Fronde refuses, naming the keys, a user without a password, `[data] user` not in `[users]`
-or not an admin, and `[web] password` with `[users]`. The legacy form's `[data] user` follows the
-same rules for its characters.
-
-No two people's credentials are shared, nor a person's with anything else: `server.token`,
-`web.password`, each user's password, each account's token and the master key file each read from
-a stored secret, a variable and a file of their own, none named by a source's credential or token
-either, and `[agent] env` sets none of their variables. A file is the same file however its path
-is written: through `..`, a symbolic link or a hard link (Fronde compares the file it leads to).
-`fronde check` and `fronde serve` also read every one of them that reads, stored tokens included,
-and refuse two that hold the same value, naming both keys and never the value.
-
 ```toml
-[data]
-user = "alix"
-
 [web]
-
-[users.alix]
-admin = true
-password = { file = "alix.password" }
-
-[users.marie]
-password = { file = "marie.password" }
+password = { file = "fronde.password" }
 ```
 
-Without `[users]`, the legacy form keeps working, and is never rewritten: Fronde reads it as one
-user, `[data] user`, an admin, signing in with `[web] password`.
+One Fronde serves one person. A `[users]` table, which an earlier version used for several people,
+is refused: remove it and set `[web] password`.
 
 ## `[accounts.<name>]`
 
@@ -372,8 +323,8 @@ The name matches `^[a-z][a-z0-9_]{0,63}$`. Fronde refuses, naming the keys:
 
 - two accounts of one provider with `default = true`;
 - two or more accounts of one provider with none marked `default = true`;
-- two accounts reading one token, or an account reading another credential's secret (see
-  [`[users.<name>]`](#usersname));
+- a source reading the secret of an account, of `server.token`, of `[web] password` or of the
+  master key: each of those is Fronde's own, and `[agent] env` sets none of their variables;
 - an account without `oauth_token`;
 - `[agent] oauth_token` with `[accounts]`: move the token to an account;
 - `owner`, `users` or `default_for`, which earlier versions used to share accounts: remove them,
@@ -421,8 +372,8 @@ Codex and Gemini/Antigravity are planned".
 | --- | --- | --- | --- |
 | `command` | array of strings | `["claude-agent-acp"]` | Program and arguments. A bare name is looked up on the `PATH`, which does not include `agent/node_modules/.bin` outside `mise exec`: use the adapter's full path (`fronde init` writes it when it finds it). `fronde check` warns when the program is not found. |
 | `env` | table of strings | `{}` | Extra environment variables, in plain text: never a secret. The agent does not inherit Fronde's environment: it gets `PATH`, the locale (`LANG`, `LANGUAGE`, `LC_*`), `TZ`, the proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, in either case) and CA variables (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) when set, these, and `HOME` and `TMPDIR`, which Fronde sets to its own home (see [Data directory](data-directory.md)). Never a `{ env = "…" }` secret's variable, even one whose name matches. No `CLAUDE_*` variable is inherited: set the ones the agent needs here (`CLAUDE_CODE_EXECUTABLE`). `HOME`, `TMPDIR`, `CREDENTIALS_DIRECTORY`, `CLAUDE_CONFIG_DIR` (one Claude directory would sign every thread in alike), `XDG_*` and `DBUS_*` cannot be set here, nor the variables that decide how an agent signs in (`CLAUDE_CODE_OAUTH_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, any `ANTHROPIC_*`, `CLAUDE_CODE_USE_*`, `CLAUDE_CODE_OAUTH_*`, `CLAUDE_CODE_API_KEY_*` or `CLAUDE_CODE_CLIENT_*`): only an account's `oauth_token` signs an agent in. |
-| `sandbox` | boolean | `true` | Confine the agent with Landlock and seccomp (see [Where the agent runs](../explanation/security.md#where-the-agent-runs)). On a kernel that cannot (no Landlock, or ABI 1 or 2, before Linux 6.2), the agent does not start. `false` runs it unconfined, with access to everything your user can read and write, and Fronde logs a warning at every start; it is refused once `[users]` lists a second person, an admin too, or `[accounts]` a second account: an unconfined agent of one could read the other's files and token. |
-| `read` | array of paths | `[]` | More directories the confined agent may read and run programs from, besides the system's, its `PATH` and the adapter's install. A relative path is read from the configuration file's directory. One that equals or contains the data directory, the configuration's directory, a secret file or systemd's credentials is an error. Use it for a Claude Code installed elsewhere (`CLAUDE_CODE_EXECUTABLE`) or a Node.js outside the `PATH`. Only the owner's agents (`[data] user`'s threads) get it. |
+| `sandbox` | boolean | `true` | Confine the agent with Landlock and seccomp (see [Where the agent runs](../explanation/security.md#where-the-agent-runs)). On a kernel that cannot (no Landlock, or ABI 1 or 2, before Linux 6.2), the agent does not start. `false` runs it unconfined, with access to everything your user can read and write, and Fronde logs a warning at every start; it is refused once `[accounts]` has a second account: an unconfined agent signed in with one could read the other's token. |
+| `read` | array of paths | `[]` | More directories the confined agent may read and run programs from, besides the system's, its `PATH` and the adapter's install. A relative path is read from the configuration file's directory. One that equals or contains the data directory, the configuration's directory, a secret file or systemd's credentials is an error. Use it for a Claude Code installed elsewhere (`CLAUDE_CODE_EXECUTABLE`) or a Node.js outside the `PATH`. |
 | `oauth_token` | secret | none | The legacy form of the account (see [The legacy form](#the-legacy-form)): the token `claude setup-token` prints, as `{ file = "…" }`, `{ env = "…" }` or `{ stored = "…" }` (stored with `fronde secret set <name> --origin https://api.anthropic.com`). Fronde reads it at each start of the agent and gives it as `CLAUDE_CODE_OAUTH_TOKEN`, through its environment only. Refused with `[accounts]`. See [Sign Fronde in to Claude](../how-to/sign-in-to-claude.md). |
 | `builtin_tools` | array of strings | `["WebSearch", "WebFetch"]` | Claude Code's own tools the agent may use besides the hub's. Only `WebSearch` and `WebFetch` are allowed; `[]` for none. `AskUserQuestion` is always on, never allowed up front: it asks you through a card. |
 
@@ -478,7 +429,7 @@ Optional. Each conversation (thread) has its own agent process, started on its f
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `max_running` | integer, 1 to 1000 | `3` | How many agent processes run at once, the main thread's included; at least 1. When none is free, Fronde stops the agent idle for the longest time; when every agent is in a turn, the message waits, its thread shows « En attente : d'autres conversations utilisent l'agent. », and it starts once another turn ends (Stop gives up the wait). Threads you did not start (the sub-agents an agent starts with [`threads_start`](tools.md#threads); an outside client's are planned) share all of them but one, kept for yours. |
+| `max_running` | integer, 1 to 1000 | `3` | How many agent processes run at once, the main thread's included; at least 1. When none is free, Fronde stops the agent idle for the longest time; when every agent is in a turn, the message waits, its thread shows « En attente : d'autres conversations utilisent l'agent. », and it starts once another turn ends (Stop gives up the wait). The sub-agents an agent starts with [`threads_start`](tools.md#threads) use the same places as your threads. |
 | `idle_stop` | duration | `"10m"` | How long an agent is kept after its turn ends without a new message (`"90s"`, `"1h 30m"`). It then stops, freeing its place and revoking its hub token; the next message starts it again and resumes its session. |
 | `max_depth` | integer, 0 to 3 | `1` | How deep a thread may be and still start sub-agents. Your threads are at depth 0, their sub-agents at 1: with `1`, your threads may delegate and their sub-agents may not; with `2`, a sub-agent may start sub-agents of its own, which may not; `0` turns sub-agents off. Past it, `threads_start` and `threads_send` are hidden and refused. |
 | `children_running` | integer, 1 to 1000 | `3` | How many sub-agents one thread may have in a turn at once, those waiting for an agent included. It bounds how much work one agent can set going in parallel, and the queue behind the pool's slots (`max_running`): the sub-agents of every thread share them. |

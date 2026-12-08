@@ -5,7 +5,7 @@ use fronde_protocol::{
     Response,
 };
 use fronde_requests::{
-    Ask, Caller, Journal, LateAnswer, Refusal, Requests, Resolution, Reused, ThreadId, User,
+    Ask, Caller, Journal, LateAnswer, Refusal, Requests, Resolution, Reused, ThreadId,
 };
 use sea_orm::{ActiveValue::Set, ConnectionTrait, EntityTrait};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -110,12 +110,7 @@ impl Journal for FakeJournal {
     }
 }
 
-fn alix() -> User {
-    User {
-        name: "alix".into(),
-        admin: true,
-    }
-}
+const ALIX: &str = "alix";
 
 fn option(label: &str) -> ChoiceOption {
     ChoiceOption {
@@ -153,7 +148,6 @@ fn ask() -> Ask {
         caller: Caller::Thread(ThreadId::MAIN),
         client_request_id: None,
         card: question(),
-        for_user: "alix".into(),
         admin_only: false,
         timeout: Duration::from_secs(600),
         tied: false,
@@ -221,7 +215,7 @@ async fn ask_announces_then_waits() {
     let waiting = tokio::spawn(waiter.wait());
     tokio::task::yield_now().await;
     assert!(!waiting.is_finished());
-    requests.answer(id, pick("Seerr"), &alix()).await.unwrap();
+    requests.answer(id, pick("Seerr"), ALIX).await.unwrap();
     assert_eq!(
         tokio::time::timeout(WAIT, waiting).await.unwrap().unwrap(),
         Resolution::Answered(pick("Seerr"))
@@ -257,7 +251,7 @@ async fn first_answer_wins() {
             .into_iter()
             .map(|label| {
                 let requests = requests.clone();
-                tokio::spawn(async move { requests.answer(id, pick(label), &alix()).await })
+                tokio::spawn(async move { requests.answer(id, pick(label), ALIX).await })
             })
             .collect();
         let mut results = Vec::new();
@@ -283,59 +277,13 @@ async fn first_answer_wins() {
 }
 
 #[tokio::test]
-async fn only_its_user_answers() {
+async fn an_unknown_request_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let (requests, _) = open(dir.path()).await;
-    let waiter = requests.ask(ask()).await.unwrap();
-    let id = waiter.id();
-    let sam = User {
-        name: "sam".into(),
-        admin: true,
-    };
     assert_eq!(
-        requests.answer(id, pick("Seerr"), &sam).await,
-        Err(Refusal::NotYours)
-    );
-    assert_eq!(
-        requests.answer(id, Response::Decline, &sam).await,
-        Err(Refusal::NotYours)
-    );
-    assert_eq!(row(dir.path(), id).await.status, "pending");
-    assert_eq!(
-        requests.answer(999, pick("Seerr"), &alix()).await,
+        requests.answer(999, pick("Seerr"), ALIX).await,
         Err(Refusal::Unknown)
     );
-    requests.answer(id, pick("Seerr"), &alix()).await.unwrap();
-    assert_eq!(resolved(waiter).await, Resolution::Answered(pick("Seerr")));
-}
-
-#[tokio::test]
-async fn admin_only_needs_the_admin() {
-    let dir = tempfile::tempdir().unwrap();
-    let (requests, _) = open(dir.path()).await;
-    let mut admin_only = ask();
-    admin_only.for_user = "sam".into();
-    admin_only.admin_only = true;
-    let id = requests.ask(admin_only).await.unwrap().id();
-    let sam = User {
-        name: "sam".into(),
-        admin: false,
-    };
-    assert_eq!(
-        requests.answer(id, pick("Seerr"), &sam).await,
-        Err(Refusal::NotYours)
-    );
-    // Being an admin does not make another user's card yours.
-    assert_eq!(
-        requests.answer(id, pick("Seerr"), &alix()).await,
-        Err(Refusal::NotYours)
-    );
-    assert_eq!(row(dir.path(), id).await.status, "pending");
-    let sam_admin = User { admin: true, ..sam };
-    requests
-        .answer(id, pick("Seerr"), &sam_admin)
-        .await
-        .unwrap();
 }
 
 #[tokio::test]
@@ -343,7 +291,7 @@ async fn answer_is_validated() {
     let dir = tempfile::tempdir().unwrap();
     let (requests, journal) = open(dir.path()).await;
     let id = requests.ask(ask()).await.unwrap().id();
-    let refused = requests.answer(id, pick("Nextcloud"), &alix()).await;
+    let refused = requests.answer(id, pick("Nextcloud"), ALIX).await;
     let Err(Refusal::Invalid(invalid)) = refused else {
         panic!("{refused:?}");
     };
@@ -364,30 +312,27 @@ async fn answer_is_validated() {
         .into(),
     };
     assert!(matches!(
-        requests.answer(id, two, &alix()).await,
+        requests.answer(id, two, ALIX).await,
         Err(Refusal::Invalid(_))
     ));
     let none = Response::Form {
         values: Default::default(),
     };
     assert!(matches!(
-        requests.answer(id, none, &alix()).await,
+        requests.answer(id, none, ALIX).await,
         Err(Refusal::Invalid(_))
     ));
     let wrong_kind = Response::Permission {
         choice: "allow_once".into(),
     };
     assert!(matches!(
-        requests.answer(id, wrong_kind, &alix()).await,
+        requests.answer(id, wrong_kind, ALIX).await,
         Err(Refusal::Invalid(_))
     ));
     // Each refusal left the request as it was.
     assert_eq!(row(dir.path(), id).await.status, "pending");
     assert_eq!(journal.shown().len(), 1);
-    requests
-        .answer(id, Response::Decline, &alix())
-        .await
-        .unwrap();
+    requests.answer(id, Response::Decline, ALIX).await.unwrap();
     assert_eq!(row(dir.path(), id).await.status, "declined");
 }
 
@@ -397,10 +342,7 @@ async fn decline_resolves_as_declined() {
     let (requests, journal) = open(dir.path()).await;
     let waiter = requests.ask(ask()).await.unwrap();
     let id = waiter.id();
-    requests
-        .answer(id, Response::Decline, &alix())
-        .await
-        .unwrap();
+    requests.answer(id, Response::Decline, ALIX).await.unwrap();
     assert_eq!(resolved(waiter).await, Resolution::Declined);
     assert_eq!(
         journal.shown()[1],
@@ -431,7 +373,7 @@ async fn retry_with_client_request_id_reuses_the_request() {
     assert_ne!(three.id(), one.id());
 
     requests
-        .answer(one.id(), pick("Mealie"), &alix())
+        .answer(one.id(), pick("Mealie"), ALIX)
         .await
         .unwrap();
     assert_eq!(resolved(one).await, Resolution::Answered(pick("Mealie")));
@@ -481,13 +423,9 @@ async fn reused_id_with_another_question_does_not_get_the_old_answer() {
         }
     );
     assert_eq!(journal.shown().len(), 1);
-    // Nor does the same question for another user join it.
-    let mut sam = with_id(ask(), "q1");
-    sam.for_user = "sam".into();
-    reused(requests.ask(sam).await.unwrap_err());
 
     requests
-        .answer(first.id(), pick("Mealie"), &alix())
+        .answer(first.id(), pick("Mealie"), ALIX)
         .await
         .unwrap();
     assert_eq!(resolved(first).await, Resolution::Answered(pick("Mealie")));
@@ -499,7 +437,7 @@ async fn reused_id_with_another_question_does_not_get_the_old_answer() {
     assert_ne!(second.id(), 0);
     assert_eq!(row(dir.path(), second.id()).await.status, "pending");
     requests
-        .answer(second.id(), pick("Seerr"), &alix())
+        .answer(second.id(), pick("Seerr"), ALIX)
         .await
         .unwrap();
     assert_eq!(resolved(second).await, Resolution::Answered(pick("Seerr")));
@@ -511,7 +449,7 @@ async fn same_id_in_a_new_turn_is_a_new_request() {
     let (requests, journal) = open(dir.path()).await;
     let first = requests.ask(with_id(ask(), "q1")).await.unwrap();
     let id = first.id();
-    requests.answer(id, pick("Mealie"), &alix()).await.unwrap();
+    requests.answer(id, pick("Mealie"), ALIX).await.unwrap();
     resolved(first).await;
 
     // The assistant asks the very same question in its next turn: the user answers again.
@@ -551,7 +489,7 @@ async fn outside_clients_of_one_name_join_only_the_same_question() {
             .unwrap_err(),
     );
     requests
-        .answer(one.id(), pick("Mealie"), &alix())
+        .answer(one.id(), pick("Mealie"), ALIX)
         .await
         .unwrap();
     resolved(one).await;
@@ -559,7 +497,7 @@ async fn outside_clients_of_one_name_join_only_the_same_question() {
     let two = requests.ask(codex(other_question(ask()))).await.unwrap();
     assert_eq!(journal.shown().len(), 3);
     requests
-        .answer(two.id(), pick("Seerr"), &alix())
+        .answer(two.id(), pick("Seerr"), ALIX)
         .await
         .unwrap();
     assert_eq!(resolved(two).await, Resolution::Answered(pick("Seerr")));
@@ -573,7 +511,7 @@ async fn outside_clients_of_one_name_join_only_the_same_question() {
     short.timeout = Duration::from_millis(100);
     let first = requests.ask(short.clone()).await.unwrap();
     requests
-        .answer(first.id(), pick("Mealie"), &alix())
+        .answer(first.id(), pick("Mealie"), ALIX)
         .await
         .unwrap();
     resolved(first).await;
@@ -594,7 +532,7 @@ async fn genuine_retry_in_the_same_turn_joins() {
     assert_eq!(one.id(), two.id());
     assert_eq!(journal.shown().len(), 1, "one card");
     requests
-        .answer(one.id(), pick("Seerr"), &alix())
+        .answer(one.id(), pick("Seerr"), ALIX)
         .await
         .unwrap();
     assert_eq!(resolved(one).await, Resolution::Answered(pick("Seerr")));
@@ -657,7 +595,7 @@ async fn timeouts_expire_and_wake_the_waiter() {
         }
     );
     assert_eq!(
-        requests.answer(id, pick("Seerr"), &alix()).await,
+        requests.answer(id, pick("Seerr"), ALIX).await,
         Err(Refusal::Closed)
     );
 }
@@ -698,7 +636,7 @@ async fn cancel_turn_returns_once_an_end_shown_elsewhere_is_shown() {
     // An answer closes the request, then is slow to show its end.
     let answering = tokio::spawn({
         let requests = requests.clone();
-        async move { requests.answer(id, pick("Seerr"), &alix()).await }
+        async move { requests.answer(id, pick("Seerr"), ALIX).await }
     });
     tokio::time::timeout(WAIT, async {
         while !journal.holding.load(Ordering::SeqCst) {
@@ -738,11 +676,11 @@ async fn closed_request_never_reopens() {
     let id = requests.ask(ask()).await.unwrap().id();
     assert!(requests.cancel(id).await.unwrap());
     assert_eq!(
-        requests.answer(id, pick("Seerr"), &alix()).await,
+        requests.answer(id, pick("Seerr"), ALIX).await,
         Err(Refusal::Closed)
     );
     assert_eq!(
-        requests.answer(id, Response::Decline, &alix()).await,
+        requests.answer(id, Response::Decline, ALIX).await,
         Err(Refusal::Closed)
     );
     assert!(!requests.cancel(id).await.unwrap());
@@ -765,7 +703,7 @@ async fn pending_request_survives_a_restart() {
     let (requests, journal) = open(dir.path()).await;
     // Already shown before the restart: not announced again.
     assert_eq!(journal.shown(), []);
-    requests.answer(id, pick("Mealie"), &alix()).await.unwrap();
+    requests.answer(id, pick("Mealie"), ALIX).await.unwrap();
     assert_eq!(row(dir.path(), id).await.status, "answered");
     assert!(matches!(journal.shown()[0], Shown::Closed { .. }));
 }
@@ -818,12 +756,12 @@ async fn restart_expires_permissions() {
         choice: "allow-once".into(),
     };
     assert_eq!(
-        requests.answer(permission, allow, &alix()).await,
+        requests.answer(permission, allow, ALIX).await,
         Err(Refusal::Closed)
     );
     assert_eq!(row(dir.path(), question).await.status, "pending");
     requests
-        .answer(question, pick("Mealie"), &alix())
+        .answer(question, pick("Mealie"), ALIX)
         .await
         .unwrap();
 }
@@ -859,7 +797,7 @@ async fn restart_expires_elicitations_and_servers_requests() {
     for id in [agent_form, server_form] {
         assert_eq!(row(dir.path(), id).await.status, "expired", "{id}");
         assert_eq!(
-            requests.answer(id, pick("Mealie"), &alix()).await,
+            requests.answer(id, pick("Mealie"), ALIX).await,
             Err(Refusal::Closed)
         );
     }
@@ -881,7 +819,7 @@ async fn restart_expires_elicitations_and_servers_requests() {
     // A thread's own question, asked through a tool, stays answerable.
     assert_eq!(row(dir.path(), question).await.status, "pending");
     requests
-        .answer(question, pick("Mealie"), &alix())
+        .answer(question, pick("Mealie"), ALIX)
         .await
         .unwrap();
 }
@@ -1050,7 +988,7 @@ async fn a_forms_secret_reaches_its_asker_only() {
         ]
         .into(),
     };
-    requests.answer(id, answer.clone(), &alix()).await.unwrap();
+    requests.answer(id, answer.clone(), ALIX).await.unwrap();
     assert_eq!(resolved(waiter).await, Resolution::Answered(answer));
     let row = row(dir.path(), id).await;
     let stored = serde_json::to_string(&row.response).unwrap();
@@ -1085,7 +1023,7 @@ async fn permission_answer_is_one_of_its_options() {
             Response::Permission {
                 choice: "allow_always".into(),
             },
-            &alix(),
+            ALIX,
         )
         .await;
     assert!(matches!(refused, Err(Refusal::Invalid(_))), "{refused:?}");
@@ -1093,7 +1031,7 @@ async fn permission_answer_is_one_of_its_options() {
     let allow = Response::Permission {
         choice: "allow-once".into(),
     };
-    requests.answer(id, allow.clone(), &alix()).await.unwrap();
+    requests.answer(id, allow.clone(), ALIX).await.unwrap();
     assert_eq!(resolved(waiter).await, Resolution::Answered(allow));
     let saved = row(dir.path(), id).await;
     assert_eq!(saved.kind, "permission");
@@ -1135,7 +1073,7 @@ async fn one_unreadable_row_does_not_stop_the_start() {
 
     let (requests, _) = open(dir.path()).await;
     assert_eq!(row(dir.path(), unreadable).await.status, "cancelled");
-    requests.answer(good, pick("Seerr"), &alix()).await.unwrap();
+    requests.answer(good, pick("Seerr"), ALIX).await.unwrap();
 }
 
 /// A request asked before threads was stored as the assistant's: it reads as the main thread's,
@@ -1177,7 +1115,7 @@ async fn old_assistant_rows_read_as_thread_one() {
         *journal.callers.lock().unwrap(),
         [Caller::Thread(ThreadId::MAIN)]
     );
-    requests.answer(old, pick("Seerr"), &alix()).await.unwrap();
+    requests.answer(old, pick("Seerr"), ALIX).await.unwrap();
     assert_eq!(row(dir.path(), old).await.status, "answered");
     // New rows name the thread.
     let waiter = requests
@@ -1229,7 +1167,7 @@ async fn unknown_caller_rows_are_cancelled_at_open() {
         journal.shown()
     );
     assert_eq!(
-        requests.answer(unknown, pick("Seerr"), &alix()).await,
+        requests.answer(unknown, pick("Seerr"), ALIX).await,
         Err(Refusal::Closed)
     );
     assert_eq!(row(dir.path(), unknown).await.status, "cancelled");
@@ -1305,10 +1243,7 @@ async fn unannounced_row_is_announced_at_start() {
     );
     assert_eq!(row(dir.path(), overdue).await.status, "expired");
     assert!(row(dir.path(), crashed).await.stream_seq.is_some());
-    requests
-        .answer(crashed, pick("Seerr"), &alix())
-        .await
-        .unwrap();
+    requests.answer(crashed, pick("Seerr"), ALIX).await.unwrap();
 }
 
 /// Waits until the journal got `count` late answers; they come from a task when an asker drops
@@ -1347,7 +1282,7 @@ async fn restart_keeps_questions_answerable() {
     // Not announced again, and nothing given yet.
     assert_eq!(journal.shown(), []);
     assert_eq!(journal.late(), []);
-    requests.answer(id, pick("Mealie"), &alix()).await.unwrap();
+    requests.answer(id, pick("Mealie"), ALIX).await.unwrap();
     assert_eq!(row(dir.path(), id).await.status, "answered");
     assert!(!requests.is_late(id).await.unwrap(), "closed");
     assert!(matches!(
@@ -1362,17 +1297,14 @@ async fn restart_keeps_questions_answerable() {
     assert_eq!(answer.text, MEALIE);
     // A second answer is refused, and gives nothing.
     assert_eq!(
-        requests.answer(id, pick("Seerr"), &alix()).await,
+        requests.answer(id, pick("Seerr"), ALIX).await,
         Err(Refusal::Closed)
     );
     assert_eq!(journal.late().len(), 1);
 
     // A decline is an answer too.
     let id = requests.ask(ask()).await.unwrap().id();
-    requests
-        .answer(id, Response::Decline, &alix())
-        .await
-        .unwrap();
+    requests.answer(id, Response::Decline, ALIX).await.unwrap();
     assert_eq!(
         journal.late()[1].2.text,
         "Réponse à ta question « Laquelle ? » : je préfère ne pas répondre."
@@ -1407,7 +1339,7 @@ async fn outside_caller_requests_expire_on_restart() {
         }]
     );
     assert_eq!(
-        requests.answer(outside, pick("Mealie"), &alix()).await,
+        requests.answer(outside, pick("Mealie"), ALIX).await,
         Err(Refusal::Closed)
     );
     assert_eq!(journal.late(), []);
@@ -1452,7 +1384,7 @@ async fn cut_tool_call_answer_is_delivered_late() {
     assert_eq!(requests.end_turn(TOPIC, 1).await.unwrap(), 1);
     assert_eq!(resolved(live).await, Resolution::Cancelled);
     assert_eq!(row(dir.path(), id).await.status, "pending");
-    requests.answer(id, pick("Mealie"), &alix()).await.unwrap();
+    requests.answer(id, pick("Mealie"), ALIX).await.unwrap();
     let late = journal.late();
     assert_eq!(late.len(), 1, "{late:?}");
     assert_eq!(late[0].2.text, MEALIE);
@@ -1460,7 +1392,7 @@ async fn cut_tool_call_answer_is_delivered_late() {
     // Answered while its asker still waits, then dropped unread: given once, late.
     let waiter = requests.ask(ask()).await.unwrap();
     let id = waiter.id();
-    requests.answer(id, pick("Seerr"), &alix()).await.unwrap();
+    requests.answer(id, pick("Seerr"), ALIX).await.unwrap();
     assert_eq!(journal.late().len(), 1, "its asker took it");
     drop(waiter);
     let late = until_late(&journal, 2).await;
@@ -1471,7 +1403,7 @@ async fn cut_tool_call_answer_is_delivered_late() {
     // Read by its asker: never given again.
     let waiter = requests.ask(ask()).await.unwrap();
     requests
-        .answer(waiter.id(), pick("Mealie"), &alix())
+        .answer(waiter.id(), pick("Mealie"), ALIX)
         .await
         .unwrap();
     assert!(matches!(resolved(waiter).await, Resolution::Answered(_)));
@@ -1516,11 +1448,11 @@ async fn late_answer_to_a_server_or_an_elicitation_never_reaches_the_agent() {
         // Given up before the answer.
         let id = requests.ask(asked.clone()).await.unwrap().id();
         assert!(!requests.is_late(id).await.unwrap(), "{id}");
-        requests.answer(id, pick("Mealie"), &alix()).await.unwrap();
+        requests.answer(id, pick("Mealie"), ALIX).await.unwrap();
         // Answered, then dropped unread.
         let waiter = requests.ask(asked).await.unwrap();
         requests
-            .answer(waiter.id(), Response::Decline, &alix())
+            .answer(waiter.id(), Response::Decline, ALIX)
             .await
             .unwrap();
         drop(waiter);
@@ -1536,10 +1468,7 @@ async fn late_answer_to_a_server_or_an_elicitation_never_reaches_the_agent() {
     let allow = Response::Permission {
         choice: "allow-once".into(),
     };
-    requests
-        .answer(permission.id(), allow, &alix())
-        .await
-        .unwrap();
+    requests.answer(permission.id(), allow, ALIX).await.unwrap();
     drop(permission);
     // Their ends are still shown as usual.
     assert_eq!(
@@ -1672,7 +1601,7 @@ mod secrets {
         assert_eq!(row(&bench.data(), id).await.kind, "secret");
         bench
             .requests
-            .answer(id, secret(CANARY, Keep::Conversation), &alix())
+            .answer(id, secret(CANARY, Keep::Conversation), ALIX)
             .await
             .unwrap();
         let Resolution::Saved(Saved::Conversation {
@@ -1722,50 +1651,13 @@ mod secrets {
     }
 
     #[tokio::test]
-    async fn a_secret_from_the_wrong_user_is_refused() {
+    async fn secret_kept_for_origin_is_sealed() {
         let bench = bench().await;
         let waiter = bench.requests.ask(ask_secret(true)).await.unwrap();
         let id = waiter.id();
-        let sam = User {
-            name: "sam".into(),
-            admin: true,
-        };
-        for keep in [Keep::Conversation, Keep::Stored] {
-            assert_eq!(
-                bench.requests.answer(id, secret(CANARY, keep), &sam).await,
-                Err(Refusal::NotYours)
-            );
-        }
-        assert!(bench.ephemeral.is_empty());
-        assert_eq!(row(&bench.data(), id).await.status, "pending");
-        assert!(!bench.key_file.exists());
-        bench.assert_on_no_disk(CANARY);
-    }
-
-    #[tokio::test]
-    async fn secret_kept_for_origin_needs_admin() {
-        let bench = bench().await;
-        let waiter = bench.requests.ask(ask_secret(true)).await.unwrap();
-        let id = waiter.id();
-        let family = User {
-            name: "alix".into(),
-            admin: false,
-        };
-        let refusal = bench
-            .requests
-            .answer(id, secret(CANARY, Keep::Stored), &family)
-            .await
-            .unwrap_err();
-        assert_eq!(
-            refusal.to_string(),
-            "Seul un administrateur peut garder un secret."
-        );
-        assert_eq!(row(&bench.data(), id).await.status, "pending");
-        assert!(!bench.key_file.exists());
-
         bench
             .requests
-            .answer(id, secret(CANARY, Keep::Stored), &alix())
+            .answer(id, secret(CANARY, Keep::Stored), ALIX)
             .await
             .unwrap();
         assert_eq!(
@@ -1805,7 +1697,7 @@ mod secrets {
         let again = bench.requests.ask(ask_secret(true)).await.unwrap();
         bench
             .requests
-            .answer(again.id(), secret("rotated", Keep::Stored), &alix())
+            .answer(again.id(), secret("rotated", Keep::Stored), ALIX)
             .await
             .unwrap();
         assert!(
@@ -1910,13 +1802,13 @@ mod secrets {
         let first = bench.requests.ask(ask_secret(true)).await.unwrap();
         bench
             .requests
-            .answer(first.id(), secret("first-value", Keep::Stored), &alix())
+            .answer(first.id(), secret("first-value", Keep::Stored), ALIX)
             .await
             .unwrap();
         let second = bench.requests.ask(elsewhere).await.unwrap();
         let refusal = bench
             .requests
-            .answer(second.id(), secret(CANARY, Keep::Stored), &alix())
+            .answer(second.id(), secret(CANARY, Keep::Stored), ALIX)
             .await
             .unwrap_err();
         assert!(
@@ -1939,14 +1831,13 @@ mod secrets {
         first.client_request_id = Some("token".into());
         let waiter = bench.requests.ask(first.clone()).await.unwrap();
         let id = waiter.id();
-        let alix = alix();
         let (a, b) = tokio::join!(
             bench
                 .requests
-                .answer(id, secret(CANARY, Keep::Conversation), &alix),
+                .answer(id, secret(CANARY, Keep::Conversation), ALIX),
             bench
                 .requests
-                .answer(id, secret("other", Keep::Conversation), &alix),
+                .answer(id, secret("other", Keep::Conversation), ALIX),
         );
         assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
         assert_eq!(a.err().or(b.err()), Some(Refusal::Closed));
@@ -1967,7 +1858,7 @@ mod secrets {
         assert!(bench.requests.is_late(id).await.unwrap());
         bench
             .requests
-            .answer(id, secret(CANARY, Keep::Conversation), &alix())
+            .answer(id, secret(CANARY, Keep::Conversation), ALIX)
             .await
             .unwrap();
         let late = bench.journal.late();
@@ -1992,7 +1883,7 @@ mod secrets {
         let waiter = requests.ask(ask_secret(false)).await.unwrap();
         assert_eq!(
             requests
-                .answer(waiter.id(), secret(CANARY, Keep::Conversation), &alix())
+                .answer(waiter.id(), secret(CANARY, Keep::Conversation), ALIX)
                 .await,
             Err(Refusal::Failed)
         );
@@ -2020,7 +1911,7 @@ mod secrets {
         assert!(!requests.reserved("anything", "https://cloud.example"));
 
         let refused = requests
-            .answer(early, secret(CANARY, Keep::Stored), &alix())
+            .answer(early, secret(CANARY, Keep::Stored), ALIX)
             .await
             .unwrap_err();
         assert!(
@@ -2030,7 +1921,7 @@ mod secrets {
         assert_eq!(requests.stored_origin("nextcloud").await.unwrap(), None);
         // For the conversation it is still taken.
         requests
-            .answer(early, secret(CANARY, Keep::Conversation), &alix())
+            .answer(early, secret(CANARY, Keep::Conversation), ALIX)
             .await
             .unwrap();
 

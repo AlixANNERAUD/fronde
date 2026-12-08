@@ -134,8 +134,7 @@ The user picks how long the secret is kept:
   [`integrations_request_setup`](#setting-up-an-integration), whose card takes the password
   itself.
 
-- **Kept for an origin**, offered only when the call gives `remember: { name, origin }`, and only
-  to an admin (today the owner). `name` is lower-case letters, digits and `_`, starting with a
+- **Kept for an origin**, offered only when the call gives `remember: { name, origin }`. `name` is lower-case letters, digits and `_`, starting with a
   letter, at most 64 characters; `origin` is `scheme://host[:port]`, over https, or http to this
   machine, and is stored normalised (`HTTPS://Cloud.Example:443` becomes
   `https://cloud.example`). The secret is sealed in `fronde.db` as `fronde secret set` would
@@ -171,7 +170,7 @@ offered it, and is refused; a sub-agent is refused).
 
 | Tool | Arguments | Does |
 | --- | --- | --- |
-| `integrations_request_setup` | `integration` (a name `search_tools` lists as available), `prefill` (optional object), `timeout_ms` (as for `user_ask`) | Asks the admin, on a card, to set up a component shipped with this build that has no `[[sources]]` entry yet, and waits; returns the new tools' names. |
+| `integrations_request_setup` | `integration` (a name `search_tools` lists as available), `prefill` (optional object), `timeout_ms` (as for `user_ask`) | Asks you, on a card, to set up a component shipped with this build that has no `[[sources]]` entry yet, and waits; returns the new tools' names. |
 
 `prefill` suggests values, by setting name (`{"events_url": "https://…"}`), and a user name as
 `"<credential>.username"`. It fills non-secret fields only: any other key (a password's, a
@@ -180,8 +179,7 @@ refuses (not one of an `enum`, a URL that is not one or that holds a user name o
 `pattern` it does not match), a value on several lines or with a hidden character, and a user name
 holding `:`. Nothing is shown then. A user name typed on the card is checked the same way.
 
-The card is the admin's (`admin_only`, for the admin whoever the caller acts for: a family
-member's agent gets a card that says *Demande envoyée à l'administrateur*). It shows the
+The card grants something lasting (`admin_only`). It shows the
 component's settings, a user name and a masked box for each credential (a `Field::Secret`, which
 only this tool can put on a card), each value `prefill` gave marked *Suggéré par l'agent*, where
 each secret goes (the origins of the URL settings), the stored secret it replaces (*remplace le
@@ -193,7 +191,7 @@ saying why. Once answered, Fronde:
 1. checks the entry with a dry run of `prepare` (settings, allowed origins within the manifest's,
    a local address only with the toggle, and only the files shipped with the build: changed files
    are refused, even pinned by hashes or approved in the database), keeping nothing yet;
-2. asks the admin to confirm on a second card when the answer sends a secret or allows an origin
+2. asks you to confirm on a second card when the answer sends a secret or allows an origin
    the first card did not show (a URL changed to another server), allows local addresses (each
    origin listed), or replaces a stored secret the first card did not name;
 3. under a lock per integration, held until the entry is added (a second setup of it, or one
@@ -415,7 +413,7 @@ start sub-agents and follow them; see [Threads and sub-agents](../explanation/th
 Each tool of an upstream MCP server becomes `<server>_<tool>`, deferred, with the server's own
 description and schema. Its result passes through: structured content as it is, otherwise the
 text blocks joined, with images, audio and resources replaced by a placeholder. A form the server
-asks for while the tool runs is a card for the admin (see
+asks for while the tool runs is a card (see
 [Add upstream MCP servers](../how-to/add-upstream-mcp-servers.md#when-a-server-asks-you-something)),
 and the tool waits for it. A call its caller gives up is dropped, and rmcp tells the server so;
 the server's card closes once no other call to it is in flight.
