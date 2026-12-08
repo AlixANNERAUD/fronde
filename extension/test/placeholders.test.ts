@@ -15,6 +15,7 @@ describe("headers", () => {
         ["Set-Cookie", "id=yyy; HttpOnly"],
         ["X-CSRF-Token", "t0k"],
         ["Accept", "application/json"],
+        ["Access-Control-Allow-Credentials", "true"],
       ],
       vault,
     );
@@ -24,6 +25,7 @@ describe("headers", () => {
       ["set-cookie", "{{fronde:cookie}}"],
       ["x-csrf-token", "{{fronde:x-csrf-token}}"],
       ["accept", "application/json"],
+      ["access-control-allow-credentials", "true"],
     ]);
     expect(JSON.stringify(redacted)).not.toMatch(/abc123|zzz|yyy|t0k/);
     expect(vault.lookup(origin, "authorization")).toBe("abc123");

@@ -200,7 +200,9 @@ export function parseRequest(message: Record<string, unknown>): NodeRequest {
     }
   }
   for (const [field, kind] of Object.entries(optional)) {
-    if (message[field] !== undefined && message[field] !== null && !is(message[field], kind)) {
+    // `null` means absent: many serializers write it for an empty value.
+    if (message[field] === null) delete message[field];
+    if (message[field] !== undefined && !is(message[field], kind)) {
       throw new RequestError("invalid_request", `Send "${field}" as ${kind}, or leave it out.`);
     }
   }

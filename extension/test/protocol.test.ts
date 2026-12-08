@@ -20,6 +20,10 @@ describe("frames", () => {
     expect(() => parseRequest({ type: "sign_in", id: "1", service: "a", url: "u", origins: [1] })).toThrow("origins");
   });
 
+  test("reads null as an absent field", () => {
+    expect(parseRequest({ type: "requests", id: "1", tab: null, after: null })).toEqual({ type: "requests", id: "1" });
+  });
+
   test("refuses an unknown request type", () => {
     for (const type of ["reboot", "toString", "__proto__"]) {
       expect(() => parseRequest({ type, id: "1" })).toThrow(expect.objectContaining({ code: "unsupported" }));

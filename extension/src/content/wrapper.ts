@@ -24,7 +24,11 @@ function bodyText(body: unknown): string | undefined {
 
 async function readText(message: Request | Response): Promise<{ text: string; truncated: boolean } | undefined> {
   const type = message.headers.get("content-type");
-  if (type && !TEXTUAL.test(type)) return undefined;
+  if (type && !TEXTUAL.test(type)) {
+    // An unread copy would keep the whole body in memory.
+    void message.body?.cancel();
+    return undefined;
+  }
   const reader = message.body?.getReader();
   if (!reader) return undefined;
   const decoder = new TextDecoder();

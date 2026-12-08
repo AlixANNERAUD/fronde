@@ -89,7 +89,9 @@ export function redactHeaders(origin: string, headers: HeaderList, vault: Vault)
     const name = header.toLowerCase();
     // The browser sends its own cookies, so their values are not kept at all.
     if (COOKIE_HEADERS.has(name)) return [name, "{{fronde:cookie}}"];
-    if (SECRET_HEADERS.has(name) || SECRET_NAME.test(name)) return [name, hide(origin, nameOf(name), value, vault)];
+    // CORS headers name secrets (`allow-credentials`) without holding one.
+    const secret = SECRET_HEADERS.has(name) || (SECRET_NAME.test(name) && !name.startsWith("access-control-"));
+    if (secret) return [name, hide(origin, nameOf(name), value, vault)];
     return [name, redactText(origin, value, vault)];
   });
 }

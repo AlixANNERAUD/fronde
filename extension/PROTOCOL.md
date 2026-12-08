@@ -19,6 +19,7 @@ authenticates, the node sends requests and the extension answers each one.
   node refuses a handshake whose `Origin` starts with `http:` or `https:`, so that a web page
   cannot connect. The pairing code or the device token authenticates the extension.
 - Both sides ignore unknown fields. Both sides ignore an unknown message type without an `id`.
+- An optional field can be absent or `null`.
 - Binary data is base64 (standard alphabet, with padding).
 
 ## Pairing and connection
@@ -81,7 +82,7 @@ The node answers `pair` or `hello` with a refusal, then closes the connection:
 
 - The extension sends `{"type": "ping"}` every 20 seconds. The node answers `{"type": "pong"}`.
   The pings also keep the browser from stopping the extension's background page.
-- The extension closes a connection that received nothing for 50 seconds.
+- At each ping, the extension closes a connection that received nothing for more than 50 seconds.
 - The node treats a device that sent nothing for 60 seconds as not connected.
 - After a connection drops, the extension reconnects after 1, 2, 4, 8, 16, 32 and then every
   60 seconds. An alarm also wakes a stopped background page every 30 seconds.

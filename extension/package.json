@@ -7,8 +7,8 @@
   "scripts": {
     "build": "node build.ts",
     "check": "tsc --noEmit",
-    "test": "vitest run test",
-    "test:end-to-end": "vitest run end-to-end"
+    "test": "vitest run test/",
+    "test:end-to-end": "vitest run end-to-end/"
   },
   "devDependencies": {
     "@types/chrome": "0.3.10",
