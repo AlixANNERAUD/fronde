@@ -312,6 +312,13 @@ impl Chat {
                     },
                 );
             }
+            Event::ProposalReview => {
+                if self.unwoken {
+                    self.wakes += 1;
+                }
+                self.running = true;
+                self.unwoken = false;
+            }
             // The wake's prompt went out: nothing to show.
             Event::Woken { .. } => self.unwoken = false,
             // A late answer waiting for the turn's end: the notice logged with it says so, and

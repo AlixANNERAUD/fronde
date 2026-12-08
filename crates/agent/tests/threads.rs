@@ -4486,3 +4486,35 @@ async fn team_archiving_the_parent_cancels_and_archives_the_retry() {
             .any(|event| matches!(event, Event::ChildEnded { .. }))
     );
 }
+
+#[tokio::test]
+async fn proposal_review_follows_a_delegated_task_in_its_session() {
+    let directory = tempfile::tempdir().unwrap();
+    let limits = Limits {
+        proposal_review_tool_calls: 8,
+        ..Limits::default()
+    };
+    let (threads, pooled, _requests) =
+        open_reserved(directory.path(), limits, &UsageBook::in_memory()).await;
+    let (child, _) = child_of(&threads, ThreadId::MAIN, "Measure").await;
+    let log = wait_for_turns(&child, 2).await;
+    until_done(&child).await;
+    assert_eq!(pooled.handles(child.thread()).len(), 1);
+    let prompts = prompts(&pooled, child.thread());
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[1].contains("skill_propose or memory_propose"));
+    assert_eq!(
+        log.iter()
+            .filter(|event| matches!(event, Event::ProposalReview))
+            .count(),
+        1
+    );
+    until_done(&threads.main()).await;
+    assert_eq!(
+        events(&threads.main())
+            .iter()
+            .filter(|event| matches!(event, Event::ChildEnded { .. }))
+            .count(),
+        1
+    );
+}

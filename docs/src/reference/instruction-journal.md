@@ -491,6 +491,12 @@ the history gives no reason, the entry says so.
   Expected: clients can read the schema and the owner can review the proposal after the task.
   Observed: to observe.
 
+- 2026-12-08, `feat: review completed work for proposals`. Surface: proposal review prompt.
+  Change: after a qualifying turn, ask whether the work produced a reusable procedure or a
+  lasting fact. Ask for a proposal if it did and no reply otherwise. Expected: the session submits
+  a proposal only for reusable work. Observed: to observe. Evaluation: the fake agent receives
+  one review prompt in the same session when the reserve permits it.
+
 ## Publish a report
 
 - 2026-12-09. Surface: `crates/server/src/client.rs` `publish_report` and
@@ -529,6 +535,7 @@ the history gives no reason, the entry says so.
 | `integrations_request_setup` | `crates/hub/src/integrations.rs` `DESCRIPTION` | 2026-11-17 |
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
+| Proposal review prompt | `crates/agent/src/assistant.rs` `PROPOSAL_REVIEW` | 2026-12-08 |
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
 | Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `not_installed`, `SignInFailed::notice` | 2026-12-08 |
 | Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |

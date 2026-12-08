@@ -988,6 +988,7 @@ fn threads_default_and_parse() {
             child_turns_per_day: 100,
             child_turn_timeout: Duration::from_secs(30 * 60),
             wakes_without_owner: 10,
+            proposal_review_tool_calls: 8,
             reserve: fronde_hub::config::Percent(30),
             team: Default::default(),
         }

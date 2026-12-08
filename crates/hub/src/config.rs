@@ -594,6 +594,9 @@ pub struct ThreadsConfig {
     /// the owner's in between; later results wait for the owner's next message.
     #[serde(deserialize_with = "wakes_without_owner")]
     pub wakes_without_owner: usize,
+    /// Send a proposal review after more than this many tool calls, or after a delegated task.
+    /// Zero disables both triggers.
+    pub proposal_review_tool_calls: usize,
     /// The share of each subscription window (5 hours, weekly) kept for the owner: once a
     /// window's use reaches `100% - reserve`, sub-agents are neither started nor sent messages,
     /// and their results wait for the owner's next message. `"0%"` turns it off.
@@ -652,6 +655,7 @@ impl Default for ThreadsConfig {
             child_turns_per_day: 100,
             child_turn_timeout: std::time::Duration::from_secs(30 * 60),
             wakes_without_owner: 10,
+            proposal_review_tool_calls: 8,
             reserve: Percent(30),
             team: Default::default(),
         }

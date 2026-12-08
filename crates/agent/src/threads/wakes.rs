@@ -84,7 +84,10 @@ impl Wake {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Opened {
     /// A message opened it: its seq.
-    User { seq: u64 },
+    User {
+        seq: u64,
+    },
+    ProposalReview,
     /// A wake opened it, its entries following `after`; `delivered` once its `Woken` is logged.
     Wake {
         wake: Wake,
@@ -171,6 +174,17 @@ pub(crate) fn replay(entries: &[Entry], wakes_without_owner: usize) -> Replay {
                 // other is logged before (see `Assistant::answer_late`).
                 replay.late.clear();
                 replay.open = Some(Opened::User { seq: entry.seq });
+            }
+            Event::ProposalReview => {
+                if let Some(Opened::Wake {
+                    wake,
+                    delivered: false,
+                    ..
+                }) = replay.open.take()
+                {
+                    queue.waiting.push_front(wake);
+                }
+                replay.open = Some(Opened::ProposalReview);
             }
             Event::LateAnswer {
                 request,
@@ -414,7 +428,7 @@ mod tests {
 
     fn seqs(replay: &Replay) -> (Option<(u64, u64, bool)>, Vec<u64>) {
         let open = replay.open.as_ref().map(|open| match open {
-            Opened::User { .. } => (0, 0, false),
+            Opened::User { .. } | Opened::ProposalReview => (0, 0, false),
             Opened::Wake {
                 wake,
                 after,
@@ -458,6 +472,17 @@ mod tests {
             seqs(&replay(&[user(1), child(2, 7)], 10)),
             (Some((0, 0, false)), vec![2])
         );
+    }
+
+    #[test]
+    fn proposal_review_defers_an_undelivered_wake() {
+        let start = [user(1), child(2, 7), ended(3), entry(4, Event::ProposalReview)];
+        let during = replay(&start, 10);
+        assert_eq!(during.open, Some(Opened::ProposalReview));
+        assert_eq!(seqs(&during).1, [2]);
+        let mut complete = start.to_vec();
+        complete.push(ended(5));
+        assert_eq!(seqs(&replay(&complete, 10)), (Some((2, 5, false)), vec![]));
     }
 
     fn by_parent(seq: u64) -> Entry {

@@ -28,13 +28,14 @@ use fronde_protocol::{
 use fronde_requests::{Ask, Caller, LateAnswer, Requests, Resolution, Waiter};
 use futures::future::BoxFuture;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{Notify, oneshot};
 use tokio_util::sync::CancellationToken;
 
+const PROPOSAL_REVIEW: &str = "Did this work produce a reusable procedure or a lasting fact? If so, use skill_propose or memory_propose for review. Otherwise, give no reply.";
 const BUSY: &str = "Fronde répond encore ; attends la fin ou arrête-la.";
 const NEW_CONVERSATION: &str =
     "Nouvelle conversation avec l'agent : l'ancienne n'a pas pu être reprise.";
@@ -174,6 +175,7 @@ pub struct Assistant {
     /// that no such rule applies to it. Set when the card is shown, not when it is answered:
     /// an answer read after the turn ended would come too late for the next wake.
     lasting: AtomicBool,
+    tool_calls: AtomicUsize,
     /// The owner's late answers to this thread's cards waiting for the running turn to end,
     /// oldest first: they go in one message then (see [`Assistant::answer_late`]).
     late: Mutex<Vec<LateAnswer>>,
@@ -219,6 +221,7 @@ struct Turn {
     seq: Option<u64>,
     /// Its requests are being cancelled: it asks nothing more.
     ending: bool,
+    proposal_review: bool,
     /// Stopped with its thread's tree (`threads_cancel`, archive): its end wakes no parent,
     /// and the wakes waiting for it end with it.
     quiet: bool,
@@ -252,6 +255,8 @@ struct Start {
     /// them (a wake, the late answers a stop left).
     wait_requests: bool,
     work: Option<TurnWork>,
+    proposal_review: bool,
+    delegated: bool,
 }
 
 /// A connected agent and the task recording its events.
@@ -342,6 +347,7 @@ impl Assistant {
             requests_set: Notify::new(),
             label: Mutex::new(Label::default()),
             lasting: AtomicBool::new(false),
+            tool_calls: AtomicUsize::new(0),
             late: Mutex::new(Vec::new()),
             answer_pause: Mutex::new(None),
         });
@@ -383,10 +389,11 @@ impl Assistant {
             }
             // A turn the server stopped in the middle of would otherwise run forever on the
             // pages. Its end opens the next wake waiting.
-            Some(opened @ (Opened::User { .. } | Opened::Wake { .. })) => {
+            Some(opened) => {
                 let start = match opened {
-                    Opened::User { seq } => seq,
-                    Opened::Wake { after, .. } => after,
+                    Opened::User { seq } => Some(seq),
+                    Opened::Wake { after, .. } => Some(after),
+                    Opened::ProposalReview => None,
                 };
                 assistant
                     .append(Event::Notice {
@@ -399,7 +406,9 @@ impl Assistant {
                     })
                     .await;
                 // Its end logged: a later start does not tell the parent again.
-                if end.is_some() {
+                if end.is_some()
+                    && let Some(start) = start
+                {
                     interrupted = Some(threads::final_answer(&assistant.log.since(start)));
                 }
                 let after = end.unwrap_or_else(|| assistant.log.last_seq());
@@ -653,6 +662,8 @@ impl Assistant {
                 origin,
                 wait_requests: false,
                 work,
+                proposal_review: false,
+                delegated: self.parent.is_some() && !by_owner,
             },
         );
         Ok(seq)
@@ -804,6 +815,8 @@ impl Assistant {
                 origin: None,
                 wait_requests: true,
                 work: None,
+                proposal_review: false,
+                delegated: false,
             },
         );
     }
@@ -948,6 +961,7 @@ impl Assistant {
             cancel: cancel.clone(),
             seq: start.seq,
             ending: false,
+            proposal_review: start.proposal_review,
             quiet: false,
             stopped: false,
             woken_by,
@@ -1005,6 +1019,8 @@ impl Assistant {
                 wake,
                 held: carried,
                 work,
+                proposal_review,
+                delegated,
                 ..
             } = start;
             // Nobody waits for the answers any more, and their cards close before the turn: a
@@ -1122,7 +1138,7 @@ impl Assistant {
             // After its end is logged, still under the turn's lock: a call that waits for this
             // turn and registered before gets its result here; one that registers later finds
             // the end in the log (see `Handoff`). A result nobody took wakes the parent.
-            if let Some(seq) = seq {
+            if let Some(seq) = seq.filter(|_| !proposal_review) {
                 let entries = self.log.since(after);
                 let answer = if completed.as_ref().is_some_and(|(_, review)| *review) {
                     threads::review_answer(&entries)
@@ -1147,9 +1163,41 @@ impl Assistant {
                     self.wake_parent(outcome, &answer).await;
                 }
             }
-            // The end opens the next wake waiting, even when it could not be logged: none is
-            // left behind. An archived thread's, or one stopped with its tree, end at once.
             let mut after = end.unwrap_or_else(|| self.log.last_seq());
+            let threshold = self.limits.proposal_review_tool_calls;
+            let no_late = lock(&self.late).is_empty();
+            let session_open = self.session_slot().is_some();
+            if !dropping
+                && !stopped
+                && !proposal_review
+                && threshold > 0
+                && outcome == TurnOutcome::Done
+                && (delegated || self.tool_calls.load(Ordering::Relaxed) > threshold)
+                && no_late
+                && self.reserve_hold().is_none()
+                && !self.lasting.load(Ordering::SeqCst)
+                && session_open
+                && let Some(seq) = self.append_seq(Event::ProposalReview).await
+            {
+                self.begin(
+                    &mut turn,
+                    Start {
+                        seq: Some(seq),
+                        after,
+                        prompt: PROPOSAL_REVIEW.into(),
+                        wake: None,
+                        held: Vec::new(),
+                        origin: None,
+                        wait_requests: false,
+                        work: None,
+                        proposal_review: true,
+                        delegated: false,
+                    },
+                );
+                return;
+            }
+            // The end opens the next wake waiting, even when it could not be logged.
+            // Wakes for an archived thread or a stopped tree end at once.
             loop {
                 let next = lock(&self.wakes).waiting.pop_front();
                 let Some(wake) = next else {
@@ -1343,14 +1391,15 @@ impl Assistant {
         running(self.turn.lock().await.as_ref())
     }
 
-    /// [`Assistant::current_turn`], and whether that turn is of wake origin: a sub-agent's
-    /// result started it, or the call of a turn so started.
+    /// [`Assistant::current_turn`], and whether the turn follows a sub-agent result or reviews
+    /// a completed task in the background.
     pub async fn turn_and_wake(&self) -> (Option<u64>, bool) {
         let turn = self.turn.lock().await;
         (
             running(turn.as_ref()),
-            turn.as_ref()
-                .is_some_and(|turn| !turn.ending && turn.woken_by.is_some()),
+            turn.as_ref().is_some_and(|turn| {
+                !turn.ending && (turn.woken_by.is_some() || turn.proposal_review)
+            }),
         )
     }
 
@@ -1378,7 +1427,9 @@ impl Assistant {
         // The first tool that takes a `secret_ref` must refuse it in such a turn too: a
         // reference given earlier in the conversation still works there. A form's secret
         // fields count.
-        let woken = turn.as_ref().is_some_and(|turn| turn.woken_by.is_some());
+        let woken = turn
+            .as_ref()
+            .is_some_and(|turn| turn.woken_by.is_some() || turn.proposal_review);
         if woken && ask.card.asks_secret() {
             return Err(SecretInWake.into());
         }
@@ -1581,13 +1632,14 @@ impl Assistant {
         });
     }
 
-    /// Runs one attempt. Sets `delivered` before it sends the prompt.
+    /// Runs a turn and marks it delivered just before the prompt goes out.
     async fn run_turn(
         self: &Arc<Self>,
         start: &Start,
         cancel: &CancellationToken,
         delivered: &mut bool,
     ) -> anyhow::Result<TurnOutcome> {
+        let proposal_review = start.proposal_review;
         let wake = start.wake.as_ref();
         let from_wake = wake.is_some() || start.origin.is_some();
         if start.wait_requests {
@@ -1614,6 +1666,7 @@ impl Assistant {
         let running = self.session_slot().clone();
         let session = match running {
             Some(session) => session,
+            None if proposal_review => return Ok(TurnOutcome::Done),
             None => match self.start_signed_in(cancel, start.work.as_ref()).await? {
                 Some(session) => session,
                 None => return Ok(TurnOutcome::Cancelled),
@@ -1633,13 +1686,18 @@ impl Assistant {
             }
             lock(&self.wakes).since_owner += 1;
         }
+        if proposal_review && (cancel.is_cancelled() || self.reserve_hold().is_some()) {
+            return Ok(TurnOutcome::Done);
+        }
+        self.tool_calls.store(0, Ordering::Relaxed);
         *delivered = true;
         let prompt = session.client.prompt(&start.prompt);
         tokio::pin!(prompt);
         // From here the agent has the turn: a sub-agent's may last this long, and so may a turn
         // its result woke.
         let child_limit = *lock(&self.turn_timeout);
-        let limit = child_limit.or(wake.map(|_| self.limits.child_turn_timeout));
+        let limit = child_limit
+            .or((wake.is_some() || proposal_review).then_some(self.limits.child_turn_timeout));
         let timed_out = async move {
             match limit {
                 Some(limit) => tokio::time::sleep(limit).await,
@@ -1866,6 +1924,7 @@ impl Assistant {
             replaced: false,
             during: Vec::new(),
             url: Some(shown.url),
+            body: None,
         };
         let turn = self.turn.lock().await;
         let seq = running(turn.as_ref()).context("no turn runs to show the sign-in card")?;
@@ -1881,6 +1940,7 @@ impl Assistant {
                 // Only this start waits on it.
                 tied: true,
                 secret_fields: false,
+                proposal: None,
             })
             .await?;
         drop(turn);
@@ -2084,6 +2144,7 @@ impl Assistant {
         let event = match event {
             AgentEvent::Text(text) => Event::Assistant { text },
             AgentEvent::ToolStarted { id, title } => {
+                self.tool_calls.fetch_add(1, Ordering::Relaxed);
                 recorder.tool_titles.insert(id.clone(), title.clone());
                 Event::Tool {
                     id,
@@ -2144,6 +2205,8 @@ impl Start {
             origin: None,
             wait_requests: true,
             work: None,
+            proposal_review: false,
+            delegated: false,
         }
     }
 }

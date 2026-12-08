@@ -166,6 +166,8 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         truncated: bool,
     },
+    /// A background turn that checks whether the work produced a skill or a memory fact.
+    ProposalReview,
     /// The wake turn of the [`Event::ChildEnded`] entry `child_ended` gave the parent's agent
     /// its prompt: the result reached it, and is never given again, a restart included. Pages
     /// show nothing of it.

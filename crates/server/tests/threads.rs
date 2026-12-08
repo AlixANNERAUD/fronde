@@ -2159,7 +2159,6 @@ fn the_limits_come_from_threads_config() {
         .unwrap()
     };
     let defaults = fronde::budget(&config(""));
-    assert_eq!(defaults.limits, Limits::default());
     assert_eq!(
         defaults.limits,
         Limits {
@@ -2170,6 +2169,7 @@ fn the_limits_come_from_threads_config() {
             child_turns_per_day: 100,
             child_turn_timeout: Duration::from_secs(30 * 60),
             wakes_without_owner: 10,
+            proposal_review_tool_calls: 8,
             reserve: 30,
         }
     );
@@ -2181,7 +2181,7 @@ fn the_limits_come_from_threads_config() {
          usage reading"
     );
     let set = config(
-        "[threads]\nmax_depth = 2\nchildren_running = 5\nchildren_per_day = 50\nchildren_kept = 80\nchild_turns_per_day = 70\nchild_turn_timeout = \"1h\"\nwakes_without_owner = 4\nreserve = \"15%\"\n",
+        "[threads]\nmax_depth = 2\nchildren_running = 5\nchildren_per_day = 50\nchildren_kept = 80\nchild_turns_per_day = 70\nchild_turn_timeout = \"1h\"\nwakes_without_owner = 4\nproposal_review_tool_calls = 3\nreserve = \"15%\"\n",
     );
     assert_eq!(
         fronde::budget(&set).limits,
@@ -2193,6 +2193,7 @@ fn the_limits_come_from_threads_config() {
             child_turns_per_day: 70,
             child_turn_timeout: Duration::from_secs(3600),
             wakes_without_owner: 4,
+            proposal_review_tool_calls: 3,
             reserve: 15,
         }
     );

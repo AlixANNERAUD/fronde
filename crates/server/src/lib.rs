@@ -611,6 +611,7 @@ pub fn budget(config: &Config) -> Budget {
             child_turns_per_day: threads.child_turns_per_day,
             child_turn_timeout: threads.child_turn_timeout,
             wakes_without_owner: threads.wakes_without_owner,
+            proposal_review_tool_calls: threads.proposal_review_tool_calls,
             reserve: threads.reserve.0,
         },
     }

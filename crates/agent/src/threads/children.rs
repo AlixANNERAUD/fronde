@@ -94,6 +94,7 @@ pub struct Limits {
     /// Turns a thread may be woken by its sub-agents' results since the owner's last message;
     /// later results wait for the owner's next message, which carries them.
     pub wakes_without_owner: usize,
+    pub proposal_review_tool_calls: usize,
     /// The share of each guarded subscription window kept for the owner, in percent (0 to
     /// 100): past the line, sub-agents are neither started nor sent messages and their results
     /// are held for the owner's next message. With it deciding, `children_per_day` and
@@ -112,6 +113,7 @@ impl Default for Limits {
             child_turns_per_day: DEFAULT_CHILD_TURNS_PER_DAY,
             child_turn_timeout: DEFAULT_CHILD_TURN_TIMEOUT,
             wakes_without_owner: DEFAULT_WAKES_WITHOUT_OWNER,
+            proposal_review_tool_calls: 0,
             reserve: DEFAULT_RESERVE,
         }
     }

@@ -1916,3 +1916,80 @@ fn start_notices_name_the_thread_provider() {
         "{missing}"
     );
 }
+
+#[tokio::test]
+async fn proposal_review_runs_once_after_the_threshold_and_under_the_reserve() {
+    use fronde_agent::threads::{Budget, Limits};
+    use fronde_agent::usage::UsageBook;
+    use fronde_protocol::usage::{LimitStatus, Window, WindowKind};
+
+    for (calls, paused, prompts) in [(2, false, 1), (3, false, 2), (3, true, 1)] {
+        let directory = tempfile::tempdir().unwrap();
+        let db = fronde_db::open(directory.path()).await.unwrap();
+        let book = UsageBook::in_memory();
+        if paused {
+            let now = chrono::Utc::now();
+            book.record(
+                "claude",
+                vec![Window {
+                    kind: WindowKind::Session,
+                    used: Some(0.9),
+                    status: Some(LimitStatus::Allowed),
+                    resets_at: Some(now + chrono::TimeDelta::hours(1)),
+                    as_of: now,
+                    reset_since_reading: false,
+                }],
+            );
+        }
+        let spec = AgentSpec {
+            usage: Some(book),
+            ..spec()
+        };
+        let script = FakeScript {
+            updates: (0..calls)
+                .map(|index| {
+                    SessionUpdate::ToolCall(ToolCall::new(format!("call-{index}"), "Read"))
+                })
+                .collect(),
+            ..FakeScript::default()
+        };
+        let (connector, fakes) = fake_connector(script, None);
+        let budget = Budget {
+            limits: Limits {
+                proposal_review_tool_calls: 2,
+                ..Limits::default()
+            },
+            ..Budget::default()
+        };
+        let threads = Threads::open_with(db, directory.path(), spec, connector, budget)
+            .await
+            .unwrap();
+        with_requests(directory.path(), &threads, &fakes).await;
+        let main = threads.main();
+        main.send("Inspect files".into()).await;
+        let log = wait_for_turns(&main, prompts).await;
+        timeout(WAIT, async {
+            while main.status() == fronde_protocol::ThreadStatus::Running {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let handles = fakes.handles();
+        assert_eq!(handles.len(), 1);
+        let recorded = handles[0].record();
+        assert_eq!(recorded.prompts.len(), prompts, "{recorded:?}");
+        if prompts == 2 {
+            assert!(recorded.prompts[1].contains("skill_propose or memory_propose"));
+            assert!(log.windows(2).any(|events| matches!(
+                events,
+                [
+                    Event::TurnEnded {
+                        outcome: TurnOutcome::Done
+                    },
+                    Event::ProposalReview
+                ]
+            )));
+        }
+    }
+}

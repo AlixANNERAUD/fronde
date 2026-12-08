@@ -49,4 +49,8 @@ a skill. The card shows the file and marks the removed and added lines with `-` 
 
 Approving a memory change uses the same limits, search index and Git setting as a direct edit.
 Approving a skill change always makes a Git commit. The next agent start copies the shared skills
-and reads the updated core memory. See [Review proposals](../how-to/review-proposals.md).
+and reads the updated core memory.
+
+After a successful delegated task or a successful turn with more than eight tool calls,
+Fronde can ask for proposals in the same session. The account reserve limits this work.
+See [Review proposals](../how-to/review-proposals.md).
