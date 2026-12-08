@@ -1,9 +1,9 @@
 # Tools
 
 These are the tools the hub serves at `/mcp`, to its own agents and to any other client. Tool
-names match `^[a-z][a-z0-9_]{0,63}$`. The hub's own tools use the prefixes `code_`, `hub_`,
-`integrations_`, `memory_`, `schedules_`, `search_`, `services_`, `skill_`, `threads_`, `use_` and `user_`.
-Upstream servers and components cannot use these prefixes.
+names match `^[a-z][a-z0-9_]{0,63}$`. The hub's own tools use the prefixes `accounts_`, `code_`,
+`hub_`, `integrations_`, `memory_`, `schedules_`, `search_`, `services_`, `skill_`, `threads_`,
+`use_` and `user_`. Upstream servers and components cannot use these prefixes.
 
 ## Results
 
