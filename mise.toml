@@ -40,10 +40,22 @@ _.path = ["{{config_root}}/agent/node_modules/.bin"]
 description = "Install the Claude and Codex ACP adapters from agent/package-lock.json into agent/node_modules"
 run = "npm ci --prefix agent --omit=dev"
 
+# The baked-in aqua registry entry for google-antigravity/antigravity-cli carries no checksum,
+# so this task verifies the installed binary against a recorded SHA-512 and fails while empty.
 [tasks.agent-antigravity]
 description = "Install the pinned Antigravity CLI and print its path"
 tools = { "aqua:google-antigravity/antigravity-cli" = "1.5.21" }
-run = "command -v agy"
+run = '''
+set -eu
+agy_sha512=""
+bin=$(command -v agy)
+if [ -z "$agy_sha512" ]; then
+  echo "agent-antigravity: agy_sha512 in mise.toml is empty; record the SHA-512 of $bin before using it" >&2
+  exit 1
+fi
+printf '%s  %s\n' "$agy_sha512" "$bin" | sha512sum --check --strict --quiet
+printf '%s\n' "$bin"
+'''
 
 [tasks.format]
 description = "Format the code"

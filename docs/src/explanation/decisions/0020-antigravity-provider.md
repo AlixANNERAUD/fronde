@@ -10,7 +10,9 @@ It accepts an HTTP MCP server over ACP and sends its headers as given.
 
 ## Decision
 
-- Pin Antigravity CLI 1.5.21 with mise. Install it separately from the other providers.
+- Pin Antigravity CLI 1.5.21 with mise and verify the installed binary's SHA-512 in
+  `agent-antigravity` because the aqua package carries no checksum. Install it separately from
+  the other providers.
 - Use `<data>/accounts/<name>/gemini` as the Gemini directory. Pass its absolute path with
   `--gemini-dir`. Give processes on that account access to this directory.
 - Run `agy acp --login` with a private staging directory and no keyring. The staging
@@ -32,6 +34,9 @@ It accepts an HTTP MCP server over ACP and sends its headers as given.
 
 The account shares its sign-in, sessions and skills across its threads. The account's
 processes can read the credential. The credential has the `cloud-platform` scope.
+
+The Antigravity update server may drop old versions, so a clean install of a pinned older
+version can fail once upstream stops serving it.
 
 Antigravity listens on loopback. Landlock controls TCP bind by port and treats port zero
 as a request for an ephemeral port. The grant also lets code in that process request an
