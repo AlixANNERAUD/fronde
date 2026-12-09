@@ -49,5 +49,20 @@ it sends it, with the same answers as the server.
 Until a review confirms parity, fixes to existing behaviour apply to both interfaces. Clear
 the site data to remove the React service worker before switching back to Dioxus.
 
+After the parity review, remove Dioxus in this order.
+
+1. Delete `crates/web` and `crates/client`. Remove their Cargo workspace entries and unused
+   Dioxus dependencies. Update `Cargo.lock`.
+2. Remove `web-build`, `web-dev` and `web-css` from `mise.toml`. Remove their lint and test
+   calls, the Dioxus CLI, the Tailwind CLI, and `DX_TELEMETRY_ENABLED`. Use the full Rust
+   workspace in the lint and test tasks.
+3. Remove the `wasm32-unknown-unknown` target from `mise.toml` and `mise.ci.toml`. Keep
+   `wasm32-wasip2` for the components. Remove the generated Dioxus stylesheet entry from
+   `.gitignore`.
+4. Remove the Dioxus instructions from `AGENTS.md` and the user guide. Keep
+   `FRONDE_SITE_ROOT` for deployments that serve the React build from another directory.
+5. Run `mise run check` and `mise run build`. Verify that the container serves the React
+   interface from `/app/site`.
+
 `npm audit` reports 4 moderate advisories, all in build-time packages
 (workbox-build); `npm audit --omit=dev` reports none, so none reach a browser.
