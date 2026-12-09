@@ -3394,4 +3394,24 @@ async fn report_publishes_to_the_thread_and_requires_sign_in_to_read() {
         .await
         .unwrap();
     assert_eq!(response.status(), 403);
+
+    let unauthorized = timeout(
+        WAIT,
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"))
+            .arg("report")
+            .arg(&file)
+            .args(["--title", "Budget"])
+            .env("FRONDE_URL", format!("http://{addr}"))
+            .env("FRONDE_HUB_TOKEN", "wrong-token")
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!unauthorized.status.success());
+    let stderr = String::from_utf8_lossy(&unauthorized.stderr);
+    assert!(
+        stderr.contains("401") && stderr.contains("FRONDE_HUB_TOKEN"),
+        "{stderr}"
+    );
 }

@@ -386,12 +386,13 @@ the history gives no reason, the entry says so.
 ## Publish a report
 
 - 2026-12-09. Surface: `crates/server/src/client.rs` `publish_report` and
-  `crates/server/src/reports.rs` `publish`. Change: add help and refusals for `fronde report`.
+  `crates/server/src/reports.rs` `publish`. Change: add help and refusals for `fronde report`
+  (including a 401 hint to run inside a thread's turn with `FRONDE_HUB_TOKEN`).
   Rationale: let a thread publish a local Markdown file during its turn. Expected: the caller
   uses the returned document path or corrects the title, file or connection named by a refusal.
   Observed: to observe. Scope: general. Evaluation:
-  `report_publishes_to_the_thread_and_requires_sign_in_to_read` exercises the command against
-  a node with a fake agent.
+  `report_publishes_to_the_thread_and_requires_sign_in_to_read` and unit tests in
+  `crates/server/src/client.rs` exercise the command and refusals.
 - 2026-12-09. Surface: `crates/server/src/agent_home.rs` `prepare`. Change: add "To give the
   person a document, write a Markdown file and run `fronde report <file> --title <title>`; it
   appears in the chat and in Documents." Rationale: threads had no instruction saying `fronde
