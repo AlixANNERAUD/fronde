@@ -44,8 +44,8 @@ Codex differs from Claude Code in four ways that matter here:
   minutes, when its code has expired.
 - Fronde turns off Codex's native sub-agents and connectors in `config.toml`: sub-agents go
   through `threads_start`, as on Claude Code.
-- After each prompt returns, Fronde starts a separate `codex app-server` with the account's
-  Codex home and the thread's confinement.
+- On Linux with confinement enabled, Fronde starts a separate `codex app-server` after a
+  Codex prompt returns. The process uses the account's Codex home and the thread's confinement.
 
 ## Consequences
 
@@ -67,4 +67,4 @@ the separate lookup for reset credits.
 
 Bad: each read starts a short-lived process and makes a separate request. Fronde stops the
 process after the response or a timeout. The read runs in the background and can finish after
-the turn ends.
+the turn ends. Fronde collects no Codex usage on macOS, Windows, or with confinement disabled.

@@ -28,12 +28,15 @@ pub(super) struct AppServer {
 
 impl AppServer {
     pub(super) fn new(spec: &AgentSpec, confine: &Confine) -> Option<Self> {
+        if !cfg!(target_os = "linux") || confine.policy.sandbox.is_none() {
+            return None;
+        }
         let (_, home) = spec
             .env
             .iter()
             .rev()
             .find(|(name, _)| name == "CODEX_HOME")?;
-        // Require the account home that Fronde set and granted, even without a sandbox.
+        // Require the account home that Fronde granted to the agent.
         let home = Path::new(home);
         if !home.is_absolute() || !spec.write.iter().any(|directory| directory == home) {
             return None;
