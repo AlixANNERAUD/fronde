@@ -365,7 +365,7 @@ impl Browser {
                     return ToolOutput::error(Failure::Invalid.hint());
                 };
                 let mut output = ToolOutput::ok(value);
-                output.binary_body = Some(body.into_boxed_str());
+                output.binary_body = Some(body);
                 output
             }
             Ok(value) => ToolOutput::ok(value),

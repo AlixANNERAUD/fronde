@@ -34,7 +34,7 @@ pub struct ToolDef {
 pub struct ToolOutput {
     pub value: Value,
     /// Base64 file data for the command-line client. Keep the text result small.
-    pub binary_body: Option<Box<str>>,
+    pub binary_body: Option<String>,
     pub next: Option<String>,
     pub is_error: bool,
 }
