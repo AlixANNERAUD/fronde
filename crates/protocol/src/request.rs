@@ -177,12 +177,12 @@ impl Card {
                     // names the host the page is on, never a user name before it.
                     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
                     if authority.contains('@') {
-                        return Err("a form's url must not name a user before its host".into());
+                        return Err("a form's url must not name a user before its host: remove the part up to @".into());
                     }
                     // Browsers read `\` as `/` in an https address, so the button would name
                     // a host the page is not on.
                     if url.contains('\\') {
-                        return Err("a form's url must not contain a backslash".into());
+                        return Err("a form's url must not contain a backslash: write / in its place, or %5C in a path".into());
                     }
                 }
                 for call in during {

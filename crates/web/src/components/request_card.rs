@@ -2508,6 +2508,7 @@ mod tests {
             "https:///nohost",
             "data:text/html,x",
             " https://cloud.example/",
+            "https://cloud.example\\evil.example/",
         ] {
             let page = render(props(secret_card(Some(url), false)));
             assert!(tag(&page, "r7-url").is_none(), "{url}: {page}");
