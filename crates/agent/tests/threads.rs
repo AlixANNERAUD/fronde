@@ -4518,3 +4518,23 @@ async fn proposal_review_follows_a_delegated_task_in_its_session() {
         1
     );
 }
+
+#[tokio::test]
+async fn proposal_review_skips_delegated_task_when_threshold_is_zero() {
+    let directory = tempfile::tempdir().unwrap();
+    let limits = Limits {
+        proposal_review_tool_calls: 0,
+        ..Limits::default()
+    };
+    let (threads, pooled, _requests) =
+        open_reserved(directory.path(), limits, &UsageBook::in_memory()).await;
+    let (child, _) = child_of(&threads, ThreadId::MAIN, "Measure").await;
+    let log = wait_for_turns(&child, 1).await;
+    until_done(&child).await;
+    until_done(&threads.main()).await;
+    assert_eq!(prompts(&pooled, child.thread()).len(), 1);
+    assert!(
+        !log.iter()
+            .any(|event| matches!(event, Event::ProposalReview))
+    );
+}

@@ -476,7 +476,12 @@ mod tests {
 
     #[test]
     fn proposal_review_defers_an_undelivered_wake() {
-        let start = [user(1), child(2, 7), ended(3), entry(4, Event::ProposalReview)];
+        let start = [
+            user(1),
+            child(2, 7),
+            ended(3),
+            entry(4, Event::ProposalReview),
+        ];
         let during = replay(&start, 10);
         assert_eq!(during.open, Some(Opened::ProposalReview));
         assert_eq!(seqs(&during).1, [2]);

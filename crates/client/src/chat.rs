@@ -1327,4 +1327,36 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn proposal_review_keeps_running_and_pending_wakes() {
+        let mut chat = Chat::default();
+        apply_all(
+            &mut chat,
+            [
+                user(1, "Work"),
+                child_ended(2, 5),
+                ended(3, TurnOutcome::Done),
+            ],
+        );
+        assert!(chat.running());
+        assert!(chat.unwoken);
+        apply_all(&mut chat, [entry(4, Event::ProposalReview)]);
+        assert!(chat.running());
+        assert!(!chat.unwoken);
+        assert_eq!(chat.wakes, 1);
+        apply_all(&mut chat, [ended(5, TurnOutcome::Done)]);
+        assert!(chat.running());
+        assert!(chat.unwoken);
+        assert_eq!(chat.wakes, 0);
+        apply_all(
+            &mut chat,
+            [
+                entry(6, Event::Woken { child_ended: 2 }),
+                ended(7, TurnOutcome::Done),
+            ],
+        );
+        assert!(!chat.running());
+        assert!(!chat.unwoken);
+    }
 }
