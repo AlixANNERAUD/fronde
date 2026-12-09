@@ -25,6 +25,7 @@ describe("connections", () => {
     expect(location.pathname).toBe("/connections");
     expect(await screen.findByRole("heading", { name: "calendar" })).toBeTruthy();
     expect(screen.getByText("https://calendar.example.test")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Navigateurs" }).getAttribute("href")).toBe("/auth/browser");
     expect(load).toHaveBeenCalledWith("/auth/services", { signal: expect.any(AbortSignal) });
   });
 

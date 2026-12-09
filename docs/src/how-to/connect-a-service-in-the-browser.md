@@ -1,7 +1,8 @@
 # Connect a service in the browser
 
 1. Install the Fronde extension in Chrome, Edge, Firefox or Zen.
-2. Sign in to your node. Open `/auth/browser` on the node and select **Créer un code**.
+2. Sign in to your node. Open **Mes connexions** and select **Navigateurs**, or open
+   `/auth/browser` on the node. Select **Créer un code**.
 3. Enter the node address and code in the extension. Select **Appairer**. Use HTTPS for a
    remote node. You can use HTTP for a node at `localhost` or a loopback address.
 4. Ask Fronde to connect the service, or run this command from a thread:

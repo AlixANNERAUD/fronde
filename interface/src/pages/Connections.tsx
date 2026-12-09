@@ -34,6 +34,10 @@ export function Connections({ thread }: { thread: ThreadId }) {
             <ArrowLeft />
           </PlaceLink>
           <h1 className="font-semibold">Mes connexions</h1>
+          {/* A page of the node, not of this app: a plain link loads it. */}
+          <a href="/auth/browser" className="ml-auto inline-flex min-h-11 items-center rounded-sm px-2 text-sm underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-9">
+            Navigateurs
+          </a>
         </div>
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto">
