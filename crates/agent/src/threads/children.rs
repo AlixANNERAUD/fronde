@@ -1140,7 +1140,7 @@ impl Threads {
                 &transaction,
                 started_by,
                 Some(parent),
-                Some(&provider),
+                Some(provider),
                 &title,
                 child.client_request_id.as_deref(),
             )
