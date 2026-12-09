@@ -38,6 +38,7 @@ const HOP_BY_HOP: [header::HeaderName; 6] = [
 pub(crate) async fn relay(State(central): State<Arc<Central>>, request: Request) -> Response {
     let websocket = is_websocket(request.headers());
     let sign_out_events = websocket.then(|| central.signed_out.subscribe());
+    let revocations = websocket.then(|| central.links.revocations());
     let Some(person) = central.signed_in(request.headers()).await else {
         if websocket {
             return signed_out(request).await;
@@ -66,12 +67,15 @@ pub(crate) async fn relay(State(central): State<Arc<Central>>, request: Request)
         )
             .into_response();
     };
-    if let Some(signed_out) = sign_out_events {
+    if let (Some(signed_out), Some(revoked)) = (sign_out_events, revocations) {
         if !crate::web::same_origin(request.headers(), central.secure_cookie) {
             return StatusCode::FORBIDDEN.into_response();
         }
         let cookie = central.sign_in_cookie(&person);
-        let mut response = relay_websocket(sender, request, signed_out, central, person).await;
+        let mut response = relay_websocket(
+            sender, request, signed_out, revoked, &node.id, central, person,
+        )
+        .await;
         response.headers_mut().append(header::SET_COOKIE, cookie);
         return response;
     }
@@ -125,6 +129,8 @@ async fn relay_websocket(
     sender: SendRequest<Body>,
     mut request: Request,
     mut signed_out: broadcast::Receiver<String>,
+    mut revoked: broadcast::Receiver<String>,
+    node_id: &str,
     central: Arc<Central>,
     person: Person,
 ) -> Response {
@@ -157,13 +163,15 @@ async fn relay_websocket(
             .insert(header::SEC_WEBSOCKET_PROTOCOL, protocol.clone());
     }
     let node = hyper::upgrade::on(&mut response);
+    let node_id = node_id.to_owned();
     tokio::spawn(async move {
         match tokio::try_join!(browser, node) {
             Ok((browser, node)) => {
                 let (mut browser, mut node) = (TokioIo::new(browser), TokioIo::new(node));
                 tokio::select! {
                     _ = tokio::io::copy_bidirectional(&mut browser, &mut node) => {}
-                    _ = wait_for_sign_out(&mut signed_out, &person.name) => {}
+                    _ = wait_for_name(&mut signed_out, &person.name) => {}
+                    _ = wait_for_name(&mut revoked, &node_id) => {}
                     _ = wait_for_cookie_change(&central.db, &person) => {}
                 }
             }
@@ -173,10 +181,12 @@ async fn relay_websocket(
     switching
 }
 
-async fn wait_for_sign_out(signed_out: &mut broadcast::Receiver<String>, person: &str) {
+/// Returns when `events` carries `name`. A lagged receiver keeps waiting: a missed event of
+/// another name must not close this socket.
+async fn wait_for_name(events: &mut broadcast::Receiver<String>, name: &str) {
     loop {
-        match signed_out.recv().await {
-            Ok(name) if name == person => return,
+        match events.recv().await {
+            Ok(event) if event == name => return,
             Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
             Err(broadcast::error::RecvError::Closed) => return,
         }
@@ -298,7 +308,7 @@ mod tests {
         sender.send("papa".into()).unwrap();
         sender.send("papa".into()).unwrap();
 
-        let sign_out = wait_for_sign_out(&mut events, "maman");
+        let sign_out = wait_for_name(&mut events, "maman");
         tokio::pin!(sign_out);
         assert!(futures::poll!(&mut sign_out).is_pending());
 

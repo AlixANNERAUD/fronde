@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, broadcast};
 use tokio::task::AbortHandle;
 use tokio_util::io::{CopyToBytes, SinkWriter, StreamReader};
 
@@ -36,6 +36,10 @@ pub(crate) struct Links {
     connected: Mutex<HashMap<String, Link>>,
     /// Tells a connection from the one that replaced it.
     next: AtomicU64,
+    /// The identifiers of the nodes whose connection was closed because their token was
+    /// removed. Aborting the connection task does not end a relayed browser socket, so the
+    /// relay tasks listen here and close their sockets themselves.
+    revoked: broadcast::Sender<String>,
 }
 
 struct Link {
@@ -52,7 +56,13 @@ impl Links {
             db,
             connected: Mutex::default(),
             next: AtomicU64::new(0),
+            revoked: broadcast::channel(16).0,
         }
+    }
+
+    /// Receives the identifier of each node whose connection is closed because it was removed.
+    pub(crate) fn revocations(&self) -> broadcast::Receiver<String> {
+        self.revoked.subscribe()
     }
 
     /// The HTTP/2 client that holds the node's current token.
@@ -77,6 +87,7 @@ impl Links {
         {
             link.task.abort();
             connected.remove(id);
+            let _ = self.revoked.send(id.to_owned());
         }
         Ok(())
     }

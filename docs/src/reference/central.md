@@ -56,7 +56,7 @@ request.
 | `/central/` | GET | *Mes machines*: the person's nodes, *Ajouter une machine*, and the password form. |
 | `/central/pair` | POST | Makes a pairing code and shows it with the `fronde link` command. |
 | `/central/open` | POST | Shows the node `node` in this browser from now on (cookie `fronde_node`). |
-| `/central/remove` | POST | Removes the node `node`: its token stops working and its connection closes. |
+| `/central/remove` | POST | Removes the node `node`: its token stops working, its connection closes and the browser sockets that relay to it close. |
 | `/central/password` | POST | Changes the password (`current`, `new`, `again`). The new password has at least 10 characters. Every other browser of the person is signed out. |
 | `/central/sign-out` | POST | Signs this browser out. |
 | `/node/pair` | POST | JSON `{ "code", "node_id", "name", "platform" }`. Answers `{ "token" }`, or `403` with the reason as text. |

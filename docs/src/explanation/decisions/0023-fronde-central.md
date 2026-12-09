@@ -69,8 +69,8 @@ paths to the chosen node's web router.
 **Offline node.** A request to a node that is not connected gets `503` at once. The central
 queues nothing.
 
-**Removal.** When a person removes a node, the central deletes its row and closes its
-connection. At its next connection the node gets `401`, logs that it must be linked again, and
+**Removal.** When a person removes a node, the central deletes its row, closes its
+connection and closes the browser sockets that relay to it. At its next connection the node gets `401`, logs that it must be linked again, and
 stops trying.
 
 **Versions.** `fronde_protocol::NODE_PROTOCOL` is the version of this protocol. The central

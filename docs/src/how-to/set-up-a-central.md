@@ -107,8 +107,8 @@ When the chosen node is not connected, the central answers at once with the page
 
 ## Remove a node
 
-On *Mes machines*, *Retirer* removes the node. The central closes its connection and forgets its
-token. The node logs that the central refused it and stops trying. To link it again, make a new
+On *Mes machines*, *Retirer* removes the node. The central closes its connection, closes the
+chats that are open in browsers, and forgets its token. The node logs that the central refused it and stops trying. To link it again, make a new
 code and run `fronde link` again.
 
 ## Limits
