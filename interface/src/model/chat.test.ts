@@ -212,4 +212,28 @@ describe("chat", () => {
     );
     expect(notices(chat)).toEqual(["Fronde a refusé de répondre.", "Limite d'utilisation atteinte."]);
   });
+
+  it("displays only the review line and a new answer for a team result", () => {
+    for (const [reviewed, status] of [
+      [true, "Vérifié par un second modèle"],
+      [false, "Non vérifié par un second modèle"],
+    ] as const) {
+      const chat = chatWith(
+        user(1, "Écrire le résultat"),
+        assistant(2, "Première réponse"),
+        entry(3, { type: "team_follow_up", thread: 3 }),
+        entry(4, {
+          type: "team_result",
+          text: "Result from provider/model on account (Done).",
+          reviewed,
+          replacement: "Réponse corrigée",
+        }),
+        ended(5),
+      );
+      expect(items(chat).slice(1)).toEqual([
+        { kind: "assistant", text: "Première réponse" },
+        { kind: "team_result", status, replacement: "Réponse corrigée" },
+      ]);
+    }
+  });
 });

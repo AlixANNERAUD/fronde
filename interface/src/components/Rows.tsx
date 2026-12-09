@@ -22,16 +22,19 @@ export const RowView = memo(function RowView({ item, open, send, simple = false 
     case "user":
       return <UserBubble text={item.text} by={item.by} />;
     case "assistant":
-      return <Bubble className="self-start bg-muted">{item.text}</Bubble>;
+      return <AssistantBubble text={item.text} />;
     case "tool":
       return <ToolLine title={item.title} status={item.status} />;
     case "permission":
       return <OldPermissionCard title={item.title} status={item.status} />;
     case "notice":
+      return <NoticeLine text={(simple && item.plain) || item.text} />;
+    case "team_result":
       return (
-        <p className="px-4 text-center text-xs text-muted-foreground">
-          {(simple && item.plain) || item.text}
-        </p>
+        <div className="flex flex-col gap-3">
+          {item.replacement !== undefined && <AssistantBubble text={item.replacement} />}
+          <NoticeLine text={item.status} />
+        </div>
       );
     case "child_ended":
       return <ChildEndedLine thread={item.thread} title={item.title} outcome={item.outcome} />;
@@ -71,6 +74,14 @@ export function UserBubble({ text, by }: { text: string; by: string | undefined 
       <Bubble className="bg-primary text-primary-foreground">{text}</Bubble>
     </div>
   );
+}
+
+function AssistantBubble({ text }: { text: string }) {
+  return <Bubble className="self-start bg-muted">{text}</Bubble>;
+}
+
+function NoticeLine({ text }: { text: string }) {
+  return <p className="px-4 text-center text-xs text-muted-foreground">{text}</p>;
 }
 
 function Bubble({ className, children }: { className: string; children: string }) {

@@ -45,6 +45,7 @@ export type Item =
   /** `plain`: what the simple mode says instead. */
   | { kind: "notice"; text: string; plain?: string }
   | { kind: "report"; id: string; title: string }
+  | { kind: "team_result"; status: string; replacement: string | undefined }
   | RequestItem
   | { kind: "child_ended"; thread: ThreadId; title: string; outcome: TurnOutcome };
 
@@ -220,6 +221,17 @@ export class Chat {
         break;
       case "report":
         this.push(seq, { kind: "report", id: event.id, title: event.title });
+        break;
+      case "team_follow_up":
+        break;
+      case "team_result":
+        this.push(seq, {
+          kind: "team_result",
+          status: event.reviewed
+            ? "Vérifié par un second modèle"
+            : "Non vérifié par un second modèle",
+          replacement: event.replacement,
+        });
         break;
       case "request":
         this.push(seq, {
