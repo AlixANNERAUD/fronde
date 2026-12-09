@@ -37,11 +37,11 @@ authenticates, the node sends requests and the extension answers each one.
 
 ### Pair
 
-The node shows a one-time code. The person types it in the extension. The extension removes all
+The node shows a one-time code with four groups of uppercase letters. The person types it in the extension. The extension removes all
 spaces, opens the WebSocket and sends:
 
 ```json
-{"type": "pair", "protocol": 2, "code": "K7QF-2MXD",
+{"type": "pair", "protocol": 2, "code": "KMQF-TPWD-AJNH-RGCW",
  "device": {"name": "Firefox on Linux", "browser": "firefox", "extension_version": "0.1.0"}}
 ```
 

@@ -5,9 +5,8 @@ the node is [PROTOCOL.md](https://github.com/AlixANNERAUD/fronde/blob/main/exten
 pairing, the gateway `fetch`, site permissions, sign-in, cookie export, page driving and the
 network record.
 
-The node side of the protocol, the endpoint `/ws/browser`, is not implemented yet.
-[Limits of the protocol](https://github.com/AlixANNERAUD/fronde/blob/main/extension/PROTOCOL.md#limits-of-the-protocol)
-lists what the extension does not protect.
+The extension connects to `/ws/browser` on the node. Both must support protocol version 2.
+See [Browser devices](browser-devices.md) for pairing and tool use.
 
 ## Browsers
 

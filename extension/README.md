@@ -6,8 +6,8 @@ Chrome and Edge (116 or later), Firefox (140 or later) and Zen.
 The node uses it to reach a site as you: with your cookies, from your computer, on the sites that
 you allow. [PROTOCOL.md](PROTOCOL.md) defines the messages between the node and the extension.
 
-The node side of the protocol is not implemented yet: no node can pair the extension. For checks
-by hand, `npm run stand-in-node` stands in for the node (see
+The node and extension must support protocol version 2. Pair the extension at `/auth/browser`
+on the node. For checks by hand, use `npm run stand-in-node` (see
 [Browser extension](../docs/src/reference/browser-extension.md)).
 
 This is a standalone project. It shares no code with the Rust crates.

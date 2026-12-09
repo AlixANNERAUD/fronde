@@ -4,7 +4,7 @@
 
 | Method and path | Answer |
 | --- | --- |
-| `GET /ws/browser` | Extension WebSocket. Accepts JSON messages up to 16 MiB. Requires a pairing code or device token. Rejects HTTP and HTTPS page origins. |
+| `GET /ws/browser` | Extension WebSocket. Accepts JSON messages up to 16 MiB. Requires a pairing code or device token. Accepts an absent Origin or a `chrome-extension://` or `moz-extension://` origin. |
 | `GET /health` | `200 ok`. No authentication. |
 | `/mcp` | The hub's MCP server, over Streamable HTTP. Requires `Authorization: Bearer <token>`, else `401`: `server.token`, or the token Fronde gives one of its agent processes, which names that agent's thread and is refused once the process is gone. |
 

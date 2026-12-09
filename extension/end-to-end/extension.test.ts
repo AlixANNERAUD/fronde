@@ -73,10 +73,14 @@ class FakeNode {
     return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
   }
 
+  send(message: Record<string, unknown>): void {
+    this.socket!.send(JSON.stringify(message));
+  }
+
   request(message: Record<string, unknown>): Promise<Result> {
-    const id = `r${++this.next}`;
+    const id = typeof message.id === "string" ? message.id : `r${++this.next}`;
     const result = new Promise<Result>((resolve) => this.waiting.set(id, resolve));
-    this.socket!.send(JSON.stringify({ ...message, id }));
+    this.send({ ...message, id });
     return result;
   }
 
@@ -99,7 +103,7 @@ function site(hosts: string[]): Server {
     hosts.push(request.headers.host!.split(":")[0]!);
     const send = (type: string, body: string, headers: Record<string, string> = {}) =>
       response.writeHead(200, { "content-type": type, ...headers }).end(body);
-    if (request.url === "/login") {
+    if (request.url?.split("?")[0] === "/login") {
       return send("text/html", "<title>Sign in</title><p>Signed in</p>", {
         "set-cookie": "session=cookie-secret; HttpOnly; SameSite=Strict; Path=/",
       });
@@ -202,6 +206,26 @@ describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, ()
     expect(before.tabs.some((tab: { url: string }) => tab.url === `${origin}/login`)).toBe(false);
     await click("C'est fait");
     expect(await signedIn).toMatchObject({ url: `${origin}/login`, tab: expect.any(Number) });
+  });
+
+  test.each(["confirm_sign_in", "cancel"])("handles %s from the node during sign-in", async (type) => {
+    const url = `${origin}/login?test=${type}`;
+    const signIn = { type: "sign_in", id: `sign-in-${type}`, service: "bank", url };
+    const signedIn = type === "confirm_sign_in" ? node.value(signIn) : undefined;
+    if (!signedIn) node.send(signIn);
+    await click("Ouvrir la page");
+    const button = popup.getByRole("button", { name: "C'est fait" });
+    await button.waitFor();
+    await vi.waitFor(() => expect(context.pages().some((page) => page.url() === url)).toBe(true), PATIENT);
+    node.send({ type, id: signIn.id });
+    await button.waitFor({ state: "hidden" });
+    if (signedIn) {
+      expect(await signedIn).toMatchObject({ url, tab: expect.any(Number) });
+    } else {
+      const { tabs } = await node.value({ type: "page", action: "tabs" });
+      expect(tabs.some((tab: { url: string }) => tab.url === url)).toBe(false);
+      expect(node.received.some((result) => result.id === signIn.id)).toBe(false);
+    }
   });
 
   let tab: number;
