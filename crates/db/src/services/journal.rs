@@ -61,8 +61,7 @@ pub async fn open_lease(
     Ok(expires_at)
 }
 
-/// Check the current policy and spend a write in one transaction. A request spends its write
-/// before it leaves Fronde. A failed connection may still have sent part of a request.
+/// Check whether a write can proceed before waiting for site permission.
 pub async fn check_write(
     db: &DatabaseConnection,
     service: &str,
@@ -72,6 +71,8 @@ pub async fn check_write(
     write_access(db, service, thread, now, false).await
 }
 
+/// Check the current policy and spend a write in one transaction. A request spends its write
+/// before it leaves Fronde. A failed connection may still have sent part of a request.
 pub async fn authorize_write(
     db: &DatabaseConnection,
     service: &str,
