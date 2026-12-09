@@ -142,7 +142,9 @@ pub fn RequestCard(
             replaced,
             during,
             url,
-        } => (message, body, fields, submit, truncated, replaced, during, url),
+        } => (
+            message, body, fields, submit, truncated, replaced, during, url,
+        ),
         Card::Secret {
             label,
             reason,
