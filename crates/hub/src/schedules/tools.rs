@@ -31,7 +31,7 @@ struct Proposal {
     rule: String,
     /// The task to send at each run, or "Use the skill <name>". Do not include secrets.
     task: String,
-    /// Use the node's provider when absent.
+    /// Use the default provider when absent.
     provider: Option<String>,
     /// Use the provider's default account when absent.
     account: Option<String>,
@@ -52,7 +52,7 @@ struct Schedules {
     db: DatabaseConnection,
     timezone: Tz,
     accounts: Vec<(String, String)>,
-    /// The provider of the main thread: the first of [`PROVIDERS`] with an account.
+    /// The default provider: the first of [`PROVIDERS`] with an account.
     node_provider: &'static str,
     asking: Asking,
 }
@@ -137,6 +137,11 @@ impl Schedules {
             return ToolOutput::error(
                 "Antigravity only runs turns started by the owner. Set provider to claude or codex.",
             );
+        }
+        if !self.accounts.iter().any(|(_, on)| on == provider) {
+            return ToolOutput::error(format!(
+                "provider {provider} has no account on this node: set provider to one that has an account, or leave it out"
+            ));
         }
         let account_label = match &proposal.account {
             Some(account)
@@ -395,7 +400,7 @@ mod tests {
             "Antigravity only runs turns started by the owner. Set provider to claude or codex.";
         for (accounts, provider) in [
             ("", Some("agy")),
-            // The node's provider, which a proposal without `provider` takes.
+            // The default provider, which a proposal without `provider` takes.
             ("[accounts.google]\nprovider = \"agy\"\n", None),
         ] {
             let dir = tempfile::tempdir().unwrap();
@@ -418,10 +423,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn proposal_refuses_a_provider_without_an_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, _requests, registry, mut shown) =
+            node(dir.path(), "[accounts.google]\nprovider = \"agy\"\n").await;
+        let proposal =
+            json!({"title": "Revue", "rule": "0 9 * * 1", "task": "Lis", "provider": "codex"});
+        let out = tokio::time::timeout(
+            Duration::from_secs(10),
+            registry.call_as(&client(), PROPOSE, proposal),
+        )
+        .await
+        .expect("the refusal should not wait for approval");
+        assert!(out.is_error, "{}", out.to_text());
+        assert!(
+            out.to_text()
+                .contains("provider codex has no account on this node"),
+            "{}",
+            out.to_text()
+        );
+        assert!(shown.try_recv().is_err(), "no card");
+        assert_eq!(schedules::Entity::find().all(&db).await.unwrap(), []);
+    }
+
+    #[tokio::test]
     async fn proposal_without_provider_takes_the_nodes_provider() {
         let dir = tempfile::tempdir().unwrap();
         let (_db, requests, registry, mut shown) =
-            node(dir.path(), "[accounts.openai]\nprovider = \"codex\"\n").await;
+            node(dir.path(), "[accounts.work]\nprovider = \"codex\"\n").await;
         let call = tokio::spawn(async move {
             let proposal = json!({"title": "Revue", "rule": "0 9 * * 1", "task": "Lis"});
             registry.call_as(&client(), PROPOSE, proposal).await

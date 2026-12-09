@@ -569,11 +569,14 @@ the history gives no reason, the entry says so.
   Observed: to observe. Scope: general. Evaluation:
   `schedule_rule_names_the_tool_and_the_command` checks that the rule is sent.
 - 2026-12-09, owner-only providers. Surface: `schedules/tools.rs` `propose`. Change: refuse a
-  schedule for Antigravity, also as the node's provider, with "Antigravity only runs turns
-  started by the owner. Set provider to claude or codex." Rationale: a scheduled run is a turn
-  that the owner does not start. Expected: the agent proposes the schedule again with `claude`
-  or `codex`. Observed: to observe. Scope: general. Evaluation:
-  `proposal_refuses_an_owner_only_provider` checks the refusal.
+  schedule for Antigravity, also as the default provider, with "Antigravity only runs turns
+  started by the owner. Set provider to claude or codex." Refuse a provider with no account,
+  with "provider <provider> has no account on this node: set provider to one that has an
+  account, or leave it out". Rationale: a scheduled run is a turn that the owner does not
+  start, and a schedule on a provider with no account never runs. Expected: the agent proposes
+  the schedule again with a provider that has an account. Observed: to observe. Scope: general.
+  Evaluation: `proposal_refuses_an_owner_only_provider` and
+  `proposal_refuses_a_provider_without_an_account` check the refusals.
 
 ## Surfaces
 

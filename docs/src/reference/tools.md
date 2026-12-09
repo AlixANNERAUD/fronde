@@ -96,9 +96,10 @@ These tools require the chat.
 
 Use up to 100 characters for the title and 1400 for the task. Use five cron fields
 in this order: minute, hour, day of month, month and day of week. The rule uses the
-node's time zone. Leave the provider out to use the node's provider. Leave the account
+node's time zone. Leave the provider out to use the default provider (see
+[Configuration](configuration.md)). Use a provider that has an account. Leave the account
 out to use that provider's default. Keep secrets out of the task. A schedule cannot use
-Antigravity (`agy`), also as the node's provider: set the provider to `claude` or `codex`.
+Antigravity (`agy`), also as the default provider: set the provider to `claude` or `codex`.
 
 Proposal and removal calls wait up to ten minutes for approval. The card closes when
 the call or the turn ends, so give a shell command a timeout of ten minutes. A call that

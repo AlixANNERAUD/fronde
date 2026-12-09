@@ -1550,6 +1550,14 @@ mod tests {
                 provider.id
             );
         }
+        for id in fronde_hub::config::PROVIDERS {
+            let provider = fronde_agent::provider::Provider::named(id).expect(id);
+            assert_eq!(
+                fronde_hub::config::runs_background_turns(id),
+                provider.background_turns,
+                "{id}"
+            );
+        }
     }
 
     use super::*;
