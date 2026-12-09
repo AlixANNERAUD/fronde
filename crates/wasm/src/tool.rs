@@ -165,6 +165,7 @@ impl LoadedComponent {
         match sandbox.run(&out_of_cpu, call).await {
             Ok(out) => ToolOutput {
                 value: serde_json::from_str(&out.value).unwrap_or(Value::String(out.value)),
+                binary_body: None,
                 next: out.next,
                 is_error: out.is_error,
             },

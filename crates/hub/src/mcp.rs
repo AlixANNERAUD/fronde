@@ -217,11 +217,17 @@ impl ServerHandler for HubServer {
             .call_as(&context, &request.name, args)
             .await;
         let content = vec![ContentBlock::text(out.to_text())];
-        let result = if out.is_error {
+        let mut result = if out.is_error {
             CallToolResult::error(content)
         } else {
             CallToolResult::success(content)
         };
+        if let Some(body) = out.binary_body
+            && let Value::Object(mut fields) = out.value
+        {
+            fields.insert("body".into(), Value::String(body));
+            result.structured_content = Some(Value::Object(fields));
+        }
         Ok(CallToolResponse::Complete(result))
     }
 }

@@ -510,6 +510,12 @@ the history gives no reason, the entry says so.
 
 ## Agent cannot recover from a failed browser request
 
+- 2026-12-09, commit `fix: save browser files on the command line`. Surface: `browser/tools.rs`
+  tool descriptions. Change: say how to save screenshots and downloads and obtain their paths.
+  Rationale: binary data can fill the tool output. Expected: use the command-line client and read
+  the resulting file when needed. Observed: to observe. Scope: general. Evaluation:
+  `browser_file_keeps_body_out_of_printed_metadata`.
+
 - 2026-12-09, commit `fix: give actionable browser request errors`. Surface: `browser.rs`
   and `gateway/browser.rs`. Change: name the site that needs permission and how to open it.
   List connected device names and identifiers when selection is ambiguous. Point users with

@@ -33,6 +33,8 @@ pub struct ToolDef {
 #[derive(Debug, Clone)]
 pub struct ToolOutput {
     pub value: Value,
+    /// Base64 file data for structured clients. Keep the text result small.
+    pub binary_body: Option<String>,
     pub next: Option<String>,
     pub is_error: bool,
 }
@@ -42,6 +44,7 @@ impl ToolOutput {
         let value = serde_json::to_value(v).unwrap_or_else(|e| Value::String(e.to_string()));
         Self {
             value,
+            binary_body: None,
             next: None,
             is_error: false,
         }
@@ -55,6 +58,7 @@ impl ToolOutput {
     pub fn error(msg: impl Into<String>) -> Self {
         Self {
             value: Value::String(msg.into()),
+            binary_body: None,
             next: None,
             is_error: true,
         }

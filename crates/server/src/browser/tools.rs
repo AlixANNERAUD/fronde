@@ -263,13 +263,13 @@ impl Browser {
             ),
             action!(
                 "browser_screenshot",
-                "Capture the visible area of a Fronde tab as base64.",
+                "Capture a Fronde tab as a PNG file. Run fronde run browser_screenshot to save it and print its path.",
                 Tab,
                 "screenshot"
             ),
             action!(
                 "browser_download",
-                "Download a file from a Fronde tab as base64.",
+                "Download a file from a Fronde tab. Run fronde run browser_download to save it and print its path.",
                 Download,
                 "download"
             ),
@@ -328,7 +328,8 @@ impl Browser {
             Some("download") => requested + ACTION_TIME,
             _ => ACTION_TIME,
         };
-        output(tokio::select! {
+        let file = matches!(request["action"].as_str(), Some("screenshot" | "download"));
+        let result = tokio::select! {
             result = async {
                 if matches!(request["action"].as_str(), Some("open" | "navigate")) {
                     let Some((_, origin)) = parse_start(request["url"].as_str().unwrap_or_default()) else {
@@ -348,7 +349,22 @@ impl Browser {
                 }
             } => result,
             () = context.cancelled.cancelled() => Err(Failure::Timeout),
-        })
+        };
+        match result {
+            Ok(mut value) if file => {
+                let Some(Value::String(body)) = value
+                    .as_object_mut()
+                    .and_then(|fields| fields.remove("body"))
+                else {
+                    return ToolOutput::error(Failure::Invalid.hint());
+                };
+                let mut output = ToolOutput::ok(value);
+                output.binary_body = Some(body);
+                output
+            }
+            Ok(value) => ToolOutput::ok(value),
+            Err(error) => ToolOutput::error(error.hint()),
+        }
     }
 
     async fn connect(
@@ -528,13 +544,6 @@ fn parse_start(start: &str) -> Option<(Url, Origin)> {
         return None;
     }
     Some((url, origin))
-}
-
-fn output(result: Result<Value, Failure>) -> ToolOutput {
-    match result {
-        Ok(value) => ToolOutput::ok(value),
-        Err(error) => ToolOutput::error(error.hint()),
-    }
 }
 
 fn thread_of(context: &CallContext) -> Option<ThreadId> {

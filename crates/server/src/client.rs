@@ -1,4 +1,6 @@
 use anyhow::{Context as _, Result, bail, ensure};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use clap::{Args, Subcommand, ValueEnum};
 use fronde_hub::mcp::COMMAND_LINE_CLIENT;
 use fronde_hub::origin::Origin;
@@ -16,7 +18,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Read as _, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const FREE_TEXT_CHOICES: [&str; 2] = ["Answer in my own words", "No answer"];
@@ -680,7 +682,22 @@ impl Command {
                 json: json_output, ..
             } => {
                 let (name, arguments) = call.expect("tool call prepared before connecting");
-                let (result, next) = call_tool(client, name, arguments).await?;
+                let (mut result, mut next) = call_tool(client, name, arguments).await?;
+                if matches!(name, "browser_screenshot" | "browser_download") {
+                    let directory = std::env::current_dir()
+                        .context("Open a writable directory before saving a browser file.")?;
+                    let path = save_browser_file(name, &mut result, &directory)?;
+                    if result["truncated"] == true {
+                        next = Some(
+                            "The download exceeded 8 MiB. The file contains the first 8 MiB."
+                                .into(),
+                        );
+                    }
+                    if !json_output {
+                        writeln!(out, "{}", path.display())?;
+                        return Ok(next);
+                    }
+                }
                 let result = match self {
                     Self::Ask { choices, .. } if choices.is_empty() && no_answer(&result) => {
                         json!({"status": "no_answer"})
@@ -1020,6 +1037,39 @@ fn tool_result(name: &str, result: CallToolResult) -> Result<(Value, Option<Stri
     Ok((value, next))
 }
 
+fn save_browser_file(name: &str, result: &mut Value, directory: &Path) -> Result<PathBuf> {
+    let fields = result
+        .as_object_mut()
+        .context("Expected a browser file result.")?;
+    let Some(Value::String(body)) = fields.remove("body") else {
+        bail!("The browser returned no file data. Check the browser and node versions.");
+    };
+    let bytes = STANDARD
+        .decode(body)
+        .context("The browser returned invalid file data.")?;
+    let mut random = [0; 8];
+    getrandom::fill(&mut random)
+        .map_err(|_| anyhow::anyhow!("Cannot generate a browser file name."))?;
+    let identifier = u64::from_ne_bytes(random);
+    let name = match name {
+        "browser_screenshot" => format!("fronde-screenshot-{identifier:016x}.png"),
+        _ => format!("fronde-download-{identifier:016x}"),
+    };
+    let path = directory.join(name);
+    let mut file = fronde_fs::private_options()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .with_context(|| format!("Cannot create {}", path.display()))?;
+    if let Err(error) = file.write_all(&bytes) {
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+        return Err(error).with_context(|| format!("Cannot write {}", path.display()));
+    }
+    fields.insert("path".into(), json!(&path));
+    Ok(path)
+}
+
 fn group(name: &str) -> &str {
     name.split_once('_').map_or(name, |(prefix, _)| prefix)
 }
@@ -1164,6 +1214,18 @@ fn write_json(out: &mut impl Write, value: &impl serde::Serialize) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_file_keeps_body_out_of_printed_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut result = json!({"filename": "../outside", "mime": "image/png", "body": "UE5H"});
+        let path = save_browser_file("browser_screenshot", &mut result, directory.path()).unwrap();
+        assert_eq!(path.parent(), Some(directory.path()));
+        assert_eq!(path.extension().unwrap(), "png");
+        assert_eq!(std::fs::read(&path).unwrap(), b"PNG");
+        assert_eq!(result["path"], json!(path));
+        assert!(result.get("body").is_none());
+    }
 
     #[test]
     fn reports_compact_json_for_a_structured_tool_error() {

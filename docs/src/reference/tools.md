@@ -519,8 +519,8 @@ thread's home without a card. Claude Code's `Agent` tool is off. The agent deleg
 
 Use `browser_tabs`, `browser_open`, `browser_navigate` and `browser_close` to work with tabs.
 Use `browser_snapshot`, `browser_click`, `browser_type` and `browser_wait` to act on a page.
-Use `browser_screenshot` and `browser_download` to receive Base64 data, and
-`browser_requests` to read the network record. Use `services_connect` to show a sign-in
+Run `fronde run browser_screenshot` or `fronde run browser_download` to save a file and print
+its path. Use `browser_requests` to read the network record. Use `services_connect` to show a sign-in
 card and `services_export_cookies` to request an offline cookie export.
 
 See [Browser devices](browser-devices.md) for device selection and request limits.

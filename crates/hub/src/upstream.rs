@@ -413,6 +413,7 @@ fn to_output(r: CallToolResult) -> ToolOutput {
     };
     ToolOutput {
         value,
+        binary_body: None,
         next: None,
         is_error,
     }
