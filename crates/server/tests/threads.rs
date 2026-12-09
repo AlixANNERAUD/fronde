@@ -3166,6 +3166,20 @@ async fn threads_start_checks_and_uses_the_account() {
             "{refused}"
         );
     }
+    // The team policy selects the account of a task with a kind.
+    let refused = call(
+        &main,
+        "threads_start",
+        json!({"arguments": {"task": TASK, "account": "work", "kind": "lookup"}}),
+    )
+    .await;
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("Omit provider, account and model"),
+        "{refused}"
+    );
     assert!(children_of(&bench, ThreadId::MAIN).await.is_empty());
 
     let arguments = json!({"arguments": {

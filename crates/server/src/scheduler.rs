@@ -597,6 +597,15 @@ mod tests {
         };
         let child = start_child(&bench, &run).await;
         wait_for(&child, request).await;
+        // A scheduled run and its sub-agent count on the account that they spend.
+        let loads = bench.scheduler.threads.loads();
+        assert_eq!(
+            loads
+                .iter()
+                .map(|load| load.activity.running)
+                .sum::<usize>(),
+            2
+        );
         schedules::Entity::delete_by_id(schedule.id)
             .exec(&bench.scheduler.db)
             .await

@@ -4081,6 +4081,16 @@ async fn team_routes_using_headroom_and_active_turns() {
         .unwrap()
         .unwrap()
         .forget();
+    // The routed turns are in the counts that the routes read.
+    let running: Vec<_> = threads
+        .loads()
+        .into_iter()
+        .map(|load| (load.activity.account, load.activity.running))
+        .collect();
+    assert_eq!(
+        running,
+        [("default", 0), ("less", 1), ("more", 1)].map(|(name, count)| (name.into(), count))
+    );
     gate.notify_waiters();
     let assistant = threads.assistant(child.row.id).await.unwrap().unwrap();
     assert!(

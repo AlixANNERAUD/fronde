@@ -6,8 +6,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
+use fronde_protocol::WokenBy;
 use fronde_protocol::team::TaskKind;
-use fronde_protocol::{ThreadStatus, WokenBy};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -89,16 +89,15 @@ impl Threads {
         filters: RouteFilters<'_>,
     ) -> anyhow::Result<Route> {
         let providers = self.providers();
-        let mut active = HashMap::new();
-        for assistant in self.open.lock().await.values() {
-            if matches!(
-                assistant.status(),
-                ThreadStatus::Running | ThreadStatus::Queued
-            ) && let Some(account) = assistant.signed_in_account()
-            {
-                *active.entry(account).or_insert(0usize) += 1;
-            }
-        }
+        // An idle agent process spends no quota: only turns count.
+        let active: HashMap<_, _> = self
+            .loads()
+            .into_iter()
+            .map(|load| {
+                let turns = load.activity.running + load.activity.queued;
+                (load.activity.account, turns)
+            })
+            .collect();
         let mut refusal = Delegation::NoTeamRoute;
         for (step, choices) in self.team.ladder(kind).iter().enumerate().skip(first_step) {
             let mut candidates = Vec::new();

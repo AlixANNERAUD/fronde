@@ -356,6 +356,9 @@ the history gives no reason, the entry says so.
   account name in `threads_start` and trim it. Treat blank input as an omitted name. If the name
   is invalid or belongs to another provider, tell the caller where to find valid names.
   When the reserve blocks a request, suggest starting the task on another account of the provider.
+  `threads_start` refuses `account` with `kind`, because the team policy selects the account
+  (`Omit provider, account and model when you set kind.`). `threads_list` asks the caller to
+  select an account only for a start without `kind`.
   Rationale: the caller needs quota and activity data to choose an eligible account.
   Expected: callers use available subscription capacity. Observed: to observe.
   Scope: general (only Claude Code has read it).

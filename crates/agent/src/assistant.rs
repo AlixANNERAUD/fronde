@@ -1298,10 +1298,6 @@ impl Assistant {
         self.team_follow_up
     }
 
-    pub(crate) fn signed_in_account(&self) -> Option<String> {
-        self.signer.account()
-    }
-
     /// The agent was used now.
     fn touch(&self) {
         *lock(&self.last_active) = tokio::time::Instant::now();
