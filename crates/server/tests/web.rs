@@ -80,8 +80,8 @@ fn fake_connector_with(script: FakeScript) -> (Connector, Arc<Mutex<Option<Agent
     (connector, seen)
 }
 
-/// A built interface as `mise run interface-build` writes it: the page, hashed assets with their `.br` copies, and a
-/// file at the root.
+/// A built interface as `mise run interface-build` writes it: the page, hashed assets with
+/// their `.br` copies, and a file at the root.
 fn site(dir: &Path) -> PathBuf {
     let site = dir.join("site");
     std::fs::create_dir_all(site.join("assets")).unwrap();
