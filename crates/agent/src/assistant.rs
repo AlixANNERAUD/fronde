@@ -1709,33 +1709,10 @@ impl Assistant {
         let session = match running {
             Some(session) => session,
             None if proposal_review => return Ok(TurnOutcome::Done),
-            None => {
-                // A scheduled thread does not start while the owner's reserve of the account is
-                // reached. Checked before the agent takes a place or signs in.
-                // Your message in a thread that is not a sub-agent's, such as a scheduled run's,
-                // takes the slot kept for you.
-                let for_owner = self.started_by_user() || (start.by_owner && self.parent.is_none());
-                if start.seq == Some(1)
-                    && let StartedBy::Schedule(schedule) = self.started_by
-                    && let Some(account) = self.signer.account()
-                    && let Some(threads) = self.registry.get().and_then(Weak::upgrade)
-                    && threads.postpone_schedule(schedule, &account).await?
-                {
-                    self.append(Event::Notice {
-                        text: "Exécution reportée : la réserve de l’abonnement est atteinte."
-                            .into(),
-                    })
-                    .await;
-                    return Ok(TurnOutcome::Limit);
-                }
-                match self
-                    .start_signed_in(cancel, start.work.as_ref(), for_owner)
-                    .await?
-                {
-                    Some(session) => session,
-                    None => return Ok(TurnOutcome::Cancelled),
-                }
-            }
+            None => match self.start_signed_in(cancel, start).await? {
+                Ok(session) => session,
+                Err(outcome) => return Ok(outcome),
+            },
         };
         if let Some(wake) = wake {
             // Before the prompt goes out: from here on the result reached the agent, and a
@@ -1822,51 +1799,65 @@ impl Assistant {
 
     /// Starts the agent, after signing its account in when it signs in by device code and has
     /// not: on a card, as long as the code lives, before the start's timeout runs. An agent that
-    /// says at its start that it is signed out gets one login and one start more. `None` when
-    /// the turn was stopped meanwhile.
+    /// says at its start that it is signed out gets one login and one start more. Without a
+    /// session, the outcome of the turn: see [`Self::start`].
     async fn start_signed_in(
         self: &Arc<Self>,
         cancel: &CancellationToken,
-        work: Option<&TurnWork>,
-        for_owner: bool,
-    ) -> anyhow::Result<Option<Session>> {
+        start: &Start,
+    ) -> anyhow::Result<Result<Session, TurnOutcome>> {
         if self.sign_in(cancel, false).await? == SignedIn::Stopped {
-            return Ok(None);
+            return Ok(Err(TurnOutcome::Cancelled));
         }
-        match self.start(cancel, work, for_owner).await {
+        match self.start(cancel, start).await {
             Err(error) if Failure::of(&error) == Failure::SignedOut => {
                 match self.sign_in(cancel, true).await? {
                     SignedIn::Already => Err(error),
-                    SignedIn::Stopped => Ok(None),
-                    SignedIn::Now => self.start(cancel, work, for_owner).await,
+                    SignedIn::Stopped => Ok(Err(TurnOutcome::Cancelled)),
+                    SignedIn::Now => self.start(cancel, start).await,
                 }
             }
             started => started,
         }
     }
 
-    /// Starts the agent once it has a place among the agents running at once, as long as that
-    /// takes: the start's timeout begins once the agent may start. `None` when the turn was
-    /// stopped meanwhile.
+    /// Starts the agent once it has a place among those running at once. Without a session, the
+    /// outcome of the turn: it was stopped, or it was a scheduled run's first turn and the
+    /// reserve of its account was reached while it waited.
     async fn start(
         self: &Arc<Self>,
         cancel: &CancellationToken,
-        work: Option<&TurnWork>,
-        for_owner: bool,
-    ) -> anyhow::Result<Option<Session>> {
+        start: &Start,
+    ) -> anyhow::Result<Result<Session, TurnOutcome>> {
+        // Your message in a thread that is not a sub-agent's, such as a scheduled run's, takes
+        // the slot kept for you.
+        let for_owner = self.started_by_user() || (start.by_owner && self.parent.is_none());
         let slot = tokio::select! {
             biased;
-            () = cancel.cancelled() => return Ok(None),
+            () = cancel.cancelled() => return Ok(Err(TurnOutcome::Cancelled)),
             slot = self.pool.acquire(self, for_owner) => slot?,
         };
         self.set_activity(|activity| activity.queued = false);
+        if start.seq == Some(1)
+            && let StartedBy::Schedule(schedule) = self.started_by
+            && let Some(account) = self.signer.account()
+            && let Some(threads) = self.registry.get().and_then(Weak::upgrade)
+            && threads.postpone_schedule(schedule, &account).await?
+        {
+            self.append(Event::Notice {
+                text: "Exécution reportée : la réserve de l’abonnement est atteinte.".into(),
+            })
+            .await;
+            return Ok(Err(TurnOutcome::Limit));
+        }
         // Dropping the connect future stops an agent that is still starting.
         tokio::select! {
             biased;
-            () = cancel.cancelled() => Ok(None),
-            connected = tokio::time::timeout(START_TIMEOUT, self.connect(slot, work)) => {
-                connected.map_err(|_| anyhow!(StartTimeout))?.map(Some)
-            }
+            () = cancel.cancelled() => Ok(Err(TurnOutcome::Cancelled)),
+            connected = tokio::time::timeout(
+                START_TIMEOUT,
+                self.connect(slot, start.work.as_ref()),
+            ) => connected.map_err(|_| anyhow!(StartTimeout))?.map(Ok),
         }
     }
 
