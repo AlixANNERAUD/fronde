@@ -1152,6 +1152,7 @@ impl Threads {
 
     /// Inserts a thread's stream and row within `transaction`, which holds the write lock. It
     /// runs on `provider`, by default its parent's, or the base spec's for a thread without one.
+    #[allow(clippy::too_many_arguments)]
     async fn insert(
         &self,
         transaction: &sea_orm::DatabaseTransaction,
