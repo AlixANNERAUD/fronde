@@ -1057,7 +1057,10 @@ async fn missing_build_answers_503() {
         assert_eq!(page.status(), 503, "{path}");
         assert_eq!(
             page.text().await.unwrap(),
-            "Interface non construite : lance `mise run interface-build`."
+            format!(
+                "Interface non construite dans FRONDE_SITE_ROOT={} : lance `mise run interface-build` ou modifie `FRONDE_SITE_ROOT`.",
+                empty.display()
+            )
         );
     }
     assert_eq!(get(addr, "/health", None).await.status(), 200);

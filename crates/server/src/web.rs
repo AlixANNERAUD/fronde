@@ -33,7 +33,13 @@ const COOKIE_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const FAILURE_DELAY: Duration = Duration::from_secs(1);
 /// Asset names carry a hash of their content: a changed asset gets a new name.
 const CACHE_FOREVER: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
-const NOT_BUILT: &str = "Interface non construite : lance `mise run interface-build`.";
+
+fn not_built(site_root: &Path) -> String {
+    format!(
+        "Interface non construite dans FRONDE_SITE_ROOT={} : lance `mise run interface-build` ou modifie `FRONDE_SITE_ROOT`.",
+        site_root.display()
+    )
+}
 
 pub struct Web {
     pub threads: Arc<Threads>,
@@ -142,16 +148,18 @@ impl Web {
 /// `site_root` holds a built interface: `index.html`, its single page, `assets/`, and beside
 /// them the files a progressive web app needs (service worker, manifest, icons).
 pub fn router(web: Web, site_root: &Path) -> Router {
-    let index = Arc::new(site_root.join("index.html"));
+    let site = Arc::new(site_root.to_path_buf());
+    let index = site.join("index.html");
     if !index.is_file() {
         tracing::warn!(
-            "{} is missing: the web interface is not built (mise run interface-build)",
-            index.display()
+            "{} is missing (FRONDE_SITE_ROOT={}): run `mise run interface-build` or update FRONDE_SITE_ROOT",
+            index.display(),
+            site.display()
         );
     }
     let page = move || {
-        let index = index.clone();
-        async move { serve_index(&index).await }
+        let site = site.clone();
+        async move { serve_index(&site).await }
     };
     let assets = Router::new()
         .nest_service("/assets", static_files(&site_root.join("assets")))
@@ -244,11 +252,12 @@ async fn cache_forever(mut response: Response) -> Response {
 
 /// The interface's page, read at each request and checked again by browsers each time: a new
 /// build names new assets.
-async fn serve_index(index: &Path) -> Response {
-    match tokio::fs::read_to_string(index).await {
+async fn serve_index(site: &Path) -> Response {
+    let index = site.join("index.html");
+    match tokio::fs::read_to_string(&index).await {
         Ok(html) => ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response(),
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            (StatusCode::SERVICE_UNAVAILABLE, NOT_BUILT).into_response()
+            (StatusCode::SERVICE_UNAVAILABLE, not_built(site)).into_response()
         }
         Err(error) => {
             tracing::error!("cannot read {}: {error}", index.display());

@@ -50,9 +50,9 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `GET /assets/…` | The interface's files, cached for a year: their names change with their content. |
 | Other paths | Files of the built interface, else `404`. |
 
-The chat pages, document pages and `/sign-in` serve the same
+The chat pages, document pages, `/connections` and `/sign-in` serve the same
 [web interface](../how-to/choose-the-web-interface.md). If the build is missing, the server
-returns `503` and tells you to run `mise run interface-build`. For static assets, the server uses a compressed copy from the build when the browser
+returns `503` and names `FRONDE_SITE_ROOT`, its current directory and `mise run interface-build`. For static assets, the server uses a compressed copy from the build when the browser
 accepts its encoding.
 
 ### The sign-in cookie

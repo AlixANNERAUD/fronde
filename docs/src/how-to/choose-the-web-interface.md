@@ -12,6 +12,12 @@ stays in the repository until its removal. The node serves the files in the dire
 
 `mise run build` and the container image build the React interface.
 
+## Upgrade from an earlier Dioxus setup
+
+If you set `FRONDE_SITE_ROOT` to `target/dx/fronde-web/release/web/public`, the node keeps serving
+the Dioxus interface after an upgrade. Remove `FRONDE_SITE_ROOT` to serve `interface/dist` from
+the working directory, or point `FRONDE_SITE_ROOT` to `interface/dist`.
+
 ## Go back to the Dioxus interface
 
 The Dioxus interface has no [simple mode](use-simple-mode.md).
