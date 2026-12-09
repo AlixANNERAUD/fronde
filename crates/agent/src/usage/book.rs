@@ -112,6 +112,7 @@ impl UsageBook {
             .entry(account.to_owned())
             .or_default()
             .clone();
+        // Skip a busy account so a turn never waits for a usage read.
         account_lock.try_lock_owned().ok()
     }
 

@@ -12,7 +12,7 @@
 
 #![cfg(target_os = "linux")]
 
-use fronde_agent::acp::AgentSpec;
+use fronde_agent::acp::{AgentClient, AgentEvent, AgentSpec, TurnEnd};
 use fronde_agent::confine::{Confine, Support};
 use fronde_agent::threads::{ThreadId, thread_dirs};
 use secrecy::SecretString;
@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 /// A configuration and data directory in a temporary directory, and the agent's confinement.
 struct Setup {
@@ -1391,11 +1392,12 @@ fn acp_setup(limits: &str) -> (Setup, AgentSpec) {
     (setup, spec)
 }
 
-/// Starts the agent as Fronde does, and runs one turn: `false` when this kernel refused to
-/// confine it, as it must.
-async fn chat(spec: &AgentSpec, confine: &Confine) -> Option<fronde_agent::acp::AgentClient> {
-    use fronde_agent::acp::{AgentClient, AgentEvent, TurnEnd};
-    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+/// Starts the agent as Fronde does. Returns `None` if the kernel refuses confinement.
+async fn start_chat(
+    spec: &AgentSpec,
+    confine: &Confine,
+) -> Option<(AgentClient, UnboundedReceiver<AgentEvent>)> {
+    let (events, received) = mpsc::unbounded_channel();
     let started = tokio::time::timeout(
         std::time::Duration::from_secs(30),
         AgentClient::spawn_confined(spec, confine, None, events),
@@ -1407,7 +1409,10 @@ async fn chat(spec: &AgentSpec, confine: &Confine) -> Option<fronde_agent::acp::
         assert!(error.contains("[agent] sandbox = false"), "{error}");
         return None;
     }
-    let client = started.unwrap();
+    Some((started.unwrap(), received))
+}
+
+async fn prompt_chat(client: &AgentClient, received: &mut UnboundedReceiver<AgentEvent>) {
     assert_eq!(client.prompt("Bonjour").await.unwrap(), TurnEnd::Done);
     let mut text = String::new();
     while let Ok(event) = received.try_recv() {
@@ -1416,12 +1421,17 @@ async fn chat(spec: &AgentSpec, confine: &Confine) -> Option<fronde_agent::acp::
         }
     }
     assert_eq!(text, "depuis le scope");
+}
+
+async fn chat(spec: &AgentSpec, confine: &Confine) -> Option<AgentClient> {
+    let (client, mut received) = start_chat(spec, confine).await?;
+    prompt_chat(&client, &mut received).await;
     Some(client)
 }
 
 #[tokio::test]
 async fn codex_usage_reads_the_confined_account_home_once_at_a_time() {
-    use fronde_agent::{acp::TurnEnd, provider::Provider, usage::UsageBook};
+    use fronde_agent::{provider::Provider, usage::UsageBook};
     use fronde_protocol::usage::WindowKind;
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
@@ -1494,10 +1504,12 @@ while IFS= read -r line; do :; done
     spec.env.push(("USAGE_PERCENT".into(), "73".into()));
     second.env.push(("USAGE_PERCENT".into(), "74".into()));
 
-    let Some(_client) = chat(&spec, &setup.confine).await else {
+    let Some((client, mut received)) = start_chat(&spec, &setup.confine).await else {
         // A kernel without Landlock can check the confinement refusal only.
         return;
     };
+    let (second_client, mut second_received) = start_chat(&second, &setup.confine).await.unwrap();
+    prompt_chat(&client, &mut received).await;
     let started = spec.home.join("app-server-started");
     tokio::time::timeout(Duration::from_secs(3), async {
         while !started.is_file() {
@@ -1512,7 +1524,7 @@ while IFS= read -r line; do :; done
         )
     });
 
-    let second_client = chat(&second, &setup.confine).await.unwrap();
+    prompt_chat(&second_client, &mut second_received).await;
     let second_started = second.home.join("app-server-started");
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!second_started.exists(), "the second reading started");
