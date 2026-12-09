@@ -64,9 +64,12 @@ Bad: an agent can read its own account's ChatGPT sign-in, and text that steers t
 it send that sign-in out.
 
 Good: Fronde can apply the account's usage reserve to Codex sub-agents. It initializes the app
-server over standard input and output and calls `account/rateLimits/read`. The request skips
-the separate lookup for reset credits.
+server over standard input and output and calls `account/rateLimits/read`. The request sets
+`excludeResetCreditDetails` to `true`, so the response omits reset credit details.
 
 Bad: each read starts a short-lived process and makes a separate request. Fronde stops the
 process after the response or a timeout. The read runs in the background and can finish after
 the turn ends. Fronde collects no Codex usage on macOS, Windows, or with confinement disabled.
+
+Bad: if a read is in progress for the same account, the turn skips the read and leaves the
+previous reading in place until the next turn can request a new one.
