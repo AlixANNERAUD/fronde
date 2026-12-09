@@ -106,6 +106,7 @@
     {"card":{"kind":"permission","title":"Lire l'agenda","tool":"read","options":[{"id":"allow-once","kind":"allow_once"}]},"response":{"type":"form","values":{}},"invalid":{"key":null,"message":"Cette réponse ne correspond pas à la demande."}},
     {"card":{"kind":"permission","title":"Lire l'agenda","tool":"read","options":[{"id":"allow-once","kind":"allow_once"}]},"response":{"type":"decline"},"invalid":null},
     {"card":{"kind":"form","fields":[]},"response":{"type":"form","values":{}},"invalid":null},
+    {"card":{"kind":"form","message":"Saisis le code ABCD-EFGH sur la page de connexion.","fields":[],"submit":"J'ai saisi le code","url":"https://example.org/sign-in"},"response":{"type":"form","values":{}},"invalid":null},
     {"card":{"kind":"form","fields":[]},"response":{"type":"permission","choice":"allow-once"},"invalid":{"key":null,"message":"Cette réponse ne correspond pas à la demande."}},
     {"card":{"kind":"form","fields":[{"type":"secret","key":"q","title":"Jeton","required":true}]},"response":{"type":"decline"},"invalid":null},
     {"card":{"kind":"secret","label":"Mot de passe","reason":"Pour lire ton agenda."},"response":{"type":"secret","value":"hunter2","keep":"conversation"},"invalid":null},

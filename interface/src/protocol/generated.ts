@@ -133,7 +133,12 @@ replaced?: boolean,
  * For an upstream server's form, whose calls it was serving when it asked: Fronde's
  * own, never a name the server or a client could fake.
  */
-during?: Array<CallBy>, }
+during?: Array<CallBy>, 
+/**
+ * A page to open, over https, shown as a button naming its host: only on Fronde's own
+ * forms (an account's sign-in by device code), never on an agent's or a server's.
+ */
+url?: string, }
   | { "kind": "secret", 
 /**
  * What to type, in a few words.

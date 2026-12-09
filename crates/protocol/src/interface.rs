@@ -186,6 +186,7 @@ fn form(fields: Vec<Field>) -> Card {
         truncated: false,
         replaced: false,
         during: Vec::new(),
+        url: None,
     }
 }
 
@@ -546,6 +547,18 @@ fn answers() -> Vec<(Card, Response)> {
         (permission.clone(), empty.clone()),
         (permission.clone(), Response::Decline),
         (form(Vec::new()), empty.clone()),
+        (
+            Card::Form {
+                message: "Saisis le code ABCD-EFGH sur la page de connexion.".into(),
+                fields: Vec::new(),
+                submit: Some("J'ai saisi le code".into()),
+                truncated: false,
+                replaced: false,
+                during: Vec::new(),
+                url: Some("https://example.org/sign-in".into()),
+            },
+            empty.clone(),
+        ),
         (form(Vec::new()), allow("allow-once")),
         (form(vec![secret(true)]), Response::Decline),
         (secret_card(false), given("hunter2", Keep::Conversation)),
