@@ -197,7 +197,9 @@ describe("the interface", () => {
       { account: "claude", provider: "claude", running: 2, idle: 3, queued: 1 },
       { account: "spare", provider: "claude", running: 0, idle: 0, queued: 0 },
     ];
-    await receive(hello(1, "main", 0), { type: "usage", reserve: 30, accounts, usage: [] });
+    await receive(hello(1, "main", 0));
+    expect(screen.queryByRole("button", { name: /Abonnement/ })).toBeNull();
+    await receive({ type: "usage", reserve: 30, accounts, usage: [] });
     expect(screen.getByRole("button", { name: "Abonnements : utilisation inconnue" })).toBeTruthy();
     await receive({
       type: "usage",

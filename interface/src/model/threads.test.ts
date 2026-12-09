@@ -23,7 +23,7 @@ describe("threads", () => {
     });
     expect(ids(threads.rows())).toEqual([[2, 0], [5, 1], [8, 2], [3, 1], [4, 0], [1, 0], [7, 0]]);
     expect(ids(threads.archivedRows())).toEqual([[6, 0]]);
-    expect(threads.rows().map((row) => row.waiting)).toContain(true);
+    expect(threads.rows().filter((row) => row.waiting).map((row) => row.summary.id)).toEqual([2]);
   });
 
   it("keeps each thread's chat, and names the thread in its hello", () => {
@@ -69,6 +69,7 @@ describe("threads", () => {
     threads.create("c1", "x");
     threads.apply({ type: "thread_refused", client_id: "c1", reason: "Non." });
     expect(threads.creatingText()).toBeUndefined();
+    expect(threads.pendingCreate()).toBeUndefined();
     expect(threads.refusal?.reason).toBe("Non.");
     threads.dismissRefusal();
     expect(threads.refusal).toBeUndefined();
@@ -79,6 +80,7 @@ describe("threads", () => {
       message: { type: "rename", thread: 2, title: "Garage" },
     });
     expect(rename(2, "a\u202eb")).toHaveProperty("error");
+    expect(rename(2, "x".repeat(81))).toHaveProperty("error");
     expect(archive(1, true)).toBeUndefined();
     expect(archive(2, true)).toEqual({ type: "archive", thread: 2, archived: true });
   });

@@ -4,6 +4,7 @@ import { Connection } from "./connection";
 describe("connection", () => {
   it("goes to sign in on 4401, with no retry afterwards", () => {
     const connection = new Connection();
+    connection.onClose(1006);
     expect(connection.onClose(4401)).toEqual({ type: "sign_in" });
     expect(connection.onClose(1006)).toEqual({ type: "sign_in" });
     expect(connection.onVisible()).toBe(false);
@@ -26,6 +27,8 @@ describe("connection", () => {
 
   it("retries at once, from the first delay, when the page comes back", () => {
     const connection = new Connection();
+    expect(connection.onVisible()).toBe(false);
+    connection.onOpen();
     expect(connection.onVisible()).toBe(false);
     for (let attempt = 0; attempt < 5; attempt += 1) {
       connection.onClose(1006);

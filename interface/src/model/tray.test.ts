@@ -45,13 +45,18 @@ describe("tray", () => {
       threads.apply(message);
     }
     const tray = trayOf(threads, 2);
+    expect(tray.here.map((card) => card.id)).toEqual([7, 9]);
     expect(tray.here[0]).toEqual({ id: 7, title: "Quel agenda ?" });
     expect([...(tray.here[1]?.title ?? "")]).toHaveLength(MAX_TRAY_TITLE);
     expect(tray.here[1]?.title.endsWith("…")).toBe(true);
     expect(tray.elsewhere.map((thread) => [thread.thread, thread.count])).toEqual([[3, 3], [1, 1]]);
     expect(trayCount(tray)).toBe(6);
     expect(trayHeading(tray)).toBe("6 demandes en attente");
-    expect(trayCount(trayOf(threads, undefined))).toBe(6);
+    expect(tray.elsewhere[0]?.title).toBe("Impôts");
+    const fromList = trayOf(threads, undefined);
+    expect(fromList.here).toEqual([]);
+    expect(fromList.elsewhere).toHaveLength(3);
+    expect(trayCount(fromList)).toBe(6);
   });
 
   it("counts in the tab's title", () => {

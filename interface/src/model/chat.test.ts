@@ -72,11 +72,15 @@ describe("chat", () => {
   });
 
   it("runs until the turn ends", () => {
-    const chat = chatWith(user(1, "Salut"));
-    expect(chat.running).toBe(true);
-    chat.apply(ended(2));
+    const chat = new Chat();
     expect(chat.running).toBe(false);
-    chat.apply(entry(3, { type: "notice", text: "Occupé." }));
+    chat.apply(user(1, "Salut"));
+    expect(chat.running).toBe(true);
+    chat.apply(assistant(2, "Bonjour"));
+    expect(chat.running).toBe(true);
+    chat.apply(ended(3));
+    expect(chat.running).toBe(false);
+    chat.apply(entry(4, { type: "notice", text: "Occupé." }));
     expect(chat.running).toBe(false);
   });
 
@@ -99,6 +103,7 @@ describe("chat", () => {
     chat.apply(ended(11));
     expect(chat.running).toBe(false);
     expect(items(chat)[1]).toEqual({ kind: "assistant", text: "Le sous-agent a fini." });
+    expect(items(chat).filter((item) => item.kind === "child_ended")).toHaveLength(3);
   });
 
   it("keeps a wake that waits while a proposal review runs", () => {
@@ -136,9 +141,12 @@ describe("chat", () => {
   });
 
   it("says which window of the reserve holds results", () => {
-    expect(heldNotice(1, { reserve: { window: "session", used: 72 } })).toBe(
+    const reason = { reserve: { window: "session", used: 72 } } as const;
+    const chat = chatWith(childEnded(1, 7), entry(2, { type: "wakes_held", count: 1, reason }));
+    expect(chat.running).toBe(false);
+    expect(notices(chat)).toEqual([
       "1 résultat de sous-agent gardé pour ton prochain message : réserve de quota atteinte (5 h : 72 %)",
-    );
+    ]);
     expect(heldNotice(2, { reserve: { window: "weekly" } })).toBe(
       "2 résultats de sous-agents gardés pour ton prochain message : réserve de quota atteinte (semaine)",
     );
@@ -165,18 +173,34 @@ describe("chat", () => {
   it("keeps an old permission open only while its turn runs", () => {
     const asked = (seq: number, id: number) => entry(seq, { type: "permission", id, title: "Écrire" });
     const chat = chatWith(user(1, "Go"), asked(2, 1), asked(3, 2));
+    const statuses = () => items(chat).flatMap((item) => (item.kind === "permission" ? [item.status] : []));
+    expect(statuses()).toEqual(["open", "open"]);
     chat.apply(entry(4, { type: "permission_answered", id: 1, allowed: true }));
+    expect(statuses()).toEqual(["allowed", "open"]);
     chat.apply(ended(5));
-    expect(items(chat).flatMap((item) => (item.kind === "permission" ? [item.status] : []))).toEqual([
-      "allowed",
-      "expired",
-    ]);
+    expect(statuses()).toEqual(["allowed", "expired"]);
+    chat.apply(user(6, "Encore"));
+    chat.apply(asked(7, 1));
+    chat.apply(entry(8, { type: "permission_answered", id: 1, allowed: false }));
+    expect(statuses()).toEqual(["allowed", "expired", "refused"]);
+  });
+
+  it("closes a secret request when the server saves it", () => {
+    const card: Card = { kind: "secret", label: "Mot de passe", reason: "Pour l'agenda." };
+    const chat = chatWith(hello(1, "main", 0), user(1, "Go"), entry(2, { type: "request", id: 9, card }));
+    expect(chat.openRequests()).toMatchObject([{ id: 9 }]);
+    const outcome = { type: "saved", kept: "conversation" } as const;
+    chat.apply(closed(3, 9, outcome));
+    expect(chat.openRequests()).toEqual([]);
+    expect(items(chat)[1]).toMatchObject({ outcome });
   });
 
   it("keeps a request open until its close, and shows a refused answer", () => {
     const chat = chatWith(user(1, "Go"), question(2, 7), ended(3));
     chat.apply({ type: "refused", id: 7, reason: "Réponds à cette question." });
+    const rows = [...chat.rows];
     chat.apply({ type: "refused", id: 8, reason: "x" });
+    expect(chat.rows).toEqual(rows);
     expect(chat.openRequests()).toMatchObject([{ id: 7, refusal: "Réponds à cette question." }]);
     chat.apply(closed(4, 7, { type: "answered", summary: "Seerr" }));
     chat.apply(closed(5, 7, { type: "expired" }));

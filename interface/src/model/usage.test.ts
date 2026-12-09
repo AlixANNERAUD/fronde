@@ -48,9 +48,9 @@ describe("usage meter", () => {
       background: "Tâches de fond permises (réserve 30 %)",
       age: "relevé il y a 12 min",
     });
-    expect(shown?.rows.map((row) => [row.name, row.used, row.reset])).toEqual([
-      ["5 h", "42 % utilisé", "réinitialisée à 17:00"],
-      ["semaine", "18 % utilisé", "réinitialisée lun. 19:00"],
+    expect(shown?.rows.map((row) => [row.name, row.used, row.level, row.status, row.reset])).toEqual([
+      ["5 h", "42 % utilisé", "low", undefined, "réinitialisée à 17:00"],
+      ["semaine", "18 % utilisé", "low", undefined, "réinitialisée lun. 19:00"],
     ]);
     const weekly = meter(reading(window("session", 0.42), window("weekly", 0.65)), 30, NOW, utc);
     expect([weekly?.pill, weekly?.level]).toEqual(["semaine 65 %", "near"]);
@@ -110,6 +110,7 @@ describe("usage meter", () => {
     const change = NOW + 2 * HOUR;
     const offset = (at: number) => (at < change ? 60 : 120);
     expect(when(NOW + 3 * HOUR, NOW, offset)).toBe("17:00");
+    expect(when(NOW + HOUR, NOW, offset)).toBe("14:00");
     expect(age(NOW, NOW)).toBe("à l'instant");
     expect(age(NOW - 3 * HOUR, NOW)).toBe("il y a 3 h");
     expect(age(NOW - 48 * HOUR, NOW)).toBe("il y a 2 j");
