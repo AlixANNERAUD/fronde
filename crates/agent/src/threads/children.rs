@@ -1123,17 +1123,13 @@ impl Threads {
                 .await?
         {
             let earlier = ThreadRow::from_model(earlier)?;
-            if let Some(seq) = self
-                .retried(
-                    parent,
-                    turn,
-                    &child,
-                    &title,
-                    requested_provider,
-                    chosen,
-                    &earlier,
-                )
-                .await?
+            // The team route selects the provider, account and model of a task with a kind.
+            let same_target = child.kind.is_some()
+                || (earlier.provider == requested_provider
+                    && earlier.account.as_deref() == chosen
+                    && earlier.model == child.model);
+            if same_target
+                && let Some(seq) = self.retried(parent, turn, &child, &title, &earlier).await?
             {
                 return Ok(StartedChild {
                     row: earlier,
@@ -1301,16 +1297,13 @@ impl Threads {
     }
 
     /// The seq of `earlier`'s task message, if this call retries the one that started it: the
-    /// same parent's turn, and the same task and title; without a kind, the same provider,
-    /// account and model.
+    /// same parent's turn, and the same task, title and kind.
     async fn retried(
         &self,
         parent: ThreadId,
         turn: Option<u64>,
         child: &ChildTask,
         title: &str,
-        provider: &str,
-        account: Option<&str>,
         earlier: &ThreadRow,
     ) -> anyhow::Result<Option<u64>> {
         let Some(turn) = turn else {
@@ -1326,13 +1319,7 @@ impl Threads {
             turn,
             child.kind,
         );
-        if !same_turn
-            || earlier.title != title
-            || (child.kind.is_none()
-                && (earlier.provider != provider
-                    || earlier.account.as_deref() != account
-                    || earlier.model != child.model))
-        {
+        if !same_turn || earlier.title != title {
             return Ok(None);
         }
         let assistant = self.opened(earlier.id).await?;
