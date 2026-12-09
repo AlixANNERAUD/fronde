@@ -68,6 +68,8 @@ impl Links {
     /// Closes a connection whose token was removed or replaced.
     pub(crate) async fn disconnect_revoked(&self, id: &str) -> anyhow::Result<()> {
         let mut connected = self.connected.lock().await;
+        // Check the link under the same lock used to install it, so a stale link cannot
+        // register after this check closes a revoked connection.
         if let Some(link) = connected.get(id)
             && nodes::by_digest(&self.db, &link.token_digest)
                 .await?
@@ -103,8 +105,9 @@ impl Links {
         let generation = self.next.fetch_add(1, Ordering::Relaxed);
         let mut task = {
             let mut connected = self.connected.lock().await;
-            // A removal or a new pairing can finish while the socket opens.
-            if !self.seen(&node).await {
+            // Keep the lock from the token check through registration. Revocation must
+            // either be visible here or find this link after it registers.
+            if !matches!(self.seen(&node).await, Ok(true)) {
                 return;
             }
             let task = tokio::spawn(connection);
@@ -126,7 +129,7 @@ impl Links {
                 ended = &mut task => break ended,
                 _ = interval.tick() => {
                     // The command line can remove a person from another process.
-                    if !self.seen(&node).await {
+                    if matches!(self.seen(&node).await, Ok(false)) {
                         task.abort();
                         break task.await;
                     }
@@ -142,7 +145,7 @@ impl Links {
                 connected.remove(&node.id);
             }
         }
-        self.seen(&node).await;
+        let _ = self.seen(&node).await;
         match ended {
             Ok(Ok(())) => tracing::info!("node {} ({}) disconnected", node.name, node.id),
             Ok(Err(error)) => {
@@ -153,14 +156,10 @@ impl Links {
         }
     }
 
-    async fn seen(&self, node: &Node) -> bool {
-        match nodes::seen(&self.db, node).await {
-            Ok(valid) => valid,
-            Err(error) => {
-                tracing::warn!("cannot record when node {} was seen: {error:#}", node.id);
-                false
-            }
-        }
+    async fn seen(&self, node: &Node) -> anyhow::Result<bool> {
+        nodes::seen(&self.db, node).await.inspect_err(|error| {
+            tracing::warn!("cannot record when node {} was seen: {error:#}", node.id);
+        })
     }
 }
 
