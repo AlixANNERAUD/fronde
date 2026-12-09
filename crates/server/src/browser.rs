@@ -42,6 +42,8 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) const DISCONNECTED: &str =
     "Open the paired browser and check the Fronde extension, then retry.";
+pub(super) const WRITE_OUTCOME_UNKNOWN: &str =
+    "The site may have applied this write. Check it before you send it again";
 
 pub(super) struct Browser {
     database: DatabaseConnection,
@@ -127,9 +129,7 @@ impl Failure {
             Self::RedirectOutsideService(origin) => return format!(
                 "The redirect origin {origin} is outside this service. Use a configured service origin or call browser_navigate on {origin}."
             ),
-            Self::WriteOutcomeUnknown(_) => {
-                "The site may have applied this write. Check it before you send it again"
-            }
+            Self::WriteOutcomeUnknown(_) => WRITE_OUTCOME_UNKNOWN,
             Self::Rejected { code, message } => {
                 if let Some(message) = message {
                     return message.clone();

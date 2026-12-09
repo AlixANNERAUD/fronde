@@ -33,6 +33,7 @@ path, expiry and the Secure attribute before it sends a cookie. Exported session
 expire after 24 hours. Fronde cannot renew exported cookies and does not apply browser
 SameSite rules to direct requests. Cookie export reports the number of values dropped and
 lists remote HTTP origins that it skips. Removing the service also removes its exported cookies.
+If a sent write fails without a usable response, check the service state before sending it again.
 
 Open the sign-in tab in the extension and complete the sign-in. When the popup offers
 confirmation, confirm in the chat or in the extension to make the tab available to page tools.
@@ -42,7 +43,8 @@ both the node and the extension.
 ## Page actions
 
 Page tools such as `browser_click` and `browser_type` bypass the service write policy and
-journal. The extension still checks the origin permission.
+journal. The extension still checks the origin permission. If the browser disconnects or times out
+after a click or form submission, check the page before you send the action again.
 
 Use `fronde describe browser_open` or `fronde ls browser` to inspect the available tools.
 For example:

@@ -83,7 +83,12 @@ impl BrowserRequest {
             return self.fetch_once(bytes, route, dispatched).await;
         }
         result.map_err(|error| {
-            if !read && dispatched.load(Ordering::Relaxed) {
+            let refused_before_fetch = matches!(
+                &error,
+                Failure::Rejected { code, .. }
+                    if matches!(code.as_str(), "unknown_placeholder" | "invalid_request")
+            );
+            if !read && !refused_before_fetch && dispatched.load(Ordering::Relaxed) {
                 Failure::WriteOutcomeUnknown(Box::new(error))
             } else {
                 error

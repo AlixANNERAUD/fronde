@@ -2,7 +2,7 @@
 
 mod browser;
 
-use crate::browser::{Browser, Cards, Failure, imported_header};
+use crate::browser::{Browser, Cards, Failure, WRITE_OUTCOME_UNKNOWN, imported_header};
 use crate::{Gate, bearer};
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -211,14 +211,19 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
             } else {
                 stream_request(request, body, capture.as_ref())
             };
+            let failure_hint = if cookie_fallback && capture.is_some() {
+                WRITE_OUTCOME_UNKNOWN
+            } else {
+                UNAVAILABLE
+            };
             match outbound.send().await {
                 Ok(response) if response.status() == StatusCode::SWITCHING_PROTOCOLS => {
                     if let Some(capture) = capture {
                         capture
-                            .finish(response.status(), UNAVAILABLE.to_owned())
+                            .finish(response.status(), failure_hint.to_owned())
                             .await;
                     }
-                    (StatusCode::BAD_GATEWAY, UNAVAILABLE).into_response()
+                    (StatusCode::BAD_GATEWAY, failure_hint).into_response()
                 }
                 Ok(response) => relay(
                     response,
@@ -226,7 +231,7 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
                     capture,
                     cookie_fallback,
                 ),
-                Err(_) => refusal(capture, StatusCode::BAD_GATEWAY, UNAVAILABLE).await,
+                Err(_) => refusal(capture, StatusCode::BAD_GATEWAY, failure_hint).await,
             }
         }
         Ok(Outbound::Browser(outbound)) => {

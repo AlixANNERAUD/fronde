@@ -580,7 +580,48 @@ master_key = { file = "master.key" }
         })
     };
     let unknown = "The site may have applied this write. Check it before you send it again";
-    for problem in ["permission", "outside", "disconnect"] {
+    let timeout_hint = "Check that the page loaded.";
+    for (tool, arguments, expected) in [
+        (
+            "browser_click",
+            json!({"tab": 42, "selector": "button"}),
+            unknown,
+        ),
+        (
+            "browser_type",
+            json!({"tab": 42, "selector": "input", "text": "test", "submit": true}),
+            unknown,
+        ),
+        (
+            "browser_type",
+            json!({"tab": 42, "selector": "input", "text": "test"}),
+            timeout_hint,
+        ),
+    ] {
+        let action = call(tool, arguments);
+        let frame = read_frame(&mut socket).await;
+        assert_eq!(frame["type"], "page");
+        write_frame(
+            &mut socket,
+            json!({"type": "result", "id": frame["id"], "ok": false, "error": {
+                "code": "timeout", "message": timeout_hint,
+            }}),
+        )
+        .await;
+        let output = action.await.unwrap();
+        assert!(output.is_error);
+        assert_eq!(output.value, expected);
+    }
+    for (problem, expected) in [
+        ("permission", unknown),
+        ("outside", unknown),
+        (
+            "unknown_placeholder",
+            "Open the site and let it make its requests, then try again.",
+        ),
+        ("invalid_request", "Check the request arguments."),
+        ("disconnect", unknown),
+    ] {
         let write = send_write();
         let permission = read_frame(&mut socket).await;
         assert_eq!(permission["type"], "permission");
@@ -613,8 +654,23 @@ master_key = { file = "master.key" }
                 .await;
                 StatusCode::BAD_GATEWAY
             }
+            "unknown_placeholder" | "invalid_request" => {
+                write_frame(
+                    &mut socket,
+                    json!({"type": "result", "id": fetch["id"], "ok": false, "error": {
+                        "code": problem, "message": expected,
+                    }}),
+                )
+                .await;
+                StatusCode::BAD_GATEWAY
+            }
             _ => {
+                let click = call("browser_click", json!({"tab": 42, "selector": "button"}));
+                assert_eq!(read_frame(&mut socket).await["action"], "click");
                 socket.close(None).await.unwrap();
+                let output = click.await.unwrap();
+                assert!(output.is_error);
+                assert_eq!(output.value, unknown);
                 let (_, card) = timeout(Duration::from_secs(5), cards.recv())
                     .await
                     .unwrap()
@@ -626,10 +682,10 @@ master_key = { file = "master.key" }
         };
         let response = write.await.unwrap();
         assert_eq!(response.status(), status);
-        assert_eq!(response.text().await.unwrap(), unknown);
+        assert_eq!(response.text().await.unwrap(), expected);
     }
     let entries = journal::page(&database, "shop", None, 0).await.unwrap();
-    assert_eq!(entries.len(), 5);
+    assert_eq!(entries.len(), 7);
     assert_eq!(
         entries
             .iter()
@@ -650,12 +706,18 @@ master_key = { file = "master.key" }
             .await
             .unwrap()
             .len(),
-        5
+        7
     );
     let site = wiremock::MockServer::start().await;
     wiremock::Mock::given(wiremock::matchers::header("cookie", "session=offline"))
         .and(wiremock::matchers::method("GET"))
         .respond_with(wiremock::ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&site)
+        .await;
+    wiremock::Mock::given(wiremock::matchers::header("cookie", "session=offline"))
+        .and(wiremock::matchers::method("POST"))
+        .respond_with(wiremock::ResponseTemplate::new(101))
         .expect(1)
         .mount(&site)
         .await;
@@ -701,6 +763,15 @@ master_key = { file = "master.key" }
         response.headers()["fronde-service-hint"],
         "Export the service cookies again."
     );
+    let response = client
+        .post(&endpoint)
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(response.text().await.unwrap(), unknown);
+
     let with_authorization = client
         .get(format!(
             "http://{address}/s/{token}/offline/{}",

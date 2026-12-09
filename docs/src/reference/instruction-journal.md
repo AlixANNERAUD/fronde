@@ -556,6 +556,15 @@ the history gives no reason, the entry says so.
   Expected: check the service state before sending the write again. Observed: to observe.
   Scope: general. Evaluation: `browser_service_connects_imports_cookies_and_journals_writes`.
 
+- 2026-12-09, commit `fix: distinguish refused and uncertain browser writes`. Surfaces:
+  gateway refusals and browser action errors. Change: keep the fix hint when the browser
+  refuses a write with an unknown placeholder or an invalid request. Tell callers to
+  check the site when a sent click or form submission times out or loses its connection,
+  or when a write using an exported cookie fails without a usable response. Rationale:
+  the site may already have applied the action. Expected: correct a refusal and check
+  uncertain actions before repeating them. Observed: to observe. Evaluation:
+  `browser_service_connects_imports_cookies_and_journals_writes`.
+
 - 2026-12-08, commit `feat: run gateway requests, drive pages and record the network in the
   extension`. Surface: the `RequestError` messages of `extension/src`. Change: each
   error says the next step, for example "Send a \"permission\" request for it, then try again.",

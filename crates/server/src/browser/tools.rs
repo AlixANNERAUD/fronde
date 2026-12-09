@@ -13,6 +13,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 pub(crate) const APPROVAL_TIME: Duration = Duration::from_secs(600);
@@ -329,6 +330,9 @@ impl Browser {
             _ => ACTION_TIME,
         };
         let file = matches!(request["action"].as_str(), Some("screenshot" | "download"));
+        let writes = request["action"] == "click"
+            || (request["action"] == "type" && request["submit"] == true);
+        let dispatched = Arc::default();
         let result = tokio::select! {
             result = async {
                 if matches!(request["action"].as_str(), Some("open" | "navigate")) {
@@ -337,7 +341,9 @@ impl Browser {
                     };
                     connection.permission("browser", &origin.to_string()).await?;
                 }
-                let result = connection.call(request.clone(), wait).await;
+                let result = connection
+                    .call_tracked(request.clone(), wait, Arc::clone(&dispatched))
+                    .await;
                 match result {
                     Err(Failure::OriginNotPermitted(Some(origin)))
                         if matches!(request["action"].as_str(), Some("snapshot" | "wait" | "screenshot")) =>
@@ -363,6 +369,14 @@ impl Browser {
                 output
             }
             Ok(value) => ToolOutput::ok(value),
+            Err(error)
+                if writes
+                    && dispatched.load(Ordering::Relaxed)
+                    && (matches!(error, Failure::Disconnected | Failure::Timeout)
+                        || matches!(&error, Failure::Rejected { code, .. } if code == "timeout")) =>
+            {
+                ToolOutput::error(Failure::WriteOutcomeUnknown(Box::new(error)).hint())
+            }
             Err(error) => ToolOutput::error(error.hint()),
         }
     }
