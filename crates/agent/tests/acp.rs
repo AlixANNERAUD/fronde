@@ -944,3 +944,26 @@ async fn antigravity_receives_the_literal_hub_header_and_vendor_prompt() {
         assert_eq!(record.modes, ["default"]);
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn antigravity_start_failure_redacts_hub_token_from_stderr() {
+    let mut specification = spec();
+    specification.provider = &fronde_agent::provider::Provider::AGY;
+    specification.hub_token = "canary-hub-token-9876".into();
+    specification.command = vec![
+        "sh".into(),
+        "-c".into(),
+        "printf 'header Bearer %s failed\\n' \"$FRONDE_HUB_TOKEN\" >&2; exit 1".into(),
+    ];
+    let (events, _rx) = mpsc::unbounded_channel();
+
+    let result = timeout(WAIT, AgentClient::spawn(&specification, None, events))
+        .await
+        .expect("spawn timed out");
+
+    let error = result.err().expect("spawn should fail");
+    let text = format!("{error:#}");
+    assert!(!text.contains("canary-hub-token-9876"), "{text}");
+    assert!(text.contains("<hub token>"), "{text}");
+}

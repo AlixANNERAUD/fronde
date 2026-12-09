@@ -1,6 +1,7 @@
 //! The hub tokens of Fronde's agent processes: one per process, made when it starts, given to it
-//! only through its environment, and revoked when Fronde lets the process go. The hub's gate
-//! knows a thread by the token its agent holds, and by nothing else.
+//! through its environment (and in the session's MCP header when the provider takes a literal
+//! token), and revoked when Fronde lets the process go. The hub's gate knows a thread by the
+//! token its agent holds, and by nothing else.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -105,8 +106,8 @@ pub struct TokenLease {
 }
 
 impl TokenLease {
-    /// The token, for the agent's environment only; the lease keeps it no longer. `None` once
-    /// taken.
+    /// The token, for the agent's environment and any literal MCP session header; the lease keeps
+    /// it no longer. `None` once taken.
     pub fn take_token(&mut self) -> Option<SecretString> {
         self.token.take()
     }

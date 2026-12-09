@@ -380,6 +380,9 @@ pub(crate) fn executable(path: &Path) -> bool {
     path.is_file()
 }
 
+/// Replacement for a literal hub token if an agent echoes it back in an error or stderr.
+const HUB_TOKEN_PLACEHOLDER: &str = "<hub token>";
+
 /// One ACP session with the agent. Dropping it closes the connection and stops a spawned agent.
 pub struct AgentClient {
     connection: ConnectionTo<Agent>,
@@ -389,6 +392,8 @@ pub struct AgentClient {
     config: Arc<Mutex<Vec<SessionConfigOption>>>,
     /// Where the provider's usage readings go.
     usage: Capture,
+    /// Set when the session's hub header is literal, so agent errors never surface the token.
+    redact: Option<String>,
     // The connection task runs until this sender is dropped.
     _stop: oneshot::Sender<()>,
     // Then the agent's scope, if it has one, is stopped.
@@ -436,6 +441,7 @@ impl AgentClient {
         // The hub token goes in the environment and, for literal headers, over ACP.
         let token = spec.hub_token.expose_secret();
         let header = spec.provider.hub_header.value(HUB_TOKEN_VAR, token);
+        let redact = (spec.provider.hub_header == HubHeader::Literal).then(|| token.to_owned());
         let mut secrets = vec![(HUB_TOKEN_VAR.to_owned(), token.to_owned())];
         if let Some(read) = &spec.oauth_token {
             let var = spec.provider.sign_in_env.with_context(|| {
@@ -473,10 +479,14 @@ impl AgentClient {
                     .envs(helper.env)
             }
         };
-        let connection = Connection::start(AcpAgent::new(config), events, usage)
+        let connection = Connection::start(AcpAgent::new(config), events, usage, redact.clone())
             .await
+            .map_err(|error| redact_anyhow(error, redact.as_deref()))
             .with_context(|| format!("cannot start the agent ({command})"))?;
-        let mut client = connection.open_session(spec, header, resume).await?;
+        let mut client = connection
+            .open_session(spec, header, resume)
+            .await
+            .map_err(|error| redact_anyhow(error, redact.as_deref()))?;
         client._scope = scope;
         Ok(client)
     }
@@ -489,15 +499,19 @@ impl AgentClient {
         events: mpsc::UnboundedSender<AgentEvent>,
     ) -> anyhow::Result<Self> {
         // An in-process agent cannot expand the spawned process's environment.
-        let header = match spec.provider.hub_header {
+        let header_kind = match spec.provider.hub_header {
             HubHeader::Expanded => HubHeader::Literal,
             header => header,
         };
-        let header = header.value(HUB_TOKEN_VAR, spec.hub_token.expose_secret());
-        Connection::start(transport, events, Capture::of(spec))
-            .await?
+        let token = spec.hub_token.expose_secret();
+        let header = header_kind.value(HUB_TOKEN_VAR, token);
+        let redact = (header_kind == HubHeader::Literal).then(|| token.to_owned());
+        Connection::start(transport, events, Capture::of(spec), redact.clone())
+            .await
+            .map_err(|error| redact_anyhow(error, redact.as_deref()))?
             .open_session(spec, header, resume)
             .await
+            .map_err(|error| redact_anyhow(error, redact.as_deref()))
     }
 
     pub fn session_id(&self) -> &str {
@@ -533,6 +547,7 @@ impl AgentClient {
             .send_request(request)
             .block_task()
             .await
+            .map_err(|error| redact_acp_error(error, self.redact.as_deref()))
             .with_context(|| format!("the agent refused the model {model:?}"))?;
         *lock(&self.config) = response.config_options;
         Ok(())
@@ -545,7 +560,12 @@ impl AgentClient {
         let request = PromptRequest::new(self.session_id.clone(), vec![ContentBlock::from(text)]);
         // A cancel that came after the previous turn ended is not about this one.
         self.permissions.end_turn();
-        let response = self.connection.send_request(request).block_task().await;
+        let response = self
+            .connection
+            .send_request(request)
+            .block_task()
+            .await
+            .map_err(|error| redact_acp_error(error, self.redact.as_deref()));
         self.permissions.end_turn();
         self.usage.prompt_finished();
         let response = match response {
@@ -570,6 +590,7 @@ impl AgentClient {
         self.permissions.cancel();
         self.connection
             .send_notification(CancelNotification::new(self.session_id.clone()))
+            .map_err(|error| redact_acp_error(error, self.redact.as_deref()))
             .context("cannot reach the agent to cancel the turn")?;
         Ok(())
     }
@@ -736,6 +757,7 @@ struct Connection {
     permissions: Arc<Permissions>,
     config: Arc<Mutex<Vec<SessionConfigOption>>>,
     usage: Capture,
+    redact: Option<String>,
     stop: oneshot::Sender<()>,
 }
 
@@ -744,6 +766,7 @@ impl Connection {
         transport: impl ConnectTo<Client> + 'static,
         events: mpsc::UnboundedSender<AgentEvent>,
         usage: Capture,
+        redact: Option<String>,
     ) -> anyhow::Result<Self> {
         let permissions = Arc::new(Permissions::new());
         let config = Arc::new(Mutex::new(Vec::new()));
@@ -842,6 +865,7 @@ impl Connection {
 
         let (connected, connection) = oneshot::channel();
         let (stop, stopped) = oneshot::channel::<()>();
+        let redact_task = redact.clone();
         let mut task = tokio::spawn(async move {
             let result = builder
                 .connect_with(transport, async move |cx| {
@@ -855,7 +879,8 @@ impl Connection {
                     }
                     Ok(())
                 })
-                .await;
+                .await
+                .map_err(|error| redact_acp_error(error, redact_task.as_deref()));
             if let Err(error) = &result {
                 tracing::warn!("the agent connection ended: {error}");
             }
@@ -871,7 +896,8 @@ impl Connection {
                         .client_capabilities(client_capabilities()),
                 )
                 .block_task()
-                .await?;
+                .await
+                .map_err(|error| redact_acp_error(error, redact.as_deref()))?;
             anyhow::Ok((connection, response))
         };
         // Polling the task first reports why the connection ended (a missing program, say)
@@ -887,6 +913,7 @@ impl Connection {
             permissions,
             config,
             usage,
+            redact,
             stop,
         })
     }
@@ -905,6 +932,7 @@ impl Connection {
             permissions,
             config,
             usage,
+            redact,
             stop,
         } = self;
         let hub: Vec<McpServer> = authorization
@@ -931,7 +959,12 @@ impl Connection {
                 .mcp_servers(hub.clone())
                 .system_prompt(system_prompt.clone())
                 .meta(meta.clone());
-            match connection.send_request(request).block_task().await {
+            match connection
+                .send_request(request)
+                .block_task()
+                .await
+                .map_err(|error| redact_acp_error(error, redact.as_deref()))
+            {
                 Ok(response) => {
                     *lock(&config) = response.config_options.unwrap_or_default();
                     resumed = Some(SessionId::from(id));
@@ -952,6 +985,7 @@ impl Connection {
                     .send_request(request)
                     .block_task()
                     .await
+                    .map_err(|error| redact_acp_error(error, redact.as_deref()))
                     .context("the agent refused to open a session")?;
                 *lock(&config) = response.config_options.unwrap_or_default();
                 response.session_id
@@ -965,6 +999,7 @@ impl Connection {
                 .send_request(request)
                 .block_task()
                 .await
+                .map_err(|error| redact_acp_error(error, redact.as_deref()))
                 .context(RequiredMode(mode))?;
         }
 
@@ -975,6 +1010,7 @@ impl Connection {
             permissions,
             config,
             usage,
+            redact,
             _stop: stop,
             _scope: None,
         })
@@ -1046,6 +1082,59 @@ fn connection_end_error(
         Ok(Err(error)) => error.into(),
         Err(error) => error.into(),
     }
+}
+
+fn redact_token_text(text: &str, token: &str) -> String {
+    if token.is_empty() {
+        return text.to_owned();
+    }
+    text.replace(token, HUB_TOKEN_PLACEHOLDER)
+}
+
+fn redact_value(value: &mut serde_json::Value, token: &str) {
+    match value {
+        serde_json::Value::String(text) => {
+            if text.contains(token) {
+                *text = redact_token_text(text, token);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                redact_value(item, token);
+            }
+        }
+        serde_json::Value::Object(entries) => {
+            for item in entries.values_mut() {
+                redact_value(item, token);
+            }
+        }
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {}
+    }
+}
+
+fn redact_acp_error(
+    mut error: agent_client_protocol::Error,
+    token: Option<&str>,
+) -> agent_client_protocol::Error {
+    let Some(token) = token.filter(|token| !token.is_empty()) else {
+        return error;
+    };
+    error.message = redact_token_text(&error.message, token);
+    if let Some(data) = &mut error.data {
+        redact_value(data, token);
+    }
+    error
+}
+
+fn redact_anyhow(error: anyhow::Error, token: Option<&str>) -> anyhow::Error {
+    let Some(token) = token.filter(|token| !token.is_empty()) else {
+        return error;
+    };
+    let text = format!("{error:#}");
+    if !text.contains(token) {
+        return error;
+    }
+    anyhow!("{}", redact_token_text(&text, token))
 }
 
 fn events_from(update: SessionUpdate) -> Vec<AgentEvent> {
