@@ -392,10 +392,9 @@ start sub-agents and follow them; see [Threads and sub-agents](../explanation/th
   threads together start at most 30 sub-agents in 24 hours (`children_per_day`) and at most 100
   turns of sub-agents, each task and each `threads_send` (`child_turns_per_day`) (see
   [What background work may spend](../explanation/threads.md#what-background-work-may-spend)).
-- **Task kind.** Set `kind` to `lookup`, `mechanical`, `implement`, `hard` or `review`.
-  `research` is an alias for `lookup`. `quick` is an alias for `mechanical`. Omit
-  `provider` and `model` when you set `kind`. Fronde selects the route through
-  [the team policy](configuration.md#threadsteam). A requested wait covers the review and
+- **Task kind.** Set `kind` to `lookup`, `mechanical`, `implement`, `hard` or `review`. Fronde
+  refuses other names. Omit `provider` and `model` when you set `kind`. Fronde selects the route
+  through [the team policy](configuration.md#threadsteam). A requested wait covers the review and
   any retries. Use the original thread for follow-up messages.
 - **Provider and model.** A call without `kind` uses the parent's provider and account and the
   provider's default model unless it specifies a provider or model. `provider` is one of

@@ -38,7 +38,7 @@ The parent gets the final result with the review status first. The chat shows th
 short review status. The reserved agent slot also applies to follow-ups. A restart can leave
 work in the workspace with its review or retry interrupted. Fronde does not resume those steps.
 
-This scope differs from Annex A, question 6, which also asks for a review after Service writes
+This scope is narrower than the first design, which also asked for a review after service writes
 and after changes outside the thread directory. Confined agents cannot edit a workspace outside
 their task directory. Fronde does not review delegated edits outside that workspace on
 unconfined nodes. Unconfined reviewers can edit the workspace even though the prompt tells them
