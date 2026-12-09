@@ -55,6 +55,81 @@ pub(crate) fn prepare_agent(
     account: &str,
 ) -> anyhow::Result<PathBuf> {
     let home = prepare_home(data, account)?;
+    let settings = json!({"enableTerminalSandbox": false, "useG1Credits": false});
+    // Shape from agy-report.md section 5; `send_message` is also listed among the binary's
+    // sub-agent tools.
+    let hooks = json!({"fronde": {"PreToolUse": [{
+        "matcher": "invoke_subagent|define_subagent|manage_subagents|send_message|run_workflow|schedule|browser_subagent",
+        "hooks": [{
+            "command": r#"cat >/dev/null; echo '{"decision":"deny","reason":"Use the threads_start tool of the fronde server with provider claude or codex to delegate."}'"#
+        }]
+    }]}});
+    #[cfg(unix)]
+    prepare_files_unix(&home, &settings, &hooks)?;
+    #[cfg(not(unix))]
+    prepare_files_portable(&home, &settings, &hooks)?;
+    spec.command
+        .extend([directory_argument(&home)?, "--disable-telemetry".to_owned()]);
+    spec.env
+        .retain(|(name, _)| name != "DBUS_SESSION_BUS_ADDRESS" && name != DISABLE_UPDATE);
+    spec.env.extend([
+        ("DBUS_SESSION_BUS_ADDRESS".to_owned(), NO_KEYRING.to_owned()),
+        (DISABLE_UPDATE.to_owned(), "true".to_owned()),
+    ]);
+    spec.write.push(home.clone());
+    Ok(home)
+}
+
+#[cfg(unix)]
+fn prepare_files_unix(
+    home: &Path,
+    settings: &serde_json::Value,
+    hooks: &serde_json::Value,
+) -> anyhow::Result<()> {
+    use std::os::fd::AsFd as _;
+
+    let home_dir =
+        dir_ops::open_dir(home).with_context(|| format!("cannot open {}", home.display()))?;
+    let state_dir = dir_ops::open_subdir(home_dir.as_fd(), STATE_DIRECTORY)
+        .with_context(|| format!("cannot open {}", home.join(STATE_DIRECTORY).display()))?;
+    let config_dir = dir_ops::open_subdir(home_dir.as_fd(), "config")
+        .with_context(|| format!("cannot open {}", home.join("config").display()))?;
+    for (dir, name) in [
+        (home_dir.as_fd(), c"GEMINI.md"),
+        (home_dir.as_fd(), c"AGENTS.md"),
+        (home_dir.as_fd(), c"skills"),
+        (config_dir.as_fd(), c"GEMINI.md"),
+        (config_dir.as_fd(), c"AGENTS.md"),
+        (config_dir.as_fd(), c"rules"),
+        (config_dir.as_fd(), c"plugins"),
+        (config_dir.as_fd(), c"agents"),
+        (state_dir.as_fd(), c"skills"),
+    ] {
+        dir_ops::remove_entry(dir, name).with_context(|| {
+            format!(
+                "cannot remove {} inside {}",
+                name.to_string_lossy(),
+                home.display()
+            )
+        })?;
+    }
+    for (dir, name, value) in [
+        (state_dir.as_fd(), "settings.json", settings),
+        (config_dir.as_fd(), "hooks.json", hooks),
+        (config_dir.as_fd(), "mcp_config.json", &json!({})),
+    ] {
+        dir_ops::write_atomic(dir, name, &serde_json::to_vec(value)?)
+            .with_context(|| format!("cannot write {name} inside {}", home.display()))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn prepare_files_portable(
+    home: &Path,
+    settings: &serde_json::Value,
+    hooks: &serde_json::Value,
+) -> anyhow::Result<()> {
     let configuration = home.join("config");
     private_directory(&configuration)?;
     for customisation in [
@@ -80,32 +155,103 @@ pub(crate) fn prepare_agent(
             }
         }
     }
-    let settings = json!({"enableTerminalSandbox": false, "useG1Credits": false});
-    let hooks = json!({"fronde": {"enabled": true, "PreToolUse": [{
-        "matcher": "invoke_subagent|define_subagent|manage_subagents|send_message|run_workflow|schedule|browser_subagent",
-        "hooks": [{
-            "type": "command",
-            "command": r#"cat >/dev/null; echo '{"decision":"deny","reason":"Use the threads_start tool of the fronde server with provider claude or codex to delegate."}'"#
-        }]
-    }]}});
     for (path, value) in [
         (home.join(STATE_DIRECTORY).join("settings.json"), settings),
         (configuration.join("hooks.json"), hooks),
-        (configuration.join("mcp_config.json"), json!({})),
+        (configuration.join("mcp_config.json"), &json!({})),
     ] {
-        fronde_fs::write_atomic(&path, serde_json::to_vec(&value)?)
+        fronde_fs::write_atomic(&path, serde_json::to_vec(value)?)
             .with_context(|| format!("cannot write {}", path.display()))?;
     }
-    spec.command
-        .extend([directory_argument(&home)?, "--disable-telemetry".to_owned()]);
-    spec.env
-        .retain(|(name, _)| name != "DBUS_SESSION_BUS_ADDRESS" && name != DISABLE_UPDATE);
-    spec.env.extend([
-        ("DBUS_SESSION_BUS_ADDRESS".to_owned(), NO_KEYRING.to_owned()),
-        (DISABLE_UPDATE.to_owned(), "true".to_owned()),
-    ]);
-    spec.write.push(home.clone());
-    Ok(home)
+    Ok(())
+}
+
+#[cfg(unix)]
+mod dir_ops {
+    use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
+    use rustix::fs::{
+        AtFlags, Mode, OFlags, RawDir, fchmod, fstat, fsync, mkdirat, open, openat, renameat,
+        unlinkat,
+    };
+    use std::ffi::CStr;
+    use std::fs::File;
+    use std::io::{self, Write as _};
+    use std::mem::MaybeUninit;
+    use std::path::Path;
+
+    const DIR_FLAGS: OFlags = OFlags::RDONLY
+        .union(OFlags::DIRECTORY)
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::CLOEXEC);
+
+    pub(super) fn open_dir(path: &Path) -> io::Result<OwnedFd> {
+        Ok(open(path, DIR_FLAGS, Mode::empty())?)
+    }
+
+    pub(super) fn open_subdir(parent: BorrowedFd<'_>, name: &str) -> io::Result<OwnedFd> {
+        match mkdirat(parent, name, Mode::from_raw_mode(0o700)) {
+            Ok(()) => {}
+            Err(error) if error == rustix::io::Errno::EXIST => {}
+            Err(error) => return Err(error.into()),
+        }
+        let dir = openat(parent, name, DIR_FLAGS, Mode::empty())?;
+        if fstat(&dir)?.st_mode & 0o077 != 0 {
+            fchmod(&dir, Mode::from_raw_mode(0o700))?;
+        }
+        Ok(dir)
+    }
+
+    pub(super) fn remove_entry(parent: BorrowedFd<'_>, name: &CStr) -> io::Result<()> {
+        match unlinkat(parent, name, AtFlags::empty()) {
+            Ok(()) => return Ok(()),
+            Err(error) if error == rustix::io::Errno::NOENT => return Ok(()),
+            Err(error) if error == rustix::io::Errno::ISDIR || error == rustix::io::Errno::PERM => {
+            }
+            Err(error) => return Err(error.into()),
+        }
+        let dir = openat(parent, name, DIR_FLAGS, Mode::empty())?;
+        let mut children = Vec::new();
+        let mut buffer = [const { MaybeUninit::uninit() }; 4096];
+        let mut entries = RawDir::new(&dir, &mut buffer);
+        while let Some(entry) = entries.next() {
+            let entry = entry?;
+            let child = entry.file_name();
+            if child.to_bytes() != b"." && child.to_bytes() != b".." {
+                children.push(child.to_owned());
+            }
+        }
+        for child in &children {
+            remove_entry(dir.as_fd(), child)?;
+        }
+        unlinkat(parent, name, AtFlags::REMOVEDIR)?;
+        Ok(())
+    }
+
+    pub(super) fn write_atomic(
+        parent: BorrowedFd<'_>,
+        name: &str,
+        content: &[u8],
+    ) -> io::Result<()> {
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random).map_err(io::Error::other)?;
+        let temp = format!(".{name}.{}.tmp", u64::from_ne_bytes(random));
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let fd = openat(parent, &temp, flags, Mode::from_raw_mode(0o600))?;
+        let result = (|| -> io::Result<()> {
+            let mut file = File::from(fd);
+            file.write_all(content)?;
+            file.sync_all()?;
+            drop(file);
+            renameat(parent, &temp, parent, name)?;
+            fsync(parent)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = unlinkat(parent, &temp, AtFlags::empty());
+        }
+        result
+    }
 }
 
 pub(crate) fn find_cli(path: Option<&OsStr>) -> Option<PathBuf> {
@@ -135,6 +281,7 @@ pub(crate) fn login(
         .parent()
         .expect("the Gemini directory is in the account directory");
     let lock = lock_login(account_directory)?;
+    remove_stale_sign_in_directories(account_directory)?;
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
@@ -184,6 +331,26 @@ pub(crate) fn login(
             install_credential(&gemini, &home)
         }),
     })
+}
+
+fn remove_stale_sign_in_directories(account_directory: &Path) -> anyhow::Result<()> {
+    for entry in fs::read_dir(account_directory)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with("antigravity-sign-in-"))
+        {
+            let path = entry.path();
+            let metadata = fs::symlink_metadata(&path)?;
+            if crate::agent_home::is_directory_entry(&metadata) {
+                fs::remove_dir_all(&path)?;
+            } else {
+                fs::remove_file(&path)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn install_credential(staging: &Path, home: &Path) -> anyhow::Result<()> {
@@ -299,5 +466,74 @@ mod tests {
             fs::metadata(&to).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn prepare_agent_writes_expected_files_and_does_not_follow_symlinks() {
+        let data = tempfile::tempdir().unwrap();
+        let home = prepare_home(data.path(), "personal").unwrap();
+        let outside_dir = data.path().join("outside-dir");
+        fs::create_dir_all(&outside_dir).unwrap();
+        let outside_file = outside_dir.join("keep");
+        fs::write(&outside_file, "keep").unwrap();
+
+        let config = home.join("config");
+        fs::create_dir_all(&config).unwrap();
+        symlink(&outside_dir, config.join("rules")).unwrap();
+        symlink(
+            &outside_file,
+            home.join(STATE_DIRECTORY).join("settings.json"),
+        )
+        .unwrap();
+
+        let mut specification = AgentSpec {
+            thread: fronde_protocol::ThreadId::MAIN,
+            provider: &fronde_agent::provider::Provider::AGY,
+            command: vec![ANTIGRAVITY_COMMAND.into(), "acp".into()],
+            env: Vec::new(),
+            cwd: data.path().join("work"),
+            home: data.path().join("thread-home"),
+            write: Vec::new(),
+            hub_url: "http://127.0.0.1:8484/mcp".into(),
+            hub_token: "hub-token".into(),
+            oauth_token: None,
+            system_prompt: String::new(),
+            usage: None,
+            account: Some("personal".into()),
+        };
+
+        prepare_agent(&mut specification, data.path(), "personal").unwrap();
+        assert_eq!(fs::read_to_string(&outside_file).unwrap(), "keep");
+        assert!(!config.join("rules").exists());
+
+        let hooks: serde_json::Value =
+            serde_json::from_slice(&fs::read(config.join("hooks.json")).unwrap()).unwrap();
+        assert!(hooks["fronde"].get("enabled").is_none(), "{hooks}");
+        assert!(
+            hooks["fronde"]["PreToolUse"][0]["hooks"][0]
+                .get("type")
+                .is_none(),
+            "{hooks}"
+        );
+
+        fs::remove_dir_all(&config).unwrap();
+        symlink(&outside_dir, &config).unwrap();
+        assert!(prepare_agent(&mut specification, data.path(), "personal").is_err());
+        assert_eq!(fs::read_to_string(&outside_file).unwrap(), "keep");
+    }
+
+    #[test]
+    fn login_removes_stale_sign_in_directories() {
+        let data = tempfile::tempdir().unwrap();
+        let executable = data.path().join(ANTIGRAVITY_COMMAND);
+        fs::write(&executable, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let account_dir = data.path().join("accounts").join("personal");
+        let stale = account_dir.join("antigravity-sign-in-stale");
+        fs::create_dir_all(&stale).unwrap();
+        fs::write(stale.join("leftover"), "old").unwrap();
+
+        let _login = login(data.path(), "personal", Some(data.path().as_os_str()), &[]).unwrap();
+        assert!(!stale.exists());
     }
 }

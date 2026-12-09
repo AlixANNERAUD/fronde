@@ -13,7 +13,7 @@ use std::io::{self, ErrorKind};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 static ANTIGRAVITY_FILES: Mutex<()> = Mutex::new(());
 
@@ -51,7 +51,9 @@ fn prepare(spec: &mut AgentSpec, data: &Path, path: String) -> anyhow::Result<()
             .clone()
             .context("an Antigravity agent starts on an account")?;
         // Threads on the same account replace the same skills directory.
-        let _files = ANTIGRAVITY_FILES.lock().expect("Antigravity file lock");
+        let _files = ANTIGRAVITY_FILES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let account_home = crate::antigravity::prepare_agent(spec, data, &account)?;
         prepare_provider_files(spec, data, Some(&account_home))?;
     } else {
