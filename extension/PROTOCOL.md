@@ -1,6 +1,6 @@
 # Protocol between a node and the browser extension
 
-Version: 1.
+Version: 2.
 
 The extension connects to the node. The node never connects to the extension. After the extension
 authenticates, the node sends requests and the extension answers each one.
