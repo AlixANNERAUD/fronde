@@ -10,6 +10,12 @@ export type Event = { "type": "user", text: string, by?: string, }
   | { "type": "permission", id: number, title: string, }
   | { "type": "permission_answered", id: number, allowed: boolean, }
   | { "type": "turn_ended", outcome: TurnOutcome, }
+  | { "type": "team_follow_up", thread: ThreadId, }
+  | { "type": "team_result", text: string, reviewed: boolean, 
+/**
+ * The last retry's answer, for the chat when it differs from the original answer.
+ */
+replacement?: string, }
   | { "type": "notice", text: string, }
   | { "type": "report", id: string, title: string, }
   | { "type": "request", id: number, card: Card, from?: string, server?: boolean, 
