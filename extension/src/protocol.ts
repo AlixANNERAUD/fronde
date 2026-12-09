@@ -1,6 +1,6 @@
 // The messages of PROTOCOL.md. Change both together.
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
@@ -135,7 +135,8 @@ export type NodeMessage =
   | { type: "refused"; reason: string; message?: string }
   | { type: "revoked" }
   | { type: "pong" }
-  | { type: "cancel"; id: string };
+  | { type: "cancel"; id: string }
+  | { type: "confirm_sign_in"; id: string };
 
 type Kind = "string" | "number" | "boolean" | "strings" | "headers";
 

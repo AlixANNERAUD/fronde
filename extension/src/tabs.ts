@@ -67,10 +67,10 @@ export class Tabs {
   }
 
   /** The tab, or an error: the node may only name tabs that the extension opened. */
-  async get(id: number | undefined): Promise<chrome.tabs.Tab & { id: number; url: string }> {
+  async get(id: number | undefined, includeSignIn = false): Promise<chrome.tabs.Tab & { id: number; url: string }> {
     await this.ready;
     const owned = id === undefined ? undefined : this.owned.get(id);
-    const tab = owned && (await browser.tabs.get(id!).catch(() => undefined));
+    const tab = owned && (owned.recorded || includeSignIn) && (await browser.tabs.get(id!).catch(() => undefined));
     if (!owned || !tab) {
       throw new RequestError("no_such_tab", 'No such tab: open one with the "open" action, or list them with "tabs".');
     }

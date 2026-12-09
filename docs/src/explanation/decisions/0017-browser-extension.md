@@ -27,7 +27,9 @@ extension. `extension/PROTOCOL.md` defines the messages.
 
 The extension pairs once, with a one-time code that the node shows. The node then gives a device
 token. The node keeps a hash of the token and can revoke the device. A node that is not on
-loopback must use `https`.
+loopback must use `https`. Protocol version 2 separates cancellation from sign-in confirmation.
+The node sends `confirm_sign_in` only after a person confirms on its card. The extension keeps
+the tab out of recordings and page commands until the person confirms on either interface.
 
 ### A gate in two parts
 

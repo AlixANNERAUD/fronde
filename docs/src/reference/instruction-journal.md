@@ -510,6 +510,12 @@ the history gives no reason, the entry says so.
 
 ## Agent cannot recover from a failed browser request
 
+- 2026-12-09, commit `fix: require explicit browser sign-in confirmation`. Surface:
+  `browser/tools.rs` `connect`. Change: report when the user declines sign-in and ask the
+  caller to continue without connecting the service. Rationale: a decline is final for this
+  request. Expected: continue without connecting the service. Observed: to observe.
+  Scope: general. Evaluation: `browser_service_connects_imports_cookies_and_journals_writes`.
+
 - 2026-12-09, commit `fix: report unknown browser write outcomes`. Surface: `gateway.rs`
   and `browser.rs`. Change: report an unknown outcome after a browser write fails after
   dispatch starts. Rationale: a site can apply the write before the browser reports a failure.

@@ -29,6 +29,9 @@ path, expiry and the Secure attribute before it sends a cookie. Exported session
 expire after 24 hours. Fronde cannot renew exported cookies and does not apply browser
 SameSite rules to direct requests. Removing the service also removes its exported cookies.
 
+A sign-in tab becomes available to page tools after the person confirms in the chat or in the
+extension. Use protocol version 2 on both the node and the extension.
+
 ## Page actions
 
 Use `fronde describe browser_open` or `fronde ls browser` to inspect the available tools.

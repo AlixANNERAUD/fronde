@@ -34,6 +34,7 @@ pub(super) use cookies::imported_header;
 pub(super) use tools::Cards;
 
 pub(super) const BODY_LIMIT: usize = 8 * 1024 * 1024;
+const PROTOCOL_VERSION: u32 = 2;
 const FRAME_LIMIT: usize = 16 * 1024 * 1024;
 const CODE_LIFETIME: Duration = Duration::from_secs(600);
 const KEEPALIVE: Duration = Duration::from_secs(60);
@@ -84,6 +85,7 @@ pub(super) enum Failure {
     Timeout,
     TooLarge,
     Invalid,
+    CardClosed,
     OriginNotPermitted(Option<Origin>),
     RedirectOutsideService,
     WriteOutcomeUnknown(Box<Failure>),
@@ -102,6 +104,7 @@ impl Failure {
             Self::Invalid => {
                 "The browser returned an invalid answer. Update the extension and retry."
             }
+            Self::CardClosed => "The connection card closed. Ask again if the user still needs it.",
             Self::OriginNotPermitted(_) => "Approve the site in the Fronde extension and retry.",
             Self::RedirectOutsideService => {
                 "Use a service origin that stays within the configured origin list."
@@ -158,9 +161,20 @@ impl Connection {
 
     pub(super) async fn call_tracked(
         &self,
+        request: Value,
+        wait: Duration,
+        dispatched: Arc<AtomicBool>,
+    ) -> Result<Value, Failure> {
+        self.call_with_confirmation(request, wait, dispatched, std::future::pending())
+            .await
+    }
+
+    async fn call_with_confirmation(
+        &self,
         mut request: Value,
         wait: Duration,
         dispatched: Arc<AtomicBool>,
+        confirmation: impl Future<Output = Result<(), Failure>>,
     ) -> Result<Value, Failure> {
         let mut shutdown = self.shutdown.subscribe();
         if *shutdown.borrow() != Shutdown::Running {
@@ -178,13 +192,25 @@ impl Connection {
         );
         let _pending = Pending {
             connection: self,
-            id,
+            id: id.clone(),
         };
         tokio::select! {
             biased;
             result = timeout(wait, async {
                 self.send.send(request).await.map_err(|_| Failure::Disconnected)?;
-                receive.await.map_err(|_| Failure::Disconnected)?
+                let mut receive = receive;
+                tokio::select! {
+                    biased;
+                    result = &mut receive => result.map_err(|_| Failure::Disconnected)?,
+                    confirmed = confirmation => {
+                        confirmed?;
+                        self.send
+                            .send(json!({"type": "confirm_sign_in", "id": id}))
+                            .await
+                            .map_err(|_| Failure::Disconnected)?;
+                        receive.await.map_err(|_| Failure::Disconnected)?
+                    }
+                }
             }) => result.map_err(|_| Failure::Timeout)?,
             _ = shutdown.changed() => Err(Failure::Disconnected),
         }
@@ -328,7 +354,7 @@ impl Browser {
         let mut state = self.state.lock().await;
         let (id, reply) = match incoming {
             Incoming::Pair {
-                protocol: 1,
+                protocol: PROTOCOL_VERSION,
                 code,
                 device,
             } => {
@@ -368,7 +394,7 @@ impl Browser {
                 )
             }
             Incoming::Hello {
-                protocol: 1,
+                protocol: PROTOCOL_VERSION,
                 device_id,
                 device_token,
                 ..
@@ -427,16 +453,21 @@ async fn upgrade(
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    if headers.get_all(header::ORIGIN).iter().any(|origin| {
-        let bytes = origin.as_bytes();
-        [b"http:".as_slice(), b"https:".as_slice()]
-            .iter()
-            .any(|prefix| {
-                bytes
-                    .get(..prefix.len())
-                    .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
-            })
-    }) {
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    if origins.next().is_some_and(|origin| {
+        !origin.to_str().ok().is_some_and(|value| {
+            value
+                .strip_prefix("chrome-extension://")
+                .or_else(|| value.strip_prefix("moz-extension://"))
+                .is_some_and(|host| {
+                    !host.is_empty()
+                        && host
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                })
+        })
+    }) || origins.next().is_some()
+    {
         return StatusCode::FORBIDDEN.into_response();
     }
     upgrade

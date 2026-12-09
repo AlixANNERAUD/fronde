@@ -1,4 +1,5 @@
 // Carries out one request of the node.
+import type { RequestSignals } from "./connection.ts";
 import type { Approvals, Pending } from "./approvals.ts";
 import type { ExportedCookie } from "./cookies.ts";
 import { type Gate, hostPattern, originOf } from "./gate.ts";
@@ -25,32 +26,40 @@ function pending(id: string, kind: Pending["kind"], service: string, urls: strin
   return { id, kind, service, origins, patterns: [...new Set(origins.map(hostPattern))] };
 }
 
-export async function handleRequest(request: NodeRequest, dependencies: RequestDependencies): Promise<unknown> {
+export async function handleRequest(
+  request: NodeRequest,
+  dependencies: RequestDependencies,
+  signals?: RequestSignals,
+): Promise<unknown> {
   const { gate, approvals } = dependencies;
   switch (request.type) {
     case "fetch":
       return runFetch(request, dependencies.runner);
     case "permission": {
       const item = pending(request.id, "permission", request.service, [request.origin]);
-      if (!(await gate.allows(item.origins[0]!)) && (await approvals.ask(item)) !== true) throw declined();
+      if (!(await gate.allows(item.origins[0]!)) && (await approvals.ask(item, signals?.cancelled)) !== true) throw declined();
       return { granted: true };
     }
     case "sign_in": {
       const urls = [request.url, ...(request.origins ?? [])];
       const item = pending(request.id, "sign_in", request.service, urls);
       item.url = request.url;
-      if ((await approvals.ask({ ...item, stage: "open" })) !== true) throw declined();
+      if ((await approvals.ask({ ...item, stage: "open" }, signals?.cancelled)) !== true) throw declined();
+      if (signals?.cancelled.aborted) throw declined();
       const tab = await dependencies.openSignIn(request.url);
-      const answer = await approvals.ask({ ...item, patterns: [], stage: "confirm" });
-      // Also after `cancel`: the person confirmed on the node, so the tab is ready to drive.
-      if (answer !== true && answer !== "cancelled") throw declined();
+      const answer = await approvals.ask(
+        { ...item, patterns: [], stage: "confirm" },
+        signals?.cancelled,
+        signals?.confirmed,
+      );
+      if (answer !== true || signals?.cancelled.aborted) throw declined();
       return dependencies.signedIn(tab);
     }
     case "export_cookies": {
       const item = pending(request.id, "export_cookies", request.service, request.origins);
       if (!item.origins.length) throw new RequestError("invalid_request", 'Send at least one origin in "origins".');
       // Each export needs a click, even for origins that are already allowed.
-      if ((await approvals.ask(item)) !== true) throw declined();
+      if ((await approvals.ask(item, signals?.cancelled)) !== true) throw declined();
       return { cookies: await dependencies.exportCookies(item.origins) };
     }
     case "page":

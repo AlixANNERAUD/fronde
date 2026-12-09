@@ -15,9 +15,9 @@ authenticates, the node sends requests and the extension answers each one.
 - Each text frame holds one JSON object with a `type` field. Binary frames are not used.
 - A frame is at most 16 MiB. Configure the node to accept frames of that size.
 - The browser sends an `Origin` header such as `chrome-extension://<id>` or
-  `moz-extension://<uuid>`. The node must not apply its same-origin check to this endpoint. The
-  node refuses a handshake whose `Origin` starts with `http:` or `https:`, so that a web page
-  cannot connect. The pairing code or the device token authenticates the extension.
+  `moz-extension://<uuid>`. The node accepts only an absent `Origin` or one of these extension
+  origins. It refuses `null` and web page origins. The pairing code or the device token
+  authenticates the extension.
 - Both sides ignore unknown fields. Both sides ignore an unknown message type without an `id`.
 - An optional field can be absent or `null`.
 - Binary data is base64 (standard alphabet, with padding).
@@ -41,7 +41,7 @@ The node shows a one-time code. The person types it in the extension. The extens
 spaces, opens the WebSocket and sends:
 
 ```json
-{"type": "pair", "protocol": 1, "code": "K7QF-2MXD",
+{"type": "pair", "protocol": 2, "code": "K7QF-2MXD",
  "device": {"name": "Firefox on Linux", "browser": "firefox", "extension_version": "0.1.0"}}
 ```
 
@@ -65,7 +65,7 @@ earlier node keeps the device until the person removes it there.
 On each later connection, the extension sends:
 
 ```json
-{"type": "hello", "protocol": 1, "device_id": "d1", "device_token": "...",
+{"type": "hello", "protocol": 2, "device_id": "d1", "device_token": "...",
  "device": {"name": "...", "browser": "firefox", "extension_version": "0.1.0"}}
 ```
 
@@ -138,8 +138,8 @@ notification. They stay until the person answers or the node sends:
 {"type": "cancel", "id": "r1"}
 ```
 
-`cancel` removes a request that waits for the person. The extension sends no result. Use it when
-the person answered on the node, or when the request is no longer wanted.
+`cancel` withdraws a request. The extension sends no result. Use it when the person declines
+or when the request is no longer needed.
 
 ## Origins and permissions
 
@@ -237,11 +237,19 @@ let it make its requests, then send the request again.
 
 `origins` (optional) lists other origins of the service. The popup shows the request. One click
 asks the browser for the permission for the origin of `url` and for `origins`, and opens `url` in
-the "Fronde" window. The person signs in as usual. Then the person confirms in the popup.
+the "Fronde" window. The person signs in and confirms in the popup or on the node's card.
+If the person confirms on the node, the node sends the sign-in request identifier:
 
-Result value: `{"tab": 12, "url": "https://bank.example/accounts"}`. The tab stays open and the
-node can drive it. The extension does not record the tab until the person confirms. When the node
-takes the confirmation itself (on its own card), it sends `cancel`.
+```json
+{"type": "confirm_sign_in", "id": "r3"}
+```
+
+The extension still requires the person to open the tab through the popup. After confirmation,
+the extension records the tab and permits page commands. It returns the same result for either
+confirmation method: `{"tab": 12, "url": "https://bank.example/accounts"}`. A declined, expired
+or cancelled request leaves the sign-in tab unavailable to page commands. Protocol version 2
+requires explicit confirmation. Update both the node and the extension. Existing pairings still
+work after the update.
 
 ## Cookie export
 

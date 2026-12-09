@@ -396,24 +396,32 @@ impl Browser {
         };
         let id = waiter.id();
         let request = json!({"type": "sign_in", "service": args.service, "url": url.as_str(), "origins": origins});
+        let confirmation = async {
+            match waiter.wait().await {
+                Resolution::Answered(Response::Form { .. }) => Ok(()),
+                Resolution::Declined => Err(Failure::Rejected {
+                    code: "declined".into(),
+                }),
+                _ => Err(Failure::CardClosed),
+            }
+        };
         let signed_in = tokio::select! {
-            result = connection.call(request, APPROVAL_TIME) => {
+            biased;
+            () = context.cancelled.cancelled() => Err("The call ended. Ask again during an active turn."),
+            result = connection.call_with_confirmation(request, APPROVAL_TIME, Arc::default(), confirmation) => {
                 result
-                    .map_err(|error| error.hint())
+                    .map_err(|error| match &error {
+                        Failure::Rejected { code } if code == "declined" => {
+                            "The user declined the sign-in. Continue without connecting the service."
+                        }
+                        _ => error.hint(),
+                    })
                     .and_then(|value| {
                         serde_json::from_value::<SignInResult>(value)
-                            .map(|result| Some(result.tab))
+                            .map(|result| result.tab)
                             .map_err(|_| Failure::Invalid.hint())
                     })
             },
-            response = waiter.wait() => {
-                match response {
-                    // Dropping the outstanding call sends cancel. The extension sends no result.
-                    Resolution::Answered(Response::Form { .. }) => Ok(None),
-                    _ => Err("The connection card closed. Ask again if the user still needs it."),
-                }
-            },
-            () = context.cancelled.cancelled() => Err("The call ended. Ask again during an active turn."),
         };
         cards.close(id).await;
         let tab = match signed_in {

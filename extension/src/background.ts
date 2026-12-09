@@ -92,7 +92,7 @@ const requestDependencies: RequestDependencies = {
     }),
   openSignIn: (url) => tabs.open(url, { focus: true, recorded: false }),
   signedIn: async (id) => {
-    const tab = await tabs.get(id);
+    const tab = await tabs.get(id, true);
     tabs.record(id);
     if (gate.holds(tab.url)) inject(id);
     return { tab: id, url: tab.url };
@@ -132,9 +132,9 @@ const connection = new Connection({
   save: (nodeUrl, credentials) => browser.storage.local.set({ nodeUrl, credentials }),
   forget,
   device,
-  handle: async (request) => {
+  handle: async (request, signals) => {
     await ready;
-    return handleRequest(request, requestDependencies);
+    return handleRequest(request, requestDependencies, signals);
   },
   cancel: (id) => approvals.answer(id, "cancelled"),
   dropped: () => approvals.clear(),

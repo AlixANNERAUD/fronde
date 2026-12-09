@@ -75,15 +75,50 @@ describe("requests that need the person", () => {
     await expect(asked).resolves.toEqual({ tab: 5, url: `${bank}/home` });
   });
 
-  test("makes the tab ready when the node takes the confirmation", async () => {
+  test.each(["confirm", "cancel", "early confirmation"])("handles %s from the node", async (action) => {
     const { result, approvals } = dependencies();
-    const asked = handleRequest({ type: "sign_in", id: "1", service: "bank", url: bank }, result);
+    const confirm = new AbortController();
+    const cancel = new AbortController();
+    const asked = handleRequest({ type: "sign_in", id: "1", service: "bank", url: bank }, result, {
+      confirmed: confirm.signal,
+      cancelled: cancel.signal,
+    });
+    await next(approvals);
+    if (action === "early confirmation") confirm.abort();
+    expect(result.openSignIn).not.toHaveBeenCalled();
+    approvals.answer("1", true);
+    if (action !== "early confirmation") {
+      expect(await next(approvals)).toMatchObject({ stage: "confirm" });
+      expect(result.signedIn).not.toHaveBeenCalled();
+    }
+    if (action === "cancel") {
+      cancel.abort();
+      await expect(asked).rejects.toMatchObject({ code: "declined" });
+      expect(result.signedIn).not.toHaveBeenCalled();
+    } else {
+      confirm.abort();
+      await expect(asked).resolves.toMatchObject({ tab: 5 });
+      expect(result.signedIn).toHaveBeenCalledWith(5);
+    }
+  });
+
+  test("does not accept cancellation sent while the sign-in tab opens", async () => {
+    const { result, approvals } = dependencies();
+    let opened!: (tab: number) => void;
+    vi.mocked(result.openSignIn).mockImplementation(() => new Promise((resolve) => (opened = resolve)));
+    const cancel = new AbortController();
+    const asked = handleRequest({ type: "sign_in", id: "1", service: "bank", url: bank }, result, {
+      cancelled: cancel.signal,
+      confirmed: new AbortController().signal,
+    });
     await next(approvals);
     approvals.answer("1", true);
-    await next(approvals);
-    approvals.answer("1", "cancelled");
-    await asked;
-    expect(result.signedIn).toHaveBeenCalledWith(5);
+    await vi.waitFor(() => expect(result.openSignIn).toHaveBeenCalled());
+    cancel.abort();
+    opened(5);
+    await expect(asked).rejects.toMatchObject({ code: "declined" });
+    expect(result.signedIn).not.toHaveBeenCalled();
+    expect(approvals.list()).toEqual([]);
   });
 
   test("exports cookies only after a click, also for an allowed origin", async () => {

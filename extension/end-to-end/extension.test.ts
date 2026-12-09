@@ -178,7 +178,7 @@ describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, ()
     await popup.getByLabel("Code d'appairage").fill("K7QF-2MXD");
     await click("Appairer");
     await popup.getByText(`Connecté à ${node.url}`).waitFor();
-    expect(node.received[0]).toMatchObject({ type: "pair", protocol: 1, code: "K7QF-2MXD" });
+    expect(node.received[0]).toMatchObject({ type: "pair", protocol: 2, code: "K7QF-2MXD" });
   });
 
   test("acts on an origin only after the person allows it", async () => {
@@ -198,6 +198,8 @@ describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, ()
       () => expect(context.pages().some((page) => page.url() === `${origin}/login`)).toBe(true),
       PATIENT,
     );
+    const before = await node.value({ type: "page", action: "tabs" });
+    expect(before.tabs.some((tab: { url: string }) => tab.url === `${origin}/login`)).toBe(false);
     await click("C'est fait");
     expect(await signedIn).toMatchObject({ url: `${origin}/login`, tab: expect.any(Number) });
   });

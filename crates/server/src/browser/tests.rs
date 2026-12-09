@@ -17,19 +17,36 @@ async fn browser_protocol_pairs_once_routes_results_and_revokes() {
     let router = browser.clone().router();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
-    let mut page = address.as_str().into_client_request().unwrap();
-    page.headers_mut()
-        .insert("origin", "https://example.com".parse().unwrap());
-    let refused = connect_async(page).await.unwrap_err();
-    assert!(
-        matches!(refused, tokio_tungstenite::tungstenite::Error::Http(response)
-        if response.status() == StatusCode::FORBIDDEN)
-    );
+    for origin in [
+        "https://example.com",
+        "null",
+        "file://",
+        "chrome-extension://",
+    ] {
+        let mut page = address.as_str().into_client_request().unwrap();
+        page.headers_mut().insert("origin", origin.parse().unwrap());
+        let refused = connect_async(page).await.unwrap_err();
+        assert!(
+            matches!(refused, tokio_tungstenite::tungstenite::Error::Http(response)
+            if response.status() == StatusCode::FORBIDDEN)
+        );
+    }
+    for origin in [
+        "chrome-extension://extensionid",
+        "moz-extension://browser-id",
+    ] {
+        let mut extension = address.as_str().into_client_request().unwrap();
+        extension
+            .headers_mut()
+            .insert("origin", origin.parse().unwrap());
+        let (mut socket, _) = connect_async(extension).await.unwrap();
+        socket.close(None).await.unwrap();
+    }
 
     let (mut socket, _) = connect_async(&address).await.unwrap();
     write_frame(&mut socket, json!({"type": "future_message"})).await;
     let pair = json!({
-        "type": "pair", "protocol": 1, "code": code,
+        "type": "pair", "protocol": 2, "code": code,
         "device": {"name": "Fake browser", "browser": "firefox", "extension_version": "0.1.0"}
     });
     write_frame(&mut socket, pair.clone()).await;
@@ -100,7 +117,7 @@ async fn browser_protocol_pairs_once_routes_results_and_revokes() {
     };
     assert_eq!(origin.to_string(), "https://account.example");
 
-    let hello = json!({"type": "hello", "protocol": 1, "device_id": id, "device_token": token, "device": pair["device"]});
+    let hello = json!({"type": "hello", "protocol": 2, "device_id": id, "device_token": token, "device": pair["device"]});
     let (mut reconnect, _) = connect_async(&address).await.unwrap();
     write_frame(&mut reconnect, hello.clone()).await;
     assert_eq!(read_frame(&mut reconnect).await["type"], "welcome");
@@ -191,7 +208,7 @@ master_key = { file = "master.key" }
     write_frame(
         &mut socket,
         json!({
-            "type": "pair", "protocol": 1, "code": code,
+            "type": "pair", "protocol": 2, "code": code,
             "device": {"name": "Fake browser", "browser": "chrome", "extension_version": "0.1.0"}
         }),
     )
@@ -234,8 +251,13 @@ master_key = { file = "master.key" }
         .unwrap();
     assert_eq!(
         read_frame(&mut socket).await,
-        json!({"type": "cancel", "id": sign_in["id"]})
+        json!({"type": "confirm_sign_in", "id": sign_in["id"]})
     );
+    write_frame(
+        &mut socket,
+        json!({"type": "result", "id": sign_in["id"], "ok": true, "value": {"tab": 42, "url": origin}}),
+    )
+    .await;
     assert!(!connect.await.unwrap().is_error);
     let service = services::find(&database, "shop").await.unwrap().unwrap();
     assert_eq!(service.via, "browser");
@@ -244,6 +266,28 @@ master_key = { file = "master.key" }
         .await
         .unwrap()
         .unwrap();
+
+    let declined = call(
+        "services_connect",
+        json!({"service": "other", "start": origin}),
+    );
+    let (card, _) = timeout(Duration::from_secs(5), cards.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let sign_in = read_frame(&mut socket).await;
+    requests
+        .answer(card, CardResponse::Decline, "owner")
+        .await
+        .unwrap();
+    assert_eq!(
+        read_frame(&mut socket).await,
+        json!({"type": "cancel", "id": sign_in["id"]})
+    );
+    let declined = declined.await.unwrap();
+    assert!(declined.is_error);
+    assert!(declined.value.as_str().unwrap().contains("user declined"));
+    assert!(services::find(&database, "other").await.unwrap().is_none());
 
     let export = call("services_export_cookies", json!({"service":"shop"}));
     let export_cookies = read_frame(&mut socket).await;

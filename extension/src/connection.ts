@@ -27,6 +27,11 @@ export interface Socket {
   onerror: (() => void) | null;
 }
 
+export interface RequestSignals {
+  cancelled: AbortSignal;
+  confirmed: AbortSignal;
+}
+
 export interface ConnectionDependencies {
   socket(url: string): Socket;
   load(): Promise<{ nodeUrl: string; credentials?: Credentials }>;
@@ -34,7 +39,7 @@ export interface ConnectionDependencies {
   /** Deletes the credentials and every permission: the node no longer knows this device. */
   forget(): Promise<void>;
   device(): Promise<Device>;
-  handle(request: NodeRequest): Promise<unknown>;
+  handle(request: NodeRequest, signals: RequestSignals): Promise<unknown>;
   cancel(id: string): void;
   /** The connection dropped: requests that wait for the person are discarded. */
   dropped(): void;
@@ -52,7 +57,7 @@ export class Connection {
   private ping: ReturnType<typeof setInterval> | undefined;
   private received = 0;
   private failures = 0;
-  private readonly cancelled = new Set<string>();
+  private readonly running = new Map<string, { cancel: AbortController; confirm: AbortController }>();
   // Resolves when what the person gave to an earlier node is gone.
   private replaced: Promise<unknown> = Promise.resolve();
 
@@ -153,7 +158,8 @@ export class Connection {
     clearTimeout(this.retry);
     const socket = this.socket;
     this.socket = undefined;
-    this.cancelled.clear();
+    for (const { cancel } of this.running.values()) cancel.abort();
+    this.running.clear();
     if (!socket) return;
     socket.onopen = socket.onmessage = null;
     socket.onclose = socket.onerror = null;
@@ -189,9 +195,12 @@ export class Connection {
         return this.set("unpaired", "Ton nœud Fronde a retiré cet appareil.");
       case "cancel": {
         const id = String(message["id"]);
-        this.cancelled.add(id);
+        this.running.get(id)?.cancel.abort();
         return this.dependencies.cancel(id);
       }
+      case "confirm_sign_in":
+        this.running.get(String(message["id"]))?.confirm.abort();
+        return;
       default:
         if (this.status === "connected" && typeof message["id"] === "string") {
           await this.answer(message["id"], message);
@@ -226,10 +235,20 @@ export class Connection {
 
   private async answer(id: string, message: Record<string, unknown>): Promise<void> {
     const socket = this.socket;
+    const cancel = new AbortController();
+    const confirm = new AbortController();
+    this.running.set(id, { cancel, confirm });
     let result: ExtensionMessage;
     try {
       await this.replaced;
-      const value = await this.dependencies.handle(parseRequest(message));
+      if (cancel.signal.aborted) {
+        if (this.socket === socket) this.running.delete(id);
+        return;
+      }
+      const value = await this.dependencies.handle(parseRequest(message), {
+        cancelled: cancel.signal,
+        confirmed: confirm.signal,
+      });
       result = { type: "result", id, ok: true, value: value ?? {} };
     } catch (error) {
       const known = error instanceof RequestError ? error : new RequestError("failed", String(error));
@@ -237,8 +256,9 @@ export class Connection {
       if (known.origin !== undefined) result.error.origin = known.origin;
     }
     // A result belongs to the connection that asked.
-    if (this.socket !== socket || this.cancelled.delete(id)) return;
-    this.send(result);
+    if (this.socket !== socket) return;
+    this.running.delete(id);
+    if (!cancel.signal.aborted) this.send(result);
   }
 
   private send(message: ExtensionMessage): void {
