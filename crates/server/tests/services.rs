@@ -523,8 +523,37 @@ async fn service_gateway_refuses_unlisted_origins_metadata_and_writes_without_pe
         assert!(body.contains(hint), "{body}");
         assert!(!body.contains(HUB_TOKEN));
     }
+    let bank_url = bench.url(&format!("/s/bank/{host}/list"));
     let response = client
-        .get(bench.url(&format!("/s/bank/{host}/list")))
+        .get(&bank_url)
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response.text().await.unwrap(),
+        "Pair a browser device at /auth/browser, then try again."
+    );
+    assert!(matches!(
+        bench.cards.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+
+    fronde_db::browser_devices::add(
+        &bench.hub.db,
+        fronde_db::browser_devices::Device {
+            id: "test-browser".into(),
+            name: "Test browser".into(),
+            browser: "Chromium".into(),
+            extension_version: "2.0.0".into(),
+            token_hash: vec![0; 32],
+        },
+    )
+    .await
+    .unwrap();
+    let response = client
+        .get(&bank_url)
         .bearer_auth(HUB_TOKEN)
         .send()
         .await
