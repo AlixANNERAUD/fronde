@@ -57,7 +57,7 @@ zeroize.workspace = true
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# `serve` makes itself non-dumpable and sets RLIMIT_CORE to 0 (hardening.rs).
+# The server reads its user identifier.
 rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]

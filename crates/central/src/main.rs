@@ -73,6 +73,7 @@ async fn main() -> ExitCode {
 }
 
 async fn run(command: Command) -> anyhow::Result<()> {
+    fronde_db::hardening::harden()?;
     match command {
         Command::Serve { config } => {
             let config = fronde_central::config::load(&config)?;

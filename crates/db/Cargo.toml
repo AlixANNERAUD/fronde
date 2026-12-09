@@ -30,7 +30,7 @@ tracing.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-# The master key file must belong to the user running Fronde.
+# Check the owner of the master key file and harden the server processes.
 rustix = { version = "1", features = ["fs", "process"] }
 
 # The keychain that may keep the master key, one store per platform. On Linux, Secret Service

@@ -1,4 +1,4 @@
-//! What `fronde serve` does to its own process before it reads a secret.
+//! Protects a Fronde process before it reads a secret.
 
 /// Set to `1` to keep core dumps and ptrace, for debugging.
 pub const ALLOW_CORE_DUMPS: &str = "FRONDE_ALLOW_CORE_DUMPS";

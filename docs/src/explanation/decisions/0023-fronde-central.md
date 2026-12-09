@@ -16,7 +16,8 @@ an interface of the same version as every node.
 **Crate and storage.** The crate `crates/central` (`fronde-central`) holds the central. Its
 database is `<data>/central.db`, opened through SeaORM as the node opens `fronde.db`. Its
 migrations are in `fronde_migration::central`, and its generated entities are in
-`fronde_entity::central`.
+`fronde_entity::central`. The binaries share the process hardening in `fronde_db::hardening`.
+On Linux this disables core dumps and prevents tracing by other processes of the same user.
 
 **People.** A person has a name and an argon2 password hash. A name has 1 to 32 characters:
 lowercase ASCII letters, digits and `-`, and it starts with a letter. The name is the key, and

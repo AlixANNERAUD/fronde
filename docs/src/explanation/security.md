@@ -273,13 +273,13 @@ What it may change is narrow:
 ## Core dumps and other processes
 
 Zeroing on drop cannot help if a crash writes a core dump, which holds the whole address space, or
-if another process reads Fronde's memory. On Linux, `fronde serve` makes itself non-dumpable
-(`PR_SET_DUMPABLE` 0) and sets `RLIMIT_CORE` to 0 before it reads any secret, and so do the
-`fronde secret` commands. Non-dumpable also
-stops processes of the same user, the agent and the tools it runs among them, from reading
-`/proc/<pid>/environ` and `/proc/<pid>/mem` or attaching to Fronde with ptrace. Root, or a process
-with `CAP_SYS_PTRACE`, still can. To debug a crash, set `FRONDE_ALLOW_CORE_DUMPS=1`: Fronde then
-leaves both settings as they were. On other systems it does nothing.
+if another process reads Fronde's memory. On Linux, `fronde serve`, `fronde link`, the
+`fronde secret` commands and `fronde-central` make themselves non-dumpable
+(`PR_SET_DUMPABLE` 0) and set `RLIMIT_CORE` to 0 before they read secrets. The non-dumpable
+setting also prevents processes of the same user from reading `/proc/<pid>/environ` or
+`/proc/<pid>/mem` or attaching to Fronde with ptrace. Root or a process with `CAP_SYS_PTRACE`
+can still do this. To debug a crash, set `FRONDE_ALLOW_CORE_DUMPS=1`. Fronde then leaves both
+settings as they were. These settings apply only on Linux.
 
 As belt and braces, disable core dumps outside Fronde too: `fronde service install` writes
 `LimitCORE=0` in its systemd unit, and in Docker, run the container with `--ulimit core=0`

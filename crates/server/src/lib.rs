@@ -7,7 +7,7 @@ pub mod check;
 pub mod codex;
 pub mod config_edit;
 mod gateway;
-pub mod hardening;
+pub use fronde_db::hardening;
 pub mod init;
 pub mod integrations;
 pub mod reports;
