@@ -79,7 +79,9 @@ refuses a node with another version, and its refusal names both versions.
 uses HTTPS for pairing and WSS for its connection outside loopback.
 
 **Later steps.** Hosted nodes (the central starts one node process per person), messages from
-the node to the central (`notify`, `summary`) and the relay of the browser extension are outside this step.
+the node to the central (`notify`, `summary`) and the relay of the browser extension are outside
+this step. When the central serves hosted nodes, filter node responses so their `Set-Cookie`
+headers cannot set the central's cookies.
 
 ## Consequences
 
@@ -95,3 +97,4 @@ Bad:
 - The central's own pages are plain HTML forms, apart from the interface.
 - One cookie chooses the node for every tab of a browser.
 - The central sees all the traffic in memory, because it terminates the person's connection.
+- One pending sign-in attempt blocks other sign-ins, as in ADR 0003.

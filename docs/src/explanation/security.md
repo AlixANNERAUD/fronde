@@ -930,6 +930,26 @@ refused with its hash. The standard library is not hashed. It only ever runs ins
 so changing it gains nothing the code sent to the tool could not already do, and changing it
 needs write access to the installation, which would also allow replacing the `fronde` binary.
 
+## The central
+
+The central is fully trusted. Each paired node treats relayed requests as requests from its
+signed-in owner. The central can act as that owner on every linked node. The central holds
+every person's password hash and sees all relayed traffic in memory.
+
+The node token authenticates the node to the central. Only TLS authenticates the central to
+the node. Plain HTTP and WebSocket connections are for loopback use.
+
+An attacker who controls the central's host can:
+
+- Read and change relayed requests and responses, including chats and answers to requests.
+- Act as the owner of any connected node. For example, the attacker can read its threads or
+  start a turn through its web interface.
+- Read or change the people, nodes and pairing codes recorded in `central.db`.
+
+A copy of `central.db` alone lets an attacker forge a sign-in cookie for any person in the copy
+whose password hash is still current. The central signs the cookie with the password hash
+(ADR 0023). Like the node's cookie in ADR 0003, the cookie is stateless.
+
 ## What is out of scope
 
 - Several people on one Fronde: one Fronde serves one person. Run one per person.
