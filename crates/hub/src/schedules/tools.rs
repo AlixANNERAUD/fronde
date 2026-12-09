@@ -245,6 +245,7 @@ impl Schedules {
             replaced: false,
             during: Vec::new(),
             url: None,
+            body: None,
         };
         card.check().map_err(ToolOutput::error)?;
         let ask = Ask {
@@ -257,6 +258,7 @@ impl Schedules {
             timeout: APPROVAL_TIMEOUT,
             tied: true,
             secret_fields: false,
+            proposal: None,
         };
         let waiter = self
             .asking
