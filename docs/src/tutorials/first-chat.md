@@ -13,6 +13,10 @@ spent compiling.
   installed: `claude` must work in your terminal. Fronde's agent signs in once with it, in a home
   of its own (step 5).
 
+The server passes a [cross-check from Linux](../how-to/develop.md#check-other-platforms-from-linux)
+for x86-64 Windows GNU and Apple Silicon macOS. Linking and running Fronde on these platforms
+still need native verification. The agent sandbox requires Linux.
+
 ## 1. Build Fronde
 
 ```sh

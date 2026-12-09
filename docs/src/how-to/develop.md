@@ -22,6 +22,7 @@ mise run agent   # the Claude adapter, to chat with a real agent
 | `mise run test` | The test suite (nextest), after `components` and `python` |
 | `mise run deny` | cargo-deny: advisories, licences, bans, sources, for the server, the component SDK and each component |
 | `mise run check` | What CI runs: lint, tests, cargo-deny, `interface-test` |
+| `mise run cross-check` | Checks the server packages for Windows GNU and Apple Silicon macOS from Linux |
 | `mise run dev` | The server on <http://127.0.0.1:8484>, password `fronde` |
 | `mise run web-dev` | The web interface with hot reload on <http://127.0.0.1:8080> |
 | `mise run web-build` | Release build of the web interface |
@@ -36,6 +37,21 @@ mise run agent   # the Claude adapter, to chat with a real agent
 | `mise run entities` | Regenerates the database entities (`crates/entity`) from the migrations |
 
 Builds are heavy: run one Cargo command at a time, through a task or `mise exec -- cargo …`.
+
+## Check other platforms from Linux
+
+Put Zig 0.16.0 and cargo-zigbuild 0.24.1 on `PATH`. Install the Rust targets and run the task.
+
+```sh
+mise exec -- rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin
+mise run cross-check
+```
+
+The task checks the server packages for x86-64 Windows GNU and Apple Silicon macOS.
+Zig compiles the C dependencies for each target. Cargo checks the Rust code without linking the
+server. The task excludes the web interface.
+
+The task puts temporary files and compiler caches under `~/.cache/fronde-scratch/`.
 
 ## Work on the web interface
 

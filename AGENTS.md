@@ -64,6 +64,7 @@ through mr-boxington.
 | `mise run agent` | Installs the locked Claude ACP adapter (`agent/package-lock.json`) into `agent/node_modules`; Node.js comes from mise, which puts the adapter on `PATH` |
 | `mise run deny` | cargo-deny: advisories, licences, bans, sources, for the root workspace and the components |
 | `mise run check` | What CI runs: lint, tests, cargo-deny, `interface-test` |
+| `mise run cross-check` | Checks the server packages for Windows GNU and Apple Silicon macOS from Linux |
 | `mise run dev` | The server on http://127.0.0.1:8484 for `web-dev` (password `fronde`; config and data in `target/dev`) |
 | `mise run web-dev` | The Dioxus interface with hot reload on http://127.0.0.1:8080 (dx serve); `/ws` and `/auth` go to `mise run dev` |
 | `mise run web-build` | Release build of the Dioxus interface into `target/dx/fronde-web/release/web/public` |
