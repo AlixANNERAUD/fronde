@@ -231,6 +231,9 @@ async fn the_central_refuses_the_service_worker_of_a_node() {
         "/%73w.js",
         "/%73%77%2E%6A%73",
         "/SW.js",
+        "//sw.js",
+        "/%2Fsw.js",
+        "/sw.js/",
     ] {
         let response = get(central.address, path, None).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
