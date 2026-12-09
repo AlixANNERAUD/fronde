@@ -35,4 +35,8 @@ conversation.
 ## Limits
 
 - The simple mode has no recurring tasks page.
+- **Mes connexions** lists only gateway services (`services_list`). Components and upstream MCP
+  sources are not listed.
+- A sub-agent that runs while the home thread is idle shows no activity in the home conversation.
+- A thread opened from **Ailleurs** has no stop button.
 - The [Dioxus interface](choose-the-web-interface.md) has no simple mode.
