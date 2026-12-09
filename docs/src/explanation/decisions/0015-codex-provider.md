@@ -46,6 +46,8 @@ Codex differs from Claude Code in four ways that matter here:
   through `threads_start`, as on Claude Code.
 - On Linux with confinement enabled, Fronde starts a separate `codex app-server` after a
   Codex prompt returns. The process uses the account's Codex home and the thread's confinement.
+  Fronde skips a read when one is in progress for the same account. This prevents two usage
+  processes from refreshing the same sign-in at the same time.
 
 ## Consequences
 

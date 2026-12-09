@@ -11,7 +11,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection};
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, mpsc, oneshot, watch};
 
 const KEY: &str = "usage";
 
@@ -39,6 +39,7 @@ const LEGACY_PREFIX: &str = "provider/";
 /// messages; a failed write is logged, and the reading stays in memory.
 pub struct UsageBook {
     readings: Mutex<HashMap<String, AccountUsage>>,
+    read_locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     changes: watch::Sender<u64>,
     /// To the task that writes the readings; `None` for a book kept in memory only.
     saves: Option<mpsc::UnboundedSender<Save>>,
@@ -90,6 +91,7 @@ impl UsageBook {
         tokio::spawn(save_loop(db, receiver));
         Arc::new(Self {
             readings: Mutex::new(readings),
+            read_locks: Mutex::default(),
             changes: watch::Sender::new(0),
             saves: Some(saves),
         })
@@ -99,9 +101,18 @@ impl UsageBook {
     pub fn in_memory() -> Arc<Self> {
         Arc::new(Self {
             readings: Mutex::default(),
+            read_locks: Mutex::default(),
             changes: watch::Sender::new(0),
             saves: None,
         })
+    }
+
+    pub(super) fn try_start_reading(&self, account: &str) -> Option<OwnedMutexGuard<()>> {
+        let account_lock = lock(&self.read_locks)
+            .entry(account.to_owned())
+            .or_default()
+            .clone();
+        account_lock.try_lock_owned().ok()
     }
 
     /// Records the windows of one reading of `account`; true when it changed the book, which is

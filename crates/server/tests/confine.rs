@@ -1420,10 +1420,15 @@ async fn chat(spec: &AgentSpec, confine: &Confine) -> Option<fronde_agent::acp::
 }
 
 #[tokio::test]
-async fn codex_usage_uses_the_confined_account_home() {
-    use fronde_agent::{provider::Provider, usage::UsageBook};
+async fn codex_usage_reads_the_confined_account_home_once_at_a_time() {
+    use fronde_agent::{acp::TurnEnd, provider::Provider, usage::UsageBook};
     use fronde_protocol::usage::WindowKind;
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    fn diagnostics(home: &Path) -> String {
+        std::fs::read_to_string(home.join("app-server.stderr")).unwrap_or_default()
+    }
 
     let (setup, mut spec) = acp_setup("");
     let account_home = setup.data.join("accounts/work/codex");
@@ -1432,16 +1437,17 @@ async fn codex_usage_uses_the_confined_account_home() {
         std::fs::create_dir_all(home).unwrap();
         std::fs::write(home.join("fake-sign-in"), "test\n").unwrap();
     }
-    let app_server = spec.home.join("codex");
+    let app_server = account_home.join("codex");
     let as_of = chrono::Utc::now().timestamp();
     let script = r#"#!/bin/sh
-set -eu
+exec 2>"$HOME/app-server.stderr"
+set -eux
 [ "$*" = "app-server --listen stdio://" ]
 [ "$PWD" = "$HOME" ]
 IFS= read -r sign_in < "$CODEX_HOME/fake-sign-in"
 [ "$sign_in" = test ]
 if (IFS= read -r sign_in < "$CODEX_HOME/../../other/codex/fake-sign-in"); then exit 1; fi
-[ -z "${FRONDE_HUB_TOKEN-}" ]
+[ -z "${FRONDE_HUB_TOKEN:+present}" ]
 IFS= read -r line
 case "$line" in *'"id":1'*'"method":"initialize"'*'"clientInfo":'*) ;; *) exit 2 ;; esac
 printf '%s\n' '{"id":1,"result":{"userAgent":"fake"}}'
@@ -1449,8 +1455,10 @@ IFS= read -r line
 [ "$line" = '{"method":"initialized"}' ]
 IFS= read -r line
 [ "$line" = '{"id":2,"method":"account/rateLimits/read","params":{"excludeResetCreditDetails":true}}' ]
+printf '%s\n' started >> "$HOME/app-server-started"
+while [ ! -f "$CODEX_HOME/release-reading" ]; do sleep 0.02; done
 printf '%s\n' '{"method":"account/rateLimits/updated","params":{}}'
-printf '%s\n' '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":73,"windowDurationMins":300,"resetsAt":SESSION_RESET},"secondary":{"usedPercent":18,"windowDurationMins":10080,"resetsAt":WEEKLY_RESET}},"rateLimitsByLimitId":null}}'
+printf '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":%s,"windowDurationMins":300,"resetsAt":SESSION_RESET},"secondary":{"usedPercent":18,"windowDurationMins":10080,"resetsAt":WEEKLY_RESET}},"rateLimitsByLimitId":null}}\n' "$USAGE_PERCENT"
 while IFS= read -r line; do :; done
 : > "$HOME/app-server-stopped"
 "#;
@@ -1470,17 +1478,54 @@ while IFS= read -r line; do :; done
     spec.env.extend([
         (
             "PATH".into(),
-            format!("{}:/usr/bin:/bin", spec.home.display()),
+            format!("{}:/usr/bin:/bin", account_home.display()),
         ),
         ("CODEX_HOME".into(), account_home.display().to_string()),
     ]);
-    spec.write.push(account_home);
+    spec.write.push(account_home.clone());
+    let mut second = spec.clone();
+    second.thread = ThreadId(2);
+    let second_dirs = thread_dirs(&setup.data, second.thread);
+    second.cwd = second_dirs.work;
+    second.home = second_dirs.home;
+    for dir in [&second.cwd, &second.home.join("tmp")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    spec.env.push(("USAGE_PERCENT".into(), "73".into()));
+    second.env.push(("USAGE_PERCENT".into(), "74".into()));
+
     let Some(_client) = chat(&spec, &setup.confine).await else {
+        // A kernel without Landlock can check the confinement refusal only.
         return;
     };
-    tokio::time::timeout(std::time::Duration::from_secs(10), changes.changed())
+    let started = spec.home.join("app-server-started");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !started.is_file() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "the first reading did not start\n{}",
+            diagnostics(&spec.home)
+        )
+    });
+
+    let second_client = chat(&second, &setup.confine).await.unwrap();
+    let second_started = second.home.join("app-server-started");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!second_started.exists(), "the second reading started");
+
+    std::fs::write(account_home.join("release-reading"), "").unwrap();
+    tokio::time::timeout(Duration::from_secs(10), changes.changed())
         .await
-        .expect("no account usage reading")
+        .unwrap_or_else(|_| {
+            panic!(
+                "no first account usage reading\n{}",
+                diagnostics(&spec.home)
+            )
+        })
         .unwrap();
     let reading = book.get("work").unwrap();
     let session = reading.window(&WindowKind::Session).unwrap();
@@ -1491,6 +1536,29 @@ while IFS= read -r line; do :; done
     assert_eq!(weekly.resets_at.unwrap().timestamp(), as_of + 86_400);
     assert!(book.get("other").is_none());
     assert!(spec.home.join("app-server-stopped").is_file());
+
+    assert_eq!(
+        second_client.prompt("Bonjour").await.unwrap(),
+        TurnEnd::Done
+    );
+    tokio::time::timeout(Duration::from_secs(10), changes.changed())
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "no second account usage reading\n{}",
+                diagnostics(&second.home)
+            )
+        })
+        .unwrap();
+    let reading = book.get("work").unwrap();
+    assert_eq!(
+        reading.window(&WindowKind::Session).unwrap().used,
+        Some(0.74)
+    );
+    assert_eq!(
+        std::fs::read_to_string(second_started).unwrap(),
+        "started\n"
+    );
 }
 
 #[tokio::test]

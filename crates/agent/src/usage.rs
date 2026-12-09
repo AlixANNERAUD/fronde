@@ -398,9 +398,14 @@ impl Capture {
     /// Read once after the prompt returns. The Codex adapter's token updates can arrive
     /// several times per turn and carry no subscription windows.
     pub(crate) fn prompt_finished(&self) {
-        if let Some(app_server) = self.app_server.clone() {
+        if let (Some(app_server), Some(book), Some(account)) =
+            (&self.app_server, &self.book, &self.account)
+            && let Some(reading) = book.try_start_reading(account)
+        {
+            let app_server = app_server.clone();
             let capture = self.clone();
             tokio::spawn(async move {
+                let _reading = reading;
                 match app_server.read().await {
                     Ok(windows) if !windows.is_empty() => capture.record(windows),
                     Ok(_) => {}

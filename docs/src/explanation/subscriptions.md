@@ -106,8 +106,9 @@ On Linux with agent confinement enabled, Fronde starts a separate `codex app-ser
 Codex prompt returns. The process uses the account's Codex home and the thread's confinement
 policy. Fronde requests `account/rateLimits/read` over standard input and output to read the
 percentage and reset time of the 5-hour and weekly windows. The request runs in the background
-and has a 5-second timeout. If the read fails, Fronde keeps the previous reading. Fronde collects
-no Codex usage on macOS, Windows, or with agent confinement disabled.
+and has a 5-second timeout. If a read is in progress for the account, Fronde skips the new
+request. If the read fails, Fronde keeps the previous reading. Fronde collects no Codex usage
+on macOS, Windows, or with agent confinement disabled.
 
 Readings from several agent processes may arrive out of order. A window is replaced by one with a
 later reset time (it started again); for the same reset time, Fronde keeps the greater use and
