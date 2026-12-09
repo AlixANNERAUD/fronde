@@ -40,18 +40,19 @@ Builds are heavy: run one Cargo command at a time, through a task or `mise exec 
 
 ## Check other platforms from Linux
 
-Put Zig 0.16.0 and cargo-zigbuild 0.24.1 on `PATH`. Install the Rust targets and run the task.
+mise installs Zig and cargo-zigbuild. The task adds the two Rust targets, then checks the server
+packages for x86-64 Windows GNU and Apple Silicon macOS.
 
 ```sh
-mise exec -- rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin
 mise run cross-check
 ```
 
-The task checks the server packages for x86-64 Windows GNU and Apple Silicon macOS.
 Zig compiles the C dependencies for each target. Cargo checks the Rust code without linking the
-server. The task excludes the web interface.
+server, so the check finds compile errors only: linking and running on these platforms need a
+native machine. The task excludes the web interface.
 
-The task puts temporary files and compiler caches under `~/.cache/fronde-scratch/`.
+The compiler cache creates a Unix socket under `TMPDIR`. If the check fails with `path must be
+shorter than SUN_LEN`, set `TMPDIR` to a shorter directory.
 
 ## Work on the web interface
 

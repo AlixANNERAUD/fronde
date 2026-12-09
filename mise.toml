@@ -12,6 +12,10 @@ mr-boxington = "latest"
 "github:SeaQL/sea-orm" = { version = "2.0.4", version_prefix = "sea-orm-cli@", bin = "sea-orm-cli" }
 # Builds the documentation in docs/ (mise run docs).
 "github:rust-lang/mdBook" = { version = "0.5.4", bin = "mdbook" }
+# Check the server for Windows and macOS from Linux (mise run cross-check): Zig compiles the C
+# dependencies for those targets.
+zig = "0.16.0"
+"aqua:rust-cross/cargo-zigbuild" = "0.24.1"
 # Byte-compiles the Python standard library at build time (mise run python); the binary embeds
 # the wasmtime crate instead.
 wasmtime = "50.0.1"
@@ -157,17 +161,11 @@ depends = ["lint", "test", "deny", "interface-test"]
 
 [tasks.cross-check]
 description = "Check the server packages for Windows GNU and Apple Silicon macOS"
-run = '''
-set -eu
-scratch="$HOME/.cache/fronde-scratch"
-# The compiler cache creates a Unix socket under TMPDIR. Keep its path short.
-export TMPDIR="$scratch/tmp"
-export XDG_CACHE_HOME="$scratch/windows-macos-cross-check/cache"
-export CARGO_TARGET_DIR="$scratch/windows-macos-cross-check/target"
-mkdir -p "$TMPDIR" "$XDG_CACHE_HOME"
-cargo-zigbuild check --locked $FRONDE_SERVER_PACKAGES --target x86_64-pc-windows-gnu
-cargo-zigbuild check --locked $FRONDE_SERVER_PACKAGES --target aarch64-apple-darwin
-'''
+run = [
+  "rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin",
+  "cargo-zigbuild check --locked $FRONDE_SERVER_PACKAGES --target x86_64-pc-windows-gnu",
+  "cargo-zigbuild check --locked $FRONDE_SERVER_PACKAGES --target aarch64-apple-darwin",
+]
 
 # Writes a development configuration under target/dev at each run, so it follows this file: a
 # random token and the password `fronde`, both made once, and a data directory of its own.
