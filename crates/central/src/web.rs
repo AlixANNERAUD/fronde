@@ -357,9 +357,7 @@ async fn remove_node(
     };
     match nodes::remove(&central.db, &person.name, &form.node).await {
         Ok(true) => {
-            if let Err(error) = central.links.disconnect_revoked(&form.node).await {
-                tracing::warn!("cannot close a removed node's connection: {error:#}");
-            }
+            central.links.disconnect_removed(&form.node).await;
             Redirect::to("/central/").into_response()
         }
         Ok(false) => Redirect::to("/central/").into_response(),

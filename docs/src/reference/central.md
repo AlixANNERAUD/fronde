@@ -40,8 +40,8 @@ fronde-central person list --config <file>
   that person must sign in again for new requests. The central closes the person's open browser
   WebSockets within 20 seconds.
 - `person remove` removes the person, their nodes and their pairing codes. A running central
-  refuses new requests to their nodes immediately. It closes open node connections within
-  20 seconds.
+  refuses new requests to their nodes immediately. Within 20 seconds it closes open node
+  connections and the browser sockets that relay to them.
 - `person list` writes the names, one per line.
 
 These commands write to `central.db` while the central runs. The central reads it at each

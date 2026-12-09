@@ -72,10 +72,8 @@ pub(crate) async fn relay(State(central): State<Arc<Central>>, request: Request)
             return StatusCode::FORBIDDEN.into_response();
         }
         let cookie = central.sign_in_cookie(&person);
-        let mut response = relay_websocket(
-            sender, request, signed_out, revoked, &node.id, central, person,
-        )
-        .await;
+        let mut response =
+            relay_websocket(sender, request, signed_out, revoked, node, central, person).await;
         response.headers_mut().append(header::SET_COOKIE, cookie);
         return response;
     }
@@ -130,7 +128,7 @@ async fn relay_websocket(
     mut request: Request,
     mut signed_out: broadcast::Receiver<String>,
     mut revoked: broadcast::Receiver<String>,
-    node_id: &str,
+    chosen_node: &Node,
     central: Arc<Central>,
     person: Person,
 ) -> Response {
@@ -163,7 +161,7 @@ async fn relay_websocket(
             .insert(header::SEC_WEBSOCKET_PROTOCOL, protocol.clone());
     }
     let node = hyper::upgrade::on(&mut response);
-    let node_id = node_id.to_owned();
+    let (node_id, token_digest) = (chosen_node.id.clone(), chosen_node.token_digest.clone());
     tokio::spawn(async move {
         match tokio::try_join!(browser, node) {
             Ok((browser, node)) => {
@@ -171,7 +169,14 @@ async fn relay_websocket(
                 tokio::select! {
                     _ = tokio::io::copy_bidirectional(&mut browser, &mut node) => {}
                     _ = wait_for_name(&mut signed_out, &person.name) => {}
-                    _ = wait_for_name(&mut revoked, &node_id) => {}
+                    _ = wait_for_removal(&mut revoked, &node_id, || async {
+                        // A lagged receiver cannot tell whether its node was removed, so the
+                        // database decides. A database error keeps the socket open.
+                        matches!(
+                            crate::nodes::by_digest(&central.db, &token_digest).await,
+                            Ok(None)
+                        )
+                    }) => {}
                     _ = wait_for_cookie_change(&central.db, &person) => {}
                 }
             }
@@ -188,6 +193,28 @@ async fn wait_for_name(events: &mut broadcast::Receiver<String>, name: &str) {
         match events.recv().await {
             Ok(event) if event == name => return,
             Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+    }
+}
+
+/// Returns when `events` carries `id`, when `events` closes, or when `gone` says that the node
+/// no longer exists after the receiver lagged. Unlike a sign-out, a missed removal must not be
+/// ignored: no other check would close the socket.
+async fn wait_for_removal<F, Fut>(events: &mut broadcast::Receiver<String>, id: &str, gone: F)
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    loop {
+        match events.recv().await {
+            Ok(event) if event == id => return,
+            Ok(_) => {}
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                if gone().await {
+                    return;
+                }
+            }
             Err(broadcast::error::RecvError::Closed) => return,
         }
     }
@@ -314,6 +341,24 @@ mod tests {
 
         sender.send("maman".into()).unwrap();
         assert!(futures::poll!(&mut sign_out).is_ready());
+    }
+
+    #[tokio::test]
+    async fn a_lagged_receiver_checks_whether_its_node_still_exists() {
+        let (sender, mut events) = broadcast::channel(1);
+        // The removal of "n1" is overwritten before the receiver reads.
+        sender.send("n1".into()).unwrap();
+        sender.send("n2".into()).unwrap();
+        wait_for_removal(&mut events, "n1", || async { true }).await;
+
+        let (sender, mut events) = broadcast::channel(1);
+        sender.send("n1".into()).unwrap();
+        sender.send("n2".into()).unwrap();
+        let wait = wait_for_removal(&mut events, "n1", || async { false });
+        tokio::pin!(wait);
+        assert!(futures::poll!(&mut wait).is_pending());
+        sender.send("n1".into()).unwrap();
+        assert!(futures::poll!(&mut wait).is_ready());
     }
 
     #[test]

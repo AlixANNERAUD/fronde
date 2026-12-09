@@ -92,6 +92,27 @@ impl Links {
         Ok(())
     }
 
+    /// Closes the connection of a node whose row was just removed, and tells the relayed browser
+    /// sockets of that node to close. The broadcast does not depend on a link: the link may have
+    /// dropped after a relay took its sender.
+    pub(crate) async fn disconnect_removed(&self, id: &str) {
+        if let Some(link) = self.connected.lock().await.remove(id) {
+            link.task.abort();
+        }
+        let _ = self.revoked.send(id.to_owned());
+    }
+
+    /// True when the database no longer holds the token of `node`. Then the relayed browser
+    /// sockets of the node are told to close. Another process can remove the node, for example
+    /// `fronde-central person remove`.
+    async fn removed(&self, node: &Node) -> bool {
+        if matches!(self.seen(node).await, Ok(false)) {
+            let _ = self.revoked.send(node.id.clone());
+            return true;
+        }
+        false
+    }
+
     /// Runs the HTTP/2 client of `node` on `socket` until the connection ends. A new connection
     /// of the same node replaces this one.
     async fn serve(&self, node: Node, socket: WebSocket) {
@@ -141,7 +162,7 @@ impl Links {
                 ended = &mut task => break ended,
                 _ = interval.tick() => {
                     // The command line can remove a person from another process.
-                    if matches!(self.seen(&node).await, Ok(false)) {
+                    if self.removed(&node).await {
                         task.abort();
                         break task.await;
                     }
@@ -242,4 +263,44 @@ fn byte_stream(socket: WebSocket) -> impl AsyncRead + AsyncWrite + Send + Unpin 
             .with(|bytes: Bytes| ready(Ok::<_, io::Error>(Message::Binary(bytes)))),
     ));
     tokio::io::join(reader, writer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+
+    fn node(id: &str) -> Node {
+        Node {
+            id: id.into(),
+            owner: "maman".into(),
+            name: id.into(),
+            platform: "linux".into(),
+            token_digest: id.into(),
+            paired_at: Utc::now(),
+            last_seen: None,
+        }
+    }
+
+    async fn links(directory: &std::path::Path) -> Links {
+        Links::new(crate::open(directory).await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_removal_is_broadcast_without_a_connected_link() {
+        let directory = tempfile::tempdir().unwrap();
+        let links = links(directory.path()).await;
+        let mut revocations = links.revocations();
+        links.disconnect_removed("n1").await;
+        assert_eq!(revocations.recv().await.unwrap(), "n1");
+    }
+
+    #[tokio::test]
+    async fn a_node_removed_by_another_process_is_broadcast() {
+        let directory = tempfile::tempdir().unwrap();
+        let links = links(directory.path()).await;
+        let mut revocations = links.revocations();
+        assert!(links.removed(&node("n1")).await);
+        assert_eq!(revocations.recv().await.unwrap(), "n1");
+    }
 }
