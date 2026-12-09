@@ -1,9 +1,13 @@
 //! The central alone: sign-in, pairing, the node endpoint and the pages. The relay to a real
 //! node is tested in `crates/server/tests/central.rs`.
 
-use fronde_protocol::node::{NODE_PROTOCOL, NODE_PROTOCOL_HEADER};
+use fronde_central::{nodes, people};
+use fronde_entity::central::pairing_codes;
+use fronde_protocol::node::{NODE_PROTOCOL, NODE_PROTOCOL_HEADER, PairRequest};
+use futures::StreamExt as _;
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_TYPE, COOKIE, LOCATION, ORIGIN, SET_COOKIE};
+use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
@@ -15,7 +19,7 @@ const WAIT: Duration = Duration::from_secs(10);
 struct Running {
     address: SocketAddr,
     db: fronde_central::DatabaseConnection,
-    _directory: tempfile::TempDir,
+    directory: tempfile::TempDir,
 }
 
 async fn start() -> Running {
@@ -26,7 +30,7 @@ async fn start() -> Running {
     Running {
         address,
         db,
-        _directory: directory,
+        directory,
     }
 }
 
@@ -123,8 +127,11 @@ async fn pair(address: SocketAddr, code: &str, node_id: &str) -> reqwest::Respon
     .unwrap()
 }
 
-/// Opens `GET /node/ws` with `token` and `version`; the status of the answer.
-async fn connect(address: SocketAddr, token: &str, version: Option<u32>) -> (u16, String) {
+fn node_request(
+    address: SocketAddr,
+    token: &str,
+    version: Option<u32>,
+) -> tungstenite::handshake::client::Request {
     let mut request = format!("ws://{address}/node/ws")
         .into_client_request()
         .unwrap();
@@ -136,6 +143,12 @@ async fn connect(address: SocketAddr, token: &str, version: Option<u32>) -> (u16
             .headers_mut()
             .insert(NODE_PROTOCOL_HEADER, version.into());
     }
+    request
+}
+
+/// Opens `GET /node/ws` with `token` and `version`; the status of the answer.
+async fn connect(address: SocketAddr, token: &str, version: Option<u32>) -> (u16, String) {
+    let request = node_request(address, token, version);
     match timeout(WAIT, tokio_tungstenite::connect_async(request))
         .await
         .unwrap()
@@ -278,9 +291,6 @@ async fn a_code_pairs_one_node_once() {
     fronde_central::people::add(&central.db, "maman")
         .await
         .unwrap();
-    fronde_central::people::add(&central.db, "papa")
-        .await
-        .unwrap();
     let node_id = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
 
     let response = pair(central.address, "AAAA-BBBB-CCCC", node_id).await;
@@ -312,14 +322,6 @@ async fn a_code_pairs_one_node_once() {
     assert_eq!(nodes.len(), 1);
     assert_eq!(nodes[0].name, "laptop");
     assert_ne!(nodes[0].token_digest, token, "only the digest is kept");
-
-    // Another person cannot take the node.
-    let code = fronde_central::nodes::new_code(&central.db, "papa")
-        .await
-        .unwrap();
-    let response = pair(central.address, &code, node_id).await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert!(response.text().await.unwrap().contains("another person"));
 
     // Pairing again with the owner's code gives a new token; the old one stops working.
     let code = fronde_central::nodes::new_code(&central.db, "maman")
@@ -416,4 +418,156 @@ async fn an_offline_node_is_refused_at_once() {
     );
     let home = get(central.address, "/central/", Some(&cookie)).await;
     assert!(home.text().await.unwrap().contains("jamais connectée"));
+}
+
+/// Pairing data for a node that has not connected before.
+async fn new_pair_request(central: &Running, owner: &str) -> PairRequest {
+    PairRequest {
+        code: nodes::new_code(&central.db, owner).await.unwrap(),
+        node_id: uuid::Uuid::new_v4().to_string(),
+        name: "laptop".into(),
+        platform: "linux".into(),
+    }
+}
+
+#[tokio::test]
+async fn another_person_cannot_take_a_paired_node() {
+    let central = start().await;
+    people::add(&central.db, "maman").await.unwrap();
+    people::add(&central.db, "papa").await.unwrap();
+    let request = new_pair_request(&central, "maman").await;
+    let original = nodes::pair(&central.db, &request).await.unwrap().unwrap();
+
+    let mut other = new_pair_request(&central, "papa").await;
+    other.node_id.clone_from(&request.node_id);
+    assert!(matches!(
+        nodes::pair(&central.db, &other).await.unwrap(),
+        Err(nodes::Refusal::OtherOwner)
+    ));
+    assert!(matches!(
+        nodes::pair(&central.db, &other).await.unwrap(),
+        Err(nodes::Refusal::Code)
+    ));
+    let node = nodes::by_token(&central.db, &original.token)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(node.owner, "maman");
+}
+
+#[tokio::test]
+async fn an_expired_pairing_code_is_refused() {
+    let central = start().await;
+    people::add(&central.db, "maman").await.unwrap();
+    let request = new_pair_request(&central, "maman").await;
+    let code = pairing_codes::Entity::find()
+        .one(&central.db)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut code: pairing_codes::ActiveModel = code.into();
+    code.expires_at = Set(chrono::Utc::now() - Duration::from_secs(60));
+    code.update(&central.db).await.unwrap();
+
+    let response = pair(central.address, &request.code, &request.node_id).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(nodes::of(&central.db, "maman").await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn removing_a_connected_node_closes_its_connection() {
+    let central = start().await;
+    let password = people::add(&central.db, "maman").await.unwrap();
+    let cookie = sign_in(central.address, "maman", &password).await;
+    let request = new_pair_request(&central, "maman").await;
+    let paired = nodes::pair(&central.db, &request).await.unwrap().unwrap();
+    let connection = node_request(central.address, &paired.token, Some(NODE_PROTOCOL));
+    let (mut socket, _) = timeout(WAIT, tokio_tungstenite::connect_async(connection))
+        .await
+        .unwrap()
+        .unwrap();
+    timeout(WAIT, async {
+        while nodes::by_token(&central.db, &paired.token)
+            .await
+            .unwrap()
+            .unwrap()
+            .last_seen
+            .is_none()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the central registers the connected node");
+
+    let response = post(
+        central.address,
+        "/central/remove",
+        &format!("node={}", request.node_id),
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(location(&response), "/central/");
+    timeout(WAIT, async {
+        while let Some(message) = socket.next().await {
+            match message {
+                Ok(tungstenite::Message::Close(_))
+                | Err(tungstenite::Error::Protocol(
+                    tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
+                )) => break,
+                Ok(_) => {}
+                Err(error) => panic!("unexpected WebSocket error: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("the central closes the removed node's socket");
+    assert_eq!(
+        connect(central.address, &paired.token, Some(NODE_PROTOCOL))
+            .await
+            .0,
+        401
+    );
+}
+
+#[tokio::test]
+async fn the_person_remove_command_deletes_their_nodes_and_codes() {
+    let central = start().await;
+    people::add(&central.db, "maman").await.unwrap();
+    let request = new_pair_request(&central, "maman").await;
+    let paired = nodes::pair(&central.db, &request).await.unwrap().unwrap();
+    let outstanding = new_pair_request(&central, "maman").await;
+
+    let path = central.directory.path().join("central.toml");
+    std::fs::write(
+        &path,
+        "[server]\nlisten = \"127.0.0.1:0\"\n[data]\ndir = \"data\"\n",
+    )
+    .unwrap();
+    let output = timeout(
+        WAIT,
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde-central"))
+            .args(["person", "remove", "maman", "--config"])
+            .arg(path)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(people::find(&central.db, "maman").await.unwrap().is_none());
+    assert!(
+        nodes::by_token(&central.db, &paired.token)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(matches!(
+        nodes::pair(&central.db, &outstanding).await.unwrap(),
+        Err(nodes::Refusal::Code)
+    ));
 }
