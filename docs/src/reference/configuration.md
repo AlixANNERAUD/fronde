@@ -146,7 +146,7 @@ An upstream MCP server. See [Add upstream MCP servers](../how-to/add-upstream-mc
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `name` | string | Required. Prefixes the server's tools, so it cannot overlap the hub's reserved prefixes (`accounts_`, `code_`, `hub_`, `integrations_`, `memory_`, `search_`, `threads_`, `use_`, `user_`). |
+| `name` | string | Required. Prefixes the server's tools, so it cannot overlap the hub's reserved prefixes (`accounts_`, `code_`, `hub_`, `integrations_`, `memory_`, `schedules_`, `search_`, `services_`, `skill_`, `threads_`, `use_`, `user_`). |
 | `url` | URL | Streamable HTTP address of the server. |
 | `local` | boolean | With `url` only. Set to `true` to allow addresses on this machine or its local networks. The default is `false`. Fronde always refuses link-local and cloud metadata addresses from its own lookup. |
 | `command` | array of strings | Installed program and arguments. Fronde talks MCP over standard input and output. The command runs in its private home, `<data>/sources/<name>/home`: give paths in arguments as absolute paths. Arguments that set a Claude sign-in variable are refused. |
@@ -180,7 +180,7 @@ origins granted here. Its manifest says what it asks for (see
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `name` | string | Required. The source of its tools, which keep the names the component gives them, each starting with one of its manifest's `tool_prefixes`. No other source's tools may use those prefixes: a component whose prefix is `<another source's name>_`, a prefix of the hub's own tools (`accounts_`, `code_`, `hub_`, `integrations_`, `memory_`, `search_`, `threads_`, `use_`, `user_`) or another component's is not loaded. |
+| `name` | string | Required. The source of its tools, which keep the names the component gives them, each starting with one of its manifest's `tool_prefixes`. No other source's tools may use those prefixes: a component whose prefix is `<another source's name>_`, a prefix of the hub's own tools (`accounts_`, `code_`, `hub_`, `integrations_`, `memory_`, `schedules_`, `search_`, `services_`, `skill_`, `threads_`, `use_`, `user_`) or another component's is not loaded. |
 | `path` | path | Required. The `.wasm` file. |
 | `manifest` | path | The manifest. Default: the `.toml` file beside `path` with the same name (`calendar.wasm`, `calendar.toml`). |
 | `sha256` | hex string | SHA-256 of the `.wasm` file. Set it with `manifest_sha256`, or neither for a component shipped with Fronde. |
