@@ -682,11 +682,20 @@ impl Command {
                 json: json_output, ..
             } => {
                 let (name, arguments) = call.expect("tool call prepared before connecting");
+                let file_tool = match (name, arguments.get("name").and_then(Value::as_str)) {
+                    ("browser_screenshot", _) | ("use_tool", Some("browser_screenshot")) => {
+                        Some("browser_screenshot")
+                    }
+                    ("browser_download", _) | ("use_tool", Some("browser_download")) => {
+                        Some("browser_download")
+                    }
+                    _ => None,
+                };
                 let (mut result, mut next) = call_tool(client, name, arguments).await?;
-                if matches!(name, "browser_screenshot" | "browser_download") {
+                if let Some(file_tool) = file_tool {
                     let directory = std::env::current_dir()
                         .context("Open a writable directory before saving a browser file.")?;
-                    let path = save_browser_file(name, &mut result, &directory)?;
+                    let path = save_browser_file(file_tool, &mut result, &directory)?;
                     if result["truncated"] == true {
                         next = Some(
                             "The download exceeded 8 MiB. The file contains the first 8 MiB."
@@ -694,7 +703,7 @@ impl Command {
                         );
                     }
                     if !json_output {
-                        writeln!(out, "{}", path.display())?;
+                        writeln!(out, "{path}")?;
                         return Ok(next);
                     }
                 }
@@ -1037,7 +1046,7 @@ fn tool_result(name: &str, result: CallToolResult) -> Result<(Value, Option<Stri
     Ok((value, next))
 }
 
-fn save_browser_file(name: &str, result: &mut Value, directory: &Path) -> Result<PathBuf> {
+fn save_browser_file(name: &str, result: &mut Value, directory: &Path) -> Result<String> {
     let fields = result
         .as_object_mut()
         .context("Expected a browser file result.")?;
@@ -1055,7 +1064,7 @@ fn save_browser_file(name: &str, result: &mut Value, directory: &Path) -> Result
         "browser_screenshot" => format!("fronde-screenshot-{identifier:016x}.png"),
         _ => format!("fronde-download-{identifier:016x}"),
     };
-    let path = directory.join(name);
+    let path = directory.join(&name);
     let mut file = fronde_fs::private_options()
         .write(true)
         .create_new(true)
@@ -1066,6 +1075,7 @@ fn save_browser_file(name: &str, result: &mut Value, directory: &Path) -> Result
         let _ = std::fs::remove_file(&path);
         return Err(error).with_context(|| format!("Cannot write {}", path.display()));
     }
+    let path = path.to_str().unwrap_or(&name).to_owned();
     fields.insert("path".into(), json!(&path));
     Ok(path)
 }
@@ -1220,8 +1230,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let mut result = json!({"filename": "../outside", "mime": "image/png", "body": "UE5H"});
         let path = save_browser_file("browser_screenshot", &mut result, directory.path()).unwrap();
-        assert_eq!(path.parent(), Some(directory.path()));
-        assert_eq!(path.extension().unwrap(), "png");
+        assert_eq!(Path::new(&path).parent(), Some(directory.path()));
+        assert_eq!(Path::new(&path).extension().unwrap(), "png");
         assert_eq!(std::fs::read(&path).unwrap(), b"PNG");
         assert_eq!(result["path"], json!(path));
         assert!(result.get("body").is_none());

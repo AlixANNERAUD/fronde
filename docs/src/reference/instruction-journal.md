@@ -523,6 +523,12 @@ the history gives no reason, the entry says so.
   Rationale: binary data can fill the tool output. Expected: use the command-line client and read
   the resulting file when needed. Observed: to observe. Scope: general. Evaluation:
   `browser_file_keeps_body_out_of_printed_metadata`.
+- 2026-12-09, commit `fix: save files returned through the tool dispatcher`. Surface:
+  `fronde run use_tool`. Change: print the path after saving a screenshot or download.
+  Rationale: the command-line dispatcher must also keep binary data out of its text.
+  Expected: read the resulting file when needed. Observed: to observe. Scope: general.
+  Evaluation: `browser_file_keeps_body_out_of_printed_metadata`.
+
 
 - 2026-12-09, commit `fix: give actionable browser request errors`. Surface: `browser.rs`
   and `gateway/browser.rs`. Change: name the site that needs permission and how to open it.
