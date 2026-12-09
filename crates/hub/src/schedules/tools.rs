@@ -244,6 +244,7 @@ impl Schedules {
             truncated: false,
             replaced: false,
             during: Vec::new(),
+            url: None,
         };
         card.check().map_err(ToolOutput::error)?;
         let ask = Ask {

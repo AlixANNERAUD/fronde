@@ -132,7 +132,9 @@ mod tests {
                 command: vec!["fake-agent".into()],
                 env: Vec::new(),
                 cwd: main.work,
+                read_only_workspace: false,
                 home: main.home,
+                write: Vec::new(),
                 hub_url: "http://127.0.0.1:1/mcp".into(),
                 hub_token: SecretString::from(String::new()),
                 oauth_token: None,
@@ -528,6 +530,7 @@ mod tests {
         let task = ChildTask {
             task: "Lis les relevés".into(),
             title: None,
+            kind: None,
             provider: None,
             model: None,
             client_request_id: None,
