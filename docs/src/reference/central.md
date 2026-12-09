@@ -84,6 +84,9 @@ HTTP/2 client, and the node is the server. Each side sends an HTTP/2 ping every 
 closes the connection when the answer does not come within 20 seconds. A browser's WebSocket goes
 to the node as an HTTP/2 extended CONNECT stream (RFC 8441).
 
+After a `400` response, the node logs the central's message and waits 30 seconds before it
+tries again. After a `401`, the node stops trying and must be linked again.
+
 ## `central.db`
 
 | Table | Holds |

@@ -228,8 +228,10 @@ pub(crate) async fn token(
 
 /// Why a connection to the central ended.
 enum Ended {
-    /// The central refused the node: its token or its version. Trying again would not help.
+    /// The central refused the node token. The node must pair again.
     Refused(String),
+    /// The central rejected the request. Retry at the longest interval.
+    BadRequest(String),
     /// The network or the central failed: the node tries again.
     Failed(anyhow::Error),
     /// The connection was open, then closed.
@@ -237,16 +239,22 @@ enum Ended {
 }
 
 /// Keeps a connection to the central at `url` open, and serves `router` on it, until the
-/// central refuses the node. A connection that fails or closes is opened again after a wait
-/// that grows from 1 to 30 seconds.
-pub(crate) async fn run(url: Url, token: SecretString, router: Router) {
-    let token = Arc::new(token);
+/// central refuses the node token. Retry a bad request after 30 seconds. For other failures,
+/// the wait grows from 1 to 30 seconds.
+pub(crate) async fn run(url: Url, token: Arc<SecretString>, router: Router) {
     let mut wait = FIRST_RETRY;
     loop {
         match connect_and_serve(&url, &token, router.clone()).await {
             Ended::Refused(why) => {
                 tracing::error!("the central {url} refused this node: {why}");
                 return;
+            }
+            Ended::BadRequest(why) => {
+                wait = LAST_RETRY;
+                tracing::warn!(
+                    "the central {url} rejected the connection: {why}; trying again in {}s",
+                    wait.as_secs()
+                );
             }
             Ended::Failed(error) => {
                 tracing::warn!(
@@ -308,7 +316,7 @@ async fn connect(url: &Url, token: &SecretString) -> Result<Socket, Ended> {
         .into_client_request()
         .map_err(|e| Ended::Failed(e.into()))?;
     let mut bearer = axum::http::HeaderValue::try_from(format!("Bearer {}", token.expose_secret()))
-        .map_err(|_| Ended::Refused("the node token is not valid in a header".into()))?;
+        .map_err(|_| Ended::Failed(anyhow::anyhow!("the node token is not valid in a header")))?;
     bearer.set_sensitive(true);
     request
         .headers_mut()
@@ -336,11 +344,12 @@ async fn connect(url: &Url, token: &SecretString) -> Result<Socket, Ended> {
                 .as_deref()
                 .map(String::from_utf8_lossy)
                 .unwrap_or_default();
-            Err(Ended::Refused(format!(
-                "{}: {}",
-                response.status(),
-                body.trim()
-            )))
+            let why = format!("{}: {}", response.status(), body.trim());
+            if response.status() == axum::http::StatusCode::UNAUTHORIZED {
+                Err(Ended::Refused(why))
+            } else {
+                Err(Ended::BadRequest(why))
+            }
         }
         Err(error) => Err(Ended::Failed(error.into())),
     }
@@ -388,6 +397,53 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_bad_request_retries_at_the_longest_interval() {
+        use axum::http::StatusCode;
+        use axum::routing::get;
+        use tokio::time::{Instant, timeout};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let (attempts, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let central = Router::new().route(
+            CONNECT_PATH,
+            get(move || {
+                let attempts = attempts.clone();
+                async move {
+                    let now = Instant::now();
+                    let status = if attempts.send(now).is_ok() {
+                        StatusCode::BAD_REQUEST
+                    } else {
+                        StatusCode::UNAUTHORIZED
+                    };
+                    (status, "update the older of the two")
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, central).await.unwrap() });
+        let link = tokio::spawn(run(
+            url,
+            Arc::new(SecretString::from("a node token")),
+            Router::new(),
+        ));
+        let first = timeout(CONNECT_TIMEOUT, received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let second = timeout(LAST_RETRY + CONNECT_TIMEOUT, received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.duration_since(first), LAST_RETRY);
+        received.close();
+        timeout(LAST_RETRY + CONNECT_TIMEOUT, link)
+            .await
+            .unwrap()
+            .unwrap();
+        server.abort();
+    }
 
     #[test]
     fn linking_writes_the_central_and_keeps_the_rest() {

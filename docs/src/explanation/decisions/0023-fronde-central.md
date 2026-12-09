@@ -74,7 +74,8 @@ connection. At its next connection the node gets `401`, logs that it must be lin
 stops trying.
 
 **Versions.** `fronde_protocol::NODE_PROTOCOL` is the version of this protocol. The central
-refuses a node with another version, and its refusal names both versions.
+refuses a node with another version, and its refusal names both versions. The node logs the
+message and tries again after 30 seconds, so either side can be updated while the node runs.
 
 **TLS.** The central serves plain HTTP. A reverse proxy in front of it terminates TLS. The node
 uses HTTPS for pairing and WSS for its connection outside loopback.

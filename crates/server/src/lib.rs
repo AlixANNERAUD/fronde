@@ -1462,7 +1462,12 @@ async fn start_with_stdio(
                 },
                 site_root,
             );
-            central_link = Some(central::run(url, token, relayed));
+            let token = Arc::new(token);
+            central_link = Some(restart_on_panic(
+                "the central link",
+                RESTART_AFTER,
+                move || central::run(url.clone(), token.clone(), relayed.clone()),
+            ));
         }
         app = app.merge(web::router(
             web::Web {
