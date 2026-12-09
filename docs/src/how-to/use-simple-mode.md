@@ -24,7 +24,7 @@ The person configures nothing. Set `mode = "developer"`, the default, to go back
 | Request cards, the tray and the count in the tab title | Lines about sub-agents |
 | The connection state and the sign-out button | The subscription meter and the thread menu |
 
-The addresses `/threads` and `/new` lead to the conversation.
+The addresses `/threads` and `/new` lead to the conversation after the node confirms the mode.
 
 A card of another thread, such as a sub-agent's, shows in the tray under **Ailleurs**. The link
 opens that thread to answer the card. The thread has no message box and a link back to the

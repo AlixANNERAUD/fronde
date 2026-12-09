@@ -62,6 +62,14 @@ describe("the simple mode", () => {
     expect(screen.queryByRole("link", { name: "Nouvelle conversation" })).toBeNull();
   });
 
+  it("waits for the mode before showing a composer on another thread", async () => {
+    await open("/t/2");
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    await receive(hello(2), SEVERAL, CARD);
+    expect(screen.getByRole("button", { name: "Autoriser une fois" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+  });
+
   it("shows one conversation: no thread list, no new thread, no meter", async () => {
     await open();
     await receive(hello(1), SEVERAL, USAGE);
@@ -116,16 +124,15 @@ describe("the simple mode", () => {
     expect(chat.textContent).not.toContain("sous-agent");
   });
 
-  it("leads the thread list and a new thread to the conversation", async () => {
-    for (const path of ["/threads", "/new"]) {
-      await open(path);
-      const length = history.length;
-      await receive(hello(1));
-      expect(location.pathname).toBe("/");
-      expect(history.length).toBe(length);
-      expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
-      document.body.replaceChildren();
-    }
+  it.each(["/threads", "/new"])("leads %s to the conversation after the hello", async (path) => {
+    await open(path);
+    expect(screen.queryByRole("heading", { name: "Conversations" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    const length = history.length;
+    await receive(hello(1));
+    expect(location.pathname).toBe("/");
+    expect(history.length).toBe(length);
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
   });
 
   it("opens another thread to answer its card only, and comes back", async () => {

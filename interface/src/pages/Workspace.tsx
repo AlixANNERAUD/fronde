@@ -57,6 +57,9 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   const refusal = threads.refusal?.reason;
 
   if (redirected) return null;
+  if (threads.simple === undefined && place.view !== "thread") {
+    return <p role="status" className="p-4 text-sm text-muted-foreground">Connexion à Fronde…</p>;
+  }
 
   if (place.view === "list") {
     return (

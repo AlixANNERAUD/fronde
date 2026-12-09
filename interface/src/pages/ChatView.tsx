@@ -99,7 +99,7 @@ export function ChatView(props: Props) {
             <h1 className="min-w-0 truncate font-semibold">{(aside && summary?.title) || "Fronde"}</h1>
           ) : fresh ? (
             <h1 className="min-w-0 truncate font-semibold">Nouvelle conversation</h1>
-          ) : !summary ? (
+          ) : !developer || !summary ? (
             <span className="font-semibold">Fronde</span>
           ) : renaming ? (
             <Renamer
@@ -186,6 +186,10 @@ export function ChatView(props: Props) {
               reviens à la conversation
             </PlaceLink>
             .
+          </p>
+        ) : props.simple === undefined && id !== MAIN_THREAD ? (
+          <p role="status" className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
+            Connexion à Fronde…
           </p>
         ) : archived ? (
           <p role="status" className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
