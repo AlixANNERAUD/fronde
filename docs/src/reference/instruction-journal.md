@@ -530,6 +530,12 @@ the history gives no reason, the entry says so.
   Evaluation: `browser_file_keeps_body_out_of_printed_metadata`.
 
 
+- 2026-12-09, commit `fix: restrict browser files to the command line`. Surface:
+  MCP responses to browser file requests. Change: ask callers to run the matching
+  command to save the file and print its path. Rationale: binary data can fill the tool
+  output. Expected: use the printed path for the file. Observed: to observe.
+  Evaluation: `only_command_line_clients_receive_browser_files`.
+
 - 2026-12-09, commit `fix: give actionable browser request errors`. Surface: `browser.rs`
   and `gateway/browser.rs`. Change: name the site that needs permission and how to open it.
   List connected device names and identifiers when selection is ambiguous. Point users with

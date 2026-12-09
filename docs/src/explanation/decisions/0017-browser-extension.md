@@ -52,8 +52,9 @@ first condition of the gate still applies.
 
 ### File results
 
-The extension sends screenshot and download bodies as Base64. The node puts the body in
-the structured MCP result so that binary data stays out of the text result. The command-line
+The extension sends screenshot and download bodies as Base64. The node sends the body
+in the structured MCP result only to the command-line client. Other clients receive the
+command to run in the text result before the browser takes any action. The command-line
 client saves the bytes on the caller's machine and prints the path.
 
 ### Placeholders

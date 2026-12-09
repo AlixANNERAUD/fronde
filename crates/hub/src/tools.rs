@@ -33,7 +33,7 @@ pub struct ToolDef {
 #[derive(Debug, Clone)]
 pub struct ToolOutput {
     pub value: Value,
-    /// Base64 file data for structured clients. Keep the text result small.
+    /// Base64 file data for the command-line client. Keep the text result small.
     pub binary_body: Option<String>,
     pub next: Option<String>,
     pub is_error: bool,

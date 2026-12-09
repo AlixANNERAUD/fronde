@@ -85,6 +85,13 @@ impl HubServer {
             .and_then(|parts| parts.extensions.get::<McpCaller>())
     }
 
+    fn is_command_line_client(context: &RequestContext<RoleServer>) -> bool {
+        context
+            .peer
+            .peer_info()
+            .is_some_and(|info| info.client_info.name == COMMAND_LINE_CLIENT)
+    }
+
     /// Whether `caller` may start and drive sub-agents.
     async fn delegates(&self, caller: &Caller) -> bool {
         match (caller, &self.hub.threads) {
@@ -174,11 +181,7 @@ impl ServerHandler for HubServer {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let caller = self.call_context(&context);
-        let definitions = if context
-            .peer
-            .peer_info()
-            .is_some_and(|info| info.client_info.name == COMMAND_LINE_CLIENT)
-        {
+        let definitions = if Self::is_command_line_client(&context) {
             self.hub.registry.all()
         } else {
             self.hub.registry.visible()
@@ -210,6 +213,21 @@ impl ServerHandler for HubServer {
             .arguments
             .map(Value::Object)
             .unwrap_or(Value::Object(Default::default()));
+        let command_line = Self::is_command_line_client(&context);
+        let tool = if request.name == "use_tool" {
+            args["name"].as_str().unwrap_or(&request.name)
+        } else {
+            &request.name
+        };
+        // A download can click an element. Direct the caller to the command line before it runs.
+        if !command_line && matches!(tool, "browser_screenshot" | "browser_download") {
+            let error = crate::tools::ToolOutput::error(format!(
+                "Run fronde run {tool} with the tool arguments to save the file and print its path."
+            ));
+            return Ok(CallToolResponse::Complete(CallToolResult::error(vec![
+                ContentBlock::text(error.to_text()),
+            ])));
+        }
         let context = self.call_context(&context);
         let out = self
             .hub
@@ -222,7 +240,8 @@ impl ServerHandler for HubServer {
         } else {
             CallToolResult::success(content)
         };
-        if let Some(body) = out.binary_body
+        if command_line
+            && let Some(body) = out.binary_body
             && let Value::Object(mut fields) = out.value
         {
             fields.insert("body".into(), Value::String(body));
@@ -386,6 +405,46 @@ mod tests {
         let client = connect_as(start_hub(dir.path()).await, COMMAND_LINE_CLIENT).await;
         let tools = client.list_all_tools().await.unwrap();
         assert!(tools.iter().any(|tool| tool.name == "mcphub_secret_tool"));
+    }
+
+    #[tokio::test]
+    async fn only_command_line_clients_receive_browser_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = start_hub(dir.path()).await;
+        for tool in ["browser_screenshot", "browser_download"] {
+            let (definition, handler) =
+                typed_tool(tool, "Return a file.", true, |_: Value| async {
+                    let mut output = ToolOutput::ok(serde_json::json!({"mime": "image/png"}));
+                    output.binary_body = Some("UE5H".into());
+                    output
+                });
+            hub.registry.register(definition, handler).unwrap();
+        }
+        let other = connect(hub.clone()).await;
+        let command_line = connect_as(hub, COMMAND_LINE_CLIENT).await;
+        for tool in ["browser_screenshot", "browser_download"] {
+            for request in [
+                CallToolRequestParams::new(tool),
+                CallToolRequestParams::new("use_tool").with_arguments(serde_json::Map::from_iter(
+                    [
+                        ("name".into(), Value::String(tool.into())),
+                        ("arguments".into(), serde_json::json!({})),
+                    ],
+                )),
+            ] {
+                let result = other.call_tool(request.clone()).await.unwrap();
+                assert_eq!(result.is_error, Some(true));
+                assert!(result.structured_content.is_none());
+                let content = result.content[0].as_text().unwrap();
+                assert!(content.text.contains(&format!("fronde run {tool}")));
+                assert!(!content.text.contains("UE5H"));
+
+                let result = command_line.call_tool(request).await.unwrap();
+                assert_ne!(result.is_error, Some(true));
+                assert_eq!(result.structured_content.unwrap()["body"], "UE5H");
+                assert!(!result.content[0].as_text().unwrap().text.contains("UE5H"));
+            }
+        }
     }
 
     #[tokio::test]
