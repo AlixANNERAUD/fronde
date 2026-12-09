@@ -957,4 +957,4 @@ whose password hash is still current. The central signs the cookie with the pass
   with the disk, who finds the memory, the conversation and, with the file backend and unless it
   is kept on another disk, the master key that opens the stored secrets. Protect the data
   directory with the machine's own means.
-- TLS: put Fronde behind a reverse proxy for https. Built-in TLS is **planned** with federation.
+- TLS: Fronde has no built-in TLS. Put the node and the central behind a reverse proxy for https.
