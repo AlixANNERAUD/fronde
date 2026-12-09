@@ -185,6 +185,12 @@ describe("the interface", () => {
     expect(screen.queryByRole("button", { name: "Se déconnecter" })).toBeNull();
   });
 
+  it("hides the subscription meter when there are no accounts or readings", async () => {
+    await open();
+    await receive(hello(1, "main", 0), { type: "usage", reserve: 30, accounts: [], usage: [] });
+    expect(screen.queryByRole("button", { name: /^Abonnements/ })).toBeNull();
+  });
+
   it("shows the subscription meter and its panel", async () => {
     await open();
     const accounts = [

@@ -33,7 +33,7 @@ export class Threads {
   current: ThreadId;
   /** The last thread message the server refused, until dismissed. */
   refusal: ThreadRefusal | undefined;
-  /** The default accounts' latest readings; none before a reading. */
+  /** The latest quota readings and live counts for the configured accounts. */
   usage: Usage | undefined;
   /** The server asks for no password, as its last hello said. */
   noSignIn = false;

@@ -76,7 +76,7 @@ export function UsageMeter({ usage }: { usage: Usage }) {
                 <section key={account.account} className="flex flex-col gap-2 border-b pb-2 last:border-b-0 last:pb-0">
                   <h3 className="font-medium">{account.account}</h3>
                   <p className="text-xs">
-                    {account.running ?? 0} en cours, {account.idle ?? 0} au repos, {account.queued ?? 0} en attente
+                    {account.running} en cours, {account.idle} au repos, {account.queued} en attente
                   </p>
                   {details ? (
                     <Details meter={details} />

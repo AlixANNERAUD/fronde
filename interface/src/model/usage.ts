@@ -10,6 +10,7 @@ export type Usage = {
   reserve: number;
   /** One reading per account, with the defaults first. */
   readings: AccountUsage[];
+  /** Live counts for each configured account, independent of its quota reading. */
   accounts: AccountActivity[];
 };
 

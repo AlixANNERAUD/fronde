@@ -57,6 +57,13 @@ describe("threads", () => {
     expect(threads.pendingCreate()).toBeUndefined();
   });
 
+  it("keeps quota readings when the usage message omits account activity", () => {
+    const threads = new Threads();
+    const readings = [{ account: "claude", known_since: "2026-12-08T09:00:00Z", windows: [] }];
+    threads.apply({ type: "usage", reserve: 30, usage: readings });
+    expect(threads.usage).toEqual({ reserve: 30, readings, accounts: [] });
+  });
+
   it("keeps a refusal until dismissed", () => {
     const threads = new Threads();
     threads.create("c1", "x");
