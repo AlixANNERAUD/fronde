@@ -214,7 +214,7 @@ async fn the_owner_chats_with_their_node_through_the_central() {
     let response = get(central, "/mcp", Some(&cookie)).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = post(central, "/auth/reports/publish", "", &cookie).await;
-    assert_ne!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
 
     // The chat's WebSocket, relayed.
     let mut socket = open_chat(central, Some(&cookie)).await;
