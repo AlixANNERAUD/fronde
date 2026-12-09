@@ -80,7 +80,7 @@ mod tests {
     use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
     use secrecy::SecretString;
     use std::sync::Mutex;
-    use tokio::sync::Notify;
+    use tokio::sync::{Notify, Semaphore};
 
     /// An agent that answers, then holds its turn until the gate opens.
     fn held(gate: &Arc<Notify>) -> FakeScript {
@@ -434,7 +434,15 @@ mod tests {
     #[tokio::test]
     async fn your_reply_in_the_thread_of_a_run_takes_the_kept_slot() {
         let gate = Arc::new(Notify::new());
-        let bench = Bench::open(held(&gate), 2).await;
+        let paused = Arc::new(Semaphore::new(0));
+        let bench = Bench::open(
+            FakeScript {
+                paused: Some(paused.clone()),
+                ..held(&gate)
+            },
+            2,
+        )
+        .await;
         let now = Utc::now();
         let schedule = bench.schedule(now).await;
         bench.scheduler.tick(now).await;
@@ -451,7 +459,28 @@ mod tests {
         let older = threads.assistant(older.id).await.unwrap().unwrap();
         older.send("Voici la réponse".into()).await;
         wait_for(&older, answering).await;
+        assert!(run.current_turn().await.is_some());
+        assert!(older.current_turn().await.is_some());
+        let _both_paused = tokio::time::timeout(Duration::from_secs(10), paused.acquire_many(2))
+            .await
+            .unwrap()
+            .unwrap();
         gate.notify_waiters();
+        for thread in [&older, &run] {
+            wait_for(thread, |event| {
+                matches!(
+                    event,
+                    Event::TurnEnded {
+                        outcome: TurnOutcome::Done
+                    }
+                )
+            })
+            .await;
+        }
+        assert_eq!(
+            bench.fakes.lock().unwrap()[1].record().prompts,
+            ["Voici la réponse"]
+        );
     }
 
     #[tokio::test]
@@ -549,7 +578,7 @@ mod tests {
             .unwrap();
         assert_eq!(cards.len(), 2);
         for card in cards {
-            assert!(card.expires_at.unwrap() > card.created_at + wait);
+            assert!(card.expires_at.unwrap() >= card.created_at + TimeDelta::hours(25));
         }
         bench
             .scheduler
@@ -599,15 +628,30 @@ mod tests {
         assert!(child.current_turn().await.is_some());
         assert!(run.current_turn().await.is_some());
         for thread in [&run, &child] {
-            wait_for(thread, |event| {
+            let Event::Notice { text } = wait_for(thread, |event| {
                 matches!(event, Event::Notice { text } if text.starts_with(SCHEDULE_TIMED_OUT))
             })
-            .await;
+            .await
+            else {
+                unreachable!();
+            };
+            assert!(
+                text.contains("[threads] child_turn_timeout + [schedules] wait_timeout"),
+                "{text}"
+            );
         }
         // The fake agent holds its turn past the cancel until it is released.
         gate.notify_waiters();
         for thread in [&run, &child] {
-            wait_for(thread, |event| matches!(event, Event::TurnEnded { .. })).await;
+            wait_for(thread, |event| {
+                matches!(
+                    event,
+                    Event::TurnEnded {
+                        outcome: TurnOutcome::Cancelled
+                    }
+                )
+            })
+            .await;
         }
     }
 }

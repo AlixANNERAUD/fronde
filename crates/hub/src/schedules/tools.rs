@@ -295,3 +295,149 @@ fn database_error(tool: &str, error: sea_orm::DbErr) -> ToolOutput {
     tracing::error!("{tool} failed: {error:#}");
     ToolOutput::error("cannot update or read schedules; check the node's database and try again")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::Registry;
+    use async_trait::async_trait;
+    use fronde_protocol::{Outcome, RequestId};
+    use fronde_requests::{Journal, Requests};
+    use sea_orm::ActiveModelTrait;
+    use tokio::sync::mpsc;
+
+    struct Shown(mpsc::UnboundedSender<(RequestId, Option<String>)>);
+
+    #[async_trait]
+    impl Journal for Shown {
+        async fn announce(
+            &self,
+            _topic: &str,
+            id: RequestId,
+            _card: &Card,
+            caller: &Caller,
+        ) -> anyhow::Result<u64> {
+            let _ = self.0.send((id, caller.from().map(str::to_owned)));
+            Ok(id)
+        }
+
+        async fn close(
+            &self,
+            _topic: &str,
+            _id: RequestId,
+            _outcome: &Outcome,
+            _by: Option<&str>,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn approval_refuses_invalid_client_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = fronde_db::open(dir.path()).await.unwrap();
+        let (send, mut shown) = mpsc::unbounded_channel();
+        let requests = Requests::open(db.clone(), Arc::new(Shown(send)))
+            .await
+            .unwrap();
+        let config: Config = toml::from_str(&format!(
+            "[server]\ntoken = {{ env = \"TEST_TOKEN\" }}\n[data]\ndir = {:?}\ntimezone = \"Europe/Paris\"\n",
+            dir.path()
+        ))
+        .unwrap();
+        let registry = Arc::new(Registry::new());
+        let tools = tools(
+            db.clone(),
+            &config,
+            Asking {
+                requests: requests.clone(),
+                threads: None,
+            },
+        );
+        assert_eq!(registry.replace_source("hub", tools), 3);
+
+        let existing = schedules::ActiveModel {
+            title: Set("Bilan".into()),
+            task: Set("Fais le bilan".into()),
+            rule: Set("0 9 * * 1".into()),
+            provider: Set("claude".into()),
+            account: Set(None),
+            created_at: Set(Utc::now()),
+            last_run: Set(None),
+            next_run: Set(Utc::now()),
+            enabled: Set(true),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+
+        let proposal = json!({
+            "title": "Revue",
+            "rule": "0 9 * * 1",
+            "task": "Lis les notes"
+        });
+        let removal = json!({"id": existing.id});
+        for (name, expected) in [
+            (
+                "Fronde",
+                "your MCP client's name \"Fronde\" is Fronde's own",
+            ),
+            ("fronde ", "is Fronde's own"),
+            ("ASSISTANT", "is Fronde's own"),
+            ("assistant", "is Fronde's own"),
+            (
+                "Un client au nom vraiment beaucoup trop long",
+                "too long for the card",
+            ),
+            ("A\u{1f}genda", "control character U+001F"),
+        ] {
+            let context = CallContext {
+                caller: Caller::Mcp(name.into()),
+                topic: "conversation".into(),
+                turn: None,
+                cancelled: tokio_util::sync::CancellationToken::new(),
+            };
+            for (tool, args) in [(PROPOSE, proposal.clone()), (REMOVE, removal.clone())] {
+                let out = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    registry.call_as(&context, tool, args),
+                )
+                .await
+                .expect("an invalid name should be refused without waiting for approval");
+                assert!(out.is_error, "{tool} / {name}: {}", out.to_text());
+                let text = out.value.as_str().unwrap();
+                assert!(text.contains(expected), "{tool} / {name}: {text}");
+                assert!(
+                    text.contains("connect with a clientInfo.name of 1 to 40 characters"),
+                    "{text}"
+                );
+            }
+        }
+        assert!(shown.try_recv().is_err(), "no card for any of them");
+
+        // An allowed name opens the approval card under that name.
+        let context = CallContext {
+            caller: Caller::Mcp("Agenda".into()),
+            topic: "conversation".into(),
+            turn: None,
+            cancelled: tokio_util::sync::CancellationToken::new(),
+        };
+        let call = tokio::spawn({
+            let registry = registry.clone();
+            async move { registry.call_as(&context, PROPOSE, proposal).await }
+        });
+        let (id, from) = tokio::time::timeout(Duration::from_secs(10), shown.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(from.as_deref(), Some("Agenda"));
+        assert!(requests.cancel(id).await.unwrap());
+        let out = tokio::time::timeout(Duration::from_secs(10), call)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!out.is_error, "{}", out.to_text());
+        assert_eq!(out.value["status"], "cancelled");
+    }
+}
