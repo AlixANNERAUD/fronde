@@ -550,6 +550,7 @@ fn answers() -> Vec<(Card, Response)> {
         truncated: false,
         replaced: false,
         during: Vec::new(),
+        url: None,
         body: Some("+Review the statement\n-Skip it".into()),
     };
     cases.extend([
@@ -569,6 +570,7 @@ fn answers() -> Vec<(Card, Response)> {
                 replaced: false,
                 during: Vec::new(),
                 url: Some("https://example.org/sign-in".into()),
+                body: None,
             },
             empty.clone(),
         ),

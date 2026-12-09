@@ -226,6 +226,7 @@ async fn approve(
     }
     let card = Card::Form {
         message: file.into(),
+        url: None,
         body: Some(difference(before, after)),
         fields: Vec::new(),
         submit: Some("Approuver".into()),

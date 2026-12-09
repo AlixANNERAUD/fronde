@@ -1999,6 +1999,7 @@ async fn proposals_survive_turn_end_and_restart_but_expire() {
             truncated: false,
             replaced: false,
             during: Vec::new(),
+            url: None,
             body: Some("+ A fact".into()),
         },
         proposal: Some(serde_json::json!("change")),

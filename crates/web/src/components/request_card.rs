@@ -2285,6 +2285,7 @@ mod tests {
             truncated: false,
             replaced: false,
             during: Vec::new(),
+            url: None,
             body: Some("+Review the statement".into()),
         };
         let open_page = render(props(card.clone()));
@@ -2585,6 +2586,7 @@ mod tests {
             replaced: false,
             during: Vec::new(),
             url: Some(url.into()),
+            body: None,
         };
         let page = render(props(form("https://auth.openai.com/codex/device")));
         let link = tag(&page, "r7-url").unwrap_or_else(|| panic!("{page}"));

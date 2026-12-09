@@ -2237,6 +2237,7 @@ mod tests {
             replaced: false,
             during: Vec::new(),
             url: Some(url.into()),
+            body: None,
         };
         assert_eq!(form("https://auth.openai.com/codex/device").check(), Ok(()));
         assert_eq!(form("https://example.com/a?b=c@d#e@f").check(), Ok(()));
