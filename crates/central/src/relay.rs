@@ -169,13 +169,8 @@ async fn relay_websocket(
                 tokio::select! {
                     _ = tokio::io::copy_bidirectional(&mut browser, &mut node) => {}
                     _ = wait_for_name(&mut signed_out, &person.name) => {}
-                    _ = wait_for_removal(&mut revoked, &node_id, || async {
-                        // A lagged receiver cannot tell whether its node was removed, so the
-                        // database decides. A database error keeps the socket open.
-                        matches!(
-                            crate::nodes::by_digest(&central.db, &token_digest).await,
-                            Ok(None)
-                        )
+                    _ = wait_for_removal(&mut revoked, &node_id, SIGN_IN_CHECK, || {
+                        node_presence(&central.db, &token_digest)
                     }) => {}
                     _ = wait_for_cookie_change(&central.db, &person) => {}
                 }
@@ -198,24 +193,62 @@ async fn wait_for_name(events: &mut broadcast::Receiver<String>, name: &str) {
     }
 }
 
-/// Returns when `events` carries `id`, when `events` closes, or when `gone` says that the node
-/// no longer exists after the receiver lagged. Unlike a sign-out, a missed removal must not be
-/// ignored: no other check would close the socket.
-async fn wait_for_removal<F, Fut>(events: &mut broadcast::Receiver<String>, id: &str, gone: F)
-where
+/// Whether the node row that holds a relay's token still exists.
+#[derive(Debug, PartialEq, Eq)]
+enum Presence {
+    Present,
+    Gone,
+    /// The database could not answer.
+    Unknown,
+}
+
+/// Looks for the node row that holds `token_digest`. A relay compares its own token with the
+/// database, so a node that paired again closes only the relays that use the replaced token.
+async fn node_presence(db: &sea_orm::DatabaseConnection, token_digest: &str) -> Presence {
+    match crate::nodes::by_digest(db, token_digest).await {
+        Ok(Some(_)) => Presence::Present,
+        Ok(None) => Presence::Gone,
+        Err(error) => {
+            tracing::warn!("cannot check whether a relayed node still exists: {error:#}");
+            Presence::Unknown
+        }
+    }
+}
+
+/// Returns when `events` closes or when `check` says that the node row of this relay is gone.
+/// An event for `id` and a lagged receiver both start a check: the event of a node that paired
+/// again must not close a relay that uses the new token, and a missed removal must not be
+/// ignored, because no other check would close the socket. When a check cannot tell, the wait
+/// repeats it every `retry`, until a check succeeds.
+async fn wait_for_removal<F, Fut>(
+    events: &mut broadcast::Receiver<String>,
+    id: &str,
+    retry: Duration,
+    check: F,
+) where
     F: Fn() -> Fut,
-    Fut: std::future::Future<Output = bool>,
+    Fut: std::future::Future<Output = Presence>,
 {
+    let mut retry_at: Option<tokio::time::Instant> = None;
     loop {
-        match events.recv().await {
-            Ok(event) if event == id => return,
-            Ok(_) => {}
-            Err(broadcast::error::RecvError::Lagged(_)) => {
-                if gone().await {
-                    return;
-                }
+        let timer = async {
+            match retry_at {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
             }
-            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        tokio::select! {
+            event = events.recv() => match event {
+                Ok(event) if event != id => continue,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return,
+            },
+            () = timer => {}
+        }
+        match check().await {
+            Presence::Gone => return,
+            Presence::Present => retry_at = None,
+            Presence::Unknown => retry_at = Some(tokio::time::Instant::now() + retry),
         }
     }
 }
@@ -343,22 +376,94 @@ mod tests {
         assert!(futures::poll!(&mut sign_out).is_ready());
     }
 
+    const NO_WAIT: Duration = Duration::from_millis(5);
+
     #[tokio::test]
     async fn a_lagged_receiver_checks_whether_its_node_still_exists() {
         let (sender, mut events) = broadcast::channel(1);
         // The removal of "n1" is overwritten before the receiver reads.
         sender.send("n1".into()).unwrap();
         sender.send("n2".into()).unwrap();
-        wait_for_removal(&mut events, "n1", || async { true }).await;
+        wait_for_removal(&mut events, "n1", NO_WAIT, || async { Presence::Gone }).await;
 
         let (sender, mut events) = broadcast::channel(1);
         sender.send("n1".into()).unwrap();
         sender.send("n2".into()).unwrap();
-        let wait = wait_for_removal(&mut events, "n1", || async { false });
+        let wait = wait_for_removal(&mut events, "n1", NO_WAIT, || async { Presence::Present });
+        tokio::pin!(wait);
+        assert!(futures::poll!(&mut wait).is_pending());
+    }
+
+    #[tokio::test]
+    async fn a_failed_check_is_repeated_until_it_succeeds() {
+        let (sender, mut events) = broadcast::channel(1);
+        sender.send("n1".into()).unwrap();
+        sender.send("n2".into()).unwrap();
+        let checks = std::sync::atomic::AtomicUsize::new(0);
+        // The first two checks fail: nothing else would wake the wait afterwards.
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            wait_for_removal(&mut events, "n1", NO_WAIT, || async {
+                match checks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+                    0 | 1 => Presence::Unknown,
+                    _ => Presence::Gone,
+                }
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(checks.load(std::sync::atomic::Ordering::Relaxed), 3);
+        drop(sender);
+    }
+
+    #[tokio::test]
+    async fn an_event_for_a_replaced_token_keeps_a_relay_that_uses_the_new_token() {
+        let (sender, mut events) = broadcast::channel(4);
+        let wait = wait_for_removal(&mut events, "n1", NO_WAIT, || async { Presence::Present });
+        tokio::pin!(wait);
+        sender.send("n1".into()).unwrap();
+        assert!(futures::poll!(&mut wait).is_pending());
+
+        let (sender, mut events) = broadcast::channel(4);
+        let wait = wait_for_removal(&mut events, "n1", NO_WAIT, || async { Presence::Gone });
         tokio::pin!(wait);
         assert!(futures::poll!(&mut wait).is_pending());
         sender.send("n1".into()).unwrap();
         assert!(futures::poll!(&mut wait).is_ready());
+    }
+
+    #[tokio::test]
+    async fn a_relay_is_present_only_while_its_token_is_in_the_database() {
+        use crate::nodes;
+        use fronde_protocol::node::PairRequest;
+
+        let directory = tempfile::tempdir().unwrap();
+        let db = crate::open(directory.path()).await.unwrap();
+        crate::people::add(&db, "maman").await.unwrap();
+        let mut request = PairRequest {
+            code: String::new(),
+            node_id: uuid::Uuid::new_v4().to_string(),
+            name: "laptop".into(),
+            platform: "linux".into(),
+        };
+        request.code = nodes::new_code(&db, "maman").await.unwrap();
+        let old = nodes::pair(&db, &request).await.unwrap().unwrap().token;
+        let old = nodes::by_token(&db, &old)
+            .await
+            .unwrap()
+            .unwrap()
+            .token_digest;
+        assert_eq!(node_presence(&db, &old).await, Presence::Present);
+
+        request.code = nodes::new_code(&db, "maman").await.unwrap();
+        let new = nodes::pair(&db, &request).await.unwrap().unwrap().token;
+        let new = nodes::by_token(&db, &new)
+            .await
+            .unwrap()
+            .unwrap()
+            .token_digest;
+        assert_eq!(node_presence(&db, &new).await, Presence::Present);
+        assert_eq!(node_presence(&db, &old).await, Presence::Gone);
     }
 
     #[test]

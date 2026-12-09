@@ -36,9 +36,9 @@ pub(crate) struct Links {
     connected: Mutex<HashMap<String, Link>>,
     /// Tells a connection from the one that replaced it.
     next: AtomicU64,
-    /// The identifiers of the nodes whose connection was closed because their token was
-    /// removed. Aborting the connection task does not end a relayed browser socket, so the
-    /// relay tasks listen here and close their sockets themselves.
+    /// The identifiers of the nodes whose token was removed or replaced. Aborting the
+    /// connection task does not end a relayed browser socket, so the relay tasks listen here,
+    /// check their token and close their sockets themselves.
     revoked: broadcast::Sender<String>,
 }
 
@@ -60,7 +60,7 @@ impl Links {
         }
     }
 
-    /// Receives the identifier of each node whose connection is closed because it was removed.
+    /// Receives the identifier of each node whose token was removed or replaced.
     pub(crate) fn revocations(&self) -> broadcast::Receiver<String> {
         self.revoked.subscribe()
     }
@@ -75,8 +75,17 @@ impl Links {
             .map(|link| link.sender.clone())
     }
 
-    /// Closes a connection whose token was removed or replaced.
+    /// Closes a connection whose token was replaced, and tells the relayed browser sockets of
+    /// the node to check their token. The broadcast does not depend on a link: the link may have
+    /// dropped while a relayed socket stayed open. Each relay compares its own token with the
+    /// database, so a relay that started with the new token stays open.
     pub(crate) async fn disconnect_revoked(&self, id: &str) -> anyhow::Result<()> {
+        let closed = self.close_revoked_link(id).await;
+        let _ = self.revoked.send(id.to_owned());
+        closed
+    }
+
+    async fn close_revoked_link(&self, id: &str) -> anyhow::Result<()> {
         let mut connected = self.connected.lock().await;
         // Check the link under the same lock used to install it, so a stale link cannot
         // register after this check closes a revoked connection.
@@ -87,7 +96,6 @@ impl Links {
         {
             link.task.abort();
             connected.remove(id);
-            let _ = self.revoked.send(id.to_owned());
         }
         Ok(())
     }
@@ -301,6 +309,15 @@ mod tests {
         let links = links(directory.path()).await;
         let mut revocations = links.revocations();
         assert!(links.removed(&node("n1")).await);
+        assert_eq!(revocations.recv().await.unwrap(), "n1");
+    }
+
+    #[tokio::test]
+    async fn a_replaced_token_is_broadcast_without_a_connected_link() {
+        let directory = tempfile::tempdir().unwrap();
+        let links = links(directory.path()).await;
+        let mut revocations = links.revocations();
+        links.disconnect_revoked("n1").await.unwrap();
         assert_eq!(revocations.recv().await.unwrap(), "n1");
     }
 }
