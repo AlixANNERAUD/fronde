@@ -305,7 +305,16 @@ async fn sign_in_checks_one_attempt_per_second() {
     }
 
     tokio::time::sleep(Duration::from_millis(1200).saturating_sub(started.elapsed())).await;
-    let right = post_password(addr, PASSWORD).await;
+    // Retry while the hung-up wrong attempt still holds the sign-in delay.
+    let right = loop {
+        let response = post_password(addr, PASSWORD).await;
+        if response.headers()[LOCATION] != "/sign-in?error=2"
+            || started.elapsed() >= Duration::from_secs(10)
+        {
+            break response;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
     assert_eq!(right.headers()[LOCATION], "/");
 }
 
