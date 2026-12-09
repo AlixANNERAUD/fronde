@@ -565,6 +565,12 @@ the history gives no reason, the entry says so.
   uncertain actions before repeating them. Observed: to observe. Evaluation:
   `browser_service_connects_imports_cookies_and_journals_writes`.
 
+- 2026-12-09, commit `fix: name browser downloads by MIME type`. Surface:
+  `fronde run browser_download` output. Change: print the MIME type and the site's file
+  name after the local path. Expected: use the path to open the saved file and the
+  metadata to identify it. Observed: to observe. Evaluation:
+  `browser_download_uses_a_file_extension_from_the_mime_type`.
+
 - 2026-12-08, commit `feat: run gateway requests, drive pages and record the network in the
   extension`. Surface: the `RequestError` messages of `extension/src`. Change: each
   error says the next step, for example "Send a \"permission\" request for it, then try again.",

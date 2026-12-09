@@ -704,6 +704,12 @@ impl Command {
                     }
                     if !json_output {
                         writeln!(out, "{path}")?;
+                        if file_tool == "browser_download" {
+                            let mime = result["mime"].as_str().unwrap_or_default();
+                            let filename = result["filename"].as_str().unwrap_or_default();
+                            writeln!(out, "MIME type {mime:?}")?;
+                            writeln!(out, "Site file name {filename:?}")?;
+                        }
                         return Ok(next);
                     }
                 }
@@ -1062,7 +1068,25 @@ fn save_browser_file(name: &str, result: &mut Value, directory: &Path) -> Result
     let identifier = u64::from_ne_bytes(random);
     let name = match name {
         "browser_screenshot" => format!("fronde-screenshot-{identifier:016x}.png"),
-        _ => format!("fronde-download-{identifier:016x}"),
+        _ => {
+            let mime = fields
+                .get("mime")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let media_type = mime.split(';').next().unwrap_or_default().trim();
+            let extension = match media_type.to_ascii_lowercase().as_str() {
+                "application/pdf" => ".pdf",
+                "image/png" => ".png",
+                "image/jpeg" => ".jpeg",
+                "text/csv" => ".csv",
+                "text/plain" => ".txt",
+                "application/json" => ".json",
+                "application/zip" => ".zip",
+                "text/html" => ".html",
+                _ => "",
+            };
+            format!("fronde-download-{identifier:016x}{extension}")
+        }
     };
     let path = directory.join(&name);
     let mut file = fronde_fs::private_options()
@@ -1235,6 +1259,32 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"PNG");
         assert_eq!(result["path"], json!(path));
         assert!(result.get("body").is_none());
+    }
+
+    #[test]
+    fn browser_download_uses_a_file_extension_from_the_mime_type() {
+        let directory = tempfile::tempdir().unwrap();
+        for (mime, extension) in [
+            ("application/pdf", Some("pdf")),
+            ("image/png", Some("png")),
+            ("image/jpeg", Some("jpeg")),
+            ("text/csv", Some("csv")),
+            ("Text/Plain; charset=utf-8", Some("txt")),
+            ("application/json", Some("json")),
+            ("application/zip", Some("zip")),
+            ("text/html", Some("html")),
+            ("application/octet-stream", None),
+        ] {
+            let mut result = json!({"filename": "../outside.exe", "mime": mime, "body": "UE5H"});
+            let path =
+                save_browser_file("browser_download", &mut result, directory.path()).unwrap();
+            let path = Path::new(&path);
+            assert_eq!(path.parent(), Some(directory.path()));
+            assert_eq!(path.extension().and_then(|value| value.to_str()), extension);
+            assert_eq!(result["filename"], "../outside.exe");
+            assert_eq!(result["mime"], mime);
+            assert!(result.get("body").is_none());
+        }
     }
 
     #[test]
