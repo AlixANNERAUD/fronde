@@ -322,7 +322,8 @@ token = { stored = "central" }
 The node reads the token once, at start. A token that the central does not know (the node was
 removed) makes the node log the refusal and stop connecting; the rest of the node keeps
 running. Requests that come through the central skip `[web] password`: the central signed the
-owner in.
+owner in. The node trusts a request in this way only on its connection to the central: its own
+listener does not accept relayed requests and keeps its usual sign-in.
 
 ## `[accounts.<name>]`
 

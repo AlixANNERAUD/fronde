@@ -101,3 +101,4 @@ Bad:
 - One cookie chooses the node for every tab of a browser.
 - The central sees all the traffic in memory, because it terminates the person's connection.
 - One pending sign-in attempt blocks other sign-ins, as in ADR 0003.
+- The interface has no offline copy through the central: each page load reaches the central and its node.
