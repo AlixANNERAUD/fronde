@@ -55,13 +55,17 @@ Use an explicit device identifier when several browsers are connected.
 
 Show sign-in confirmation in the chat and in the extension. Close the other request
 when the owner confirms. Show an offline card in the chat when the gateway cannot
-use a connected device or an exported cookie.
+use a connected device or an exported cookie. The node only posts the card.
 
 Use the same gateway and write policy for browser requests. Ask the extension for site
 permission before sending a request. Spend the write immediately before dispatch.
 The extension controls redirects with its list of approved sites. The gateway checks
 the final response origin against the service after the request. Rewrite a same-origin
-`Location` header relative to the final URL.
+`Location` header relative to the final URL. If a browser read needs permission for a
+redirect to another service origin, ask for that permission and retry the read once.
+
+Page tools such as `browser_click` and `browser_type` bypass the service write policy
+and journal. The extension's origin permission still applies.
 
 Use the existing sealed credential store for optional cookie export. Keep the cookie's
 domain, path, expiry and Secure attribute. A session cookie expires after 24 hours

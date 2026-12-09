@@ -1,4 +1,4 @@
-use super::{Browser, Connection, DISCONNECTED, Failure, cookies};
+use super::{Browser, Connection, Failure, cookies};
 use fronde_db::services::{self, AllowedOrigin};
 use fronde_hub::Hub;
 use fronde_hub::config::is_valid_name;
@@ -332,11 +332,20 @@ impl Browser {
             result = async {
                 if matches!(request["action"].as_str(), Some("open" | "navigate")) {
                     let Some((_, origin)) = parse_start(request["url"].as_str().unwrap_or_default()) else {
-                        return Err(Failure::Rejected { code: "invalid_request".into() });
+                        return Err(Failure::rejected("invalid_request"));
                     };
                     connection.permission("browser", &origin.to_string()).await?;
                 }
-                connection.call(request, wait).await
+                let result = connection.call(request.clone(), wait).await;
+                match result {
+                    Err(Failure::OriginNotPermitted(Some(origin)))
+                        if matches!(request["action"].as_str(), Some("snapshot" | "wait" | "screenshot")) =>
+                    {
+                        connection.permission("browser", &origin.to_string()).await?;
+                        connection.call(request, wait).await
+                    }
+                    result => result,
+                }
             } => result,
             () = context.cancelled.cancelled() => Err(Failure::Timeout),
         })
@@ -399,20 +408,18 @@ impl Browser {
         let confirmation = async {
             match waiter.wait().await {
                 Resolution::Answered(Response::Form { .. }) => Ok(()),
-                Resolution::Declined => Err(Failure::Rejected {
-                    code: "declined".into(),
-                }),
+                Resolution::Declined => Err(Failure::rejected("declined")),
                 _ => Err(Failure::CardClosed),
             }
         };
         let signed_in = tokio::select! {
             biased;
-            () = context.cancelled.cancelled() => Err("The call ended. Ask again during an active turn."),
+            () = context.cancelled.cancelled() => Err("The call ended. Ask again during an active turn.".to_owned()),
             result = connection.call_with_confirmation(request, APPROVAL_TIME, Arc::default(), confirmation) => {
                 result
                     .map_err(|error| match &error {
-                        Failure::Rejected { code } if code == "declined" => {
-                            "The user declined the sign-in. Continue without connecting the service."
+                        Failure::Rejected { code, .. } if code == "declined" => {
+                            "The user declined the sign-in. Continue without connecting the service.".into()
                         }
                         _ => error.hint(),
                     })
@@ -526,7 +533,6 @@ fn parse_start(start: &str) -> Option<(Url, Origin)> {
 fn output(result: Result<Value, Failure>) -> ToolOutput {
     match result {
         Ok(value) => ToolOutput::ok(value),
-        Err(Failure::Disconnected) => ToolOutput::error(DISCONNECTED),
         Err(error) => ToolOutput::error(error.hint()),
     }
 }

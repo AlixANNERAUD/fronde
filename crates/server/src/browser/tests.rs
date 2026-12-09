@@ -11,7 +11,14 @@ async fn browser_protocol_pairs_once_routes_results_and_revokes() {
     let directory = tempfile::tempdir().unwrap();
     let database = fronde_db::open(directory.path()).await.unwrap();
     let browser = Arc::new(Browser::new(database));
+    assert!(matches!(
+        browser.connection(None).await,
+        Err(Failure::NoPairedDevice)
+    ));
     let code = browser.pairing_code().await.unwrap();
+    assert!(code.split('-').all(
+        |part| part.len() == 4 && part.bytes().all(|byte| b"ACDEFGHJKMNPQRTW".contains(&byte))
+    ));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("ws://{}/ws/browser", listener.local_addr().unwrap());
     let router = browser.clone().router();
@@ -117,6 +124,52 @@ async fn browser_protocol_pairs_once_routes_results_and_revokes() {
     };
     assert_eq!(origin.to_string(), "https://account.example");
 
+    let mut second_pair = pair.clone();
+    second_pair["code"] = json!(browser.pairing_code().await.unwrap());
+    second_pair["device"]["name"] = json!("Second browser");
+    let (mut second, _) = connect_async(&address).await.unwrap();
+    write_frame(&mut second, second_pair).await;
+    let second_paired = read_frame(&mut second).await;
+    let second_id = second_paired["device_id"].as_str().unwrap();
+    let Err(error @ Failure::Ambiguous(_)) = browser.connection(None).await else {
+        panic!("Expected an explicit device selection.");
+    };
+    let hint = error.hint();
+    for value in [
+        id,
+        second_id,
+        "Fake browser",
+        "Second browser",
+        "Fronde-Browser-Device",
+        "--device",
+        "device",
+    ] {
+        assert!(hint.contains(value));
+    }
+    browser.revoke(second_id).await.unwrap();
+
+    let connection = browser.connection(Some(id)).await.unwrap();
+    let request = tokio::spawn(async move {
+        connection
+            .call(
+                json!({"type": "page", "action": "snapshot", "tab": 42}),
+                Duration::from_secs(2),
+            )
+            .await
+    });
+    let wire = read_frame(&mut socket).await;
+    let detail = format!("Site\u{202e} {} Check the page.", "x".repeat(600));
+    write_frame(
+        &mut socket,
+        json!({"type": "result", "id": wire["id"], "ok": false,
+        "error": {"code": "timeout", "message": detail}}),
+    )
+    .await;
+    let hint = request.await.unwrap().unwrap_err().hint();
+    assert!(hint.starts_with("Site�"));
+    assert!(hint.ends_with("Check the page."));
+    assert!(hint.chars().count() <= 512);
+
     let hello = json!({"type": "hello", "protocol": 2, "device_id": id, "device_token": token, "device": pair["device"]});
     let (mut reconnect, _) = connect_async(&address).await.unwrap();
     write_frame(&mut reconnect, hello.clone()).await;
@@ -151,7 +204,7 @@ fn browser_cookie_scope_matches_parent_domains_and_full_path_segments() {
 #[tokio::test]
 async fn browser_service_connects_imports_cookies_and_journals_writes() {
     use base64::engine::general_purpose::STANDARD;
-    use fronde_db::services::{self, journal};
+    use fronde_db::services::{self, AllowedOrigin, journal};
 
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("fronde.toml");
@@ -388,6 +441,56 @@ master_key = { file = "master.key" }
     assert_eq!(entries[0].status, Some(201));
     assert_eq!(entries[0].request_body, "update order");
     assert_eq!(entries[0].response_body, "order updated");
+
+    let redirect = "https://account.example";
+    services::save(
+        &database,
+        &backends,
+        AllowedOrigin {
+            service: "shop".into(),
+            authority: "account.example".into(),
+            origin: redirect.into(),
+            operations: None,
+        },
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let read = tokio::spawn(async move {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap()
+            .get(format!("http://{address}/s/shop/shop.example/orders"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+    });
+    for expected in [origin, redirect] {
+        let permission = read_frame(&mut socket).await;
+        assert_eq!(permission["type"], "permission");
+        assert_eq!(permission["origin"], expected);
+        write_frame(
+            &mut socket,
+            json!({"type": "result", "id": permission["id"], "ok": true, "value": {"granted": true}}),
+        ).await;
+        let fetch = read_frame(&mut socket).await;
+        assert_eq!(fetch["method"], "GET");
+        write_frame(
+            &mut socket,
+            json!({"type": "result", "id": fetch["id"], "ok": false, "error": {
+                "code": "origin_not_permitted", "origin": redirect,
+            }}),
+        )
+        .await;
+    }
+    let response = read.await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let hint = response.text().await.unwrap();
+    assert!(hint.contains(redirect) && hint.contains("browser_navigate"));
 
     let send_write = || {
         tokio::spawn(async move {

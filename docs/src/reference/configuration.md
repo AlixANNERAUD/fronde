@@ -132,8 +132,11 @@ Optional.
 
 Zero or more sources of tools besides Fronde's own (memory and tool search), each an upstream
 MCP server or a tool component. `kind` says which. Every source has a `name`, unique among all
-sources, matching `^[a-z][a-z0-9_]{0,63}$`, and not `hub` or `browser`, which are reserved for Fronde's
-own tools, nor `python`, `[python]`'s, with `[python]` or without.
+sources, matching `^[a-z][a-z0-9_]{0,63}$`, and not `hub`, which is reserved for Fronde's own
+tools, nor `python`, `[python]`'s, with `[python]` or without. The name `browser` is reserved for
+browser tools. An existing source with the name `browser` stops startup. Change its
+`[[sources]].name` and update callers to use the new source prefix. If the source uses stored
+credentials, store them again for the new source name.
 
 Earlier versions had `[calendar]` and `[[mcp]]`: Fronde now refuses them and says what to write
 instead. The calendar is a component (see

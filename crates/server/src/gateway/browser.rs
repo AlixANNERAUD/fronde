@@ -70,11 +70,20 @@ impl BrowserRequest {
         route: &str,
     ) -> Result<(StatusCode, HeaderMap, Vec<u8>), Failure> {
         let dispatched = Arc::new(AtomicBool::new(false));
-        let result = self.fetch_once(bytes, route, dispatched.clone()).await;
+        let read = matches!(self.method, Method::GET | Method::HEAD);
+        let result = self
+            .fetch_once(bytes.clone(), route, dispatched.clone())
+            .await;
+        if let Err(Failure::OriginNotPermitted(Some(origin))) = &result
+            && read
+        {
+            self.connection
+                .permission(&self.service, &origin.to_string())
+                .await?;
+            return self.fetch_once(bytes, route, dispatched).await;
+        }
         result.map_err(|error| {
-            if !matches!(self.method, Method::GET | Method::HEAD)
-                && dispatched.load(Ordering::Relaxed)
-            {
+            if !read && dispatched.load(Ordering::Relaxed) {
                 Failure::WriteOutcomeUnknown(Box::new(error))
             } else {
                 error
@@ -113,7 +122,7 @@ impl BrowserRequest {
             .await;
         let result = match result {
             Err(Failure::OriginNotPermitted(Some(origin))) if !self.allows(&origin).await? => {
-                return Err(Failure::RedirectOutsideService);
+                return Err(Failure::RedirectOutsideService(origin));
             }
             result => result?,
         };
@@ -125,7 +134,7 @@ impl BrowserRequest {
         let final_url = Url::parse(&result.url).map_err(|_| Failure::Invalid)?;
         let origin = Origin::of_url(&final_url).map_err(|_| Failure::Invalid)?;
         if !self.allows(&origin).await? {
-            return Err(Failure::RedirectOutsideService);
+            return Err(Failure::RedirectOutsideService(origin));
         }
         let bytes = STANDARD.decode(result.body).map_err(|_| Failure::Invalid)?;
         if bytes.len() > BODY_LIMIT {
@@ -190,11 +199,14 @@ pub(super) async fn reply(
 pub(super) fn refusal_status(error: &Failure) -> StatusCode {
     match error {
         Failure::WriteOutcomeUnknown(error) => refusal_status(error),
-        Failure::Disconnected | Failure::Ambiguous => StatusCode::SERVICE_UNAVAILABLE,
+        Failure::Disconnected
+        | Failure::NoPairedDevice
+        | Failure::Ambiguous(_)
+        | Failure::DeviceLookup => StatusCode::SERVICE_UNAVAILABLE,
         Failure::Timeout => StatusCode::GATEWAY_TIMEOUT,
         Failure::OriginNotPermitted(_) => StatusCode::FORBIDDEN,
-        Failure::Rejected { code } if code == "declined" => StatusCode::FORBIDDEN,
-        Failure::Rejected { code } if code == "timeout" => StatusCode::GATEWAY_TIMEOUT,
+        Failure::Rejected { code, .. } if code == "declined" => StatusCode::FORBIDDEN,
+        Failure::Rejected { code, .. } if code == "timeout" => StatusCode::GATEWAY_TIMEOUT,
         _ => StatusCode::BAD_GATEWAY,
     }
 }

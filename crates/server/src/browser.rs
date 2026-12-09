@@ -81,51 +81,75 @@ pub(super) struct Connection {
 #[derive(Debug)]
 pub(super) enum Failure {
     Disconnected,
-    Ambiguous,
+    NoPairedDevice,
+    Ambiguous(Vec<String>),
+    DeviceLookup,
     Timeout,
     TooLarge,
     Invalid,
     CardClosed,
     OriginNotPermitted(Option<Origin>),
-    RedirectOutsideService,
+    RedirectOutsideService(Origin),
     WriteOutcomeUnknown(Box<Failure>),
-    Rejected { code: String },
+    Rejected {
+        code: String,
+        message: Option<String>,
+    },
 }
 
 impl Failure {
-    pub(super) fn hint(&self) -> &'static str {
+    fn rejected(code: &str) -> Self {
+        Self::Rejected {
+            code: code.into(),
+            message: None,
+        }
+    }
+
+    pub(super) fn hint(&self) -> String {
         match self {
             Self::Disconnected => DISCONNECTED,
-            Self::Ambiguous => {
-                "Use a device identifier from the browser settings page, or close the other browsers."
-            }
+            Self::NoPairedDevice => "Pair a browser device at /auth/browser, then try again.",
+            Self::Ambiguous(devices) => return format!(
+                "Connected browser devices: {}. Select a device identifier with the Fronde-Browser-Device header, --device on the command line or device in the tool arguments.",
+                devices.join(", ")
+            ),
+            Self::DeviceLookup => "Check the node database before selecting a browser device.",
             Self::Timeout => "The browser did not answer in time. Check its popup and the site.",
             Self::TooLarge => "The browser request is too large. Send less data.",
             Self::Invalid => {
                 "The browser returned an invalid answer. Update the extension and retry."
             }
             Self::CardClosed => "The connection card closed. Ask again if the user still needs it.",
-            Self::OriginNotPermitted(_) => "Approve the site in the Fronde extension and retry.",
-            Self::RedirectOutsideService => {
-                "Use a service origin that stays within the configured origin list."
-            }
+            Self::OriginNotPermitted(Some(origin)) => return format!(
+                "The browser needs permission for {origin}. Call browser_navigate on this origin and approve it in the extension."
+            ),
+            Self::OriginNotPermitted(None) => "Approve the site in the Fronde extension and retry.",
+            Self::RedirectOutsideService(origin) => return format!(
+                "The redirect origin {origin} is outside this service. Use a configured service origin or call browser_navigate on {origin}."
+            ),
             Self::WriteOutcomeUnknown(_) => {
                 "The site may have applied this write. Check it before you send it again"
             }
-            Self::Rejected { code } => match code.as_str() {
-                "declined" => "The user declined in the browser. Continue without this action.",
-                "no_such_tab" => "Open a tab with browser_open and use its tab number.",
-                "no_such_element" => "Read a fresh browser snapshot and choose a visible element.",
-                "timeout" => "The browser action timed out. Check the site and retry.",
-                "unknown_placeholder" => {
-                    "Open the site and let it make its requests, then try again."
+            Self::Rejected { code, message } => {
+                if let Some(message) = message {
+                    return message.clone();
                 }
-                "too_large" => "The browser action exceeded its size limit. Use a smaller request.",
-                "invalid_request" => "Check the browser tool arguments and try again.",
-                "unsupported" => "Update the Fronde browser extension and try again.",
-                _ => "The browser action failed. Check the site in the browser before retrying.",
-            },
+                match code.as_str() {
+                    "declined" => "The user declined in the browser. Continue without this action.",
+                    "no_such_tab" => "Open a tab with browser_open and use its tab number.",
+                    "no_such_element" => "Read a fresh browser snapshot and choose a visible element.",
+                    "timeout" => "The browser action timed out. Check the site and retry.",
+                    "unknown_placeholder" => {
+                        "Open the site and let it make its requests, then try again."
+                    }
+                    "too_large" => "The browser action exceeded its size limit. Use a smaller request.",
+                    "invalid_request" => "Check the browser tool arguments and try again.",
+                    "unsupported" => "Update the Fronde browser extension and try again.",
+                    _ => "The browser action failed. Check the site in the browser before retrying.",
+                }
+            }
         }
+        .into()
     }
 }
 
@@ -236,7 +260,25 @@ impl Connection {
                         .and_then(|origin| Origin::parse(origin).ok()),
                 ))
             }
-            (false, _, Some(error)) => Err(Failure::Rejected { code: error.code }),
+            (false, _, Some(error)) => {
+                let message = error
+                    .message
+                    .filter(|_| {
+                        matches!(
+                            error.code.as_str(),
+                            "failed" | "invalid_request" | "timeout"
+                        )
+                    })
+                    .map(|message| {
+                        let mut notes = fronde_protocol::text::Notes::default();
+                        fronde_protocol::text::line(&message, 512, &mut notes)
+                    })
+                    .filter(|message| !message.is_empty());
+                Err(Failure::Rejected {
+                    code: error.code,
+                    message,
+                })
+            }
             _ => Err(Failure::Invalid),
         };
         let mut pending = self.pending.lock().unwrap();
@@ -261,6 +303,7 @@ struct Identity {
 #[derive(Deserialize)]
 struct BrowserError {
     code: String,
+    message: Option<String>,
     origin: Option<String>,
 }
 
@@ -310,19 +353,53 @@ impl Browser {
         device: Option<&str>,
     ) -> Result<Arc<Connection>, Failure> {
         let state = self.state.lock().await;
-        match device {
-            Some(id) => state.connected.get(id),
-            None if state.connected.len() > 1 => return Err(Failure::Ambiguous),
-            None => state.connected.values().next(),
+        let running =
+            |connection: &&Arc<Connection>| *connection.shutdown.borrow() == Shutdown::Running;
+        let mut connected = state.connected.values().filter(running);
+        let selected = match device {
+            Some(id) => state.connected.get(id).filter(running),
+            None => connected.next(),
+        };
+        let ambiguous = device.is_none() && connected.next().is_some();
+        if let Some(connection) = selected.filter(|_| !ambiguous) {
+            return Ok(connection.clone());
         }
-        .filter(|connection| *connection.shutdown.borrow() == Shutdown::Running)
-        .cloned()
-        .ok_or(Failure::Disconnected)
+
+        let devices = browser_devices::list(&self.database)
+            .await
+            .map_err(|_| Failure::DeviceLookup)?;
+        if ambiguous {
+            return Err(Failure::Ambiguous(
+                devices
+                    .into_iter()
+                    .filter(|device| state.connected.get(&device.id).filter(running).is_some())
+                    .map(|device| format!("{} ({})", device.id, device.name))
+                    .collect(),
+            ));
+        }
+        Err(if devices.is_empty() {
+            Failure::NoPairedDevice
+        } else {
+            Failure::Disconnected
+        })
     }
 
     async fn pairing_code(&self) -> anyhow::Result<String> {
-        let random = random_text::<12>()?;
-        let code = format!("{}-{}-{}", &random[..4], &random[4..8], &random[8..]);
+        const ALPHABET: &[u8; 16] = b"ACDEFGHJKMNPQRTW";
+        let mut bytes = zeroize::Zeroizing::new([0; 8]);
+        fill_random(bytes.as_mut())?;
+        let digits: String = bytes
+            .iter()
+            .flat_map(|byte| [byte >> 4, byte & 15])
+            .map(|digit| char::from(ALPHABET[usize::from(digit)]))
+            .collect();
+        let code = format!(
+            "{}-{}-{}-{}",
+            &digits[..4],
+            &digits[4..8],
+            &digits[8..12],
+            &digits[12..]
+        );
         self.state.lock().await.pairing = Some((code.clone(), Instant::now() + CODE_LIFETIME));
         Ok(code)
     }
@@ -438,9 +515,13 @@ fn valid_label(label: &str) -> bool {
 
 fn random_text<const N: usize>() -> anyhow::Result<String> {
     let mut bytes = zeroize::Zeroizing::new([0; N]);
-    getrandom::fill(bytes.as_mut())
-        .map_err(|_| anyhow::anyhow!("Cannot generate a browser pairing credential."))?;
+    fill_random(bytes.as_mut())?;
     Ok(URL_SAFE_NO_PAD.encode(bytes.as_slice()))
+}
+
+fn fill_random(bytes: &mut [u8]) -> anyhow::Result<()> {
+    getrandom::fill(bytes)
+        .map_err(|_| anyhow::anyhow!("Cannot generate a browser pairing credential."))
 }
 
 enum Auth {

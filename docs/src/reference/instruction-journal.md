@@ -510,6 +510,14 @@ the history gives no reason, the entry says so.
 
 ## Agent cannot recover from a failed browser request
 
+- 2026-12-09, commit `fix: give actionable browser request errors`. Surface: `browser.rs`
+  and `gateway/browser.rs`. Change: name the site that needs permission and how to open it.
+  List connected device names and identifiers when selection is ambiguous. Point users with
+  no paired device to the pairing page. Return a cleaned, capped extension error for failed,
+  invalid or timed-out actions. Rationale: a caller needs the actual cause and next step.
+  Expected: approve the requested origin, select or pair a device, or fix the browser command.
+  Observed: to observe. Scope: general. Evaluation: browser protocol and gateway tests.
+
 - 2026-12-09, commit `fix: require explicit browser sign-in confirmation`. Surface:
   `browser/tools.rs` `connect`. Change: report when the user declines sign-in and ask the
   caller to continue without connecting the service. Rationale: a decline is final for this

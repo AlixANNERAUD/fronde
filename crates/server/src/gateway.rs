@@ -67,6 +67,17 @@ const UNAVAILABLE: &str =
 
 type Refusal = (StatusCode, &'static str);
 
+enum PreparationFailure {
+    Refused(Refusal),
+    Browser(Failure),
+}
+
+impl From<Refusal> for PreparationFailure {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
 enum Outbound {
     Direct(reqwest::RequestBuilder),
     Browser(BrowserRequest),
@@ -221,11 +232,18 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
                 }
             }
         }
-        Err((status, message)) => {
+        Err(error) => {
             if let Some(capture) = &capture {
                 capture.read_refused_body(body).await;
             }
-            refusal(capture, status, message).await
+            match error {
+                PreparationFailure::Refused((status, message)) => {
+                    refusal(capture, status, message).await
+                }
+                PreparationFailure::Browser(error) => {
+                    refusal(capture, browser::refusal_status(&error), error.hint()).await
+                }
+            }
         }
     }
 }
@@ -233,8 +251,9 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
 async fn refusal(
     capture: Option<WriteJournal>,
     status: StatusCode,
-    message: &'static str,
+    message: impl Into<String>,
 ) -> Response {
+    let message = message.into();
     if let Some(capture) = capture {
         capture.finish(status, message.to_owned()).await;
     }
@@ -255,7 +274,7 @@ impl Gateway {
         thread: Option<i64>,
         write: bool,
         bearer_authenticated: bool,
-    ) -> Result<Outbound, Refusal> {
+    ) -> Result<Outbound, PreparationFailure> {
         let database_error = (
             StatusCode::SERVICE_UNAVAILABLE,
             "Check the node database before retrying.",
@@ -282,7 +301,8 @@ impl Gateway {
             return Err((
                 StatusCode::FORBIDDEN,
                 "This service permits GET and HEAD. Use a read method.",
-            ));
+            )
+                .into());
         }
 
         let origin =
@@ -326,7 +346,7 @@ impl Gateway {
                         headers,
                     }));
                 }
-                Err(Failure::Disconnected) => {
+                Err(error @ (Failure::Disconnected | Failure::NoPairedDevice)) => {
                     // An explicit choice of device must not silently change transport.
                     if device.is_none() {
                         fallback =
@@ -340,13 +360,10 @@ impl Gateway {
                         self.cards
                             .disconnected(thread.map(ThreadId), target.service, false)
                             .await;
-                        return Err((
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            crate::browser::DISCONNECTED,
-                        ));
+                        return Err(PreparationFailure::Browser(error));
                     }
                 }
-                Err(error) => return Err((browser::refusal_status(&error), error.hint())),
+                Err(error) => return Err(PreparationFailure::Browser(error)),
             }
         }
         if write {
