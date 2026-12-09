@@ -1,7 +1,8 @@
 # Browser devices
 
 The extension opens a WebSocket on `/ws/browser`. A reverse proxy must pass upgrades
-on this path. A pairing code lasts ten minutes and works once. Creating a code replaces
+on this path. The extension connects to the node's address. A
+[central](central.md) does not relay this WebSocket. A pairing code lasts ten minutes and works once. Creating a code replaces
 the previous code. Fronde stores the device identifier, name, browser, extension version
 and token digest in `fronde.db`. Revocation closes the connection and rejects later
 connections from that device.
