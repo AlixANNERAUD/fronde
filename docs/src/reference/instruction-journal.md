@@ -510,6 +510,14 @@ the history gives no reason, the entry says so.
 
 ## Agent cannot recover from a failed browser request
 
+- 2026-12-09, commit `fix: check browser leases and cookie fallback before sending`. Surface:
+  `gateway.rs` and `browser/tools.rs`. Change: refuse requests that need browser credentials
+  when the browser is offline, tell callers to export cookies again after a fallback returns
+  401, and tell callers to use a different service name for a conflicting origin. Rationale:
+  these failures need different actions. Expected: connect the browser, export cookies, or
+  change the service name as appropriate. Observed: to observe. Scope: general. Evaluation:
+  `browser_service_connects_imports_cookies_and_journals_writes`.
+
 - 2026-12-09, commit `fix: save browser files on the command line`. Surface: `browser/tools.rs`
   tool descriptions. Change: say how to save screenshots and downloads and obtain their paths.
   Rationale: binary data can fill the tool output. Expected: use the command-line client and read

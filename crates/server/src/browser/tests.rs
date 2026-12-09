@@ -278,6 +278,38 @@ master_key = { file = "master.key" }
         };
         tokio::spawn(async move { hub.registry.call_as(&context, tool, arguments).await })
     };
+    services::save(
+        &database,
+        &backends,
+        AllowedOrigin {
+            service: "shop".into(),
+            authority: "shop.example".into(),
+            origin: origin.into(),
+            operations: None,
+        },
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let conflict = call(
+        "services_connect",
+        json!({
+            "service": "shop", "start": "http://shop.example/login",
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(conflict.is_error);
+    assert!(
+        conflict
+            .value
+            .as_str()
+            .unwrap()
+            .contains("different service name")
+    );
+
     let connect = call(
         "services_connect",
         json!({
@@ -288,7 +320,10 @@ master_key = { file = "master.key" }
         .await
         .unwrap()
         .unwrap();
-    assert!(matches!(message, Card::Form { message, .. } if message.starts_with("Connecter shop")));
+    assert!(
+        matches!(message, Card::Form { message, .. } if message.starts_with("Connecter shop")
+        && message.contains("actuellement une connexion directe"))
+    );
     let sign_in = read_frame(&mut socket).await;
     assert_eq!(sign_in["type"], "sign_in");
     assert_eq!(sign_in["url"], "https://shop.example/sign-in");
@@ -342,6 +377,22 @@ master_key = { file = "master.key" }
     assert!(declined.value.as_str().unwrap().contains("user declined"));
     assert!(services::find(&database, "other").await.unwrap().is_none());
 
+    let insecure = "http://insecure.example";
+    services::save(
+        &database,
+        &backends,
+        AllowedOrigin {
+            service: "shop".into(),
+            authority: "insecure.example".into(),
+            origin: insecure.into(),
+            operations: None,
+        },
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
     let export = call("services_export_cookies", json!({"service":"shop"}));
     let export_cookies = read_frame(&mut socket).await;
     assert_eq!(export_cookies["type"], "export_cookies");
@@ -352,18 +403,37 @@ master_key = { file = "master.key" }
             "type":"result", "id":export_cookies["id"], "ok":true, "value": {
                 "cookies": [{"name":"session", "value":"test-cookie", "domain":"shop.example",
                              "path":"/orders", "secure":true, "host_only":true,
-                             "http_only":true, "same_site":"lax"}]
+                             "http_only":true, "same_site":"lax"},
+                            {"name":"dropped", "value":"invalid value", "domain":"shop.example",
+                             "path":"/", "secure":true, "host_only":true}]
             },
         }),
     )
     .await;
-    assert!(!export.await.unwrap().is_error);
+    let export = export.await.unwrap();
+    assert!(!export.is_error);
+    assert_eq!(
+        export.value,
+        json!({"service":"shop", "cookies":1, "dropped":1, "skipped_origins":[insecure]})
+    );
     let address_url = reqwest::Url::parse("https://shop.example/orders").unwrap();
     let cookie = imported_header(&database, Some(&backends), &allowed, &address_url)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(cookie, "session=test-cookie");
+
+    let denied = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap()
+        .post(format!("http://{address}/s/shop/shop.example/orders"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert!(denied.text().await.unwrap().contains("fronde lease"));
 
     services::save(
         &database,
@@ -436,11 +506,14 @@ master_key = { file = "master.key" }
     );
     assert_eq!(response.text().await.unwrap(), "order updated");
     let entries = journal::page(&database, "shop", None, 0).await.unwrap();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "/orders?page=2");
-    assert_eq!(entries[0].status, Some(201));
-    assert_eq!(entries[0].request_body, "update order");
-    assert_eq!(entries[0].response_body, "order updated");
+    assert_eq!(entries.len(), 2);
+    let entry = entries
+        .iter()
+        .find(|entry| entry.path == "/orders?page=2")
+        .unwrap();
+    assert_eq!(entry.status, Some(201));
+    assert_eq!(entry.request_body, "update order");
+    assert_eq!(entry.response_body, "order updated");
 
     let redirect = "https://account.example";
     services::save(
@@ -556,7 +629,7 @@ master_key = { file = "master.key" }
         assert_eq!(response.text().await.unwrap(), unknown);
     }
     let entries = journal::page(&database, "shop", None, 0).await.unwrap();
-    assert_eq!(entries.len(), 4);
+    assert_eq!(entries.len(), 5);
     assert_eq!(
         entries
             .iter()
@@ -577,8 +650,86 @@ master_key = { file = "master.key" }
             .await
             .unwrap()
             .len(),
-        4
+        5
     );
+    let site = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::header("cookie", "session=offline"))
+        .and(wiremock::matchers::method("GET"))
+        .respond_with(wiremock::ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&site)
+        .await;
+    let service_origin = Origin::parse(&site.uri()).unwrap();
+    let stored = AllowedOrigin {
+        service: "offline".into(),
+        authority: service_origin.authority(),
+        origin: service_origin.to_string(),
+        operations: None,
+    };
+    services::save(
+        &database,
+        &backends,
+        stored.clone(),
+        Some("allow"),
+        Some("browser"),
+        None,
+    )
+    .await
+    .unwrap();
+    cookies::save(
+        &database,
+        &backends,
+        "offline",
+        vec![stored],
+        json!({
+            "cookies": [{"name": "session", "value": "offline", "domain": "127.0.0.1",
+                         "path": "/", "secure": false, "host_only": true}]
+        }),
+    )
+    .await
+    .unwrap();
+    let endpoint = format!("http://{address}/s/offline/{}", service_origin.authority());
+    let client = reqwest::Client::new();
+    let response = client
+        .get(&endpoint)
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        response.headers()["fronde-service-hint"],
+        "Export the service cookies again."
+    );
+    let with_authorization = client
+        .get(format!(
+            "http://{address}/s/{token}/offline/{}",
+            service_origin.authority()
+        ))
+        .bearer_auth("site-token");
+    let with_query = client
+        .get(format!("{endpoint}?value=%7B%7Bfronde%3Atoken%7D%7D"))
+        .bearer_auth(token);
+    let with_body = client
+        .post(&endpoint)
+        .bearer_auth(token)
+        .body("{{fronde:token}}");
+    let with_header = client
+        .get(&endpoint)
+        .bearer_auth(token)
+        .header("x-value", "{{fronde:token}}");
+    for request in [with_authorization, with_query, with_body, with_header] {
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            response
+                .text()
+                .await
+                .unwrap()
+                .contains("browser placeholder")
+        );
+    }
+    site.verify().await;
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
 }

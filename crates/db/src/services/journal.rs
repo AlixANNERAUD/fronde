@@ -2,7 +2,9 @@ use crate::{DatabaseConnection, begin_write};
 use chrono::{DateTime, TimeDelta, Utc};
 use fronde_entity::{service_journal, service_leases, services};
 use sea_orm::sea_query::{Expr, OnConflict};
-use sea_orm::{ColumnTrait, EntityTrait, ExprTrait, QueryFilter, QueryOrder, QuerySelect, Set};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+};
 
 pub use service_journal::Model as Entry;
 
@@ -61,6 +63,15 @@ pub async fn open_lease(
 
 /// Check the current policy and spend a write in one transaction. A request spends its write
 /// before it leaves Fronde. A failed connection may still have sent part of a request.
+pub async fn check_write(
+    db: &DatabaseConnection,
+    service: &str,
+    thread: Option<i64>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<WriteAccess> {
+    write_access(db, service, thread, now, false).await
+}
+
 pub async fn authorize_write(
     db: &DatabaseConnection,
     service: &str,
@@ -68,44 +79,53 @@ pub async fn authorize_write(
     now: DateTime<Utc>,
 ) -> anyhow::Result<WriteAccess> {
     let transaction = begin_write(db).await?;
-    let Some(settings) = services::Entity::find_by_id(service)
-        .one(&transaction)
-        .await?
-    else {
+    let access = write_access(&transaction, service, thread, now, true).await?;
+    transaction.commit().await?;
+    Ok(access)
+}
+
+async fn write_access(
+    db: &impl ConnectionTrait,
+    service: &str,
+    thread: Option<i64>,
+    now: DateTime<Utc>,
+    spend: bool,
+) -> anyhow::Result<WriteAccess> {
+    let Some(settings) = services::Entity::find_by_id(service).one(db).await? else {
         return Ok(WriteAccess::Missing);
     };
-    let access = match (settings.policy.as_str(), thread) {
+    Ok(match (settings.policy.as_str(), thread) {
         ("allow", _) => WriteAccess::Allowed,
         ("lease", Some(thread)) => {
-            let spent = service_leases::Entity::update_many()
-                .col_expr(
-                    service_leases::Column::Remaining,
-                    Expr::col(service_leases::Column::Remaining).sub(1),
-                )
-                .filter(service_leases::Column::Service.eq(service))
-                .filter(service_leases::Column::Thread.eq(thread))
-                .filter(service_leases::Column::Remaining.gt(0))
-                .filter(service_leases::Column::ExpiresAt.gt(now))
-                .exec(&transaction)
-                .await?;
-            if spent.rows_affected == 1 {
-                WriteAccess::Allowed
-            } else {
-                match service_leases::Entity::find_by_id((service.to_owned(), thread))
-                    .one(&transaction)
-                    .await?
-                {
-                    Some(lease) if lease.expires_at <= now => WriteAccess::LeaseExpired,
-                    Some(_) => WriteAccess::LeaseSpent,
-                    None => WriteAccess::LeaseRequired,
+            if spend {
+                let spent = service_leases::Entity::update_many()
+                    .col_expr(
+                        service_leases::Column::Remaining,
+                        Expr::col(service_leases::Column::Remaining).sub(1),
+                    )
+                    .filter(service_leases::Column::Service.eq(service))
+                    .filter(service_leases::Column::Thread.eq(thread))
+                    .filter(service_leases::Column::Remaining.gt(0))
+                    .filter(service_leases::Column::ExpiresAt.gt(now))
+                    .exec(db)
+                    .await?;
+                if spent.rows_affected == 1 {
+                    return Ok(WriteAccess::Allowed);
                 }
+            }
+            match service_leases::Entity::find_by_id((service.to_owned(), thread))
+                .one(db)
+                .await?
+            {
+                Some(lease) if lease.expires_at <= now => WriteAccess::LeaseExpired,
+                Some(lease) if !spend && lease.remaining > 0 => WriteAccess::Allowed,
+                Some(_) => WriteAccess::LeaseSpent,
+                None => WriteAccess::LeaseRequired,
             }
         }
         ("lease", None) => WriteAccess::LeaseRequired,
         _ => WriteAccess::ReadOnly,
-    };
-    transaction.commit().await?;
-    Ok(access)
+    })
 }
 
 pub async fn start(

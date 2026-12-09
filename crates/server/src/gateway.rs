@@ -78,8 +78,14 @@ impl From<Refusal> for PreparationFailure {
     }
 }
 
+const COOKIE_FALLBACK_HINT: &str = "Open the paired browser to send requests with an Authorization header or a browser placeholder.";
+const EXPORT_COOKIES_HINT: &str = "Export the service cookies again.";
+
 enum Outbound {
-    Direct(reqwest::RequestBuilder),
+    Direct {
+        request: reqwest::RequestBuilder,
+        cookie_fallback: bool,
+    },
     Browser(BrowserRequest),
 }
 
@@ -179,8 +185,32 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
         )
         .await
     {
-        Ok(Outbound::Direct(outbound)) => {
-            let outbound = stream_request(outbound, body, capture.as_ref());
+        Ok(Outbound::Direct {
+            request,
+            cookie_fallback,
+        }) => {
+            let outbound = if cookie_fallback {
+                let bytes = match BrowserRequest::upload(body, capture.as_ref()).await {
+                    Ok(bytes) => bytes,
+                    Err((status, message)) => return refusal(capture, status, message).await,
+                };
+                if contains_placeholder(&bytes) {
+                    return refusal(
+                        capture,
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        COOKIE_FALLBACK_HINT,
+                    )
+                    .await;
+                }
+                if capture.is_some()
+                    && let Err((status, message)) = gateway.authorize(service, thread, true).await
+                {
+                    return refusal(capture, status, message).await;
+                }
+                request.body(bytes)
+            } else {
+                stream_request(request, body, capture.as_ref())
+            };
             match outbound.send().await {
                 Ok(response) if response.status() == StatusCode::SWITCHING_PROTOCOLS => {
                     if let Some(capture) = capture {
@@ -190,11 +220,24 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
                     }
                     (StatusCode::BAD_GATEWAY, UNAVAILABLE).into_response()
                 }
-                Ok(response) => relay(response, &format!("{route}/{authority}"), capture),
+                Ok(response) => relay(
+                    response,
+                    &format!("{route}/{authority}"),
+                    capture,
+                    cookie_fallback,
+                ),
                 Err(_) => refusal(capture, StatusCode::BAD_GATEWAY, UNAVAILABLE).await,
             }
         }
         Ok(Outbound::Browser(outbound)) => {
+            if capture.is_some()
+                && let Err((status, message)) = gateway.authorize(service, thread, false).await
+            {
+                if let Some(capture) = &capture {
+                    capture.read_refused_body(body).await;
+                }
+                return refusal(capture, status, message).await;
+            }
             let bytes = match BrowserRequest::upload(body, capture.as_ref()).await {
                 Ok(bytes) => bytes,
                 Err((status, message)) => return refusal(capture, status, message).await,
@@ -209,7 +252,7 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
                 return refusal(capture, browser::refusal_status(&error), error.hint()).await;
             }
             if capture.is_some()
-                && let Err((status, message)) = gateway.authorize(service, thread).await
+                && let Err((status, message)) = gateway.authorize(service, thread, true).await
             {
                 return refusal(capture, status, message).await;
             }
@@ -352,9 +395,7 @@ impl Gateway {
                         fallback =
                             imported_header(&self.database, self.backends.as_ref(), &allowed, &url)
                                 .await
-                                .map_err(|_| {
-                                    (StatusCode::BAD_GATEWAY, "Export the service cookies again.")
-                                })?;
+                                .map_err(|_| (StatusCode::BAD_GATEWAY, EXPORT_COOKIES_HINT))?;
                     }
                     if fallback.is_none() {
                         self.cards
@@ -366,8 +407,18 @@ impl Gateway {
                 Err(error) => return Err(PreparationFailure::Browser(error)),
             }
         }
-        if write {
-            self.authorize(target.service, thread).await?;
+        let cookie_fallback = fallback.is_some();
+        if cookie_fallback
+            && ((!bearer_authenticated && headers.contains_key(header::AUTHORIZATION))
+                || contains_placeholder(target.path.as_bytes())
+                || headers
+                    .values()
+                    .any(|value| contains_placeholder(value.as_bytes())))
+        {
+            return Err((StatusCode::SERVICE_UNAVAILABLE, COOKIE_FALLBACK_HINT).into());
+        }
+        if write && !cookie_fallback {
+            self.authorize(target.service, thread, true).await?;
         }
 
         let credential_error = (StatusCode::BAD_GATEWAY, UPSTREAM_HINT);
@@ -396,21 +447,31 @@ impl Gateway {
             )
         });
         headers.extend(credentials);
-        Ok(Outbound::Direct(
-            client.request(request.method.clone(), url).headers(headers),
-        ))
+        Ok(Outbound::Direct {
+            request: client.request(request.method.clone(), url).headers(headers),
+            cookie_fallback,
+        })
     }
 
-    async fn authorize(&self, service: &str, thread: Option<i64>) -> Result<(), Refusal> {
+    async fn authorize(
+        &self,
+        service: &str,
+        thread: Option<i64>,
+        spend: bool,
+    ) -> Result<(), Refusal> {
         use journal::WriteAccess;
-        match journal::authorize_write(&self.database, service, thread, Utc::now())
-            .await
-            .map_err(|_| {
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Check the node database before retrying.",
-                )
-            })? {
+        let now = Utc::now();
+        let access = if spend {
+            journal::authorize_write(&self.database, service, thread, now).await
+        } else {
+            journal::check_write(&self.database, service, thread, now).await
+        };
+        match access.map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Check the node database before retrying.",
+            )
+        })? {
             WriteAccess::Allowed => Ok(()),
             WriteAccess::LeaseRequired => Err((StatusCode::FORBIDDEN, LEASE_HINT)),
             WriteAccess::LeaseExpired => Err((StatusCode::FORBIDDEN, EXPIRED_LEASE_HINT)),
@@ -425,6 +486,21 @@ impl Gateway {
             )),
         }
     }
+}
+
+fn contains_placeholder(bytes: &[u8]) -> bool {
+    [
+        b"{{fronde:".as_slice(),
+        b"{{fronde%3a",
+        b"%7b%7bfronde:",
+        b"%7b%7bfronde%3a",
+    ]
+    .into_iter()
+    .any(|prefix| {
+        bytes
+            .windows(prefix.len())
+            .any(|part| part.eq_ignore_ascii_case(prefix))
+    })
 }
 
 fn stream_request(
@@ -602,9 +678,20 @@ fn response_headers(
     headers
 }
 
-fn relay(upstream: reqwest::Response, route: &str, journal: Option<WriteJournal>) -> Response {
+fn relay(
+    upstream: reqwest::Response,
+    route: &str,
+    journal: Option<WriteJournal>,
+    cookie_fallback: bool,
+) -> Response {
     let status = upstream.status();
-    let headers = response_headers(status, upstream.headers().clone(), upstream.url(), route);
+    let mut headers = response_headers(status, upstream.headers().clone(), upstream.url(), route);
+    if cookie_fallback && status == StatusCode::UNAUTHORIZED {
+        headers.insert(
+            "fronde-service-hint",
+            HeaderValue::from_static(EXPORT_COOKIES_HINT),
+        );
+    }
     let (send, receive) = mpsc::channel::<Result<Bytes, io::Error>>(1);
     tokio::spawn(async move {
         let mut upstream = upstream.bytes_stream();

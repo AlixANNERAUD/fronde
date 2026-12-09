@@ -391,12 +391,20 @@ impl Browser {
         let Ok(existing) = services::list(&self.database).await else {
             return ToolOutput::error(DATABASE_HINT);
         };
-        let origins: Vec<_> = existing
+        let current = existing
             .into_iter()
-            .filter(|(service, _)| service.name == args.service)
-            .flat_map(|(_, origins)| origins)
-            .map(|origin| origin.origin)
-            .collect();
+            .find(|(service, _)| service.name == args.service);
+        let switches_to_browser = current
+            .as_ref()
+            .is_some_and(|(service, _)| service.via == "direct");
+        let origins = current.map_or_else(Vec::new, |(_, origins)| origins);
+        if origins
+            .iter()
+            .any(|origin| origin.authority == allowed.authority && origin.origin != allowed.origin)
+        {
+            return ToolOutput::error(services::OriginConflict.to_string());
+        }
+        let origins: Vec<_> = origins.into_iter().map(|origin| origin.origin).collect();
         let connection = match self.connection(args.device.as_deref()).await {
             Ok(connection) => connection,
             Err(error) => {
@@ -408,9 +416,14 @@ impl Browser {
                 return ToolOutput::error(error.hint());
             }
         };
+        let transport = if switches_to_browser {
+            "\n\nCe service utilise actuellement une connexion directe. Si tu confirmes, il utilisera le navigateur."
+        } else {
+            ""
+        };
         let card = confirmation(
             format!(
-                "Connecter {}\n\nOuvre la demande dans l’extension Fronde pour te connecter à {origin}. Confirme ici ou dans l’extension quand tu as terminé.",
+                "Connecter {}\n\nOuvre la demande dans l’extension Fronde pour te connecter à {origin}. Confirme ici ou dans l’extension quand tu as terminé.{transport}",
                 args.service
             ),
             "Confirmer la connexion",
@@ -465,6 +478,9 @@ impl Browser {
             Ok(()) => ToolOutput::ok(json!({
                 "service": args.service, "via": "browser", "origin": origin.to_string(), "tab": tab
             })),
+            Err(error) if error.is::<services::OriginConflict>() => {
+                ToolOutput::error(services::OriginConflict.to_string())
+            }
             Err(_) => ToolOutput::error(DATABASE_HINT),
         }
     }
@@ -486,35 +502,50 @@ impl Browser {
         let Some(origins) = origins.filter(|origins| !origins.is_empty()) else {
             return ToolOutput::error("Choose a browser service from fronde services ls.");
         };
-        let connection = match self.connection(args.device.as_deref()).await {
-            Ok(connection) => connection,
-            Err(error) => {
-                if matches!(error, Failure::Disconnected) {
-                    cards
-                        .disconnected(thread_of(context), &args.service, false)
-                        .await;
+        let requested: Vec<_> = origins
+            .iter()
+            .filter(|origin| {
+                Origin::parse(&origin.origin).is_ok_and(|origin| origin.carries_credentials())
+            })
+            .map(|origin| &origin.origin)
+            .collect();
+        let value = if requested.is_empty() {
+            json!({"cookies": []})
+        } else {
+            let connection = match self.connection(args.device.as_deref()).await {
+                Ok(connection) => connection,
+                Err(error) => {
+                    if matches!(error, Failure::Disconnected) {
+                        cards
+                            .disconnected(thread_of(context), &args.service, false)
+                            .await;
+                    }
+                    return ToolOutput::error(error.hint());
                 }
-                return ToolOutput::error(error.hint());
+            };
+            let request = json!({
+                "type": "export_cookies", "service": args.service,
+                "origins": requested,
+            });
+            let result = tokio::select! {
+                result = connection.call(request, APPROVAL_TIME) => result,
+                () = context.cancelled.cancelled() => return ToolOutput::error("The call ended. Ask again if the user needs offline access."),
+            };
+            match result {
+                Ok(value) => value,
+                Err(error) => return ToolOutput::error(error.hint()),
             }
         };
-        let request = json!({
-            "type": "export_cookies", "service": args.service,
-            "origins": origins.iter().map(|origin| &origin.origin).collect::<Vec<_>>(),
-        });
-        let result = tokio::select! {
-            result = connection.call(request, APPROVAL_TIME) => result,
-            () = context.cancelled.cancelled() => return ToolOutput::error("The call ended. Ask again if the user needs offline access."),
-        };
-        match result {
-            Err(error) => ToolOutput::error(error.hint()),
-            Ok(value) => {
-                match cookies::save(&self.database, backends, &args.service, origins, value).await {
-                    Ok(count) => ToolOutput::ok(json!({"service": args.service, "cookies": count})),
-                    Err(_) => ToolOutput::error(
-                        "Check the service origins and the node secret store, then export again.",
-                    ),
-                }
-            }
+        match cookies::save(&self.database, backends, &args.service, origins, value).await {
+            Ok(summary) => ToolOutput::ok(json!({
+                "service": args.service,
+                "cookies": summary.cookies,
+                "dropped": summary.dropped,
+                "skipped_origins": summary.skipped_origins,
+            })),
+            Err(_) => ToolOutput::error(
+                "Check the service origins and the node secret store, then export again.",
+            ),
         }
     }
 }

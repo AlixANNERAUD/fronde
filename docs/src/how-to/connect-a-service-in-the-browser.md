@@ -15,9 +15,9 @@
 
 For a bank, add `--bank` to set the service to read-only. Use `fronde services ls` to
 find the host and port for the gateway. If several browsers are connected, copy the device
-identifier from `/auth/browser` and pass `--device <identifier>`. Confirmation in the
-extension returns the tab number. After confirmation in the chat, run `fronde run browser_tabs`
-to find the tab. To add an API origin to the service, run this command:
+identifier from `/auth/browser` and pass `--device <identifier>`. The command returns
+the tab number after confirmation. If the service uses a direct connection, confirmation
+switches it to the browser. To add an API origin to the service, run this command:
 
 ```sh
 fronde services add <service> --origin <url> --credential none

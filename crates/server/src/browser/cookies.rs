@@ -1,6 +1,6 @@
 //! Cookies exported by explicit approval in the extension.
 
-use anyhow::{Context as _, ensure};
+use anyhow::Context as _;
 use axum::http::HeaderValue;
 use fronde_db::DatabaseConnection;
 use fronde_db::master_key::Backends;
@@ -71,15 +71,23 @@ impl Cookie {
     }
 }
 
+#[derive(Serialize)]
+pub(super) struct ExportSummary {
+    pub cookies: usize,
+    pub dropped: usize,
+    pub skipped_origins: Vec<String>,
+}
+
 pub(super) async fn save(
     database: &DatabaseConnection,
     backends: &Backends,
     service: &str,
     origins: Vec<AllowedOrigin>,
     value: Value,
-) -> anyhow::Result<usize> {
+) -> anyhow::Result<ExportSummary> {
     let mut exported: Export = serde_json::from_value(value)
         .map_err(|_| anyhow::anyhow!("Export the cookies again with an up-to-date extension."))?;
+    let received = exported.cookies.len();
     let now = chrono::Utc::now().timestamp() as f64;
     let session_expiry = now + 86_400.0;
     for cookie in &mut exported.cookies {
@@ -89,22 +97,39 @@ pub(super) async fn save(
         .cookies
         .retain(|cookie| cookie.valid() && cookie.expires.is_some_and(|at| at > now));
     let mut entries = Vec::new();
+    let mut skipped_origins = Vec::new();
+    let mut saved = vec![false; exported.cookies.len()];
     for allowed in origins {
         let origin = Origin::parse(&allowed.origin)?;
-        ensure!(
-            origin.carries_credentials(),
-            "Use HTTPS or loopback to import cookies."
-        );
+        if !origin.carries_credentials() {
+            skipped_origins.push(allowed.origin);
+            continue;
+        }
         let matching: Vec<_> = exported
             .cookies
             .iter()
-            .filter(|cookie| cookie.matches_origin(&origin))
+            .zip(&mut saved)
+            .filter_map(|(cookie, saved)| {
+                if cookie.matches_origin(&origin) {
+                    *saved = true;
+                    Some(cookie)
+                } else {
+                    None
+                }
+            })
             .collect();
         let sealed: SecretString = serde_json::to_string(&matching)?.into();
         entries.push((allowed, sealed));
     }
-    browser_cookies::save(database, backends, service, &entries).await?;
-    Ok(exported.cookies.len())
+    if !entries.is_empty() {
+        browser_cookies::save(database, backends, service, &entries).await?;
+    }
+    let cookies = saved.into_iter().filter(|saved| *saved).count();
+    Ok(ExportSummary {
+        cookies,
+        dropped: received - cookies,
+        skipped_origins,
+    })
 }
 
 pub(crate) async fn imported_header(

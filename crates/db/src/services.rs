@@ -125,6 +125,18 @@ async fn load_credential(
     Ok(Some(sealed.open(&key)?))
 }
 
+#[derive(Debug)]
+pub struct OriginConflict;
+
+impl std::fmt::Display for OriginConflict {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .write_str("Use a different service name for another origin with the same authority.")
+    }
+}
+
+impl std::error::Error for OriginConflict {}
+
 /// Save the approved origin, credentials and settings together.
 pub async fn save(
     db: &DatabaseConnection,
@@ -153,12 +165,12 @@ pub async fn save(
         service_origins::Entity::find_by_id((allowed.service.clone(), allowed.authority.clone()))
             .one(&transaction)
             .await?;
-    ensure!(
-        existing
-            .as_ref()
-            .is_none_or(|row| row.origin == allowed.origin),
-        "Use a different service name for another origin with the same authority."
-    );
+    if existing
+        .as_ref()
+        .is_some_and(|row| row.origin != allowed.origin)
+    {
+        return Err(OriginConflict.into());
+    }
     services::Entity::insert(services::ActiveModel {
         name: Set(allowed.service.clone()),
         policy: Set(next_policy.to_owned()),
