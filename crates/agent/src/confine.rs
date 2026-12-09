@@ -226,12 +226,27 @@ impl Confine {
         if let Some(sandbox) = &mut policy.sandbox {
             let workspace = write_grant(&spec.cwd, &self.protected)?;
             if spec.read_only_workspace {
-                push(&mut sandbox.read, workspace);
+                push(&mut sandbox.read, workspace.clone());
             } else {
-                push(&mut sandbox.write, workspace);
+                push(&mut sandbox.write, workspace.clone());
             }
             for dir in [&spec.home].into_iter().chain(&spec.write) {
                 push(&mut sandbox.write, write_grant(dir, &self.protected)?);
+            }
+            // Landlock rules add up: a write grant on the workspace, inside it or around it
+            // would make a read-only workspace writable.
+            if spec.read_only_workspace
+                && let Some(overlap) = sandbox
+                    .write
+                    .iter()
+                    .find(|grant| grant.starts_with(&workspace) || workspace.starts_with(grant))
+            {
+                bail!(
+                    "the agent may write {}, which overlaps its read-only workspace {}: keep \
+                     the thread's home and its account's Codex home outside the workspace",
+                    overlap.display(),
+                    workspace.display()
+                );
             }
         }
         for (name, _) in &env {
@@ -1179,6 +1194,23 @@ mod tests {
         assert!(sandbox.read.contains(&workspace));
         assert!(!sandbox.write.contains(&workspace));
         assert!(sandbox.write.contains(&spec.home.canonicalize().unwrap()));
+    }
+
+    #[test]
+    fn a_write_grant_inside_a_read_only_workspace_is_refused() {
+        let data = data();
+        let inside = data.path().join("agent/output");
+        std::fs::create_dir_all(&inside).unwrap();
+        let spec = AgentSpec {
+            read_only_workspace: true,
+            write: vec![inside],
+            ..spec(&data, Vec::new())
+        };
+        let error = confine(true).command(&spec).unwrap_err().to_string();
+        assert!(
+            error.contains("overlaps its read-only workspace"),
+            "{error}"
+        );
     }
 
     #[test]

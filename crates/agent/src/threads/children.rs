@@ -1042,7 +1042,8 @@ impl Threads {
             bail!(Delegation::MixedTeamRoute);
         }
         // A team route takes its provider from the team policy, and `team_route` skips every
-        // provider that `providers()` does not list. A follow-up keeps its parent's provider.
+        // provider that `providers()` does not list. A follow-up also takes its route from
+        // `team_route`.
         if child.kind.is_none()
             && follow_up.is_none()
             && !self.providers().contains(&requested_provider)
