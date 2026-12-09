@@ -33,7 +33,12 @@ impl Cards {
         }
     }
 
-    pub(crate) async fn disconnected(&self, thread: Option<ThreadId>, service: &str) {
+    pub(crate) async fn disconnected(
+        &self,
+        thread: Option<ThreadId>,
+        service: &str,
+        write_outcome_unknown: bool,
+    ) {
         let Some(requests) = &self.requests else {
             return;
         };
@@ -41,11 +46,16 @@ impl Cards {
             || fronde_hub::mcp::TOPIC.to_owned(),
             fronde_agent::threads::topic_of,
         );
-        let client_request_id = Some(format!("browser-disconnected-{topic}-{service}"));
+        let client_request_id = Some(format!(
+            "browser-disconnected-{topic}-{service}-{write_outcome_unknown}"
+        ));
+        let instruction = if write_outcome_unknown {
+            "Le site a peut-être appliqué cette écriture. Vérifie son état avant de renvoyer la requête."
+        } else {
+            "Ouvre le navigateur appairé, puis relance la requête."
+        };
         let card = confirmation(
-            format!(
-                "Ouvre ton navigateur pour que Fronde accède à {service}\n\nOuvre le navigateur appairé, puis relance la requête."
-            ),
+            format!("Ouvre ton navigateur pour que Fronde accède à {service}\n\n{instruction}"),
             "Compris",
         );
         let _ = requests
@@ -366,7 +376,9 @@ impl Browser {
             Ok(connection) => connection,
             Err(error) => {
                 if matches!(error, Failure::Disconnected) {
-                    cards.disconnected(thread_of(context), &args.service).await;
+                    cards
+                        .disconnected(thread_of(context), &args.service, false)
+                        .await;
                 }
                 return ToolOutput::error(error.hint());
             }
@@ -447,7 +459,9 @@ impl Browser {
             Ok(connection) => connection,
             Err(error) => {
                 if matches!(error, Failure::Disconnected) {
-                    cards.disconnected(thread_of(context), &args.service).await;
+                    cards
+                        .disconnected(thread_of(context), &args.service, false)
+                        .await;
                 }
                 return ToolOutput::error(error.hint());
             }

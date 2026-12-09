@@ -11,6 +11,7 @@ use reqwest::Url;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub(super) struct BrowserRequest {
@@ -64,9 +65,28 @@ impl BrowserRequest {
     }
 
     pub(super) async fn fetch(
-        self,
+        &self,
         bytes: Bytes,
         route: &str,
+    ) -> Result<(StatusCode, HeaderMap, Vec<u8>), Failure> {
+        let dispatched = Arc::new(AtomicBool::new(false));
+        let result = self.fetch_once(bytes, route, dispatched.clone()).await;
+        result.map_err(|error| {
+            if !matches!(self.method, Method::GET | Method::HEAD)
+                && dispatched.load(Ordering::Relaxed)
+            {
+                Failure::WriteOutcomeUnknown(Box::new(error))
+            } else {
+                error
+            }
+        })
+    }
+
+    async fn fetch_once(
+        &self,
+        bytes: Bytes,
+        route: &str,
+        dispatched: Arc<AtomicBool>,
     ) -> Result<(StatusCode, HeaderMap, Vec<u8>), Failure> {
         let headers: Result<Vec<_>, _> = self
             .headers
@@ -76,7 +96,7 @@ impl BrowserRequest {
         let headers = headers.map_err(|_| Failure::Invalid)?;
         let result = self
             .connection
-            .call(
+            .call_tracked(
                 json!({
                     "type": "fetch",
                     "method": self.method.as_str(),
@@ -88,6 +108,7 @@ impl BrowserRequest {
                     "timeout_ms": 60_000,
                 }),
                 Duration::from_secs(65),
+                dispatched,
             )
             .await;
         let result = match result {
@@ -168,6 +189,7 @@ pub(super) async fn reply(
 
 pub(super) fn refusal_status(error: &Failure) -> StatusCode {
     match error {
+        Failure::WriteOutcomeUnknown(error) => refusal_status(error),
         Failure::Disconnected | Failure::Ambiguous => StatusCode::SERVICE_UNAVAILABLE,
         Failure::Timeout => StatusCode::GATEWAY_TIMEOUT,
         Failure::OriginNotPermitted(_) => StatusCode::FORBIDDEN,

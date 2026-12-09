@@ -12,7 +12,8 @@ A service configured with `via = "browser"` uses the browser's session. The exte
 the owner to approve each origin. If several devices are connected, set the
 `Fronde-Browser-Device` header to the device identifier. Fronde applies the same write
 policy and journal for both transports. It spends a write after site permission and before
-sending the request. Fronde does not repeat a request after it sends it.
+sending the request. If the browser fails after dispatch starts, the gateway and the
+journal tell you to check whether the site applied the write before you send it again.
 
 Browser requests and response bodies have an 8 MiB limit. A partial response carries
 `Fronde-Response-Truncated: true`. The extension follows redirects within its own list of

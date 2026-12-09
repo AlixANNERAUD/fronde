@@ -345,6 +345,79 @@ master_key = { file = "master.key" }
     assert_eq!(entries[0].request_body, "update order");
     assert_eq!(entries[0].response_body, "order updated");
 
+    let send_write = || {
+        tokio::spawn(async move {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap()
+                .post(format!("http://{address}/s/shop/shop.example/orders"))
+                .bearer_auth(token)
+                .body("update order")
+                .send()
+                .await
+                .unwrap()
+        })
+    };
+    let unknown = "The site may have applied this write. Check it before you send it again";
+    for problem in ["permission", "outside", "disconnect"] {
+        let write = send_write();
+        let permission = read_frame(&mut socket).await;
+        assert_eq!(permission["type"], "permission");
+        write_frame(
+            &mut socket,
+            json!({"type": "result", "id": permission["id"], "ok": true, "value": {"granted": true}}),
+        )
+        .await;
+        let fetch = read_frame(&mut socket).await;
+        assert_eq!(fetch["method"], "POST");
+        let status = match problem {
+            "permission" => {
+                write_frame(
+                    &mut socket,
+                    json!({"type": "result", "id": fetch["id"], "ok": false, "error": {
+                        "code": "origin_not_permitted", "origin": origin,
+                    }}),
+                )
+                .await;
+                StatusCode::FORBIDDEN
+            }
+            "outside" => {
+                write_frame(
+                    &mut socket,
+                    json!({"type": "result", "id": fetch["id"], "ok": true, "value": {
+                        "status": 200, "url": "https://outside.example/",
+                        "headers": [], "body": "", "truncated": false,
+                    }}),
+                )
+                .await;
+                StatusCode::BAD_GATEWAY
+            }
+            _ => {
+                socket.close(None).await.unwrap();
+                let (_, card) = timeout(Duration::from_secs(5), cards.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(matches!(card, Card::Form { message, .. }
+                    if message.contains("Vérifie son état") && !message.contains("relance la requête")));
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+        };
+        let response = write.await.unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(response.text().await.unwrap(), unknown);
+    }
+    let entries = journal::page(&database, "shop", None, 0).await.unwrap();
+    assert_eq!(entries.len(), 4);
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.response_body == unknown)
+            .count(),
+        3
+    );
+
     assert!(services::remove(&database, "shop").await.unwrap());
     assert!(
         imported_header(&database, Some(&backends), &allowed, &address_url)
@@ -357,7 +430,7 @@ master_key = { file = "master.key" }
             .await
             .unwrap()
             .len(),
-        1
+        4
     );
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());

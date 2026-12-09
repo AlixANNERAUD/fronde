@@ -510,6 +510,12 @@ the history gives no reason, the entry says so.
 
 ## Agent cannot recover from a failed browser request
 
+- 2026-12-09, commit `fix: report unknown browser write outcomes`. Surface: `gateway.rs`
+  and `browser.rs`. Change: report an unknown outcome after a browser write fails after
+  dispatch starts. Rationale: a site can apply the write before the browser reports a failure.
+  Expected: check the service state before sending the write again. Observed: to observe.
+  Scope: general. Evaluation: `browser_service_connects_imports_cookies_and_journals_writes`.
+
 - 2026-12-08, commit `feat: run gateway requests, drive pages and record the network in the
   extension`. Surface: the `RequestError` messages of `extension/src`. Change: each
   error says the next step, for example "Send a \"permission\" request for it, then try again.",

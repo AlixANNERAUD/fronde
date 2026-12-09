@@ -192,7 +192,7 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
                 if matches!(error, Failure::Disconnected) {
                     gateway
                         .cards
-                        .disconnected(thread.map(ThreadId), service)
+                        .disconnected(thread.map(ThreadId), service, false)
                         .await;
                 }
                 return refusal(capture, browser::refusal_status(&error), error.hint()).await;
@@ -207,10 +207,14 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
                     browser::reply(status, headers, bytes, capture).await
                 }
                 Err(error) => {
-                    if matches!(error, Failure::Disconnected) {
+                    let unknown = matches!(
+                        &error,
+                        Failure::WriteOutcomeUnknown(cause) if matches!(**cause, Failure::Disconnected)
+                    );
+                    if unknown || matches!(error, Failure::Disconnected) {
                         gateway
                             .cards
-                            .disconnected(thread.map(ThreadId), service)
+                            .disconnected(thread.map(ThreadId), service, unknown)
                             .await;
                     }
                     refusal(capture, browser::refusal_status(&error), error.hint()).await
@@ -334,7 +338,7 @@ impl Gateway {
                     }
                     if fallback.is_none() {
                         self.cards
-                            .disconnected(thread.map(ThreadId), target.service)
+                            .disconnected(thread.map(ThreadId), target.service, false)
                             .await;
                         return Err((
                             StatusCode::SERVICE_UNAVAILABLE,

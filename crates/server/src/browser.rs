@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use subtle::ConstantTimeEq as _;
@@ -86,6 +86,7 @@ pub(super) enum Failure {
     Invalid,
     OriginNotPermitted(Option<Origin>),
     RedirectOutsideService,
+    WriteOutcomeUnknown(Box<Failure>),
     Rejected { code: String },
 }
 
@@ -104,6 +105,9 @@ impl Failure {
             Self::OriginNotPermitted(_) => "Approve the site in the Fronde extension and retry.",
             Self::RedirectOutsideService => {
                 "Use a service origin that stays within the configured origin list."
+            }
+            Self::WriteOutcomeUnknown(_) => {
+                "The site may have applied this write. Check it before you send it again"
             }
             Self::Rejected { code } => match code.as_str() {
                 "declined" => "The user declined in the browser. Continue without this action.",
@@ -124,7 +128,7 @@ impl Failure {
 
 struct PendingRequest {
     reply: oneshot::Sender<Result<Value, Failure>>,
-    dispatched: bool,
+    dispatched: Arc<AtomicBool>,
 }
 
 struct Pending<'a> {
@@ -140,7 +144,7 @@ impl Drop for Pending<'_> {
             .lock()
             .unwrap()
             .remove(&self.id)
-            .is_some_and(|request| request.dispatched)
+            .is_some_and(|request| request.dispatched.load(Ordering::Relaxed))
         {
             let _ = self.connection.cancel.send(self.id.clone());
         }
@@ -148,7 +152,16 @@ impl Drop for Pending<'_> {
 }
 
 impl Connection {
-    pub(super) async fn call(&self, mut request: Value, wait: Duration) -> Result<Value, Failure> {
+    pub(super) async fn call(&self, request: Value, wait: Duration) -> Result<Value, Failure> {
+        self.call_tracked(request, wait, Arc::default()).await
+    }
+
+    pub(super) async fn call_tracked(
+        &self,
+        mut request: Value,
+        wait: Duration,
+        dispatched: Arc<AtomicBool>,
+    ) -> Result<Value, Failure> {
         let mut shutdown = self.shutdown.subscribe();
         if *shutdown.borrow() != Shutdown::Running {
             return Err(Failure::Disconnected);
@@ -160,7 +173,7 @@ impl Connection {
             id.clone(),
             PendingRequest {
                 reply: send,
-                dispatched: false,
+                dispatched,
             },
         );
         let _pending = Pending {
@@ -168,6 +181,7 @@ impl Connection {
             id,
         };
         tokio::select! {
+            biased;
             result = timeout(wait, async {
                 self.send.send(request).await.map_err(|_| Failure::Disconnected)?;
                 receive.await.map_err(|_| Failure::Disconnected)?
@@ -200,7 +214,9 @@ impl Connection {
             _ => Err(Failure::Invalid),
         };
         let mut pending = self.pending.lock().unwrap();
-        if pending.get(&id).is_some_and(|request| request.dispatched)
+        if pending
+            .get(&id)
+            .is_some_and(|request| request.dispatched.load(Ordering::Relaxed))
             && let Some(request) = pending.remove(&id)
         {
             let _ = request.reply.send(answer);
@@ -526,18 +542,23 @@ async fn session(browser: Arc<Browser>, mut socket: WebSocket) {
                 }
                 Some(request) = queued.recv() => {
                     let id = request["id"].as_str().unwrap_or_default().to_owned();
+                    let text = request.to_string();
                     {
                         let mut pending = connection.pending.lock().unwrap();
-                        let Some(request) = pending.get_mut(&id) else {
+                        if text.len() > FRAME_LIMIT {
+                            if let Some(request) = pending.remove(&id) {
+                                let _ = request.reply.send(Err(Failure::TooLarge));
+                            }
+                            continue;
+                        }
+                        let Some(request) = pending.get(&id) else {
                             continue;
                         };
-                        request.dispatched = true;
+                        // A socket send can fail after part or all of the frame leaves the node.
+                        request.dispatched.store(true, Ordering::Relaxed);
                     }
-                    if let Err(failure) = send(&mut socket, request).await {
-                        if !matches!(failure, Failure::TooLarge) { break; }
-                        if let Some(request) = connection.pending.lock().unwrap().remove(&id) {
-                            let _ = request.reply.send(Err(failure));
-                        }
+                    if !matches!(timeout(SEND_TIMEOUT, socket.send(Message::Text(text.into()))).await, Ok(Ok(()))) {
+                        break;
                     }
                 }
             }
