@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::Rule;
-use crate::config::{Config, PROVIDERS};
+use crate::config::{Config, PROVIDERS, runs_background_turns};
 use crate::source::Tool;
 use crate::tools::{CallContext, ToolOutput, typed_tool, typed_tool_with_context};
 use crate::user::{Asking, NotShown, check_asker};
@@ -52,18 +52,26 @@ struct Schedules {
     db: DatabaseConnection,
     timezone: Tz,
     accounts: Vec<(String, String)>,
+    /// The provider of the main thread: the first of [`PROVIDERS`] with an account.
+    node_provider: &'static str,
     asking: Asking,
 }
 
 pub(crate) fn tools(db: DatabaseConnection, config: &Config, asking: Asking) -> Vec<Tool> {
+    let accounts: Vec<(String, String)> = config
+        .accounts()
+        .into_iter()
+        .map(|account| (account.name, account.provider))
+        .collect();
+    let node_provider = PROVIDERS
+        .into_iter()
+        .find(|provider| accounts.iter().any(|(_, on)| on == provider))
+        .unwrap_or(PROVIDERS[0]);
     let schedules = Arc::new(Schedules {
         db,
         timezone: config.data.timezone,
-        accounts: config
-            .accounts()
-            .into_iter()
-            .map(|account| (account.name, account.provider))
-            .collect(),
+        accounts,
+        node_provider,
         asking,
     });
     vec![
@@ -121,9 +129,14 @@ impl Schedules {
                 "give a task of 1 to 1400 characters, with no hidden characters",
             );
         }
-        let provider = proposal.provider.as_deref().unwrap_or(PROVIDERS[0]);
+        let provider = proposal.provider.as_deref().unwrap_or(self.node_provider);
         if !PROVIDERS.contains(&provider) {
             return ToolOutput::error("leave provider out to use the node's configured provider");
+        }
+        if !runs_background_turns(provider) {
+            return ToolOutput::error(
+                "Antigravity only runs turns started by the owner. Set provider to claude or codex.",
+            );
         }
         let account_label = match &proposal.account {
             Some(account)
@@ -333,6 +346,100 @@ mod tests {
         ) -> anyhow::Result<()> {
             Ok(())
         }
+    }
+
+    /// The schedule tools of a node with these `[accounts]`, and the cards they show.
+    async fn node(
+        dir: &std::path::Path,
+        accounts: &str,
+    ) -> (
+        DatabaseConnection,
+        Arc<Requests>,
+        Arc<Registry>,
+        mpsc::UnboundedReceiver<(RequestId, Option<String>)>,
+    ) {
+        let db = fronde_db::open(dir).await.unwrap();
+        let (send, shown) = mpsc::unbounded_channel();
+        let requests = Requests::open(db.clone(), Arc::new(Shown(send)))
+            .await
+            .unwrap();
+        let config: Config = toml::from_str(&format!(
+            "[server]\ntoken = {{ env = \"TEST_TOKEN\" }}\n[data]\ndir = {dir:?}\ntimezone = \"Europe/Paris\"\n{accounts}",
+        ))
+        .unwrap();
+        let registry = Arc::new(Registry::new());
+        let tools = tools(
+            db.clone(),
+            &config,
+            Asking {
+                requests: requests.clone(),
+                threads: None,
+            },
+        );
+        assert_eq!(registry.replace_source("hub", tools), 3);
+        (db, requests, registry, shown)
+    }
+
+    fn client() -> CallContext {
+        CallContext {
+            caller: Caller::Mcp("Agenda".into()),
+            topic: "conversation".into(),
+            turn: None,
+            cancelled: tokio_util::sync::CancellationToken::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn proposal_refuses_an_owner_only_provider() {
+        const REFUSAL: &str =
+            "Antigravity only runs turns started by the owner. Set provider to claude or codex.";
+        for (accounts, provider) in [
+            ("", Some("agy")),
+            // The node's provider, which a proposal without `provider` takes.
+            ("[accounts.google]\nprovider = \"agy\"\n", None),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (db, _requests, registry, mut shown) = node(dir.path(), accounts).await;
+            let mut proposal = json!({"title": "Revue", "rule": "0 9 * * 1", "task": "Lis"});
+            if let Some(provider) = provider {
+                proposal["provider"] = provider.into();
+            }
+            let out = tokio::time::timeout(
+                Duration::from_secs(10),
+                registry.call_as(&client(), PROPOSE, proposal),
+            )
+            .await
+            .expect("the refusal should not wait for approval");
+            assert!(out.is_error, "{}", out.to_text());
+            assert_eq!(out.value.as_str(), Some(REFUSAL));
+            assert!(shown.try_recv().is_err(), "no card");
+            assert_eq!(schedules::Entity::find().all(&db).await.unwrap(), []);
+        }
+    }
+
+    #[tokio::test]
+    async fn proposal_without_provider_takes_the_nodes_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_db, requests, registry, mut shown) =
+            node(dir.path(), "[accounts.openai]\nprovider = \"codex\"\n").await;
+        let call = tokio::spawn(async move {
+            let proposal = json!({"title": "Revue", "rule": "0 9 * * 1", "task": "Lis"});
+            registry.call_as(&client(), PROPOSE, proposal).await
+        });
+        let (id, _) = tokio::time::timeout(Duration::from_secs(10), shown.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let answer = Response::Form {
+            values: Default::default(),
+        };
+        requests.answer(id, answer, "alix").await.unwrap();
+        let out = tokio::time::timeout(Duration::from_secs(10), call)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!out.is_error, "{}", out.to_text());
+        assert_eq!(out.value["schedule"]["provider"], "codex");
     }
 
     #[tokio::test]

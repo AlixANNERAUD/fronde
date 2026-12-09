@@ -553,6 +553,28 @@ the history gives no reason, the entry says so.
   checks the sentence.
 
 
+## The owner asks for recurring work
+
+- 2026-12-08, schedule approval change. Surface: `guide.rs` `tool_rules` and
+  `schedules/tools.rs`. Change: point recurring tasks to `fronde schedule propose`. Describe
+  the tools for proposing, listing and removing schedules. Ask the owner to approve changes.
+  Rationale: the owner checks the task and local run times before the node saves a schedule.
+  Expected: propose a schedule when the owner asks for recurring work. Observed: to observe.
+  Scope: general. Evaluation: `schedule_changes_require_approval` checks the card flow.
+- 2026-12-08, schedule review fixes. Surface: `guide.rs` `tool_rules`, `schedules/tools.rs` and
+  the `fronde schedule` help. Change: the rule is in English, like the others, and names
+  `schedules_propose` and the shell command. The rule, the two tool descriptions and the help ask
+  for a 10-minute timeout. Rationale: the approval card closes when the call ends, and a shell
+  command usually has a shorter timeout. Expected: the card stays open until the owner answers.
+  Observed: to observe. Scope: general. Evaluation:
+  `schedule_rule_names_the_tool_and_the_command` checks that the rule is sent.
+- 2026-12-09, owner-only providers. Surface: `schedules/tools.rs` `propose`. Change: refuse a
+  schedule for Antigravity, also as the node's provider, with "Antigravity only runs turns
+  started by the owner. Set provider to claude or codex." Rationale: a scheduled run is a turn
+  that the owner does not start. Expected: the agent proposes the schedule again with `claude`
+  or `codex`. Observed: to observe. Scope: general. Evaluation:
+  `proposal_refuses_an_owner_only_provider` checks the refusal.
+
 ## Surfaces
 
 | Surface | File and symbol | Last journal entry |
@@ -570,53 +592,11 @@ the history gives no reason, the entry says so.
 | `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-09 |
 | `user_ask` | `crates/hub/src/user.rs` `DESCRIPTION` | 2026-11-17 |
 | `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-11-17 |
-| `schedules_*` | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-08 |
+| `schedules_*` | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-09 |
 | `integrations_request_setup` | `crates/hub/src/integrations.rs` `DESCRIPTION` | 2026-11-17 |
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
 | Proposal review prompt | `crates/agent/src/assistant.rs` `PROPOSAL_REVIEW` | 2026-12-08 |
-| Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
-| Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `not_installed`, `SignInFailed::notice` | 2026-12-08 |
-| Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |
-
-| Turn start notices | `crates/agent/src/assistant.rs` `NO_ACCOUNT`, `NOT_CONNECTED` | 2026-12-08 |
-
-## The owner asks for recurring work
-
-- 2026-12-08, schedule approval change. Surface: `guide.rs` `tool_rules` and
-  `schedules/tools.rs`. Change: point recurring tasks to `fronde schedule propose`. Describe
-  the tools for proposing, listing and removing schedules. Ask the owner to approve changes.
-  Rationale: the owner checks the task and local run times before the node saves a schedule.
-  Expected: propose a schedule when the owner asks for recurring work. Observed: to observe.
-  Scope: general. Evaluation: `schedule_changes_require_approval` checks the card flow.
-- 2026-12-08, schedule review fixes. Surface: `guide.rs` `tool_rules`, `schedules/tools.rs` and
-  the `fronde schedule` help. Change: the rule is in English, like the others, and names
-  `schedules_propose` and the shell command. The rule, the two tool descriptions and the help ask
-  for a 10-minute timeout. Rationale: the approval card closes when the call ends, and a shell
-  command usually has a shorter timeout. Expected: the card stays open until the owner answers.
-  Observed: to observe. Scope: general. Evaluation:
-  `schedule_rule_names_the_tool_and_the_command` checks that the rule is sent.
-
-## Surfaces
-
-| Surface | File and symbol | Last journal entry |
-| --- | --- | --- |
-| Thread home instructions | `crates/server/src/agent_home.rs` `prepare` | 2026-12-09 |
-| Persona | `crates/server/src/lib.rs` `system_prompt` | 2026-12-08 |
-| Sub-agent persona | `crates/agent/src/threads/children.rs` `SYSTEM_PROMPT` | 2026-11-17 |
-| MCP instructions | `crates/hub/src/guide.rs` `instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-12-08 |
-| `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools` | 2026-12-08 |
-| Service tools | `crates/hub/src/services/tools.rs` | 2026-12-08 |
-| Gateway refusals and hints | `crates/server/src/gateway.rs` | 2026-12-08 |
-| Unknown tool answer | `crates/hub/src/tools.rs` `unknown_tool` | 2026-11-18 |
-| `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-11-16 |
-| `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-08 |
-| `user_ask` | `crates/hub/src/user.rs` `DESCRIPTION` | 2026-11-17 |
-| `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-11-17 |
-| Schedule tools and command help | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-08 |
-| `integrations_request_setup` | `crates/hub/src/integrations.rs` `DESCRIPTION` | 2026-11-17 |
-| `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |
-| Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
 | Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `not_installed`, `SignInFailed::notice` | 2026-12-08 |
 | Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |

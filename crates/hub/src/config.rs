@@ -886,6 +886,13 @@ pub fn check_provider(provider: &str) -> anyhow::Result<()> {
     bail!("unknown provider {provider:?}; use claude, codex or agy");
 }
 
+/// Whether work can start on `provider` without an owner message.
+/// `fronde_agent::provider::Provider::background_turns` says the same, which a test of the server
+/// pins.
+pub fn runs_background_turns(provider: &str) -> bool {
+    provider != "agy"
+}
+
 /// The provider whose accounts sign in by device code.
 pub const CODEX: &str = "codex";
 

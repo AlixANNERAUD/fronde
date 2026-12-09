@@ -17,6 +17,12 @@ with sub-agents. Your message in the thread of a run takes the slot that the poo
 for you. The daily sub-agent counts still apply to sub-agents started by a
 scheduled run.
 
+A scheduled run is a turn that the owner does not start. Thus, scheduled runs never use
+[Antigravity](decisions/0020-antigravity-provider.md). The node refuses a proposal for the
+provider `agy`. This includes a proposal with no provider on a node whose provider is `agy`.
+The node skips each occurrence of a stored `agy` schedule and shows the reason in the main
+conversation.
+
 The node skips an occurrence when the previous run of the schedule is still active: a
 turn runs or waits for an agent slot, or a card is open, in the thread of the run or in
 one of its sub-agents. It also skips when the provider or the account is not configured,

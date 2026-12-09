@@ -6,7 +6,7 @@ use fronde_entity::schedules;
 use fronde_protocol::{Card, Event};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
 
-use super::children::MAX_CHAIN;
+use super::children::{MAX_CHAIN, check_background_provider};
 use super::{Background, StartedBy, ThreadId, Threads};
 
 /// How long a card of a scheduled run stays open past the wait limit, so that the scheduler ends
@@ -133,6 +133,13 @@ impl Threads {
     }
 
     fn schedule_hold(&self, schedule: &schedules::Model, now: DateTime<Utc>) -> Option<Hold> {
+        // A stored schedule can name a provider that a proposal refuses: the default provider of
+        // the node changes with its configuration.
+        if check_background_provider(&schedule.provider).is_err() {
+            return Some(Hold::Skip(
+                "exécution ignorée. Antigravity ne lance aucune exécution planifiée. Recrée le planning avec claude ou codex.",
+            ));
+        }
         if self.pool.others.is_none() {
             return Some(Hold::Skip(
                 "exécution ignorée. Augmente max_running dans [threads] pour lancer les plannings.",

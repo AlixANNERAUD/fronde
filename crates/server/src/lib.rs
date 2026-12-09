@@ -1539,6 +1539,19 @@ mod tests {
         }
     }
 
+    /// The hub refuses a schedule on exactly the providers that run no background turn.
+    #[test]
+    fn background_providers_agree() {
+        for provider in fronde_agent::provider::Provider::ALL {
+            assert_eq!(
+                fronde_hub::config::runs_background_turns(provider.id),
+                provider.background_turns,
+                "{}",
+                provider.id
+            );
+        }
+    }
+
     use super::*;
     use std::sync::Mutex;
 

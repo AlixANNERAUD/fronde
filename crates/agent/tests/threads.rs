@@ -4630,6 +4630,80 @@ async fn a_node_with_no_sub_agent_provider_refuses_with_no_choice() {
 }
 
 #[tokio::test]
+async fn a_stored_antigravity_schedule_starts_no_run() {
+    use fronde_agent::provider::Provider;
+    use fronde_entity::schedules;
+    use sea_orm::ActiveModelTrait;
+    use sea_orm::ActiveValue::Set;
+
+    let directory = tempfile::tempdir().unwrap();
+    let database = fronde_db::open(directory.path()).await.unwrap();
+    let mut specification = spec();
+    specification.provider = &Provider::AGY;
+    specification.account = Some("google".into());
+    let mut accounts = Accounts::default();
+    accounts.add_provider(&Provider::AGY, vec![Provider::AGY.id.to_owned()]);
+    accounts.insert(binding("google", Provider::AGY.id));
+    let (connector, handles) = fake_connector(FakeScript::default());
+    let threads = Threads::open_accounts(
+        database.clone(),
+        directory.path(),
+        specification,
+        connector,
+        accounts,
+        Budget::default(),
+    )
+    .await
+    .unwrap();
+    let now = chrono::Utc::now();
+    let schedule = schedules::ActiveModel {
+        title: Set("Bilan".into()),
+        task: Set("Fais le bilan".into()),
+        rule: Set("0 9 * * 1".into()),
+        provider: Set("agy".into()),
+        account: Set(None),
+        created_at: Set(now),
+        last_run: Set(None),
+        next_run: Set(now),
+        enabled: Set(true),
+        ..Default::default()
+    }
+    .insert(&database)
+    .await
+    .unwrap();
+
+    let rows = || async {
+        fronde_entity::threads::Entity::find()
+            .all(&database)
+            .await
+            .unwrap()
+            .len()
+    };
+    let before = rows().await;
+
+    let next = now + chrono::TimeDelta::days(7);
+    threads.run_schedule(&schedule, now, next).await.unwrap();
+
+    let stored = schedules::Entity::find_by_id(schedule.id)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored.next_run > now);
+    assert_eq!(stored.last_run, None);
+    let log = events(&threads.main());
+    assert!(
+        matches!(
+            log.as_slice(),
+            [Event::Notice { text }] if text.contains("Antigravity")
+        ),
+        "{log:?}"
+    );
+    assert_eq!(rows().await, before, "no thread for the run");
+    assert!(handles.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn antigravity_holds_results_for_the_owner_and_cannot_run_as_a_sub_agent() {
     use fronde_agent::provider::Provider;
 
