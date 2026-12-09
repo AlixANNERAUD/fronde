@@ -874,7 +874,7 @@ async fn resumed_session_keeps_its_config_options() {
     };
     let (client, handle, _rx) = connect(script, Some("earlier-session")).await;
     assert_eq!(handle.record().resumes.len(), 1);
-    assert_eq!(client.models().len(), 2);
+    assert_eq!(client.models().len(), FAKE_MODELS.len());
     timeout(WAIT, client.set_model("fake-small"))
         .await
         .unwrap()
