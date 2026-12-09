@@ -19,6 +19,7 @@ import {
 
 /** How many lines of a permission's body show before the rest is folded away. */
 const BODY_LINES = 6;
+
 export function PermissionCard({ item, card, open, send }: CardProps<"permission">) {
   const [sent, setSent] = useState(false);
   const { id, outcome, refusal } = item;

@@ -118,6 +118,13 @@ describe("form card with a body", () => {
     expect(screen.getByText("Un mot.")).toBeTruthy();
     expect(screen.getByText("Question de Fronde")).toBeTruthy();
   });
+
+  it("shows no preformatted text for a closed form without a body", () => {
+    const { container } = show({ kind: "form", message: "Un mot.", fields: [] }, { outcome: { type: "declined" } });
+    expect(container.querySelector("pre")).toBeNull();
+    expect(screen.getByText("Un mot.")).toBeTruthy();
+    expect(screen.getByText("Refusée")).toBeTruthy();
+  });
 });
 
 describe("form card", () => {
