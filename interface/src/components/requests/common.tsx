@@ -5,7 +5,7 @@ import type { RequestItem } from "../../model/chat";
 import type { Send } from "../../page";
 import type { Card as CardType } from "../../protocol/generated";
 import { ExternalLink } from "../icons";
-import { Badge, Button, buttonClass, CardFooter } from "../primitives";
+import { Badge, Button, buttonClass, CardFooter, cn } from "../primitives";
 
 export type CardProps<Kind extends CardType["kind"]> = {
   item: RequestItem;
@@ -44,6 +44,17 @@ export function RequestPageLink({ url }: { url: string | undefined }) {
     </a>
   );
 }
+
+/**
+ * A request's texts read left to right, character after character: right-to-left letters
+ * cannot reorder a command's arguments or a proposal's lines, whatever the agent wrote.
+ */
+export const IN_ORDER = "[unicode-bidi:bidi-override]";
+
+export const PRE = cn(
+  "max-h-96 overflow-auto rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap wrap-break-word",
+  IN_ORDER,
+);
 
 /** What an asker other than Fronde's assistant is: its name must never read as Fronde's own. */
 export function outside(server: boolean): string {

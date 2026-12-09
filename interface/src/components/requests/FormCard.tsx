@@ -14,6 +14,7 @@ import {
   Note,
   outside,
   RequestPageLink,
+  PRE,
   WideBadge,
   type CardProps,
 } from "./common";
@@ -34,14 +35,32 @@ function callsText(during: CallBy[]): string | undefined {
     : `Pendant des appels de ${names.join(", ")}`;
 }
 
+/** The material to review, as it is: in monospace, read left to right, scrolling when long. */
+function Body({ body }: { body: string | undefined }) {
+  if (body === undefined) return null;
+  return (
+    <pre dir="ltr" className={PRE}>
+      {body}
+    </pre>
+  );
+}
+
 export function FormCard(props: CardProps<"form">) {
   const { item, card } = props;
-  const title = asker(item.from, item.server, card.fields.length);
+  // A form with no field and the approval button is a proposal, whoever the asker is.
+  const title =
+    card.fields.length === 0 && card.submit === "Approuver"
+      ? "Proposition"
+      : asker(item.from, item.server, card.fields.length);
   if (item.outcome === null) return <OpenFormCard {...props} title={title} />;
   return (
     <Card className={CARD_CLASS}>
       <CardHeader>{title}</CardHeader>
       <CardContent className="gap-1">
+        {card.message && card.fields.length === 0 && (
+          <p className="text-sm whitespace-pre-wrap wrap-break-word">{card.message}</p>
+        )}
+        <Body body={card.body} />
         {card.fields.map((field) => (
           <p key={field.key} className="text-sm wrap-break-word text-muted-foreground">
             {field.type === "choice" ? field.question : field.title}
@@ -88,6 +107,7 @@ function OpenFormCard({ item, card, open, send, title }: CardProps<"form"> & { t
       <CardHeader>{title}</CardHeader>
       <CardContent className="gap-6">
         {card.message && <p className="text-sm whitespace-pre-wrap wrap-break-word">{card.message}</p>}
+        <Body body={card.body} />
         <RequestPageLink url={card.url} />
         {calls && <p className="text-xs text-muted-foreground">{calls}</p>}
         {card.truncated && <Note>Texte tronqué : le milieu est omis.</Note>}

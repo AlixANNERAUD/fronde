@@ -101,6 +101,20 @@ describe("chat", () => {
     expect(items(chat)[1]).toEqual({ kind: "assistant", text: "Le sous-agent a fini." });
   });
 
+  it("keeps a wake that waits while a proposal review runs", () => {
+    const chat = chatWith(user(1, "Va"), childEnded(2, 7), ended(3));
+    expect(chat.running).toBe(true);
+    chat.apply(entry(4, { type: "proposal_review" }));
+    expect(chat.running).toBe(true);
+    chat.apply(ended(5));
+    // The wake that waited now runs.
+    expect(chat.running).toBe(true);
+    chat.apply(entry(6, { type: "woken", child_ended: 2 }));
+    chat.apply(ended(7));
+    expect(chat.running).toBe(false);
+    expect(items(chat).map((item) => item.kind)).toEqual(["user", "child_ended"]);
+  });
+
   it("opens no turn for held results or an archived sub-agent", () => {
     const chat = chatWith(childEnded(1, 7), entry(2, { type: "wakes_held", count: 1 }));
     expect(chat.running).toBe(false);

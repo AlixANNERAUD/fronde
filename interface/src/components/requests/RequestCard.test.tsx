@@ -82,6 +82,44 @@ describe("permission card", () => {
   });
 });
 
+describe("form card with a body", () => {
+  const PROPOSAL: Card = {
+    kind: "form",
+    message: "skills/monthly-review/SKILL.md",
+    body: "+Review the statement\n-Skip it",
+    fields: [],
+    submit: "Approuver",
+  };
+
+  it("shows a proposal's path and body as left-to-right preformatted text", async () => {
+    const { answered, container } = show(PROPOSAL);
+    expect(screen.getByText("Proposition")).toBeTruthy();
+    expect(screen.getByText("skills/monthly-review/SKILL.md")).toBeTruthy();
+    const pre = container.querySelector("pre");
+    expect(pre?.textContent).toBe("+Review the statement\n-Skip it");
+    expect(pre?.getAttribute("dir")).toBe("ltr");
+    expect(pre?.className).toContain("unicode-bidi:bidi-override");
+    await userEvent.click(button("Approuver"));
+    expect(answered()).toEqual({ type: "answer", id: 7, response: { type: "form", values: {} } });
+  });
+
+  it("keeps the path and the body once the proposal is closed", () => {
+    const { container } = show(PROPOSAL, { outcome: { type: "declined" }, by: "sam" });
+    expect(screen.getByText("Proposition")).toBeTruthy();
+    expect(screen.getByText("skills/monthly-review/SKILL.md")).toBeTruthy();
+    expect(container.querySelector("pre")?.textContent).toBe("+Review the statement\n-Skip it");
+    expect(screen.getByText("Refusée")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("shows no preformatted text for a form without a body", () => {
+    const { container } = show({ kind: "form", message: "Un mot.", fields: [FORM.fields[3]!] });
+    expect(container.querySelector("pre")).toBeNull();
+    expect(screen.getByText("Un mot.")).toBeTruthy();
+    expect(screen.getByText("Question de Fronde")).toBeTruthy();
+  });
+});
+
 describe("form card", () => {
   it("shows a sign-in button that names the host and opens the HTTPS page in a new tab", () => {
     const url = "https://example.org/sign-in";

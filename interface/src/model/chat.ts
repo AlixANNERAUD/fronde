@@ -183,6 +183,13 @@ export class Chat {
           outcome: event.outcome,
         });
         break;
+      case "proposal_review":
+        // A background turn: it runs on its own, and a wake still waiting for its turn stays
+        // counted, so the end of this turn opens that wake.
+        if (this.unwoken) this.wakes += 1;
+        this.running = true;
+        this.unwoken = false;
+        break;
       case "woken":
         this.unwoken = false;
         break;

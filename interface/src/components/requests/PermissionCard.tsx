@@ -5,16 +5,20 @@
 import { useState } from "react";
 import { PERMISSION_LABELS, TOOL_LABELS, type Outcome } from "../../protocol/generated";
 import { Badge, Button, Card, CardContent, CardFooter, CardHeader, cn } from "../primitives";
-import { BUTTON_CLASS, CARD_CLASS, ClosedFooter, ErrorLine, Note, WideBadge, type CardProps } from "./common";
+import {
+  BUTTON_CLASS,
+  CARD_CLASS,
+  ClosedFooter,
+  ErrorLine,
+  IN_ORDER,
+  Note,
+  PRE,
+  WideBadge,
+  type CardProps,
+} from "./common";
 
 /** How many lines of a permission's body show before the rest is folded away. */
 const BODY_LINES = 6;
-/**
- * A permission's texts read left to right, character after character: right-to-left letters
- * cannot reorder a command's arguments, whatever the agent wrote.
- */
-const IN_ORDER = "[unicode-bidi:bidi-override]";
-
 export function PermissionCard({ item, card, open, send }: CardProps<"permission">) {
   const [sent, setSent] = useState(false);
   const { id, outcome, refusal } = item;
@@ -65,11 +69,6 @@ export function PermissionCard({ item, card, open, send }: CardProps<"permission
     </Card>
   );
 }
-
-const PRE = cn(
-  "max-h-96 overflow-auto rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap wrap-break-word",
-  IN_ORDER,
-);
 
 /** What the tool would do, in monospace: its first lines, the rest folded away. */
 function Body({ body }: { body: string }) {
