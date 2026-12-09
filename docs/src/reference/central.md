@@ -37,8 +37,8 @@ fronde-central person list --config <file>
   `k7q2a-bcdef-12mnp-qrstv`). A name has 1 to 32 characters: lowercase letters a-z, digits or
   `-`, and it starts with a letter.
 - `person password` gives the person a new random password and shows it once. Every browser of
-  that person must sign in again for new requests. An open WebSocket stays connected until
-  it closes.
+  that person must sign in again for new requests. The central closes the person's open browser
+  WebSockets within 20 seconds.
 - `person remove` removes the person, their nodes and their pairing codes. A running central
   refuses new requests to their nodes immediately. It closes open node connections within
   20 seconds.

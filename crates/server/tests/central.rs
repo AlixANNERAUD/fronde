@@ -28,9 +28,7 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 fn write_config(dir: &Path) -> PathBuf {
     fronde_hub::private::write(dir.join("token"), TOKEN).unwrap();
     fronde_hub::private::write(dir.join("password"), "the node's own password").unwrap();
-    let toml = format!(
-        "[server]\nlisten = \"127.0.0.1:0\"\ntoken = {{ file = \"token\" }}\n[data]\ndir = \"data\"\ntimezone = \"Europe/Paris\"\nuser = \"Alix\"\n[memory]\ngit = false\n[secrets]\nmaster_key = {{ file = \"master.key\" }}\n[agent]\nenv = {{ FRONDE_TEST = \"1\" }}\n[web]\npassword = {{ file = \"password\" }}\n"
-    );
+    let toml = "[server]\nlisten = \"127.0.0.1:0\"\ntoken = { file = \"token\" }\n[data]\ndir = \"data\"\ntimezone = \"Europe/Paris\"\nuser = \"Alix\"\n[memory]\ngit = false\n[secrets]\nmaster_key = { file = \"master.key\" }\n[agent]\nenv = { FRONDE_TEST = \"1\" }\n[web]\npassword = { file = \"password\" }\n";
     let path = dir.join("fronde.toml");
     fronde_hub::private::write(&path, toml).unwrap();
     path
@@ -269,7 +267,14 @@ async fn the_owner_chats_with_their_node_through_the_central() {
 
     let response = post(central, "/central/sign-out", "", &cookie).await;
     assert_eq!(response.headers()[LOCATION], "/central/sign-in");
-    chat_closes(&mut socket).await;
+    chat_closes(&mut socket, WAIT).await;
+
+    let cookie = sign_in(central, &password).await;
+    let mut socket = open_chat(central, Some(&cookie)).await;
+
+    // The password command writes through a separate database connection without a broadcast.
+    let password = fronde_central::people::reset(&db, "maman").await.unwrap();
+    chat_closes(&mut socket, Duration::from_secs(25)).await;
 
     let cookie = sign_in(central, &password).await;
     let mut socket = open_chat(central, Some(&cookie)).await;
@@ -284,13 +289,13 @@ async fn the_owner_chats_with_their_node_through_the_central() {
     )
     .await;
     assert_eq!(response.headers()[LOCATION], "/central/");
-    chat_closes(&mut socket).await;
+    chat_closes(&mut socket, WAIT).await;
     let response = get(central, "/", Some(&cookie)).await;
     assert_eq!(response.headers()[LOCATION], "/central/");
 }
 
-async fn chat_closes(socket: &mut Socket) {
-    timeout(WAIT, async {
+async fn chat_closes(socket: &mut Socket, wait: Duration) {
+    timeout(wait, async {
         while let Some(Ok(message)) = socket.next().await {
             if matches!(message, Message::Close(_)) {
                 break;

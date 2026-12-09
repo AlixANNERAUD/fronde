@@ -3,7 +3,7 @@
 //! central copies its bytes in the two directions.
 
 use crate::pages;
-use crate::web::{COOKIE, Central, NODE_COOKIE, cookies};
+use crate::web::{COOKIE, Central, NODE_COOKIE, cookie_value, cookies};
 use axum::body::Body;
 use axum::extract::ws::{CloseFrame, Message, WebSocketUpgrade};
 use axum::extract::{FromRequestParts, Request, State};
@@ -11,12 +11,18 @@ use axum::http::request::Parts;
 use axum::http::{Extensions, HeaderMap, HeaderValue, Method, StatusCode, Uri, Version, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use fronde_entity::central::nodes::Model as Node;
+use fronde_entity::central::people::Model as Person;
 use fronde_protocol::CLOSE_SIGNED_OUT;
 use hyper::client::conn::http2::SendRequest;
 use hyper_util::rt::TokioIo;
 use std::sync::Arc;
+use std::time::Duration;
+use subtle::ConstantTimeEq;
 use tokio::sync::broadcast;
 use tokio_tungstenite::tungstenite::handshake::server::create_response_with_body;
+
+/// How often an open browser socket checks for changes made from the command line.
+const SIGN_IN_CHECK: Duration = Duration::from_secs(20);
 
 /// The headers that belong to one HTTP/1.1 connection, which HTTP/2 forbids.
 const HOP_BY_HOP: [header::HeaderName; 6] = [
@@ -64,10 +70,9 @@ pub(crate) async fn relay(State(central): State<Arc<Central>>, request: Request)
         if !crate::web::same_origin(request.headers(), central.secure_cookie) {
             return StatusCode::FORBIDDEN.into_response();
         }
-        let mut response = relay_websocket(sender, request, signed_out, person.name.clone()).await;
-        response
-            .headers_mut()
-            .append(header::SET_COOKIE, central.sign_in_cookie(&person));
+        let cookie = central.sign_in_cookie(&person);
+        let mut response = relay_websocket(sender, request, signed_out, central, person).await;
+        response.headers_mut().append(header::SET_COOKIE, cookie);
         return response;
     }
     let mut response = relay_request(sender, request).await;
@@ -120,7 +125,8 @@ async fn relay_websocket(
     sender: SendRequest<Body>,
     mut request: Request,
     mut signed_out: broadcast::Receiver<String>,
-    person: String,
+    central: Arc<Central>,
+    person: Person,
 ) -> Response {
     let mut switching = match create_response_with_body(&request, Body::empty) {
         Ok(response) => response,
@@ -157,7 +163,8 @@ async fn relay_websocket(
                 let (mut browser, mut node) = (TokioIo::new(browser), TokioIo::new(node));
                 tokio::select! {
                     _ = tokio::io::copy_bidirectional(&mut browser, &mut node) => {}
-                    _ = wait_for_sign_out(&mut signed_out, &person) => {}
+                    _ = wait_for_sign_out(&mut signed_out, &person.name) => {}
+                    _ = wait_for_cookie_change(&central.db, &person) => {}
                 }
             }
             Err(error) => tracing::debug!("a relayed WebSocket did not open: {error}"),
@@ -167,9 +174,34 @@ async fn relay_websocket(
 }
 
 async fn wait_for_sign_out(signed_out: &mut broadcast::Receiver<String>, person: &str) {
-    while let Ok(name) = signed_out.recv().await {
-        if name == person {
-            return;
+    loop {
+        match signed_out.recv().await {
+            Ok(name) if name == person => return,
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+    }
+}
+
+async fn wait_for_cookie_change(db: &sea_orm::DatabaseConnection, person: &Person) {
+    let cookie = cookie_value(person);
+    let mut checks =
+        tokio::time::interval_at(tokio::time::Instant::now() + SIGN_IN_CHECK, SIGN_IN_CHECK);
+    loop {
+        checks.tick().await;
+        match crate::people::find(db, &person.name).await {
+            Ok(current) => {
+                let valid = current.is_some_and(|current| {
+                    cookie_value(&current)
+                        .as_bytes()
+                        .ct_eq(cookie.as_bytes())
+                        .into()
+                });
+                if !valid {
+                    return;
+                }
+            }
+            Err(error) => tracing::warn!("cannot recheck a browser sign-in: {error:#}"),
         }
     }
 }
@@ -259,6 +291,20 @@ async fn send(mut sender: SendRequest<Body>, request: axum::http::Request<Body>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn missed_sign_out_events_do_not_close_another_persons_socket() {
+        let (sender, mut events) = broadcast::channel(1);
+        sender.send("papa".into()).unwrap();
+        sender.send("papa".into()).unwrap();
+
+        let sign_out = wait_for_sign_out(&mut events, "maman");
+        tokio::pin!(sign_out);
+        assert!(futures::poll!(&mut sign_out).is_pending());
+
+        sender.send("maman".into()).unwrap();
+        assert!(futures::poll!(&mut sign_out).is_ready());
+    }
 
     #[test]
     fn the_node_gets_no_central_cookie_and_no_connection_header() {

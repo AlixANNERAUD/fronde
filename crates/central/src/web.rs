@@ -135,7 +135,7 @@ impl Central {
 
 /// The sign-in cookie's value for `person`: their name and the HMAC-SHA256 of it, keyed with
 /// their password hash. A new password makes a new hash, which signs out every browser.
-fn cookie_value(person: &Person) -> String {
+pub(crate) fn cookie_value(person: &Person) -> String {
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(person.password_hash.as_bytes())
         .expect("HMAC takes keys of any length");
     mac.update(b"fronde central sign-in v1\0");
