@@ -522,6 +522,7 @@ the history gives no reason, the entry says so.
   instructions (only Claude Code has read it). Evaluation: `thread_home_refreshes_at_agent_start`
   checks the sentence.
 
+
 ## Surfaces
 
 | Surface | File and symbol | Last journal entry |
@@ -566,7 +567,29 @@ the history gives no reason, the entry says so.
   Observed: to observe. Scope: general. Evaluation:
   `schedule_rule_names_the_tool_and_the_command` checks that the rule is sent.
 
+## Surfaces
 
+| Surface | File and symbol | Last journal entry |
+| --- | --- | --- |
+| Thread home instructions | `crates/server/src/agent_home.rs` `prepare` | 2026-12-09 |
+| Persona | `crates/server/src/lib.rs` `system_prompt` | 2026-12-08 |
+| Sub-agent persona | `crates/agent/src/threads/children.rs` `SYSTEM_PROMPT` | 2026-11-17 |
+| MCP instructions | `crates/hub/src/guide.rs` `instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-12-08 |
+| `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools` | 2026-12-08 |
+| Service tools | `crates/hub/src/services/tools.rs` | 2026-12-08 |
+| Gateway refusals and hints | `crates/server/src/gateway.rs` | 2026-12-08 |
+| Unknown tool answer | `crates/hub/src/tools.rs` `unknown_tool` | 2026-11-18 |
+| `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-11-16 |
+| `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-08 |
+| `user_ask` | `crates/hub/src/user.rs` `DESCRIPTION` | 2026-11-17 |
+| `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-11-17 |
+| Schedule tools and command help | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-08 |
+| `integrations_request_setup` | `crates/hub/src/integrations.rs` `DESCRIPTION` | 2026-11-17 |
+| `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |
+| Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
+| Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
+| Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `not_installed`, `SignInFailed::notice` | 2026-12-08 |
+| Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-08 |
 | `fronde report` help and refusals | `crates/server/src/client.rs` `Command::Report`, `publish_report` | 2026-12-09 |
 | Report publish refusals | `crates/server/src/reports.rs` `publish` | 2026-12-09 |
