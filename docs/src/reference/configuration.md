@@ -396,8 +396,9 @@ refuses a `[providers]` table and refuses `agy` in [`threads_start`](tools.md#th
 | `oauth_token` | secret | none | The legacy form of the account (see [The legacy form](#the-legacy-form)): the token `claude setup-token` prints, as `{ file = "…" }`, `{ env = "…" }` or `{ stored = "…" }` (stored with `fronde secret set <name> --origin https://api.anthropic.com`). Fronde reads it at each start of the agent and gives it as `CLAUDE_CODE_OAUTH_TOKEN`, through its environment only. Refused with `[accounts]`. See [Sign Fronde in to Claude](../how-to/sign-in-to-claude.md). |
 
 Fronde also drops the `GEMINI_`, `GOOGLE_`, `AGY_`, `ANTIGRAVITY_`, `JETSKI_`,
-`CLOUDSDK_` and `CLOUD_CODE_` variables and refuses them in `[agent] env`. For Antigravity,
-Fronde sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` and disables the D-Bus keyring.
+`CLOUDSDK_` and `CLOUD_CODE_` variables from every agent's environment and refuses them in
+`[agent] env`. For Antigravity, Fronde sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` and disables
+the D-Bus keyring.
 
 On other systems, the agent runs unconfined. On Windows, Fronde also sets `USERPROFILE` to the thread's home.
 

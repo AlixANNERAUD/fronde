@@ -377,6 +377,9 @@ Its permission options are not read yet: a card on a Codex thread offers no last
 Antigravity uses Fronde's sandbox on Linux. Inside it, Antigravity skips tool permission
 prompts. Outside it, Fronde leaves Antigravity's permission prompts on. Fronde installs
 a provider hook that returns a denial for native delegation, workflow and scheduling tools.
+Antigravity can write `config/hooks.json` and `antigravity-cli/settings.json` (which sets
+`useG1Credits` to `false`) inside its Gemini directory during a session. Fronde rewrites
+both files only at the next agent start, so they are guidance, not a security boundary.
 
 Fronde sets the required permission mode when it opens or resumes a session. If the adapter
 cannot set the mode, Fronde reports the failure and sends no prompt. Tool calls that still ask
@@ -606,7 +609,7 @@ The agent may:
   and run access to that working directory. On a Codex account, it can also use that
   account's Codex home, `<data>/accounts/<name>/codex`, and no other account's. An
   Antigravity process can also read and write its account's Gemini directory,
-  `<data>/accounts/<name>/gemini`;
+  `<data>/accounts/<name>/gemini`, and no other account's;
 - connect over TCP to ports 443 (https: Claude's API, `chatgpt.com` and `auth.openai.com` for
   Codex, and `WebFetch`), 53 (DNS over TCP), the
   hub's own port, for `/mcp`, and the port of an `HTTPS_PROXY` or `HTTP_PROXY` it is given.

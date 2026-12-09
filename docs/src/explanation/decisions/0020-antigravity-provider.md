@@ -43,5 +43,13 @@ as a request for an ephemeral port. The grant also lets code in that process req
 ephemeral port on other interfaces.
 
 The local probe confirmed that the CLI accepts an appended prompt and receives the
-literal HTTP header. A live subscription test is necessary to confirm sign-in, provider
-hook execution and session resume after a turn.
+literal HTTP header. On `session/resume`, the appended system prompt keeps its first value,
+so memory written later does not reach a resumed session.
+
+The agent can write `config/hooks.json` and `antigravity-cli/settings.json` (where
+`useG1Credits` is `false`) inside its Gemini directory during a session. Fronde rewrites
+both files only at the next start, so they are guidance, not a boundary.
+
+A live subscription test is necessary to confirm `--login` exit behaviour, refresh token
+rotation, whether all Google endpoints use TCP port 443, provider hook execution and
+session resume after a turn.

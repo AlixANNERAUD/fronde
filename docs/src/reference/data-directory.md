@@ -26,7 +26,7 @@ and, separately, a key file.
 | `accounts/<name>/login/` | The staging home of the Codex CLI while it signs the account in (`fronde account login`, or the card in the chat), with its `CODEX_HOME` in `codex/`. Fronde makes it again, empty, for each sign-in, moves the new `auth.json` to `accounts/<name>/codex/` and removes it. No agent can write it. |
 | `accounts/<name>/login.lock` | Locked while the Codex or Antigravity account `<name>` signs in: a second sign-in of the account, in any process, is refused. It stays after the sign-in. |
 | `accounts/<name>/gemini/` | The Antigravity account's private Gemini directory. It holds sessions, settings and `config/skills/`. Antigravity stores the credential at `antigravity-cli/antigravity-oauth-token`. Fronde checks for the file and does not read it. |
-| `accounts/<name>/antigravity-sign-in-*/` | A private staging directory for one Antigravity sign-in. Fronde removes it when sign-in ends. |
+| `accounts/<name>/antigravity-sign-in-*/` | A private staging directory for one Antigravity sign-in. Fronde removes it when sign-in ends, or removes stale directories from a crashed sign-in when the next sign-in starts. |
 | `threads/<id>.old-<time>/` | A thread directory a new thread found already there (from a database restored from a backup, or made anew), moved aside so that the new thread starts clean. Fronde never reads it: keep it or delete it. |
 | `reports/<id>.md` | Published Markdown reports. The list of reports is in `fronde.db` (`reports` in the key-value table); Fronde does not serve a file that has no entry there. |
 

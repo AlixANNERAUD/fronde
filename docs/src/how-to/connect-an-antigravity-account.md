@@ -45,6 +45,10 @@ Run `fronde check --config fronde.toml` after sign-in. It reports whether the ac
 has a credential file. The checks below use your subscription.
 
 1. Check that the first turn finishes. Ask it to call a Fronde tool, such as `memory_search`.
+   If the first turn fails with a connection-denied error from `agy`, Fronde's Linux sandbox
+   blocks `agy` from connecting to its own local listener ports. Report this failure. The
+   only workaround is setting `sandbox = false` under `[agent]`, which removes filesystem
+   and network confinement for every agent process on the machine.
 2. While the `agy` process is still running after the first turn, read `FRONDE_HUB_TOKEN`
    from `/proc/<pid>/environ` and search `<data>/accounts/<name>/gemini` for that value.
    It must not appear in conversations or logs. If it does, stop Fronde to revoke the token,
@@ -52,3 +56,10 @@ has a credential file. The checks below use your subscription.
 3. Ask it to use its question tool. Check that a form card opens and that the turn uses your answer.
 4. Ask the agent to invoke an Antigravity sub-agent. Check that the provider hook denies the call.
 5. Restart Fronde and send a follow-up that refers to the first turn. Check that the session resumes.
+
+## Known limits
+
+- On `session/resume`, Antigravity keeps the appended system prompt from the first open, so
+  memory written later does not reach a resumed session.
+- Live subscription behaviour is unverified for `--login` exit behaviour, refresh token
+  rotation, and whether all Google endpoints use TCP port 443 alone.
