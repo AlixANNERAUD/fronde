@@ -4540,6 +4540,57 @@ async fn proposal_review_skips_delegated_task_when_threshold_is_zero() {
 }
 
 #[tokio::test]
+async fn team_routes_never_pick_an_owner_only_provider() {
+    use fronde_agent::provider::Provider;
+    use fronde_protocol::team::{ModelChoice, TaskKind, TeamPolicy};
+
+    let directory = tempfile::tempdir().unwrap();
+    let database = fronde_db::open(directory.path()).await.unwrap();
+    let mut accounts = Accounts::default();
+    for (provider, account) in [(&Provider::AGY, "google"), (&Provider::CLAUDE, "claude")] {
+        accounts.add_provider(provider, vec![provider.id.to_owned()]);
+        accounts.insert(binding(account, provider.id));
+    }
+    let (connector, _) = fake_connector(FakeScript {
+        models: true,
+        ..Default::default()
+    });
+    let antigravity = ModelChoice {
+        provider: "agy".into(),
+        model: FAKE_MODELS[0].into(),
+        model_prefix: None,
+    };
+    let threads = Threads::open_accounts_with_team(
+        database,
+        directory.path(),
+        spec(),
+        connector,
+        accounts,
+        Budget::default(),
+        TeamPolicy {
+            lookup: vec![vec![antigravity], team_choice(FAKE_MODELS[1])],
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let child = threads
+        .start_child(
+            ThreadId::MAIN,
+            None,
+            ChildTask {
+                kind: Some(TaskKind::Lookup),
+                ..task("Look up the answer")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(child.row.provider, "claude");
+    let assistant = threads.assistant(child.row.id).await.unwrap().unwrap();
+    wait_for_turns(&assistant, 1).await;
+}
+
+#[tokio::test]
 async fn antigravity_holds_results_for_the_owner_and_cannot_run_as_a_sub_agent() {
     use fronde_agent::provider::Provider;
 

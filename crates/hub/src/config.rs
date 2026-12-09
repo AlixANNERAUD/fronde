@@ -1576,11 +1576,16 @@ fn check_team(team: &fronde_protocol::team::TeamPolicy) -> anyhow::Result<()> {
         ("review", &team.review),
     ] {
         for choice in ladder.iter().flatten() {
+            if choice.provider == "agy" {
+                bail!(
+                    "[threads.team] {name}: agy runs only on turns the owner starts, never on a \
+                     delegated task; set provider to claude or codex"
+                );
+            }
             if !PROVIDERS.contains(&choice.provider.as_str()) {
                 bail!(
-                    "[threads.team] {name}: unknown provider {:?}; set provider to one of: {}",
-                    choice.provider,
-                    PROVIDERS.join(", ")
+                    "[threads.team] {name}: unknown provider {:?}; set provider to claude or codex",
+                    choice.provider
                 );
             }
             if choice.model.trim().is_empty() {

@@ -11,6 +11,7 @@ use fronde_protocol::{ThreadStatus, WokenBy};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+use super::children::check_background_provider;
 use super::{Background, ChildTask, Delegation, ThreadId, Threads, TurnResult, thread_dirs};
 use crate::acp::Model;
 use crate::assistant::Assistant;
@@ -102,7 +103,11 @@ impl Threads {
         for (step, choices) in self.team.ladder(kind).iter().enumerate().skip(first_step) {
             let mut candidates = Vec::new();
             for choice in choices {
-                if !providers.contains(&choice.provider.as_str()) || choice.model.is_empty() {
+                // A team task is a sub-agent's turn, which an owner-only provider never runs.
+                if !providers.contains(&choice.provider.as_str())
+                    || check_background_provider(&choice.provider).is_err()
+                    || choice.model.is_empty()
+                {
                     continue;
                 }
                 let model = self.team_model(choice).await?;

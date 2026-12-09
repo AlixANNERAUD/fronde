@@ -1792,7 +1792,11 @@ fn team_policy_rejects_invalid_settings_with_a_fix() {
         ),
         (
             "hard = [[{ provider = \"unknown\", model = \"opus\" }]]",
-            "set provider to one of: claude",
+            "set provider to claude or codex",
+        ),
+        (
+            "lookup = [[{ provider = \"agy\", model = \"flash\" }]]",
+            "agy runs only on turns the owner starts",
         ),
         (
             "review = [[{ provider = \"claude\", model = \" \" }]]",

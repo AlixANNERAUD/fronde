@@ -577,7 +577,7 @@ pub enum Delegation {
     },
 }
 
-fn check_background_provider(id: &str) -> anyhow::Result<()> {
+pub(super) fn check_background_provider(id: &str) -> anyhow::Result<()> {
     if let Some(provider) = crate::provider::Provider::named(id)
         && !provider.background_turns
     {

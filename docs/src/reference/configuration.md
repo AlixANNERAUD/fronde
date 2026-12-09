@@ -512,7 +512,8 @@ the daily limits apply. An empty ladder prevents starts of that kind.
 | `escalate` | `true`. Retry after a failure or rejection. |
 | `review_rejections` | `2`. Rejections on one step before moving to the next step. Set a number from 1 to 255. |
 
-Each choice has a configured `provider` and a model identifier in `model`. An optional
+Each choice has a configured `provider` and a model identifier in `model`. A choice cannot use
+`agy`: Antigravity runs only on turns the owner starts. An optional
 `model_prefix` makes Fronde try the first catalog entry with that prefix if there is no exact
 match. When a Claude Code choice uses a family alias and its standard prefix, such as `sonnet`
 and `claude-sonnet-`, Fronde also accepts catalog identifiers in that family, such as context
@@ -532,8 +533,8 @@ implement = [
 ]
 ```
 
-The configuration loader rejects unknown providers, blank model identifiers and a rejection
-threshold outside 1 to 255.
+The configuration loader rejects `agy`, unknown providers, blank model identifiers and a
+rejection threshold outside 1 to 255.
 
 Set only the values you want to change. Restart Fronde to apply the policy.
 
