@@ -51,9 +51,17 @@ The agent can write `config/hooks.json` and `antigravity-cli/settings.json` (whe
 `useG1Credits` is `false`) inside its Gemini directory during a session. Fronde rewrites
 both files only at the next start, so they are guidance, not a boundary.
 
-Fronde sets Gemini directory permissions and replaces `config/skills` by path. A process
-on the same account can redirect these operations by replacing a checked directory with
-a symbolic link.
+On Linux, Fronde removes `rules`, `plugins` and `agents` and writes `settings.json`,
+`hooks.json` and `mcp_config.json` through directory descriptors without following symbolic
+links, so only skill copying and permission tightening across the Gemini directory use paths.
+A process on the same account can redirect skill copying or permission changes by
+replacing a checked directory with a symbolic link.
+Removal keeps one descriptor open per directory level, so the owner must delete the tree
+by hand if removal runs out of descriptors.
+
+Fronde uses descriptor-based preparation only on Linux. On other systems, agents run
+without confinement, so this code provides no confinement boundary, and the macOS
+build of this code has yet to be tested.
 
 A live subscription test is necessary to confirm `--login` exit behaviour, refresh token
 rotation, whether all Google endpoints use TCP port 443, provider hook execution and

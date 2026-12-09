@@ -381,9 +381,11 @@ Antigravity can write `config/hooks.json` and `antigravity-cli/settings.json` (w
 `useG1Credits` to `false`) inside its Gemini directory during a session. Fronde rewrites
 both files only at the next agent start, so they are guidance, not a security boundary.
 
-Fronde checks the Gemini directories by path when it sets their permissions and replaces
-the shared skills. A process on the same account can swap a checked directory for a
-symbolic link before these operations and redirect them outside the Gemini directory.
+On Linux, Fronde removes `rules`, `plugins` and `agents` and writes `settings.json`,
+`hooks.json` and `mcp_config.json` through directory descriptors without following symbolic
+links, so only skill copying and permission tightening across the Gemini directory use paths.
+A process on the same account can redirect skill copying or permission changes outside
+the Gemini directory by replacing a checked directory with a symbolic link.
 
 Fronde sets the required permission mode when it opens or resumes a session. If the adapter
 cannot set the mode, Fronde reports the failure and sends no prompt. Tool calls that still ask

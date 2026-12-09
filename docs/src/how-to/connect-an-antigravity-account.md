@@ -6,24 +6,26 @@ Use a Google account without access to Google Cloud resources you need to protec
 
 ## Install the CLI
 
-Run this command in the Fronde checkout.
+On a trusted network, run this command in the Fronde checkout.
 
 ```sh
 mise run agent-antigravity
 ```
 
-The command installs version 1.5.21. It fails until you record the binary's SHA-512
-in `agy_sha512` in `mise.toml`. Check where the installed binary came from before
-you compute its hash. Use the path from the error message in this command.
+The command installs version 1.5.21. It fails until you assign the binary's SHA-512
+to the `agy_sha512` shell variable inside the `run` script of the `agent-antigravity`
+task in `mise.toml`. Compute the hash with the path from the error message.
 
 ```sh
 sha512sum /path/to/agy
 ```
 
-Copy the hash into `agy_sha512` and run `mise run agent-antigravity` again. One hash
-covers one platform and architecture. After verification, the task prints the path to
-`agy`. Add the directory that contains the executable to Fronde's `PATH`, or set
-`PATH` in `[agent] env`.
+Repeat the installation on a second machine with the same platform and architecture.
+Compare the two hashes. If they match, copy the hash into `agy_sha512` and run
+`mise run agent-antigravity` again. For a different platform or architecture, repeat
+these steps and record that platform's hash in place of the first hash.
+After verification, the task prints the path to `agy`. Add the directory that contains
+the executable to Fronde's `PATH`, or set `PATH` in `[agent] env`.
 Keep `agy` in its dedicated installation directory. Fronde's sandbox grants the agent
 read and execute access to that directory. If you run Fronde in a container, make the
 executable available inside the container.

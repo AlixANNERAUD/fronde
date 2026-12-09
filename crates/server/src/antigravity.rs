@@ -90,39 +90,40 @@ fn prepare_files_linux(
 
     let home_dir =
         dir_ops::open_dir(home).with_context(|| format!("cannot open {}", home.display()))?;
+    let state = home.join(STATE_DIRECTORY);
+    let configuration = home.join("config");
     let state_dir = dir_ops::open_subdir(home_dir.as_fd(), STATE_DIRECTORY)
-        .with_context(|| format!("cannot open {}", home.join(STATE_DIRECTORY).display()))?;
+        .with_context(|| format!("cannot open {}", state.display()))?;
     let config_dir = dir_ops::open_subdir(home_dir.as_fd(), "config")
-        .with_context(|| format!("cannot open {}", home.join("config").display()))?;
-    for (dir, name) in [
-        (home_dir.as_fd(), c"GEMINI.md"),
-        (home_dir.as_fd(), c"AGENTS.md"),
-        (home_dir.as_fd(), c"skills"),
-        (config_dir.as_fd(), c"GEMINI.md"),
-        (config_dir.as_fd(), c"AGENTS.md"),
-        (config_dir.as_fd(), c"rules"),
-        (config_dir.as_fd(), c"plugins"),
-        (config_dir.as_fd(), c"agents"),
-        (state_dir.as_fd(), c"skills"),
+        .with_context(|| format!("cannot open {}", configuration.display()))?;
+    for (dir, path, name) in [
+        (home_dir.as_fd(), home, c"GEMINI.md"),
+        (home_dir.as_fd(), home, c"AGENTS.md"),
+        (home_dir.as_fd(), home, c"skills"),
+        (config_dir.as_fd(), &configuration, c"GEMINI.md"),
+        (config_dir.as_fd(), &configuration, c"AGENTS.md"),
+        (config_dir.as_fd(), &configuration, c"rules"),
+        (config_dir.as_fd(), &configuration, c"plugins"),
+        (config_dir.as_fd(), &configuration, c"agents"),
+        (state_dir.as_fd(), &state, c"skills"),
     ] {
-        dir_ops::remove_entry(dir, name).with_context(|| {
-            format!(
-                "cannot remove {} inside {}",
-                name.to_string_lossy(),
-                home.display()
-            )
-        })?;
+        dir_ops::remove_entry(dir, path, name)?;
     }
-    for (dir, name, value) in [
-        (state_dir.as_fd(), c"settings.json", settings),
-        (config_dir.as_fd(), c"hooks.json", hooks),
-        (config_dir.as_fd(), c"mcp_config.json", &json!({})),
+    for (dir, path, name, value) in [
+        (state_dir.as_fd(), &state, c"settings.json", settings),
+        (config_dir.as_fd(), &configuration, c"hooks.json", hooks),
+        (
+            config_dir.as_fd(),
+            &configuration,
+            c"mcp_config.json",
+            &json!({}),
+        ),
     ] {
-        dir_ops::write_atomic(dir, name, &serde_json::to_vec(value)?).with_context(|| {
+        dir_ops::write_atomic(dir, path, name, &serde_json::to_vec(value)?).with_context(|| {
             format!(
                 "cannot write {} inside {}",
                 name.to_string_lossy(),
-                home.display()
+                path.display()
             )
         })?;
     }
@@ -217,7 +218,30 @@ mod dir_ops {
         Ok(dir)
     }
 
-    pub(super) fn remove_entry(parent: BorrowedFd<'_>, name: &CStr) -> io::Result<()> {
+    pub(super) fn remove_entry(
+        parent: BorrowedFd<'_>,
+        directory: &Path,
+        name: &CStr,
+    ) -> anyhow::Result<()> {
+        remove_tree(parent, name).map_err(|error| {
+            let path = directory.join(name.to_string_lossy().as_ref());
+            let message = if matches!(
+                error.raw_os_error().map(Errno::from_raw_os_error),
+                Some(Errno::MFILE | Errno::NFILE)
+            ) {
+                format!(
+                    "the agent left a directory tree too deep to remove under {}. Delete {} by hand",
+                    path.display(),
+                    path.display()
+                )
+            } else {
+                format!("cannot remove {}", path.display())
+            };
+            anyhow::Error::new(error).context(message)
+        })
+    }
+
+    fn remove_tree(parent: BorrowedFd<'_>, name: &CStr) -> io::Result<()> {
         let Some(directory) = open_for_removal(parent, name)? else {
             return Ok(());
         };
@@ -271,12 +295,13 @@ mod dir_ops {
 
     pub(super) fn write_atomic(
         parent: BorrowedFd<'_>,
+        directory: &Path,
         name: &CStr,
         content: &[u8],
-    ) -> io::Result<()> {
+    ) -> anyhow::Result<()> {
         match statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(entry) if FileType::from_raw_mode(entry.st_mode) == FileType::Directory => {
-                remove_entry(parent, name)?;
+                remove_entry(parent, directory, name)?;
             }
             Ok(_) | Err(Errno::NOENT) => {}
             Err(error) => return Err(error.into()),
@@ -304,7 +329,7 @@ mod dir_ops {
         if result.is_err() {
             let _ = unlinkat(parent, &temp, AtFlags::empty());
         }
-        result
+        Ok(result?)
     }
 }
 
