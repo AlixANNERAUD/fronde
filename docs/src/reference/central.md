@@ -13,7 +13,7 @@ One strict TOML file. An unknown key is an error. The file holds no secret.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `listen` | address | required | The address for browsers and nodes, such as `127.0.0.1:8485`. |
-| `secure_cookie` | boolean | `false` | Mark the cookies `Secure`, and accept forms only from https pages of the central. Set it to `true` when the central is served over https. |
+| `secure_cookie` | boolean | `false` | Mark the cookies `Secure`, and accept forms only from https pages of the central. Set it to `true` when the central is served over https. Required if `listen` is outside loopback. |
 
 ### `[data]`
 

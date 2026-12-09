@@ -45,11 +45,16 @@ fn prepare_data_directory(data_dir: &Path) -> anyhow::Result<()> {
 pub async fn start(
     config: config::Config,
 ) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
+    let listen = config.server.listen;
+    if !listen.ip().to_canonical().is_loopback() && !config.server.secure_cookie {
+        anyhow::bail!(
+            "set [server] secure_cookie = true and serve the central behind an HTTPS reverse proxy when listening outside loopback"
+        );
+    }
     // Held as long as the central runs: one process per data directory.
     prepare_data_directory(&config.data.dir)?;
     let running = fronde_db::running::claim(&config.data.dir, "fronde-central serve")?;
     let db = open_database(&config.data.dir).await?;
-    let listen = config.server.listen;
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .with_context(|| format!("cannot listen on {listen}"))?;

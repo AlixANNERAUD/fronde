@@ -150,6 +150,16 @@ async fn connect(address: SocketAddr, token: &str, version: Option<u32>) -> (u16
 }
 
 #[tokio::test]
+async fn listening_outside_loopback_requires_secure_cookies() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = config(directory.path());
+    config.server.listen = "0.0.0.0:0".parse().unwrap();
+    let error = fronde_central::start(config).await.unwrap_err();
+    assert!(error.to_string().contains("secure_cookie = true"));
+    assert!(error.to_string().contains("HTTPS"));
+}
+
+#[tokio::test]
 async fn a_person_signs_in_with_their_name_and_password() {
     let central = start().await;
     let password = fronde_central::people::add(&central.db, "maman")

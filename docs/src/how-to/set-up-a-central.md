@@ -47,6 +47,8 @@ fronde.example.org {
 }
 ```
 
+The central requires `secure_cookie = true` if it listens outside loopback.
+
 Then start the central:
 
 ```sh
