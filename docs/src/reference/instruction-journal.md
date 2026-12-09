@@ -325,6 +325,9 @@ the history gives no reason, the entry says so.
   tools as this thread." Rationale: make the shell client and its identity explicit. Expected:
   the agent can use the shell client for tool calls. Observed: to observe. Scope: Claude Code.
   Evaluation: `thread_home_refreshes_at_agent_start` checks the sentence.
+
+## Agent cannot use a service
+
 - 2026-12-08, `feat: serve the service gateway`. Surface: gateway refusals and credential hint.
   Change: name the gateway fix for denied hosts, write policy and upstream authentication.
   Expected: a thread can resolve a refusal from the response. Observed: to observe.
