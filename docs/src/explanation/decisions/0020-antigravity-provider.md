@@ -29,7 +29,7 @@ It accepts an HTTP MCP server over ACP and sends its headers as given.
   Set `--dangerously-skip-permissions` only with that sandbox. Use a provider hook to deny
   native sub-agent, workflow and scheduling tools.
 - Run Antigravity only on turns the owner starts. Carry sub-agent results into the next
-  owner turn. Keep usage readings off for this provider.
+  owner turn. Send no proposal review. Keep usage readings off for this provider.
 
 ## Consequences
 

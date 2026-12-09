@@ -1191,6 +1191,8 @@ impl Assistant {
             if !dropping
                 && !stopped
                 && !proposal_review
+                // A review is a turn that the owner did not start.
+                && self.spec.provider.background_turns
                 && threshold > 0
                 && outcome == TurnOutcome::Done
                 && (delegated || self.tool_calls.load(Ordering::Relaxed) > threshold)

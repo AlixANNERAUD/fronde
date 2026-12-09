@@ -1919,11 +1919,18 @@ fn start_notices_name_the_thread_provider() {
 
 #[tokio::test]
 async fn proposal_review_runs_once_after_the_threshold_and_under_the_reserve() {
+    use fronde_agent::provider::Provider;
     use fronde_agent::threads::{Budget, Limits};
     use fronde_agent::usage::UsageBook;
     use fronde_protocol::usage::{LimitStatus, Window, WindowKind};
 
-    for (calls, paused, prompts) in [(2, false, 1), (3, false, 2), (3, true, 1)] {
+    // Antigravity gets no review: only the owner starts its turns.
+    for (provider, calls, paused, prompts) in [
+        (&Provider::CLAUDE, 2, false, 1),
+        (&Provider::CLAUDE, 3, false, 2),
+        (&Provider::CLAUDE, 3, true, 1),
+        (&Provider::AGY, 3, false, 1),
+    ] {
         let directory = tempfile::tempdir().unwrap();
         let db = fronde_db::open(directory.path()).await.unwrap();
         let book = UsageBook::in_memory();
@@ -1942,6 +1949,7 @@ async fn proposal_review_runs_once_after_the_threshold_and_under_the_reserve() {
             );
         }
         let spec = AgentSpec {
+            provider,
             usage: Some(book),
             ..spec()
         };
