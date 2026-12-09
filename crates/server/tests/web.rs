@@ -80,7 +80,7 @@ fn fake_connector_with(script: FakeScript) -> (Connector, Arc<Mutex<Option<Agent
     (connector, seen)
 }
 
-/// A built interface as dx writes it: the page, hashed assets with their `.br` copies, and a
+/// A built interface as `mise run interface-build` writes it: the page, hashed assets with their `.br` copies, and a
 /// file at the root.
 fn site(dir: &Path) -> PathBuf {
     let site = dir.join("site");
@@ -1135,7 +1135,7 @@ async fn assets_are_cached_long() {
     );
     assert_eq!(css.text().await.unwrap(), CSS);
 
-    // The compressed copy dx wrote, for browsers that take it.
+    // The compressed copy the interface build wrote, for browsers that take it.
     let brotli = timeout(
         WAIT,
         client()
