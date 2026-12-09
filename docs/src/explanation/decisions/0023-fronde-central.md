@@ -64,7 +64,8 @@ the tab reloads or its connection closes.
 
 **Paths.** The central's own pages are under `/central/`, and the node endpoints are under
 `/node/`. The chat uses `/sign-in` to return to the sign-in form. The central sends the other
-paths to the chosen node's web router.
+paths to the chosen node's web router. One exception is `/sw.js`, which gets `404`: the service
+worker of a node would answer pages from its cache and hide the central's redirects.
 
 **Offline node.** A request to a node that is not connected gets `503` at once. The central
 queues nothing.

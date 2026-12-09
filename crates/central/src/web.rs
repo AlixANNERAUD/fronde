@@ -189,6 +189,9 @@ pub fn router(central: Arc<Central>) -> Router {
         .route("/central/password", post(change_password))
         .route(PAIR_PATH, post(pair))
         .route(CONNECT_PATH, get(links::connect))
+        // The node's service worker answers `/` and `/sign-in` from its cache, which hides the
+        // central's redirects and pages. Without it, each page load reaches the central.
+        .route("/sw.js", get(|| async { StatusCode::NOT_FOUND }))
         .fallback(relay::relay)
         .with_state(central)
         .layer(middleware::map_response(security_headers))

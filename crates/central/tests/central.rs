@@ -220,6 +220,15 @@ async fn a_person_signs_in_with_their_name_and_password() {
     assert_eq!(location(&response), "/central/sign-in");
 }
 
+/// With a service worker, the browser would answer `/` and `/sign-in` itself and would not get
+/// the central's redirects.
+#[tokio::test]
+async fn the_central_refuses_the_service_worker_of_a_node() {
+    let central = start().await;
+    let response = get(central.address, "/sw.js", None).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn a_form_from_another_site_is_refused() {
     let central = start().await;
