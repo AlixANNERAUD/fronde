@@ -244,7 +244,7 @@ impl ServerHandler for HubServer {
             && let Some(body) = out.binary_body
             && let Value::Object(mut fields) = out.value
         {
-            fields.insert("body".into(), Value::String(body));
+            fields.insert("body".into(), Value::String(body.into_string()));
             result.structured_content = Some(Value::Object(fields));
         }
         Ok(CallToolResponse::Complete(result))
