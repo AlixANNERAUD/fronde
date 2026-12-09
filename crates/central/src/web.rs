@@ -117,11 +117,10 @@ impl Central {
                     None
                 }
             };
-            if let Some(person) = person
-                && password.len() <= people::MAX_PASSWORD
-                && people::verify(&person, password).await
+            if password.len() <= people::MAX_PASSWORD
+                && people::verify(person.as_ref(), password).await
             {
-                return Some(person);
+                return person;
             }
             tokio::time::sleep(FAILURE_DELAY).await;
             None

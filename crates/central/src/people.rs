@@ -104,10 +104,16 @@ pub async fn find(db: &DatabaseConnection, name: &str) -> anyhow::Result<Option<
     Ok(people::Entity::find_by_id(name.to_owned()).one(db).await?)
 }
 
-/// Whether `password` is the person's. Argon2 is slow on purpose: it runs off the async workers.
-pub async fn verify(person: &people::Model, password: Zeroizing<String>) -> bool {
-    let hash = person.password_hash.clone();
-    tokio::task::spawn_blocking(move || {
+// Match the cost of Argon2::default() so a wrong password takes the same work for any name.
+const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+/// Checks the password off the async workers. An unknown person always fails the check.
+pub async fn verify(person: Option<&people::Model>, password: Zeroizing<String>) -> bool {
+    let hash = person.map_or_else(
+        || DUMMY_HASH.to_owned(),
+        |person| person.password_hash.clone(),
+    );
+    let verified = tokio::task::spawn_blocking(move || {
         PasswordHash::new(&hash).is_ok_and(|hash| {
             Argon2::default()
                 .verify_password(password.as_bytes(), &hash)
@@ -115,7 +121,8 @@ pub async fn verify(person: &people::Model, password: Zeroizing<String>) -> bool
         })
     })
     .await
-    .unwrap_or(false)
+    .unwrap_or(false);
+    verified && person.is_some()
 }
 
 /// The argon2id hash of `password` under a random salt, as a PHC string.
@@ -168,6 +175,15 @@ mod tests {
         ] {
             assert!(check_name(name).is_err(), "{name:?}");
         }
+    }
+
+    #[test]
+    fn the_dummy_hash_uses_the_same_cost_as_a_real_hash() {
+        let hash = PasswordHash::new(DUMMY_HASH).unwrap();
+        assert_eq!(hash.algorithm.as_str(), "argon2id");
+        assert_eq!(hash.version, Some(19));
+        assert_eq!(argon2::Params::try_from(&hash).unwrap(), argon2::Params::DEFAULT);
+        assert_eq!(hash.hash.unwrap().len(), argon2::Params::DEFAULT_OUTPUT_LEN);
     }
 
     #[test]
