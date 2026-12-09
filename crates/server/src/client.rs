@@ -114,6 +114,14 @@ pub enum Command {
     },
     #[command(skip)]
     Service(ServiceCommand),
+    /// Publish a Markdown document in the current conversation.
+    Report {
+        #[command(flatten)]
+        options: CallOptions,
+        file: PathBuf,
+        #[arg(long)]
+        title: String,
+    },
     /// Print the bundled Python module.
     PythonModule,
 }
@@ -218,6 +226,13 @@ impl Command {
             | Self::Service(
                 ServiceCommand::Add { connection, .. } | ServiceCommand::Remove { connection, .. },
             ) => (connection, None),
+            Self::Report {
+                options,
+                file,
+                title,
+            } => {
+                return publish_report(options, file, title).await;
+            }
             Self::PythonModule => {
                 let mut output = io::stdout();
                 output.write_all(fronde::PYTHON_MODULE)?;
@@ -457,7 +472,9 @@ impl Command {
                 write_json(out, &result)?;
                 next
             }
-            Self::PythonModule => unreachable!("the module is printed without a connection"),
+            Self::Report { .. } | Self::PythonModule => {
+                unreachable!("handled before connecting to MCP")
+            }
         };
         Ok(next)
     }
@@ -490,7 +507,45 @@ fn write_services(out: &mut impl Write, services: &[Value]) -> io::Result<()> {
     Ok(())
 }
 
-async fn connect(override_url: Option<&str>) -> Result<Client> {
+async fn publish_report(options: &CallOptions, file: &std::path::Path, title: &str) -> Result<()> {
+    let title = fronde_protocol::check_title(title).map_err(anyhow::Error::msg)?;
+    let limit = fronde::reports::MAX_MARKDOWN;
+    let mut markdown = String::new();
+    std::fs::File::open(file)
+        .context("open a Markdown file to publish")?
+        .take((limit + 1) as u64)
+        .read_to_string(&mut markdown)
+        .context("use a UTF-8 Markdown file")?;
+    ensure!(
+        markdown.len() <= limit && !markdown.trim().is_empty(),
+        "use a non-empty Markdown file of at most 1 MiB"
+    );
+    let (http, url, token) = connection(
+        options.connection.url.as_deref(),
+        &["auth", "reports", "publish"],
+    )?;
+    let response = http
+        .post(url)
+        .bearer_auth(token.expose_secret())
+        .timeout(Duration::from_secs(options.timeout.into()))
+        .json(&json!({"title": title, "markdown": markdown}))
+        .send()
+        .await
+        .context("check that the node is running and FRONDE_URL is correct")?;
+    let status = response.status();
+    let text = response.text().await?;
+    ensure!(
+        status == reqwest::StatusCode::CREATED,
+        "report refused ({status}): {text}"
+    );
+    println!("{text}");
+    Ok(())
+}
+
+fn connection(
+    override_url: Option<&str>,
+    path: &[&str],
+) -> Result<(reqwest::Client, reqwest::Url, SecretString)> {
     let token = std::env::var("FRONDE_HUB_TOKEN")
         .ok()
         .filter(|token| !token.trim().is_empty())
@@ -518,7 +573,7 @@ async fn connect(override_url: Option<&str>) -> Result<Client> {
     url.path_segments_mut()
         .expect("HTTP URLs have path segments")
         .pop_if_empty()
-        .push("mcp");
+        .extend(path);
     let mut http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
     if !origin.is_https() {
         // Keep cleartext requests on loopback even with a proxy or a custom resolver.
@@ -534,7 +589,11 @@ async fn connect(override_url: Option<&str>) -> Result<Client> {
             );
         }
     }
-    let http = http.build()?;
+    Ok((http.build()?, url, token))
+}
+
+async fn connect(override_url: Option<&str>) -> Result<Client> {
+    let (http, url, token) = connection(override_url, &["mcp"])?;
     let transport = StreamableHttpClientTransport::with_client(
         http,
         StreamableHttpClientTransportConfig::with_uri(url.as_str())

@@ -50,6 +50,13 @@ export const ExternalLink = icon(
   "M10 14 21 3",
   "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
 );
+export const FileText = icon(
+  "M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8l6 6v12a2 2 0 0 1-2 2z",
+  "M14 2v6h6",
+  "M10 9H8",
+  "M16 13H8",
+  "M16 17H8",
+);
 // Lucide's dot is a circle of radius 0.5; a round-capped stroke of no length draws the same.
 export const KeyRound = icon(
   "M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z",

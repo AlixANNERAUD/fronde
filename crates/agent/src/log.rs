@@ -224,8 +224,30 @@ async fn save(db: &DatabaseConnection, topic: &str, entry: &Entry) -> anyhow::Re
     stream_entries::Entity::insert(row)
         .exec(&transaction)
         .await?;
+    if let Event::Report { id, title } = &entry.event {
+        // A report appears in the catalogue and in its thread in the same commit.
+        fronde_db::kv::set(
+            &transaction,
+            "reports",
+            id,
+            serde_json::to_vec(&Report {
+                id: id.clone(),
+                title: title.clone(),
+                at: entry.at,
+            })?,
+            None,
+        )
+        .await?;
+    }
     transaction.commit().await?;
     Ok(())
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Report {
+    pub id: String,
+    pub title: String,
+    pub at: DateTime<Utc>,
 }
 
 #[cfg(test)]

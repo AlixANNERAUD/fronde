@@ -3221,3 +3221,136 @@ async fn behind_https_only_https_pages_are_same_origin() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn report_publishes_to_the_thread_and_requires_sign_in_to_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Notify::new());
+    let paused = Arc::new(tokio::sync::Semaphore::new(0));
+    let (connector, seen) = fake_connector_with(FakeScript {
+        updates: vec![
+            text_chunk("Je prépare le rapport."),
+            text_chunk(" Il est prêt."),
+        ],
+        pause: Some((1, gate.clone())),
+        paused: Some(paused.clone()),
+        ..FakeScript::default()
+    });
+    let config = config(dir.path(), true);
+    let addr = start_with(config.clone(), connector, &site(dir.path())).await;
+    let cookie = sign_in(addr).await;
+    let mut socket = open_chat(addr, &cookie).await;
+    hello(&mut socket, 0, None).await;
+
+    let response = client()
+        .post(format!("http://{addr}/auth/reports/publish"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({"title": "Budget", "markdown": "October"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 403);
+
+    say(
+        &mut socket,
+        ClientMsg::Send {
+            text: "Mon budget".into(),
+            thread: None,
+        },
+    )
+    .await;
+    timeout(WAIT, paused.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    assert_eq!(
+        next_entry(&mut socket).await.event,
+        Event::User {
+            text: "Mon budget".into(),
+            by: None
+        }
+    );
+    assert!(matches!(
+        next_entry(&mut socket).await.event,
+        Event::Assistant { .. }
+    ));
+    let spec = seen.lock().unwrap().clone().unwrap();
+    let token = secrecy::ExposeSecret::expose_secret(&spec.hub_token);
+    let markdown = "## Octobre\n\n| Montant |\n| --- |\n| 12 € |\n";
+    let file = dir.path().join("budget.md");
+    std::fs::write(&file, markdown).unwrap();
+    let output = timeout(
+        WAIT,
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"))
+            .arg("report")
+            .arg(&file)
+            .args(["--title", "Budget"])
+            .env("FRONDE_URL", format!("http://{addr}"))
+            .env("FRONDE_HUB_TOKEN", token)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let page = stdout.trim();
+    let id = page.strip_prefix("/documents/").unwrap();
+    assert_eq!(
+        next_entry(&mut socket).await.event,
+        Event::Report {
+            id: id.into(),
+            title: "Budget".into()
+        }
+    );
+
+    let read = format!("/auth/reports/{id}");
+    for path in ["/documents", page, "/auth/reports", &read] {
+        assert_eq!(get(addr, path, None).await.status(), 303, "{path}");
+        assert_eq!(get(addr, path, Some(&cookie)).await.status(), 200, "{path}");
+    }
+    let report = get(addr, &read, Some(&cookie)).await;
+    assert_eq!(report.headers()[CACHE_CONTROL], "no-store");
+    let report: serde_json::Value = report.json().await.unwrap();
+    assert_eq!(report["report"]["title"], "Budget");
+    assert_eq!(report["markdown"], markdown);
+    assert_eq!(
+        std::fs::read_to_string(config.data.dir.join("reports").join(format!("{id}.md"))).unwrap(),
+        markdown
+    );
+    let catalogue: serde_json::Value = get(addr, "/auth/reports", Some(&cookie))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(catalogue[0]["id"], id);
+    assert_eq!(
+        get(addr, "/auth/reports/unknown", Some(&cookie))
+            .await
+            .status(),
+        404
+    );
+
+    gate.notify_one();
+    assert!(matches!(
+        next_entry(&mut socket).await.event,
+        Event::Assistant { .. }
+    ));
+    assert!(matches!(
+        next_entry(&mut socket).await.event,
+        Event::TurnEnded { .. }
+    ));
+    let response = client()
+        .post(format!("http://{addr}/auth/reports/publish"))
+        .bearer_auth(token)
+        .json(&serde_json::json!({"title": "Budget", "markdown": "October"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 403);
+}

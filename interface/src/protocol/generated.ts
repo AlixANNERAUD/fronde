@@ -11,6 +11,7 @@ export type Event = { "type": "user", text: string, by?: string, }
   | { "type": "permission_answered", id: number, allowed: boolean, }
   | { "type": "turn_ended", outcome: TurnOutcome, }
   | { "type": "notice", text: string, }
+  | { "type": "report", id: string, title: string, }
   | { "type": "request", id: number, card: Card, from?: string, server?: boolean, 
 /**
  * The sub-agent whose result started the turn that asks: the card says so, since that

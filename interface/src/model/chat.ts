@@ -44,6 +44,7 @@ export type Item =
   | { kind: "permission"; id: number; title: string; status: PermissionStatus }
   /** `plain`: what the simple mode says instead. */
   | { kind: "notice"; text: string; plain?: string }
+  | { kind: "report"; id: string; title: string }
   | RequestItem
   | { kind: "child_ended"; thread: ThreadId; title: string; outcome: TurnOutcome };
 
@@ -216,6 +217,9 @@ export class Chat {
       }
       case "notice":
         this.push(seq, { kind: "notice", text: event.text });
+        break;
+      case "report":
+        this.push(seq, { kind: "report", id: event.id, title: event.title });
         break;
       case "request":
         this.push(seq, {

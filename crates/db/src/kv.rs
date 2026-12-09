@@ -80,6 +80,19 @@ pub async fn scopes_with<C: ConnectionTrait>(
         .collect())
 }
 
+/// The values in one scope that have not expired.
+pub async fn values<C: ConnectionTrait>(db: &C, scope: &str) -> Result<Vec<Vec<u8>>, DbErr> {
+    let now = Utc::now();
+    Ok(kv::Entity::find()
+        .filter(kv::Column::Scope.eq(scope))
+        .all(db)
+        .await?
+        .into_iter()
+        .filter(|row| row.expires_at.is_none_or(|at| at > now))
+        .map(|row| row.value)
+        .collect())
+}
+
 /// Remove every expired row; returns how many.
 pub async fn purge_expired<C: ConnectionTrait>(db: &C) -> Result<u64, DbErr> {
     let result = kv::Entity::delete_many()

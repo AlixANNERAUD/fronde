@@ -105,6 +105,10 @@ pub enum Event {
     Notice {
         text: String,
     },
+    Report {
+        id: String,
+        title: String,
+    },
     /// A request to the user, open until its [`Event::RequestClosed`], whatever the turns do.
     /// `from` names an asker other than Fronde's assistant: an outside MCP client, or with
     /// `server` one of Fronde's upstream MCP servers.

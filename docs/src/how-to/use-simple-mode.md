@@ -22,6 +22,7 @@ The person configures nothing. Set `mode = "developer"`, the default, to go back
 | The home thread, as one conversation | The thread list and the button for a new conversation |
 | Messages and answers | Tool lines. "Fronde travaille…" shows while a turn runs |
 | Request cards, the tray and the count in the tab title | Lines about sub-agents |
+| **Documents** and reports in the conversation | Developer controls for the thread |
 | The connection state and the sign-out button | The subscription meter and the thread menu |
 
 The addresses `/threads` and `/new` lead to the conversation after the node confirms the mode.
@@ -32,6 +33,5 @@ conversation.
 
 ## Limits
 
-- The simple mode shows no documents, no connections and no recurring tasks. The node does not
-  serve them yet.
+- The simple mode has no connections or recurring tasks page.
 - The [Dioxus interface](choose-the-web-interface.md) has no simple mode.

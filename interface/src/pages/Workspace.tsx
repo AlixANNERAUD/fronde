@@ -13,6 +13,7 @@ import { MAIN_THREAD } from "../protocol/generated";
 import { navigate, type Place } from "../router";
 import { Session, socketUrl } from "../session";
 import { ChatView, type Kept } from "./ChatView";
+import { Documents } from "./Documents";
 
 /** The signed-in pages share one session, which moving between them keeps. */
 export function SignedIn({ place }: { place: Place }) {
@@ -34,7 +35,8 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   useSyncExternalStore(session.subscribe, session.snapshot);
   const [kept] = useState<Kept>(() => ({ drafts: new Map(), scrolls: new Map() }));
   const { threads, status, send } = session;
-  const redirected = threads.simple === true && place.view !== "thread";
+  const developmentPage = place.view === "list" || place.view === "new";
+  const redirected = threads.simple === true && developmentPage;
   useEffect(() => {
     if (redirected) navigate({ view: "thread", id: MAIN_THREAD }, true);
   }, [redirected]);
@@ -57,9 +59,11 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   const refusal = threads.refusal?.reason;
 
   if (redirected) return null;
-  if (threads.simple === undefined && place.view !== "thread") {
+  if (threads.simple === undefined && developmentPage) {
     return <p role="status" className="p-4 text-sm text-muted-foreground">Connexion à Fronde…</p>;
   }
+
+  if (place.view === "documents") return <Documents id={place.id} />;
 
   if (place.view === "list") {
     return (

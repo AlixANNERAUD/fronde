@@ -314,6 +314,14 @@ impl Chat {
             // the owner's message that gives it shows it.
             Event::LateAnswer { .. } => {}
             // Late answers an archive dropped: the notice logged with it says so.
+            Event::Report { title, .. } => {
+                self.push(
+                    seq,
+                    Item::Notice {
+                        text: format!("Document publié : {title}"),
+                    },
+                );
+            }
             Event::LateDropped { .. } => {}
             Event::WakesHeld { count, reason, .. } => {
                 // Every result waiting is held, a wake turn that never gave its prompt included.

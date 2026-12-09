@@ -37,6 +37,10 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `GET /t/<id>` | The chat of thread `<id>`. Without a sign-in, a redirect to `/sign-in`. |
 | `GET /threads` | The thread list, full screen (on a wide screen it also sits beside the chat). Without a sign-in, a redirect to `/sign-in`. |
 | `GET /new` | An empty chat whose first message starts a thread. Without a sign-in, a redirect to `/sign-in`. |
+| `GET /documents` and `GET /documents/<id>` | The React report catalogue and reader. Without a sign-in, a redirect to `/sign-in`. |
+| `GET /auth/reports` | The report catalogue, newest first. Each JSON entry has `id`, `title` and `at`. Requires the same sign-in as the chat. |
+| `GET /auth/reports/<id>` | One JSON document with `report` metadata and `markdown` text, or `404` for an unknown identifier. Requires the same sign-in as the chat. |
+| `POST /auth/reports/publish` | Publishes a JSON object with `title` and `markdown`. Requires the bearer token of a thread with an active turn. Returns `201` and the path of the new document. |
 | `GET /sign-in` | The sign-in page. |
 | `POST /auth/sign-in` | Form field `password`. The password of `[web] password`: sets the sign-in cookie and redirects to `/`. Anything else: a redirect to `/sign-in?error=1`, after one second. One attempt is checked at a time, that second included: another one meanwhile is redirected to `/sign-in?error=2` at once, unchecked. Only from Fronde's own pages: an `Origin` header naming another host than `Host` (or not https while `secure_cookie = true`), or none, gets `403`. |
 | `POST /auth/sign-out` | Clears the cookie, closes the chat's sockets and redirects to `/sign-in`. `403`, the cookie kept, unless `Origin` names the same host as `Host` (over https while `secure_cookie = true`). |
@@ -44,10 +48,10 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `GET /assets/…` | The interface's files, cached for a year: their names change with their content. |
 | Other paths | Files of the built interface, else `404`. |
 
-These pages and `/sign-in` serve the same page, the [web interface](../how-to/choose-the-web-interface.md), which shows the right screen. When the
-interface is not built, they answer `503` and say to run `mise run interface-build`. Files are
-sent compressed with Brotli or gzip when the browser accepts it and the build wrote a compressed
-copy beside the file.
+The chat pages, document pages and `/sign-in` serve the same
+[web interface](../how-to/choose-the-web-interface.md). If the build is missing, the server
+returns `503` and tells you to run `mise run interface-build`. For static assets, the server uses a compressed copy from the build when the browser
+accepts its encoding.
 
 ### The sign-in cookie
 

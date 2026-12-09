@@ -33,9 +33,13 @@ libraries of its own.
   node changes nothing else.
 - Before the first hello, the page shows the controls of neither mode.
 - In the simple mode, a thread other than the home thread opens only to answer its cards.
-- The interface has no screen for reports ("Documents") or for "Mes connexions" yet. The node
-  does not expose reports, services or the browser extension. Add each screen with the node
-  feature that gives its data.
+- A thread publishes a Markdown report with its bearer token during a turn. The server writes
+  the file to `<data>/reports/` first. It saves the conversation entry and the catalogue entry
+  in one SQLite transaction. A file without a catalogue entry is not served.
+- The signed-in interface reads the catalogue and reports from the node. It renders Markdown
+  with tables and images. It discards raw HTML. Only HTTPS image addresses load.
+- The services and browser pairing backends are developed on separate branches. Add
+  "Mes connexions" after their read endpoints are available together.
 
 ## Consequences
 

@@ -46,6 +46,7 @@ pub struct Web {
     pub secure_cookie: bool,
     /// `[web] mode = "simple"`: the page shows one conversation and its cards.
     pub simple: bool,
+    pub reports: crate::reports::Reports,
     /// Signalled at each sign-out: every socket closes, and reconnects only with the cookie.
     pub signed_out: watch::Sender<()>,
 }
@@ -96,7 +97,7 @@ fn keyed(key: &[u8], data: &[u8]) -> [u8; 32] {
     mac.finalize().into_bytes().into()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -154,6 +155,7 @@ pub fn router(web: Web, site_root: &Path) -> Router {
     let assets = Router::new()
         .nest_service("/assets", static_files(&site_root.join("assets")))
         .route_layer(middleware::map_response(cache_forever));
+    let reads = web.reports.read_routes();
     let web = Arc::new(web);
     // The signed-in pages: the main thread, any thread, the thread list, a new thread.
     let signed_in =
@@ -162,7 +164,9 @@ pub fn router(web: Web, site_root: &Path) -> Router {
         .route("/", signed_in.clone())
         .route("/t/{id}", signed_in.clone())
         .route("/threads", signed_in.clone())
-        .route("/new", signed_in)
+        .route("/new", signed_in.clone())
+        .route("/documents", signed_in.clone())
+        .route("/documents/{id}", signed_in)
         .route("/sign-in", get(page))
         // The forms post under `/auth`, apart from the pages, so that in development Vite serves
         // the pages and passes only these to the server (interface/vite.config.ts).
@@ -170,6 +174,7 @@ pub fn router(web: Web, site_root: &Path) -> Router {
         .route("/auth/sign-out", post(sign_out))
         .route("/ws", get(ws::upgrade))
         .with_state(web.clone())
+        .merge(reads.route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in)))
         .merge(assets)
         .fallback_service(static_files(site_root))
         .layer(middleware::from_fn_with_state(web, require_loopback_host))

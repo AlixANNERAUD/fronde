@@ -3,7 +3,7 @@
 // cards, and the tool and sub-agent lines do not show.
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, LogOut, Menu, Plus } from "../components/icons";
+import { ArrowLeft, FileText, LogOut, Menu, Plus } from "../components/icons";
 import { Composer } from "../components/Composer";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Button, cn, Spinner } from "../components/primitives";
@@ -125,6 +125,11 @@ export function ChatView(props: Props) {
             </>
           )}
           <div className="ml-auto flex items-center gap-1">
+            {(developer || (simple && !aside)) && (
+              <PlaceLink place={{ view: "documents" }} aria-label="Documents" className={ICON_LINK}>
+                <FileText />
+              </PlaceLink>
+            )}
             {developer && props.usage && <UsageMeter usage={props.usage} />}
             {developer && !fresh && (
               <PlaceLink place={{ view: "new" }} aria-label="Nouvelle conversation" className={ICON_LINK}>

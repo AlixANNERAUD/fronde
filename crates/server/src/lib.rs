@@ -7,6 +7,7 @@ mod gateway;
 pub mod hardening;
 pub mod init;
 pub mod integrations;
+pub mod reports;
 pub mod secret;
 pub mod service;
 mod stdio;
@@ -266,6 +267,15 @@ async fn require_token(
 /// `/health` and `/mcp`. `threads`: the threads whose agents' tokens `/mcp` accepts, when the
 /// chat runs.
 pub fn router(hub: Arc<Hub>, token: SecretString, threads: Option<Arc<Threads>>) -> Router {
+    router_with_reports(hub, token, threads, None)
+}
+
+fn router_with_reports(
+    hub: Arc<Hub>,
+    token: SecretString,
+    threads: Option<Arc<Threads>>,
+    reports: Option<reports::Reports>,
+) -> Router {
     // Host checks are off: every /mcp request must carry the token, which a rebinding page cannot know.
     let config = StreamableHttpServerConfig::default().disable_allowed_hosts();
     let gate = Arc::new(Gate {
@@ -279,9 +289,11 @@ pub fn router(hub: Arc<Hub>, token: SecretString, threads: Option<Arc<Threads>>)
         Arc::new(LocalSessionManager::default()),
         config,
     );
-    let protected = Router::new()
-        .nest_service("/mcp", mcp)
-        .route_layer(middleware::from_fn_with_state(gate, require_token));
+    let mut protected = Router::new().nest_service("/mcp", mcp);
+    if let Some(reports) = reports {
+        protected = protected.merge(reports.publish_route());
+    }
+    let protected = protected.route_layer(middleware::from_fn_with_state(gate, require_token));
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .merge(protected)
@@ -1288,7 +1300,10 @@ async fn start_with_stdio(
         .await?,
     );
     let threads = chat.as_ref().map(|(threads, ..)| threads.clone());
-    let mut app = router(hub, token, threads);
+    let reports = threads
+        .as_ref()
+        .map(|threads| reports::Reports::new(&data_dir, db.clone(), threads.clone()));
+    let mut app = router_with_reports(hub, token, threads, reports.clone());
     let agent_router = agent_listener.map(|listener| (listener, app.clone()));
     if let Some((threads, requests, sign_in, secure_cookie, simple)) = chat {
         app = app.merge(web::router(
@@ -1299,6 +1314,7 @@ async fn start_with_stdio(
                 sign_in,
                 secure_cookie,
                 simple,
+                reports: reports.expect("the chat has a report catalogue"),
                 signed_out: Default::default(),
             },
             site_root,

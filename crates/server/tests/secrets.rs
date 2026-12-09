@@ -156,7 +156,7 @@ const ALLOWED: &[(&str, usize)] = &[
     // The upstream MCP token handed to rmcp's transport.
     ("crates/hub/src/upstream.rs", 1),
     // The command-line client gives the hub token to the MCP transport.
-    ("crates/server/src/client.rs", 1),
+    ("crates/server/src/client.rs", 2),
     // `check_token`'s length, `check_password`'s length and compare with the token,
     // `same_secret`'s digest, which compares the `/mcp` token in constant time, and
     // `one_line`'s check of an account token.

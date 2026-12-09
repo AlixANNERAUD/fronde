@@ -405,3 +405,14 @@ the history gives no reason, the entry says so.
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
 | Turn start notices | `crates/agent/src/assistant.rs` `NO_ACCOUNT`, `NOT_CONNECTED` | 2026-12-08 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-08 |
+
+
+## Publish a report
+
+- 2026-12-09. Surface: `crates/server/src/client.rs` `publish_report` and
+  `crates/server/src/reports.rs` `publish`. Change: add help and refusals for `fronde report`.
+  Rationale: let a thread publish a local Markdown file during its turn. Expected: the caller
+  uses the returned document path or corrects the title, file or connection named by a refusal.
+  Observed: to observe. Scope: general. Evaluation:
+  `report_publishes_to_the_thread_and_requires_sign_in_to_read` exercises the command against
+  a node with a fake agent.

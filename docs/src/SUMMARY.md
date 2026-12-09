@@ -11,6 +11,7 @@
 - [Sign in to the chat](how-to/sign-in-to-the-chat.md)
 - [Choose the web interface](how-to/choose-the-web-interface.md)
 - [Use the simple mode](how-to/use-simple-mode.md)
+- [Read reports](how-to/read-reports.md)
 - [Use several conversations](how-to/use-threads.md)
 - [Run in Docker](how-to/run-in-docker.md)
 - [Run as a systemd service](how-to/run-as-a-service.md)
