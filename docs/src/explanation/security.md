@@ -440,8 +440,9 @@ Two secrets reach the agent through its environment:
   hub with `bearer_token_env_var = "FRONDE_HUB_TOKEN"`, so that Codex reads the token from its
   environment and the token never travels in an ACP message. Antigravity receives a literal bearer
   token in the ACP session's MCP declaration because it sends the header as given.
-  Fronde replaces the full literal hub token with `<hub token>` in agent errors, but a
-  partial token can remain if the 64 KiB standard error limit cuts it short.
+  Fronde replaces the full literal hub token with `<hub token>` in agent errors. The error of a
+  failed agent process carries the last 64 KiB of its standard error: if that limit cuts through
+  the token, the end of the token stays in the error.
 
 Antigravity reads and writes its account's Gemini directory. The credential carries the Google
 `cloud-platform` scope, and the account's processes can read it. Fronde uses a fresh directory

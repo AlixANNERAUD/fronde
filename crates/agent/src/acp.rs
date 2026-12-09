@@ -380,7 +380,8 @@ pub(crate) fn executable(path: &Path) -> bool {
     path.is_file()
 }
 
-/// Replacement for a literal hub token if an agent echoes it back in an error or stderr.
+/// Replacement for a literal hub token that an agent echoes in an error. The ACP crate adds the
+/// last 64 KiB of a failed agent's standard error to the exit error, so this covers it too.
 const HUB_TOKEN_PLACEHOLDER: &str = "<hub token>";
 
 /// One ACP session with the agent. Dropping it closes the connection and stops a spawned agent.
