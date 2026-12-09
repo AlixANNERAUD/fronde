@@ -177,12 +177,12 @@ impl Card {
                     // names the host the page is on, never a user name before it.
                     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
                     if authority.contains('@') {
-                        return Err("a form's url must not name a user before its host: remove the part up to @".into());
+                        return Err("a form's url must not name a user before its host: remove the user name and the @ sign".into());
                     }
                     // Browsers read `\` as `/` in an https address, so the button would name
                     // a host the page is not on.
                     if url.contains('\\') {
-                        return Err("a form's url must not contain a backslash: write / in its place, or %5C in a path".into());
+                        return Err("a form's url must not contain a backslash: write / in its place, or %5C where it must stay".into());
                     }
                 }
                 for call in during {
@@ -2219,6 +2219,18 @@ mod tests {
         ] {
             assert!(form(url).check().is_err(), "{url}");
         }
+        assert!(
+            form("https://user@evil.example")
+                .check()
+                .unwrap_err()
+                .contains("remove the user name and the @ sign")
+        );
+        assert!(
+            form("https://example.org\\evil.example")
+                .check()
+                .unwrap_err()
+                .contains("must not contain a backslash")
+        );
         let json = serde_json::to_value(form("https://example.com/")).unwrap();
         assert_eq!(json["url"], "https://example.com/");
         let without: Card = serde_json::from_value(serde_json::json!({
