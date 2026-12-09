@@ -25,6 +25,7 @@ hmac.workspace = true
 # The central is the HTTP/2 client of each node's connection (ADR 0023).
 hyper = { workspace = true, features = ["client", "http1", "http2"] }
 hyper-util = { workspace = true, features = ["tokio"] }
+percent-encoding = "2"
 sea-orm.workspace = true
 serde.workspace = true
 sha2.workspace = true

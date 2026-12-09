@@ -225,8 +225,18 @@ async fn a_person_signs_in_with_their_name_and_password() {
 #[tokio::test]
 async fn the_central_refuses_the_service_worker_of_a_node() {
     let central = start().await;
-    let response = get(central.address, "/sw.js", None).await;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    for path in [
+        "/sw.js",
+        "/sw.js?x=1",
+        "/%73w.js",
+        "/%73%77%2E%6A%73",
+        "/SW.js",
+    ] {
+        let response = get(central.address, path, None).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    let response = get(central.address, "/central", None).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
 }
 
 #[tokio::test]

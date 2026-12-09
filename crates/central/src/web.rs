@@ -13,6 +13,7 @@ use axum::{Form, Router};
 use fronde_entity::central::people::Model as Person;
 use fronde_protocol::node::{CONNECT_PATH, PAIR_PATH, PairRequest};
 use hmac::{Hmac, KeyInit, Mac};
+use percent_encoding::percent_decode_str;
 use sea_orm::DatabaseConnection;
 use serde::Deserialize;
 use sha2::Sha256;
@@ -189,12 +190,24 @@ pub fn router(central: Arc<Central>) -> Router {
         .route("/central/password", post(change_password))
         .route(PAIR_PATH, post(pair))
         .route(CONNECT_PATH, get(links::connect))
-        // The node's service worker answers `/` and `/sign-in` from its cache, which hides the
-        // central's redirects and pages. Without it, each page load reaches the central.
-        .route("/sw.js", get(|| async { StatusCode::NOT_FOUND }))
         .fallback(relay::relay)
         .with_state(central)
+        // The node's service worker answers `/` and `/sign-in` from its cache, which hides the
+        // central's redirects and pages. Without it, each page load reaches the central.
+        .layer(middleware::from_fn(refuse_service_worker))
         .layer(middleware::map_response(security_headers))
+}
+
+/// Prevent the node's service worker from hiding the central's pages, including encoded paths.
+async fn refuse_service_worker(
+    request: axum::extract::Request,
+    next: middleware::Next,
+) -> Response {
+    let path = percent_decode_str(request.uri().path()).decode_utf8_lossy();
+    if path.eq_ignore_ascii_case("/sw.js") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    next.run(request).await
 }
 
 /// No page may be framed by another site, sniffed into another type, or leak its address.
