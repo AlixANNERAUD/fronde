@@ -24,10 +24,10 @@ A request ends in one of four ways:
 | `expired` | Its time ran out | *Expirée* (*Expirée, refusée* for a permission) |
 | `cancelled` | An outside client gave up (its tool call was cancelled), the agent's turn that asked was stopped or ended while it still waited, or the request could not be shown | *Annulée* |
 
-Fronde's own forms may carry a page to open, over https, shown as a button naming its host: the
-sign-in card of a Codex account has no field, the page as its button and the code in its text
-(see [Connect a Codex account](../how-to/connect-a-codex-account.md)). A form from an agent or a
-server never has one.
+Fronde's own forms can link to an HTTPS page. The button shows the host and opens the page in a
+new tab in both web interfaces. A device sign-in card shows the code in its text and has no
+fields. Forms from agents and servers have no link.
+See [Connect a Codex account](../how-to/connect-a-codex-account.md).
 
 The row is closed before the one who asked is told, and a closed request never reopens. Every
 request expires: no answer means no. The row keeps who asked (`thread:<id>` for a thread's agent;

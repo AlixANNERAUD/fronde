@@ -13,6 +13,7 @@ import {
   ErrorLine,
   Note,
   outside,
+  RequestPageLink,
   WideBadge,
   type CardProps,
 } from "./common";
@@ -87,6 +88,7 @@ function OpenFormCard({ item, card, open, send, title }: CardProps<"form"> & { t
       <CardHeader>{title}</CardHeader>
       <CardContent className="gap-6">
         {card.message && <p className="text-sm whitespace-pre-wrap wrap-break-word">{card.message}</p>}
+        <RequestPageLink url={card.url} />
         {calls && <p className="text-xs text-muted-foreground">{calls}</p>}
         {card.truncated && <Note>Texte tronqué : le milieu est omis.</Note>}
         {card.replaced && <Note>Caractères cachés remplacés par �.</Note>}

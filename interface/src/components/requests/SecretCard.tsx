@@ -3,30 +3,19 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { check } from "../../protocol/check";
 import type { Keep, KeyPlace, Outcome, Remember, Response } from "../../protocol/generated";
-import { ExternalLink, KeyRound } from "../icons";
-import { Badge, buttonClass, Card, CardContent, CardHeader } from "../primitives";
+import { KeyRound } from "../icons";
+import { Badge, Card, CardContent, CardHeader } from "../primitives";
 import {
   AnswerButtons,
-  BUTTON_CLASS,
   CARD_CLASS,
   ClosedFooter,
   ErrorLine,
   outside,
+  RequestPageLink,
   WideBadge,
   type CardProps,
 } from "./common";
 import { SecretBox } from "./SecretBox";
-
-/**
- * The page a secret card links to and the host its button names, for an https address only:
- * anything else (another scheme, a user before the host) gets no link, whatever the server let
- * through.
- */
-export function linkOf(url: string): { href: string; host: string } | undefined {
-  if (!url.startsWith("https://") || /[\p{Cc}\p{White_Space}]/u.test(url)) return undefined;
-  const host = url.slice("https://".length).split(/[/?#]/)[0] ?? "";
-  return host === "" || host.includes("@") ? undefined : { href: url, host };
-}
 
 export function SecretCard(props: CardProps<"secret">) {
   const { item, card } = props;
@@ -62,7 +51,6 @@ function OpenSecretCard({ item, card, open, send, header }: CardProps<"secret"> 
   const { id, refusal } = item;
   const { remember } = card;
   const disabled = !open || (sent && refusal === undefined);
-  const link = card.url === undefined ? undefined : linkOf(card.url);
 
   const empty = () => {
     if (box.current) box.current.value = "";
@@ -98,17 +86,7 @@ function OpenSecretCard({ item, card, open, send, header }: CardProps<"secret"> 
       {header}
       <CardContent className="gap-4">
         <p className="text-sm whitespace-pre-wrap wrap-break-word">{card.reason}</p>
-        {link && (
-          <a
-            href={link.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={buttonClass({ variant: "outline", className: BUTTON_CLASS })}
-          >
-            <ExternalLink />
-            Ouvrir {link.host}
-          </a>
-        )}
+        <RequestPageLink url={card.url} />
         <div className="flex flex-col gap-2" onKeyDown={keys}>
           <label htmlFor={`r${id}-secret`} className="text-sm font-medium wrap-break-word">
             {card.label}

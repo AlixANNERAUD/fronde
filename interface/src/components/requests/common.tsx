@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import type { RequestItem } from "../../model/chat";
 import type { Send } from "../../page";
 import type { Card as CardType } from "../../protocol/generated";
-import { Badge, Button, CardFooter } from "../primitives";
+import { ExternalLink } from "../icons";
+import { Badge, Button, buttonClass, CardFooter } from "../primitives";
 
 export type CardProps<Kind extends CardType["kind"]> = {
   item: RequestItem;
@@ -17,6 +18,29 @@ export type CardProps<Kind extends CardType["kind"]> = {
 /** Full width on a phone, beside the conversation's margin from `sm:` up. */
 export const CARD_CLASS = "w-full sm:max-w-[85%]";
 export const BUTTON_CLASS = "w-full sm:w-auto";
+
+/** The card links only to an HTTPS address with a host and no user information. */
+export function linkOf(url: string): { href: string; host: string } | undefined {
+  if (!url.startsWith("https://") || /[\p{Cc}\p{White_Space}]/u.test(url)) return undefined;
+  const host = url.slice("https://".length).split(/[/?#]/)[0] ?? "";
+  return host === "" || host.includes("@") ? undefined : { href: url, host };
+}
+
+export function RequestPageLink({ url }: { url: string | undefined }) {
+  const link = url === undefined ? undefined : linkOf(url);
+  if (!link) return null;
+  return (
+    <a
+      href={link.href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={buttonClass({ variant: "outline", className: BUTTON_CLASS })}
+    >
+      <ExternalLink />
+      Ouvrir {link.host}
+    </a>
+  );
+}
 
 /** What an asker other than Fronde's assistant is: its name must never read as Fronde's own. */
 export function outside(server: boolean): string {

@@ -3,8 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { RequestItem } from "../../model/chat";
 import type { Card, ClientMsg, Outcome } from "../../protocol/generated";
+import { linkOf } from "./common";
 import { RequestCard } from "./RequestCard";
-import { linkOf } from "./SecretCard";
 
 const item = (card: Card, more: Partial<RequestItem> = {}): RequestItem => ({
   kind: "request",
@@ -83,6 +83,21 @@ describe("permission card", () => {
 });
 
 describe("form card", () => {
+  it("shows a sign-in button that names the host and opens the HTTPS page in a new tab", () => {
+    const url = "https://example.org/sign-in";
+    show({
+      kind: "form",
+      fields: [],
+      message: "Saisis le code ABCD-EFGH sur la page de connexion.",
+      submit: "J'ai saisi le code",
+      url,
+    });
+    const link = screen.getByRole("link", { name: "Ouvrir example.org" });
+    expect(link.getAttribute("href")).toBe(url);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
   it("says what is wrong, then sends every field at once", async () => {
     const { send, answered, container } = show(FORM);
     await userEvent.click(button("Envoyer"));
