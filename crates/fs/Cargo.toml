@@ -8,6 +8,9 @@ version.workspace = true
 
 [dependencies]
 atomic-write-file = "0.3"
+
+# Only the Unix permission checks log.
+[target.'cfg(unix)'.dependencies]
 tracing.workspace = true
 
 [dev-dependencies]

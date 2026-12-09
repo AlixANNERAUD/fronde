@@ -48,6 +48,7 @@ pub fn tighten_dir(dir: &Path) -> std::io::Result<()> {
 
 /// Options for a file created 0600 (an existing file keeps its mode, see `restrict_file`).
 pub fn private_options() -> OpenOptions {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut options = OpenOptions::new();
     #[cfg(unix)]
     options.mode(0o600);
@@ -94,6 +95,7 @@ pub fn write_atomic_mode(
     content: impl AsRef<[u8]>,
     mode: u32,
 ) -> std::io::Result<()> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut options = AtomicWriteFile::options();
     #[cfg(unix)]
     {
