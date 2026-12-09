@@ -583,6 +583,7 @@ mod tests {
             system_prompt: String::new(),
             usage: None,
             account: Some("personal".into()),
+            read_only_workspace: false,
         };
 
         prepare_agent(&mut specification, data.path(), "personal").unwrap();

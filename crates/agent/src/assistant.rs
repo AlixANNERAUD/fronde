@@ -9,7 +9,7 @@ use crate::elicitation;
 use crate::log::{ConversationLog, Event, ToolState, TurnOutcome};
 use crate::permission;
 use crate::provider::Provider;
-use crate::sign_in::{self, Challenge, DeviceCode, Login, LoginFailure};
+use crate::sign_in::{self, Challenge, Login, LoginFailure};
 use crate::threads::team::{self, TurnWork};
 use crate::threads::wakes::{self, Opened, Queue, Wake};
 use crate::threads::{
