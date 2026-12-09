@@ -24,6 +24,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_util::io::{CopyToBytes, SinkWriter, StreamReader};
 use url::Url;
+use zeroize::Zeroizing;
 
 /// Where the node keeps its identifier in `kv`.
 const NODE_ID_SCOPE: &str = "central";
@@ -114,7 +115,7 @@ pub async fn link(
         .await
         .with_context(|| format!("cannot reach the central at {origin}"))?;
     let status = response.status();
-    let body = response.bytes().await?;
+    let body: Zeroizing<Vec<u8>> = Zeroizing::new(response.bytes().await?.into());
     if !status.is_success() {
         bail!(
             "the central refused the pairing ({status}): {}",
