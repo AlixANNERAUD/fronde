@@ -75,31 +75,52 @@ describe("requests that need the person", () => {
     await expect(asked).resolves.toEqual({ tab: 5, url: `${bank}/home` });
   });
 
-  test.each(["confirm", "cancel", "early confirmation"])("handles %s from the node", async (action) => {
+  test.each(["confirm", "cancel"])("handles %s from the node", async (action) => {
     const { result, approvals } = dependencies();
-    const confirm = new AbortController();
+    const confirm = new EventTarget();
     const cancel = new AbortController();
     const asked = handleRequest({ type: "sign_in", id: "1", service: "bank", url: bank }, result, {
-      confirmed: confirm.signal,
+      confirmed: confirm,
       cancelled: cancel.signal,
     });
     await next(approvals);
-    if (action === "early confirmation") confirm.abort();
     expect(result.openSignIn).not.toHaveBeenCalled();
     approvals.answer("1", true);
-    if (action !== "early confirmation") {
-      expect(await next(approvals)).toMatchObject({ stage: "confirm" });
-      expect(result.signedIn).not.toHaveBeenCalled();
-    }
+    expect(await next(approvals)).toMatchObject({ stage: "confirm" });
+    expect(result.signedIn).not.toHaveBeenCalled();
     if (action === "cancel") {
       cancel.abort();
       await expect(asked).rejects.toMatchObject({ code: "declined" });
       expect(result.signedIn).not.toHaveBeenCalled();
     } else {
-      confirm.abort();
+      confirm.dispatchEvent(new Event("confirm"));
       await expect(asked).resolves.toMatchObject({ tab: 5 });
       expect(result.signedIn).toHaveBeenCalledWith(5);
     }
+  });
+
+  test.each(["node", "popup"])("ignores early confirmations and accepts a later click from the %s", async (source) => {
+    const { result, approvals } = dependencies();
+    let opened!: (tab: number) => void;
+    vi.mocked(result.openSignIn).mockImplementation(() => new Promise((resolve) => (opened = resolve)));
+    const confirm = new EventTarget();
+    const asked = handleRequest({ type: "sign_in", id: "1", service: "bank", url: bank }, result, {
+      confirmed: confirm,
+      cancelled: new AbortController().signal,
+    });
+
+    expect(await next(approvals)).toMatchObject({ stage: "open" });
+    confirm.dispatchEvent(new Event("confirm"));
+    approvals.answer("1", true);
+    await vi.waitFor(() => expect(result.openSignIn).toHaveBeenCalled());
+    confirm.dispatchEvent(new Event("confirm"));
+    opened(5);
+
+    expect(await next(approvals)).toMatchObject({ stage: "confirm" });
+    expect(result.signedIn).not.toHaveBeenCalled();
+    if (source === "node") confirm.dispatchEvent(new Event("confirm"));
+    else approvals.answer("1", true);
+    await expect(asked).resolves.toMatchObject({ tab: 5 });
   });
 
   test("does not accept cancellation sent while the sign-in tab opens", async () => {
@@ -109,7 +130,7 @@ describe("requests that need the person", () => {
     const cancel = new AbortController();
     const asked = handleRequest({ type: "sign_in", id: "1", service: "bank", url: bank }, result, {
       cancelled: cancel.signal,
-      confirmed: new AbortController().signal,
+      confirmed: new EventTarget(),
     });
     await next(approvals);
     approvals.answer("1", true);

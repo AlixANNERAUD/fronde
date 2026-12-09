@@ -34,8 +34,10 @@ expire after 24 hours. Fronde cannot renew exported cookies and does not apply b
 SameSite rules to direct requests. Cookie export reports the number of values dropped and
 lists remote HTTP origins that it skips. Removing the service also removes its exported cookies.
 
-A sign-in tab becomes available to page tools after the person confirms in the chat or in the
-extension. Use protocol version 2 on both the node and the extension.
+Open the sign-in tab in the extension and complete the sign-in. When the popup offers
+confirmation, confirm in the chat or in the extension to make the tab available to page tools.
+If you clicked the chat card too early, confirm in the extension. Use protocol version 2 on
+both the node and the extension.
 
 ## Page actions
 

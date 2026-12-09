@@ -244,7 +244,8 @@ If the person confirms on the node, the node sends the sign-in request identifie
 {"type": "confirm_sign_in", "id": "r3"}
 ```
 
-The extension still requires the person to open the tab through the popup. After confirmation,
+The person opens the tab through the popup. The extension ignores any confirmation it receives
+before the popup offers the confirmation button. After confirmation,
 the extension records the tab and permits page commands. It returns the same result for either
 confirmation method: `{"tab": 12, "url": "https://bank.example/accounts"}`. A declined, expired
 or cancelled request leaves the sign-in tab unavailable to page commands. Protocol version 2

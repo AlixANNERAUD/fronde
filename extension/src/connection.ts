@@ -29,7 +29,8 @@ export interface Socket {
 
 export interface RequestSignals {
   cancelled: AbortSignal;
-  confirmed: AbortSignal;
+  /** Delivers a confirmation to the current listener. */
+  confirmed: EventTarget;
 }
 
 export interface ConnectionDependencies {
@@ -57,7 +58,7 @@ export class Connection {
   private ping: ReturnType<typeof setInterval> | undefined;
   private received = 0;
   private failures = 0;
-  private readonly running = new Map<string, { cancel: AbortController; confirm: AbortController }>();
+  private readonly running = new Map<string, { cancel: AbortController; confirm: EventTarget }>();
   // Resolves when what the person gave to an earlier node is gone.
   private replaced: Promise<unknown> = Promise.resolve();
 
@@ -199,7 +200,7 @@ export class Connection {
         return this.dependencies.cancel(id);
       }
       case "confirm_sign_in":
-        this.running.get(String(message["id"]))?.confirm.abort();
+        this.running.get(String(message["id"]))?.confirm.dispatchEvent(new Event("confirm"));
         return;
       default:
         if (this.status === "connected" && typeof message["id"] === "string") {
@@ -236,7 +237,7 @@ export class Connection {
   private async answer(id: string, message: Record<string, unknown>): Promise<void> {
     const socket = this.socket;
     const cancel = new AbortController();
-    const confirm = new AbortController();
+    const confirm = new EventTarget();
     this.running.set(id, { cancel, confirm });
     let result: ExtensionMessage;
     try {
@@ -247,7 +248,7 @@ export class Connection {
       }
       const value = await this.dependencies.handle(parseRequest(message), {
         cancelled: cancel.signal,
-        confirmed: confirm.signal,
+        confirmed: confirm,
       });
       result = { type: "result", id, ok: true, value: value ?? {} };
     } catch (error) {

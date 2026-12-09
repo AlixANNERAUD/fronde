@@ -30,6 +30,7 @@ token. The node keeps a hash of the token and can revoke the device. A node that
 loopback must use `https`. Protocol version 2 separates cancellation from sign-in confirmation.
 The node sends `confirm_sign_in` only after a person confirms on its card. The extension keeps
 the tab out of recordings and page commands until the person confirms on either interface.
+It ignores a node confirmation that arrives before the extension offers confirmation.
 
 ### A gate in two parts
 

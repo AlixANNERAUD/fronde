@@ -27,17 +27,16 @@ export class Approvals {
     this.changed = changed;
   }
 
-  ask(pending: Pending, cancelled?: AbortSignal, confirmed?: AbortSignal): Promise<Answer> {
+  ask(pending: Pending, cancelled?: AbortSignal, confirmed?: EventTarget): Promise<Answer> {
     if (cancelled?.aborted) return Promise.resolve("cancelled");
-    if (confirmed?.aborted) return Promise.resolve(true);
     return new Promise((resolve) => {
       const cancel = () => this.answer(pending.id, "cancelled");
       const confirm = () => this.answer(pending.id, true);
       cancelled?.addEventListener("abort", cancel);
-      confirmed?.addEventListener("abort", confirm);
+      confirmed?.addEventListener("confirm", confirm);
       const answer = (value: Answer) => {
         cancelled?.removeEventListener("abort", cancel);
-        confirmed?.removeEventListener("abort", confirm);
+        confirmed?.removeEventListener("confirm", confirm);
         resolve(value);
       };
       this.waiting.set(pending.id, { pending, answer });
