@@ -179,6 +179,11 @@ impl Card {
                     if authority.contains('@') {
                         return Err("a form's url must not name a user before its host".into());
                     }
+                    // Browsers read `\` as `/` in an https address, so the button would name
+                    // a host the page is not on.
+                    if url.contains('\\') {
+                        return Err("a form's url must not contain a backslash".into());
+                    }
                 }
                 for call in during {
                     if let CallBy::Client { name } = call {
@@ -2210,6 +2215,7 @@ mod tests {
             "https://a\u{202e}b/",
             "https://auth.openai.com@evil.example/device",
             "https://user@evil.example",
+            "https://example.org\\evil.example",
         ] {
             assert!(form(url).check().is_err(), "{url}");
         }

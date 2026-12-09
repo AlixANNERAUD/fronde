@@ -98,6 +98,11 @@ describe("form card", () => {
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
+  it("shows no link when the form has no url", () => {
+    show(FORM);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
   it("says what is wrong, then sends every field at once", async () => {
     const { send, answered, container } = show(FORM);
     await userEvent.click(button("Envoyer"));
@@ -244,6 +249,7 @@ describe("secret card", () => {
       "https://user@example.org",
       "https:///path",
       "https://exa mple.org",
+      "https://example.org\\evil.example",
     ]) {
       expect(linkOf(url)).toBeUndefined();
     }

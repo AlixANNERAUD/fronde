@@ -489,14 +489,16 @@ fn key_place(place: KeyPlace) -> &'static str {
 }
 
 /// The page a secret card or a form links to and the host its button names, for an https
-/// address only: anything else (another scheme, a user before the host) gets no link, whatever
-/// the server let through.
+/// address only: anything else (another scheme, a user before the host, a backslash, which
+/// browsers read as `/`) gets no link, whatever the server let through.
 fn link(url: &str) -> Option<(String, String)> {
     let rest = url.strip_prefix("https://")?;
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let clean = !host.is_empty()
         && !host.contains('@')
-        && !url.chars().any(|c| c.is_control() || c.is_whitespace());
+        && !url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '\\');
     clean.then(|| (url.to_owned(), host.to_owned()))
 }
 
@@ -2535,7 +2537,11 @@ mod tests {
         assert!(page.contains("Ouvrir auth.openai.com"), "{page}");
         assert!(page.contains("ABCD-EFGH"), "{page}");
         assert!(page.contains("saisi le code"), "{page}");
-        for url in ["http://auth.openai.com/", "https://a@evil.example/"] {
+        for url in [
+            "http://auth.openai.com/",
+            "https://a@evil.example/",
+            "https://example.org\\evil.example",
+        ] {
             let page = render(props(form(url)));
             assert!(tag(&page, "r7-url").is_none(), "{url}: {page}");
         }

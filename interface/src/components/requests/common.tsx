@@ -19,9 +19,12 @@ export type CardProps<Kind extends CardType["kind"]> = {
 export const CARD_CLASS = "w-full sm:max-w-[85%]";
 export const BUTTON_CLASS = "w-full sm:w-auto";
 
-/** The card links only to an HTTPS address with a host and no user information. */
+/**
+ * The card links only to an HTTPS address with a host and no user information. A backslash
+ * gets no link: browsers read it as `/`, so the button would name a host the page is not on.
+ */
 export function linkOf(url: string): { href: string; host: string } | undefined {
-  if (!url.startsWith("https://") || /[\p{Cc}\p{White_Space}]/u.test(url)) return undefined;
+  if (!url.startsWith("https://") || /[\p{Cc}\p{White_Space}\\]/u.test(url)) return undefined;
   const host = url.slice("https://".length).split(/[/?#]/)[0] ?? "";
   return host === "" || host.includes("@") ? undefined : { href: url, host };
 }
