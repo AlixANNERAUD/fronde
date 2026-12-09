@@ -4591,6 +4591,45 @@ async fn team_routes_never_pick_an_owner_only_provider() {
 }
 
 #[tokio::test]
+async fn a_node_with_no_sub_agent_provider_refuses_with_no_choice() {
+    use fronde_agent::provider::Provider;
+
+    let directory = tempfile::tempdir().unwrap();
+    let database = fronde_db::open(directory.path()).await.unwrap();
+    let mut specification = spec();
+    specification.provider = &Provider::AGY;
+    let mut accounts = Accounts::default();
+    accounts.add_provider(&Provider::AGY, vec![Provider::AGY.id.to_owned()]);
+    accounts.insert(binding("google", Provider::AGY.id));
+    let (connector, _) = fake_connector(FakeScript::default());
+    let threads = Threads::open_accounts(
+        database,
+        directory.path(),
+        specification,
+        connector,
+        accounts,
+        Budget::default(),
+    )
+    .await
+    .unwrap();
+    let error = threads
+        .start_child(
+            ThreadId::MAIN,
+            None,
+            ChildTask {
+                provider: Some("claude".into()),
+                ..task("Delegate")
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "provider \"claude\" cannot run sub-agents here. Do the task yourself."
+    );
+}
+
+#[tokio::test]
 async fn antigravity_holds_results_for_the_owner_and_cannot_run_as_a_sub_agent() {
     use fronde_agent::provider::Provider;
 

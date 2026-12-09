@@ -347,6 +347,19 @@ the history gives no reason, the entry says so.
   tells the user how to install the adapter. Observed: to observe. Scope: general (only Claude
   Code has read it). Evaluation: `start_notices_name_the_thread_provider` checks the text.
 
+- 2026-12-09, commit `feat(agent): add the Antigravity provider`. Surface: `children.rs`
+  `Delegation::OwnerOnly` (`threads_start`, `threads_send`) and `Delegation::Provider` with an
+  empty list (`threads_start`). Change: add "Antigravity only runs turns started by the owner. Set
+  provider to claude or codex, or do the task yourself." When no configured provider may run a
+  sub-agent, the `Provider` refusal says "provider <given> cannot run sub-agents here. Do the task
+  yourself." instead of an empty list of choices. Rationale: only the owner's own turns may use
+  Antigravity. Expected: the agent names claude or codex, or does the task itself, and does not
+  retry with the refused provider. Observed: to observe. Scope: general (only Claude Code has
+  read it). Evaluation: `antigravity_holds_results_for_the_owner_and_cannot_run_as_a_sub_agent`
+  checks that `threads_start` answers `OwnerOnly`;
+  `a_node_with_no_sub_agent_provider_refuses_with_no_choice` checks the text of the empty-list
+  refusal; none for the `threads_send` path.
+
 ## Agent's identity and tone
 
 - 2026-11-16, `ed1d969`. Surface: `server/src/lib.rs` `system_prompt`. Change: "You are Jarvis,
