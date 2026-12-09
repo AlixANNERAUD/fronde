@@ -138,7 +138,7 @@ impl Threads {
                 "exécution ignorée. Augmente max_running dans [threads] pour lancer les plannings.",
             ));
         }
-        if schedule.provider != self.spec.provider.id {
+        if !self.providers().contains(&schedule.provider.as_str()) {
             return Some(Hold::Skip(
                 "exécution ignorée. Le fournisseur du planning n’est plus configuré.",
             ));

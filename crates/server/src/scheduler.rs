@@ -151,6 +151,12 @@ mod tests {
                 });
             }
             accounts.set_default("claude", "subscription");
+            accounts.add_provider(&Provider::CODEX, vec!["fake-agent".into()]);
+            accounts.insert(Binding {
+                account: "chatgpt".into(),
+                provider: "codex".into(),
+                token: None,
+            });
             let threads =
                 Threads::open_accounts(db.clone(), data, spec, connector, accounts, budget)
                     .await
@@ -348,6 +354,27 @@ mod tests {
         })
         .await;
         assert_eq!(bench.saved(second.id).await.next_run, reset);
+    }
+
+    #[tokio::test]
+    async fn codex_schedule_starts_on_codex() {
+        let bench = Bench::open(FakeScript::default(), 2).await;
+        let now = Utc::now();
+        let schedule = bench.schedule(now).await;
+        let mut codex: schedules::ActiveModel = schedule.clone().into();
+        codex.provider = Set("codex".into());
+        codex.update(&bench.scheduler.db).await.unwrap();
+
+        bench.scheduler.tick(now).await;
+        let run = bench.run_thread(schedule.id).await;
+        wait_for(&run, |event| matches!(event, Event::TurnEnded { .. })).await;
+        let row = bench
+            .scheduler
+            .threads
+            .existing(run.thread())
+            .await
+            .unwrap();
+        assert_eq!(row.provider, "codex");
     }
 
     #[tokio::test]
