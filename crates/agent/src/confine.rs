@@ -243,7 +243,8 @@ impl Confine {
             {
                 bail!(
                     "the agent may write {}, which overlaps its read-only workspace {}: keep \
-                     the thread's home and its account's Codex home outside the workspace",
+                     the thread's home and its account's Codex home neither inside the \
+                     workspace nor around it",
                     overlap.display(),
                     workspace.display()
                 );
@@ -1197,7 +1198,7 @@ mod tests {
     }
 
     #[test]
-    fn a_write_grant_inside_a_read_only_workspace_is_refused() {
+    fn a_write_grant_over_a_read_only_workspace_is_refused() {
         let data = data();
         let inside = data.path().join("agent/output");
         std::fs::create_dir_all(&inside).unwrap();
@@ -1211,6 +1212,25 @@ mod tests {
             error.contains("overlaps its read-only workspace"),
             "{error}"
         );
+
+        let around = AgentSpec {
+            write: vec![data.path().to_path_buf()],
+            ..spec.clone()
+        };
+        let error = confine(true).command(&around).unwrap_err().to_string();
+        assert!(
+            error.contains("overlaps its read-only workspace"),
+            "{error}"
+        );
+
+        // `agent2` is beside the workspace `agent`, not inside it.
+        let sibling = data.path().join("agent2");
+        std::fs::create_dir_all(&sibling).unwrap();
+        let beside = AgentSpec {
+            write: vec![sibling],
+            ..spec
+        };
+        confine(true).command(&beside).unwrap();
     }
 
     #[test]
