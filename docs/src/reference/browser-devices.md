@@ -22,8 +22,9 @@ The check occurs after the browser has sent the redirected request. If an allowe
 origin needs permission, Fronde asks for it and retries a read once. If the response includes
 a same-origin `Location` header, Fronde rewrites it to a gateway path.
 
-If the extension is offline and no exported cookie matches, Fronde displays a card in the
-chat and its request tray. The card is the only notice the node sends.
+If a paired browser is offline and no exported cookie matches, Fronde displays a card in
+the chat and its request tray. The card is the only notice the node sends. If there is no
+paired browser, the gateway directs you to `/auth/browser`.
 The gateway can use a matching exported cookie when the browser is offline. Requests
 that select a device or use a site Authorization header or a browser placeholder require
 a connected browser. If the site returns `401` with an exported cookie, export the cookies

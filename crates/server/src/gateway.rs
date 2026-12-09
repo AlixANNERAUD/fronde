@@ -398,9 +398,11 @@ impl Gateway {
                                 .map_err(|_| (StatusCode::BAD_GATEWAY, EXPORT_COOKIES_HINT))?;
                     }
                     if fallback.is_none() {
-                        self.cards
-                            .disconnected(thread.map(ThreadId), target.service, false)
-                            .await;
+                        if matches!(error, Failure::Disconnected) {
+                            self.cards
+                                .disconnected(thread.map(ThreadId), target.service, false)
+                                .await;
+                        }
                         return Err(PreparationFailure::Browser(error));
                     }
                 }
