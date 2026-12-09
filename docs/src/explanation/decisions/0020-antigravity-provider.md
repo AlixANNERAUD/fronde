@@ -59,9 +59,9 @@ replacing a checked directory with a symbolic link.
 Removal keeps one descriptor open per directory level, so the owner must delete the tree
 by hand if removal runs out of descriptors.
 
-Fronde uses descriptor-based preparation only on Linux. On other systems, agents run
-without confinement, so this code provides no confinement boundary, and the macOS
-build of this code has yet to be tested.
+Fronde uses descriptor-based preparation only on Linux. On other systems, an agent starts
+only when `[agent] sandbox = false` is set, and it then runs without confinement, so this
+code provides no boundary there. The macOS build of this code has yet to be tested.
 
 A live subscription test is necessary to confirm `--login` exit behaviour, refresh token
 rotation, whether all Google endpoints use TCP port 443, provider hook execution and

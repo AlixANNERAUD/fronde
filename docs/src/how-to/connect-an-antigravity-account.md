@@ -6,7 +6,7 @@ Use a Google account without access to Google Cloud resources you need to protec
 
 ## Install the CLI
 
-On a trusted network, run this command in the Fronde checkout.
+Run this command in the Fronde checkout.
 
 ```sh
 mise run agent-antigravity
@@ -20,9 +20,12 @@ task in `mise.toml`. Compute the hash with the path from the error message.
 sha512sum /path/to/agy
 ```
 
-Repeat the installation on a second machine with the same platform and architecture.
-Compare the two hashes. If they match, copy the hash into `agy_sha512` and run
-`mise run agent-antigravity` again. For a different platform or architecture, repeat
+Check where the binary came from before you trust it. Two installations from the same
+source only show that the downloads agree, not that the source is genuine. Compare the
+hash with a reference that you get through a separate channel: the `sha512` value that
+Google's installer manifest publishes for this version, if it covers the same file, or a
+hash computed from a download over another network. If they match, copy the hash into
+`agy_sha512` and run `mise run agent-antigravity` again. For a different platform or architecture, repeat
 these steps and record that platform's hash in place of the first hash.
 After verification, the task prints the path to `agy`. Add the directory that contains
 the executable to Fronde's `PATH`, or set `PATH` in `[agent] env`.

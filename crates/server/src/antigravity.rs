@@ -230,7 +230,7 @@ mod dir_ops {
                 Some(Errno::MFILE | Errno::NFILE)
             ) {
                 format!(
-                    "the agent left a directory tree too deep to remove under {}. Delete {} by hand",
+                    "cannot remove {}: Fronde ran out of file descriptors, possibly because the agent left a very deep directory tree. Delete {} by hand",
                     path.display(),
                     path.display()
                 )
