@@ -760,7 +760,11 @@ fn check_start(args: &StartArgs) -> Result<NewChild, String> {
     let provider = match args.provider.as_deref().map(str::trim) {
         Some("") | None => None,
         Some(provider) => {
-            check_provider(provider).map_err(|error| format!("provider: {error:#}"))?;
+            if check_provider(provider).is_err() {
+                return Err(format!(
+                    "provider: unknown provider {provider:?}; use claude or codex"
+                ));
+            }
             Some(provider.to_owned())
         }
     };

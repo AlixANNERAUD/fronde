@@ -405,6 +405,13 @@ the history gives no reason, the entry says so.
   notice names the Antigravity installation task. Expected: the agent uses
   Fronde tools for delegation on supported providers. Observed: the fake provider received
   the system prompt on open and resume. Hook execution needs a live turn.
+- 2026-12-09, `fix(hub): omit agy from sub-agent unknown provider refusal`. Surface:
+  `crates/hub/src/threads.rs` `check_start`. Change: when `threads_start` receives an unknown
+  provider, the refusal now says `use claude or codex` instead of naming `agy`. Rationale:
+  `agy` is owner-only and cannot run sub-agents, so an agent should not be steered to retry
+  with it. Expected: an agent retries with `claude` or `codex` instead of `agy`. Observed: to
+  observe. Scope: general. Evaluation: `threads_list_shows_children_and_models` in
+  `crates/server/tests/threads.rs`.
 
 - 2026-12-08, team policy. Surface: `threads_start` and the hub instructions. Change: ask
   the parent to give the task kind. Refuse mixed legacy and policy arguments. Explain when no
@@ -547,7 +554,7 @@ the history gives no reason, the entry says so.
 | Unknown tool answer | `crates/hub/src/tools.rs` `unknown_tool` | 2026-11-18 |
 | `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-12-08 |
 | `memory_propose`, `skill_propose` | `crates/hub/src/memory/proposal.rs` | 2026-12-08 |
-| `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-08 |
+| `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-09 |
 | `user_ask` | `crates/hub/src/user.rs` `DESCRIPTION` | 2026-11-17 |
 | `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-11-17 |
 | `schedules_*` | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-08 |

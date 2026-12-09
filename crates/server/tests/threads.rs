@@ -1629,7 +1629,7 @@ async fn threads_list_shows_children_and_models() {
         ),
         (
             json!({"task": TASK, "provider": "mistral"}),
-            "use claude, codex or agy",
+            "use claude or codex",
         ),
         (
             json!({"task": TASK, "provider": "gemini"}),
