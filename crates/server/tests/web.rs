@@ -624,6 +624,12 @@ async fn thread_home_refreshes_at_agent_start() {
     ] {
         assert!(installed.contains(service_instruction), "{installed}");
     }
+    assert!(
+        installed.contains(
+            "To give the person a document, write a Markdown file and run `fronde report <file> --title <title>`; it appears in the chat and in Documents."
+        ),
+        "{installed}"
+    );
     assert_eq!(
         fs::read_to_string(copied.join("SKILL.md")).unwrap(),
         "Find a route"

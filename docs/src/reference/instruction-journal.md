@@ -383,11 +383,28 @@ the history gives no reason, the entry says so.
   sends a value in range. Observed: to observe. Scope: general. Evaluation:
   `extension/test/runner.test.ts`.
 
+## Publish a report
+
+- 2026-12-09. Surface: `crates/server/src/client.rs` `publish_report` and
+  `crates/server/src/reports.rs` `publish`. Change: add help and refusals for `fronde report`.
+  Rationale: let a thread publish a local Markdown file during its turn. Expected: the caller
+  uses the returned document path or corrects the title, file or connection named by a refusal.
+  Observed: to observe. Scope: general. Evaluation:
+  `report_publishes_to_the_thread_and_requires_sign_in_to_read` exercises the command against
+  a node with a fake agent.
+- 2026-12-09. Surface: `crates/server/src/agent_home.rs` `prepare`. Change: add "To give the
+  person a document, write a Markdown file and run `fronde report <file> --title <title>`; it
+  appears in the chat and in Documents." Rationale: threads had no instruction saying `fronde
+  report` exists. Expected: the agent writes a Markdown file and runs `fronde report` instead of
+  pasting a long document into the reply. Observed: to observe. Scope: providers with home
+  instructions (only Claude Code has read it). Evaluation: `thread_home_refreshes_at_agent_start`
+  checks the sentence.
+
 ## Surfaces
 
 | Surface | File and symbol | Last journal entry |
 | --- | --- | --- |
-| Thread home instructions | `crates/server/src/agent_home.rs` `prepare` | 2026-12-08 |
+| Thread home instructions | `crates/server/src/agent_home.rs` `prepare` | 2026-12-09 |
 | Persona | `crates/server/src/lib.rs` `system_prompt` | 2026-12-08 |
 | Sub-agent persona | `crates/agent/src/threads/children.rs` `SYSTEM_PROMPT` | 2026-11-17 |
 | MCP instructions | `crates/hub/src/guide.rs` `instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-12-08 |
@@ -405,14 +422,5 @@ the history gives no reason, the entry says so.
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
 | Turn start notices | `crates/agent/src/assistant.rs` `NO_ACCOUNT`, `NOT_CONNECTED` | 2026-12-08 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-08 |
-
-
-## Publish a report
-
-- 2026-12-09. Surface: `crates/server/src/client.rs` `publish_report` and
-  `crates/server/src/reports.rs` `publish`. Change: add help and refusals for `fronde report`.
-  Rationale: let a thread publish a local Markdown file during its turn. Expected: the caller
-  uses the returned document path or corrects the title, file or connection named by a refusal.
-  Observed: to observe. Scope: general. Evaluation:
-  `report_publishes_to_the_thread_and_requires_sign_in_to_read` exercises the command against
-  a node with a fake agent.
+| `fronde report` help and refusals | `crates/server/src/client.rs` `Command::Report`, `publish_report` | 2026-12-09 |
+| Report publish refusals | `crates/server/src/reports.rs` `publish` | 2026-12-09 |

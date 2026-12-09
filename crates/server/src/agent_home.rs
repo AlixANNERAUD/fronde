@@ -109,6 +109,10 @@ fn prepare_provider_files(spec: &AgentSpec, data: &Path) -> anyhow::Result<()> {
         text,
         "For an outside service, try its official MCP server first. Next, use its official API with a token. If it publishes an API schema, register it with `fronde services schema` and use `fronde search` and `fronde describe` to find operations. Append a described gateway path directly to `$FRONDE_SERVICES`. For a private API, ask for Copy as cURL. Drive pages only when no API works. Use `fronde services ls` to find origins. Call a service with `curl -H \"Authorization: Bearer $FRONDE_HUB_TOKEN\" \"$FRONDE_SERVICES/<service>/<host>/<path>\"`. Fronde adds the origin credentials. Dry-run writes, then use `fronde lease <service> --plan plan.md --max N` to request approval. Use `fronde services add --bank` for banks."
     )?;
+    writeln!(
+        text,
+        "To give the person a document, write a Markdown file and run `fronde report <file> --title <title>`; it appears in the chat and in Documents."
+    )?;
     fronde_fs::write_atomic(&instructions, text)
         .with_context(|| format!("cannot write {}", instructions.display()))?;
 
