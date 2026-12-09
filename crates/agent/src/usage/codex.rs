@@ -16,7 +16,9 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::time::timeout;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
-const STOP_TIMEOUT: Duration = Duration::from_millis(250);
+const EXIT_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(target_os = "linux")]
+const TERMINATE_TIMEOUT: Duration = Duration::from_millis(250);
 const MAX_LINE_BYTES: u64 = 256 * 1024;
 
 pub(super) struct AppServer {
@@ -73,23 +75,32 @@ impl AppServer {
             .context("cannot start the Codex app server")?;
         let result = timeout(READ_TIMEOUT, exchange(&mut child)).await;
         // The exchange closes standard input. Give the app server time to exit.
-        if !matches!(timeout(STOP_TIMEOUT, child.wait()).await, Ok(Ok(_))) {
-            #[cfg(target_os = "linux")]
-            if let Some(group) = child
-                .id()
-                .and_then(|id| i32::try_from(id).ok())
-                .and_then(rustix::process::Pid::from_raw)
-            {
-                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-            }
-            child
-                .kill()
-                .await
-                .context("cannot stop the Codex app server")?;
-        }
+        stop(&mut child).await?;
         let reading = result.context("the Codex usage request timed out")??;
         Ok(windows(&reading, Utc::now()))
     }
+}
+
+async fn stop(child: &mut Child) -> anyhow::Result<()> {
+    if matches!(timeout(EXIT_TIMEOUT, child.wait()).await, Ok(Ok(_))) {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(group) = child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        use rustix::process::{Signal, kill_process_group};
+        let _ = kill_process_group(group, Signal::TERM);
+        // Keep the group leader until the final signal. Its children can outlive it.
+        tokio::time::sleep(TERMINATE_TIMEOUT).await;
+        let _ = kill_process_group(group, Signal::KILL);
+    }
+    child
+        .kill()
+        .await
+        .context("cannot stop the Codex app server")
 }
 
 async fn exchange(child: &mut Child) -> anyhow::Result<Value> {
