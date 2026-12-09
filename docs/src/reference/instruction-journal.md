@@ -357,8 +357,10 @@ the history gives no reason, the entry says so.
   is invalid or belongs to another provider, tell the caller where to find valid names.
   When the reserve blocks a request, suggest starting the task on another account of the provider.
   Rationale: the caller needs quota and activity data to choose an eligible account.
-  Expected: callers use available subscription capacity. Observed: to observe. Scope: general.
-  Evaluation: thread tool and command-line tests.
+  Expected: callers use available subscription capacity. Observed: to observe.
+  Scope: general (only Claude Code has read it).
+  Evaluation: `threads_start_checks_and_uses_the_account`, `threads_start_refuses_an_explicit_account_past_its_reserve`
+  and `command_line_accounts_prints_live_usage` in `crates/server/tests/threads.rs`.
 
 - 2026-12-09, commit `feat(agent): add the Antigravity provider`. Surface: `children.rs`
   `Delegation::OwnerOnly` (`threads_start`, `threads_send`) and `Delegation::Provider` with an
