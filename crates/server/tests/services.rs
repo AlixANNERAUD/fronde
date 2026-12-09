@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use wiremock::matchers::{body_string, header, method, path, query_param};
@@ -381,6 +382,86 @@ async fn service_setup_seals_copied_credentials_and_the_gateway_streams_writes()
         serde_json::from_slice::<Value>(&export.stdout).unwrap(),
         serde_json::to_value(entry).unwrap()
     );
+}
+
+#[tokio::test]
+async fn service_gateway_reports_uncertain_direct_writes() {
+    let bench = Bench::new().await;
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_string("write"))
+        .respond_with(ResponseTemplate::new(101))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(101))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed_origin = format!("http://{}", listener.local_addr().unwrap());
+    // Close after the request body so the gateway cannot infer whether the write applied.
+    let disconnect = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut line = Vec::new();
+        loop {
+            assert_ne!(reader.read_until(b'\n', &mut line).await.unwrap(), 0);
+            if line == b"\r\n" {
+                break;
+            }
+            line.clear();
+        }
+        let mut body = [0; 5];
+        reader.read_exact(&mut body).await.unwrap();
+        assert_eq!(&body, b"write");
+    });
+
+    let client = reqwest::Client::builder()
+        .timeout(WAIT)
+        .no_proxy()
+        .build()
+        .unwrap();
+    let unknown = "The site may have applied this write. Check it before you send it again";
+    for (name, origin, status) in [
+        ("upgrade", upstream.uri(), StatusCode::SWITCHING_PROTOCOLS),
+        ("disconnect", closed_origin, StatusCode::BAD_GATEWAY),
+    ] {
+        bench.add(name, &origin, "allow", "direct").await;
+        let host = Origin::parse(&origin).unwrap().authority();
+        let response = client
+            .post(bench.url(&format!("/s/{name}/{host}/items")))
+            .bearer_auth(HUB_TOKEN)
+            .body("write")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(response.text().await.unwrap(), unknown);
+        let entries = journal::page(&bench.hub.db, name, None, 0).await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].status, Some(i64::from(status.as_u16())));
+        assert_eq!(entries[0].response_body, unknown);
+    }
+    tokio::time::timeout(WAIT, disconnect)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let response = client
+        .get(bench.url(&format!("/s/upgrade/{}/items", upstream.address())))
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        response.text().await.unwrap(),
+        "The gateway could not reach the service. Check its origin and try again."
+    );
+    upstream.verify().await;
 }
 
 #[tokio::test]

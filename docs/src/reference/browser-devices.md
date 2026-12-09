@@ -33,7 +33,9 @@ path, expiry and the Secure attribute before it sends a cookie. Exported session
 expire after 24 hours. Fronde cannot renew exported cookies and does not apply browser
 SameSite rules to direct requests. Cookie export reports the number of values dropped and
 lists remote HTTP origins that it skips. Removing the service also removes its exported cookies.
-If a sent write fails without a usable response, check the service state before sending it again.
+If the gateway reports that a write may have applied, check the service state before you send
+it again. This applies to writes sent through the browser or directly, with or without an
+exported cookie.
 
 Open the sign-in tab in the extension and complete the sign-in. When the popup offers
 confirmation, confirm in the chat or in the extension to make the tab available to page tools.

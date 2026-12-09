@@ -560,10 +560,12 @@ the history gives no reason, the entry says so.
   gateway refusals and browser action errors. Change: keep the fix hint when the browser
   refuses a write with an unknown placeholder or an invalid request. Tell callers to
   check the site when a sent click or form submission times out or loses its connection,
-  or when a write using an exported cookie fails without a usable response. Rationale:
+  or when a direct write fails during send or receives HTTP status 101. This includes
+  direct writes that use an exported cookie. Rationale:
   the site may already have applied the action. Expected: correct a refusal and check
   uncertain actions before repeating them. Observed: to observe. Evaluation:
-  `browser_service_connects_imports_cookies_and_journals_writes`.
+  `browser_service_connects_imports_cookies_and_journals_writes` and
+  `service_gateway_reports_uncertain_direct_writes`.
 
 - 2026-12-09, commit `fix: name browser downloads by MIME type`. Surface:
   `fronde run browser_download` output. Change: print the MIME type and the site's file

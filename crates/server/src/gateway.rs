@@ -211,7 +211,7 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
             } else {
                 stream_request(request, body, capture.as_ref())
             };
-            let failure_hint = if cookie_fallback && capture.is_some() {
+            let failure_hint = if capture.is_some() {
                 WRITE_OUTCOME_UNKNOWN
             } else {
                 UNAVAILABLE

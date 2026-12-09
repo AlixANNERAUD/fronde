@@ -38,6 +38,8 @@ The default policy, `lease`, requires the thread to dry-run its batch, write a p
 the owner to approve the maximum number of writes. A lease lasts 30 minutes from approval.
 Fronde spends one write before it forwards each request, including requests that fail after
 that point. The `allow` policy permits writes without a lease.
+If the gateway reports that a write may have applied, check the service state before you send
+it again.
 
 Use `fronde lease inventory --plan plan.md --max 300` to show the plan.
 If the owner approves, the lease replaces any earlier lease for this thread and service.
