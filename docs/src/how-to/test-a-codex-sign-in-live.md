@@ -10,7 +10,7 @@ a development checkout, with a data directory of its own. It never reads or writ
 - A ChatGPT plan that includes Codex. Device code sign-in may need to be turned on in the security
   settings of your ChatGPT account.
 - The checkout with its tools: `mise install`, then `mise run agent` (the Codex adapter and CLI)
-  and `mise run web-build` (the chat page).
+  and `mise run interface-build` (the chat page).
 
 ## 1. Make a test configuration
 
