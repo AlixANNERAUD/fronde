@@ -38,8 +38,9 @@ libraries of its own.
   in one SQLite transaction. A file without a catalogue entry is not served.
 - The signed-in interface reads the catalogue and reports from the node. It renders Markdown
   with tables and images. It discards raw HTML. Only HTTPS image addresses load.
-- The services and browser pairing backends are developed on separate branches. Add
-  "Mes connexions" after their read endpoints are available together.
+- **Mes connexions** reads the names and origins of configured services. The web endpoint uses
+  the same list as `services_list` and requires the chat sign-in. Browser pairing status is
+  outside this list.
 
 ## Consequences
 

@@ -13,6 +13,7 @@ import { MAIN_THREAD } from "../protocol/generated";
 import { navigate, type Place } from "../router";
 import { Session, socketUrl } from "../session";
 import { ChatView, type Kept } from "./ChatView";
+import { Connections } from "./Connections";
 import { Documents } from "./Documents";
 
 /** The signed-in pages share one session, which moving between them keeps. */
@@ -64,6 +65,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   }
 
   if (place.view === "documents") return <Documents id={place.id} />;
+  if (place.view === "connections") return <Connections thread={threads.current} />;
 
   if (place.view === "list") {
     return (

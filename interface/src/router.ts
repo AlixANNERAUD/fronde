@@ -11,7 +11,8 @@ export type Place =
   | { view: "list" }
   /** A chat whose first message makes a thread. */
   | { view: "new" }
-  | { view: "documents"; id?: string };
+  | { view: "documents"; id?: string }
+  | { view: "connections" };
 
 export type Page = Place | { view: "sign_in"; error: string };
 
@@ -22,6 +23,7 @@ export function pageOf(path: string, search = ""): Page {
   if (path === "/threads") return { view: "list" };
   if (path === "/new") return { view: "new" };
   if (path === "/documents") return { view: "documents" };
+  if (path === "/connections") return { view: "connections" };
   const report = /^\/documents\/([0-9a-f]{32})$/.exec(path);
   if (report) return { view: "documents", id: report[1] };
   const thread = /^\/t\/(\d+)$/.exec(path);
@@ -32,6 +34,7 @@ export function hrefOf(place: Place): string {
   if (place.view === "list") return "/threads";
   if (place.view === "new") return "/new";
   if (place.view === "documents") return place.id === undefined ? "/documents" : "/documents/" + place.id;
+  if (place.view === "connections") return "/connections";
   return place.id === MAIN_THREAD ? "/" : `/t/${place.id}`;
 }
 

@@ -8,13 +8,13 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::{Form, Router};
+use axum::{Form, Json, Router};
 use fronde_agent::threads::Threads;
 use fronde_requests::Requests;
 use hmac::{Hmac, KeyInit, Mac};
 use secrecy::zeroize::{Zeroize, Zeroizing};
 use secrecy::{ExposeSecret, SecretString};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::io::ErrorKind;
 use std::net::IpAddr;
@@ -47,6 +47,7 @@ pub struct Web {
     /// `[web] mode = "simple"`: the page shows one conversation and its cards.
     pub simple: bool,
     pub reports: crate::reports::Reports,
+    pub database: fronde_db::DatabaseConnection,
     /// Signalled at each sign-out: every socket closes, and reconnects only with the cookie.
     pub signed_out: watch::Sender<()>,
 }
@@ -157,21 +158,24 @@ pub fn router(web: Web, site_root: &Path) -> Router {
         .route_layer(middleware::map_response(cache_forever));
     let reads = web.reports.read_routes();
     let web = Arc::new(web);
-    // The signed-in pages: the main thread, any thread, the thread list, a new thread.
     let signed_in =
         get(page.clone()).route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in));
+    let services = get(list_services)
+        .route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in));
     Router::new()
         .route("/", signed_in.clone())
         .route("/t/{id}", signed_in.clone())
         .route("/threads", signed_in.clone())
         .route("/new", signed_in.clone())
         .route("/documents", signed_in.clone())
-        .route("/documents/{id}", signed_in)
+        .route("/documents/{id}", signed_in.clone())
+        .route("/connections", signed_in)
         .route("/sign-in", get(page))
         // The forms post under `/auth`, apart from the pages, so that in development Vite serves
         // the pages and passes only these to the server (interface/vite.config.ts).
         .route("/auth/sign-in", post(sign_in))
         .route("/auth/sign-out", post(sign_out))
+        .route("/auth/services", services)
         .route("/ws", get(ws::upgrade))
         .with_state(web.clone())
         .merge(reads.route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in)))
@@ -179,6 +183,31 @@ pub fn router(web: Web, site_root: &Path) -> Router {
         .fallback_service(static_files(site_root))
         .layer(middleware::from_fn_with_state(web, require_loopback_host))
         .layer(middleware::map_response(security_headers))
+}
+
+#[derive(Serialize)]
+struct ConnectedService {
+    name: String,
+    origins: Vec<String>,
+}
+
+async fn list_services(State(web): State<Arc<Web>>) -> Response {
+    match fronde_hub::services::list(&web.database).await {
+        Ok(services) => {
+            let services: Vec<_> = services
+                .into_iter()
+                .map(|service| ConnectedService {
+                    name: service.name,
+                    origins: service.origins,
+                })
+                .collect();
+            ([(header::CACHE_CONTROL, "no-store")], Json(services)).into_response()
+        }
+        Err(error) => {
+            tracing::error!("cannot list services: {error:#}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 fn static_files(dir: &Path) -> ServeDir {

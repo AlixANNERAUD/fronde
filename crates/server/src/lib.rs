@@ -1315,6 +1315,7 @@ async fn start_with_stdio(
                 secure_cookie,
                 simple,
                 reports: reports.expect("the chat has a report catalogue"),
+                database: db,
                 signed_out: Default::default(),
             },
             site_root,

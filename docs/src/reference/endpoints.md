@@ -38,6 +38,8 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `GET /threads` | The thread list, full screen (on a wide screen it also sits beside the chat). Without a sign-in, a redirect to `/sign-in`. |
 | `GET /new` | An empty chat whose first message starts a thread. Without a sign-in, a redirect to `/sign-in`. |
 | `GET /documents` and `GET /documents/<id>` | The React report catalogue and reader. Without a sign-in, a redirect to `/sign-in`. |
+| `GET /connections` | The React **Mes connexions** page. Without a sign-in, a redirect to `/sign-in`. |
+| `GET /auth/services` | The configured services in name order. Each JSON entry has `name` and `origins`. Requires the same sign-in as the chat. |
 | `GET /auth/reports` | The report catalogue, newest first. Each JSON entry has `id`, `title` and `at`. Requires the same sign-in as the chat. |
 | `GET /auth/reports/<id>` | One JSON document with `report` metadata and `markdown` text, or `404` for an unknown identifier. Requires the same sign-in as the chat. |
 | `POST /auth/reports/publish` | Publishes a JSON object with `title` and `markdown`. Requires the bearer token of a thread with an active turn. Returns `201` and the path of the new document. |

@@ -900,9 +900,7 @@ async fn root_redirects_without_sign_in() {
     }
 }
 
-/// The interface's pages for signed-in users: the main thread, a thread, the thread list and a
-/// new thread.
-const SIGNED_IN_PAGES: [&str; 4] = ["/", "/t/7", "/threads", "/new"];
+const SIGNED_IN_PAGES: [&str; 5] = ["/", "/t/7", "/threads", "/new", "/connections"];
 
 #[tokio::test]
 async fn root_serves_index_when_signed_in() {
@@ -913,6 +911,43 @@ async fn root_serves_index_when_signed_in() {
     for path in SIGNED_IN_PAGES {
         assert_index(get(addr, path, Some(&cookie)).await).await;
     }
+}
+
+#[tokio::test]
+async fn connections_list_configured_services_for_the_signed_in_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let (addr, _) = start(dir.path()).await;
+    let db = database(dir.path()).await;
+    let backends = fronde_db::master_key::Backends::file(dir.path().join("master.key"));
+    fronde_db::services::save(
+        &db,
+        &backends,
+        fronde_db::services::AllowedOrigin {
+            service: "calendar".into(),
+            authority: "calendar.example.test".into(),
+            origin: "https://calendar.example.test".into(),
+            operations: None,
+        },
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let path = "/auth/services";
+    let refused = get(addr, path, None).await;
+    assert_eq!(refused.status(), 303);
+    assert_eq!(refused.headers()[LOCATION], "/sign-in");
+
+    let cookie = sign_in(addr).await;
+    let response = get(addr, path, Some(&cookie)).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+    assert_eq!(
+        response.json::<serde_json::Value>().await.unwrap(),
+        serde_json::json!([{"name": "calendar", "origins": ["https://calendar.example.test"]}])
+    );
 }
 
 #[tokio::test]

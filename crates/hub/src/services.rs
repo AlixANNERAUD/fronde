@@ -22,7 +22,7 @@ const GATEWAY_FORM: &str = r#"`curl -H "Authorization: Bearer $FRONDE_HUB_TOKEN"
 pub const BROWSER_REQUIRED: &str = "The browser extension is not connected. Use a direct service or connect the extension when it is available.";
 
 #[derive(Serialize)]
-pub(crate) struct Listing {
+pub struct Listing {
     pub name: String,
     pub origins: Vec<String>,
     pub policy: String,
@@ -45,7 +45,7 @@ impl Listing {
     }
 }
 
-pub(crate) async fn list(db: &DatabaseConnection) -> anyhow::Result<Vec<Listing>> {
+pub async fn list(db: &DatabaseConnection) -> anyhow::Result<Vec<Listing>> {
     Ok(services::list(db)
         .await?
         .into_iter()
