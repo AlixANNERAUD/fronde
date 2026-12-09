@@ -30,6 +30,7 @@ fn spec(provider: &'static Provider) -> AgentSpec {
         cwd: "/srv/fronde/agent".into(),
         home: "/srv/fronde/home".into(),
         write: Vec::new(),
+        read_only_workspace: false,
         hub_url: "http://127.0.0.1:7878/mcp".into(),
         hub_token: "hub-token".into(),
         oauth_token: None,
