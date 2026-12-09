@@ -1323,6 +1323,7 @@ async fn wait_timeout_leaves_the_child_running() {
     let before = turn_of(&bench, ThreadId::MAIN).await;
     child_gate.notify_one();
     until_idle(&assistant).await;
+    // Release the parent's first turn so next_turn can proceed before until_woken runs.
     bench.gate.notify_one();
     next_turn(&bench, ThreadId::MAIN, before).await;
     let read = call(
