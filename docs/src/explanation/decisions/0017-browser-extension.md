@@ -50,6 +50,12 @@ The browser captures a tab only with the permission for all sites (`<all_urls>`)
 asks for it at the first screenshot, not at installation. This permission approves no origin: the
 first condition of the gate still applies.
 
+### File results
+
+The extension sends screenshot and download bodies as Base64. The node puts the body in
+the structured MCP result so that binary data stays out of the text result. The command-line
+client saves the bytes on the caller's machine and prints the path.
+
 ### Placeholders
 
 The network record replaces secrets with placeholders, such as `{{fronde:authorization}}`. The
