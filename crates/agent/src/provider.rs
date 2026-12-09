@@ -300,7 +300,7 @@ impl Provider {
 
     /// A provider Fronde knows nothing of yet, the start of a new profile: no `_meta`, no mode
     /// set, no sign-in variable, nothing lasting, nothing on a mode switch, a native binary, no
-    /// usage reading.
+    /// usage reading, no turn without the owner.
     pub const fn bare(id: &'static str) -> Self {
         Self {
             id,
@@ -315,7 +315,7 @@ impl Provider {
             install: Install::Directory,
             home_files: None,
             usage: UsageSource::None,
-            background_turns: true,
+            background_turns: false,
         }
     }
 
@@ -498,6 +498,7 @@ mod tests {
         assert_eq!(unknown.sign_in_env, None);
         assert_eq!(unknown.install, Install::Directory);
         assert_eq!(unknown.usage, UsageSource::None);
+        assert!(!unknown.background_turns);
     }
 
     #[test]
