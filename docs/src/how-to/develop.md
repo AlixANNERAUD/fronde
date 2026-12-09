@@ -16,7 +16,7 @@ mise run agent   # the Claude adapter, to chat with a real agent
 | Command | Does |
 | --- | --- |
 | `mise run format` | Formats the code, the component SDK and components included |
-| `mise run lint` | rustfmt check and clippy with `-D warnings`, on the server, the web interface (native and wasm32), the component SDK and each component (wasm32-wasip2) |
+| `mise run lint` | rustfmt check and clippy with `-D warnings`, on the Rust workspace, component SDK and components |
 | `mise run components` | Builds each Wasm component project into `components/dist` |
 | `mise run python` | Fetches the pinned CPython WASI build into `python/` (see below) |
 | `mise run test` | The test suite (nextest), after `components` and `python` |
@@ -28,8 +28,6 @@ mise run agent   # the Claude adapter, to chat with a real agent
 | `mise run interface-build` | Release build of the web interface into `interface/dist` |
 | `mise run interface-test` | Type check and tests of the web interface |
 | `mise run interface-types` | Writes the web interface's types and test vectors from `crates/protocol` |
-| `mise run web-dev` | The Dioxus interface with hot reload on <http://127.0.0.1:8080> |
-| `mise run web-build` | Release build of the Dioxus interface |
 | `mise run build` | Release build: `interface-build`, `components` and `python`, then `target/release/fronde`, which approves the components of `components/dist` it was built with |
 | `mise run docs` | Builds this guide into `docs/book` |
 | `mise run extension-build` | Builds the [browser extension](install-the-browser-extension.md) into `extension/dist` |
@@ -66,8 +64,7 @@ mise run interface-dev   # the interface with hot reload on 127.0.0.1:5173
 
 Open <http://127.0.0.1:5173>. Vite serves the pages and passes the chat's WebSocket (`/ws`) and
 the sign-in forms (`/auth/…`) to the server, so any route only the backend answers must stay under
-one of those. The service worker runs in a built interface only
-([choose the web interface](choose-the-web-interface.md)). `mise run dev` writes its
+one of those. The service worker runs only in the release build. `mise run dev` writes its
 configuration, a random token and its data under `target/dev`, and needs the Claude adapter on the
 `PATH` to chat.
 
@@ -83,9 +80,6 @@ The TypeScript types of the messages come from `crates/protocol`. After a change
 `fronde-protocol` fails when they are stale. The page checks an answer with a TypeScript port of
 the server's rules (`interface/src/protocol/check.ts`), tested against vectors that the same task
 writes. The server stays the authority.
-
-The earlier Dioxus interface is in `crates/web` until its removal. `mise run web-dev` serves it
-with hot reload on <http://127.0.0.1:8080>, with the same proxy.
 
 ## The Python runtime
 

@@ -581,7 +581,7 @@ See [Scheduling](../explanation/scheduling.md).
 
 | Variable | Meaning |
 | --- | --- |
-| `FRONDE_SITE_ROOT` | Directory of the built web interface. Default `interface/dist`, relative to the working directory. See [Choose the web interface](../how-to/choose-the-web-interface.md). |
+| `FRONDE_SITE_ROOT` | Directory of the built web interface. Default `interface/dist`, relative to the working directory. Build the interface with `mise run interface-build`. |
 | `RUST_LOG` | Log filter, such as `debug` or `fronde_hub=debug`. Default `info`. The WebSocket library's targets (`tungstenite`, `tokio_tungstenite`) stay off whatever it says: they would log the chat's messages, secrets typed in a card included. |
 | `FRONDE_KEYCHAIN` | `off` makes the platform's keychain absent, for tests and development (see [`[secrets]`](#secrets-1)); Fronde warns at start while it is set. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | The token from `claude setup-token`, read by Fronde as the legacy form's account when the file has neither `[accounts]` nor `[agent] oauth_token` (see [The legacy form](#the-legacy-form)); never inherited by an agent as it is. Prefer naming it, as `oauth_token = { env = "CLAUDE_CODE_OAUTH_TOKEN" }` in an account. |

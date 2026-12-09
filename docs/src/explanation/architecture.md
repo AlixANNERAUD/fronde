@@ -171,14 +171,12 @@ cards. See [Requests and cards](requests.md).
 
 ## The web interface
 
-The interface (`interface/`) is a React and TypeScript progressive web app
-([decision 0018](decisions/0018-react-interface.md)). The server has no dependency on it: it
-serves the built files from `FRONDE_SITE_ROOT`. The chat's logic, what to show for each event and
-when to reconnect, lives in `interface/src/model/`, which does not use React and is tested alone.
-The types of the messages come from `crates/protocol`, so they cannot drift from the server's.
+The web interface in `interface/` is a React and TypeScript progressive web app
+([decision 0018](decisions/0018-react-interface.md)). The server serves the built files from
+`interface/dist` by default. Set `FRONDE_SITE_ROOT` to use another directory.
 
-The earlier Dioxus interface (`crates/web`, with its logic in `crates/client`) stays until its
-removal ([choose the web interface](../how-to/choose-the-web-interface.md)).
+`interface/src/model/` handles chat events and reconnection. Its tests run without React.
+`crates/protocol` generates the TypeScript message types from the server's message types.
 
 ## The central
 

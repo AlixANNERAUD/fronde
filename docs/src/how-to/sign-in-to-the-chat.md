@@ -40,3 +40,13 @@ Fronde accepts it only while `listen` is a loopback address, and then answers on
 Every user and every process of this machine can then use the chat and answer its cards,
 permission cards included. Do not use it on a shared machine, or behind a reverse proxy or a port
 forward.
+
+## Install the chat on a phone
+
+Use the browser to add the chat to the home screen. The browser requires HTTPS or a
+loopback address such as `localhost`, `127.0.0.1` or `[::1]`. See
+[Run behind a reverse proxy](reverse-proxy.md) to set up HTTPS.
+
+The service worker caches the page files. The chat needs a connection to the node. After an
+update, the browser can show the previous page once before it loads the new version. A signed-out
+browser can show an empty chat while it connects and opens the sign-in page.

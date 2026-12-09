@@ -17,8 +17,6 @@ and offers a web chat. One node serves one person. The architecture decisions ar
 | `crates/protocol` (`fronde-protocol`) | The types that the conversation log, the server and the web interface share: events and chat messages (`lib.rs`), request cards (`request.rs`) and usage windows (`usage.rs`). `text.rs` cleans text that comes from elsewhere. |
 | `crates/requests` (`fronde-requests`) | Everything that waits on a person: the `requests` table, its answers, expiry and late answers (`lib.rs`, `late.rs`). `elicitation.rs` turns elicitation forms into cards. |
 | `crates/agent` (`fronde-agent`) | The ACP client that drives the coding agent (`acp.rs`, `provider.rs`), one conversation's turns and cards (`assistant.rs`, `log.rs`, `permission.rs`, `elicitation.rs`), and the threads with their sub-agents, wakes, agent pool and team policy (`threads.rs`, `threads/`). It also reads subscription usage (`usage.rs`), signs in provider accounts (`sign_in.rs`) and confines agent processes, each with its own hub token (`confine.rs`, `scope.rs`, `tokens.rs`). |
-| `crates/client` (`fronde-client`) | The web interface's logic without a framework, tested natively: chat, thread list, tray, usage meter and reconnection (`chat.rs`, `threads.rs`, `tray.rs`, `usage.rs`, `connection.rs`). |
-| `crates/web` (`fronde-web`) | The Dioxus single-page interface: sign-in and chat (`pages/`), request cards, thread list and usage meter (`components/`), and the WebSocket (`socket.rs`). |
 | `crates/wasm` (`fronde-wasm`) | Runs tool components with wasmtime: host, manifest, approval and WIT version (`host.rs`, `manifest.rs`, `source.rs`, `api.rs`, `v0_1/`), and the HTTP gate (`egress.rs`, `dial.rs`). `python.rs` serves `code_run_python`. |
 | `crates/component-sdk` (`fronde-component`) | The guest SDK that components depend on, with a copy of the WIT it targets. It stands alone: not in the root workspace, and with no dependency on another Fronde crate. |
 | `wit/` | The components' WIT, one frozen directory per released version of `fronde:component`. |
@@ -36,17 +34,10 @@ first. Likewise `mise run python` fetches the Python runtime into `python/`, whi
 `/app/python` and the tests load (`FRONDE_PYTHON_DIR` overrides it). `mise run build` builds them before the binary, which approves exactly those files. A component may not import `wasi:filesystem` or `wasi:sockets`. The SDK's `bindings` module
 is the only place allowed `unsafe` code (the generated glue needs it); components forbid it.
 
-The server has no dependency on an interface: it serves the built one as static files from
-`FRONDE_SITE_ROOT` (default `interface/dist`, written by `mise run interface-build`). In
-development, `mise run interface-dev` serves the pages itself and proxies `/ws` and `/auth` to
-`mise run dev` (`interface/vite.config.ts`). Keep backend routes for the web interface under one
-of those prefixes. The command-line client and service gateway use the node address.
-
-Server-side Cargo commands leave out `fronde-web` (`$FRONDE_SERVER_PACKAGES`), whose
-dependencies are wasm-only. Lint and tests run it on its own, natively and for wasm32. It embeds
-`crates/web/assets/tailwind.css` at compile time: the hidden `web-css` task generates it from
-`crates/web/style/tailwind.css` with mise's Tailwind, and `lint`, `test`, `web-build` and
-`web-dev` run it first.
+The server serves the interface from `interface/dist` by default. Set `FRONDE_SITE_ROOT` to
+use another directory. In development, `mise run interface-dev` serves the pages and proxies
+`/ws` and `/auth` to `mise run dev` (`interface/vite.config.ts`). Keep backend routes for the
+web interface under one of those prefixes.
 
 ## Commands
 
@@ -57,7 +48,7 @@ through mr-boxington.
 | --- | --- |
 | `mise install` | Installs the pinned tools |
 | `mise run format` | Formats the code, components included |
-| `mise run lint` | rustfmt check and clippy with `-D warnings`, on the server code, the web interface (native and wasm32) and the components (wasm32-wasip2) |
+| `mise run lint` | rustfmt check and clippy with `-D warnings`, on the Rust workspace, component SDK and components |
 | `mise run components` | Release build of the components for wasm32-wasip2 into `components/dist` |
 | `mise run python` | Fetches the pinned CPython WASI build (and tzdata) into `python/`, checks its hashes and byte-compiles the stdlib |
 | `mise run test` | The test suite (nextest), after `components` and `python` |
@@ -67,8 +58,6 @@ through mr-boxington.
 | `mise run check` | What CI runs: lint, tests, cargo-deny, `interface-test` |
 | `mise run cross-check` | Checks the server packages for Windows GNU and Apple Silicon macOS from Linux |
 | `mise run dev` | The server on http://127.0.0.1:8484 for `interface-dev` (password `fronde`; config and data in `target/dev`) |
-| `mise run web-dev` | The Dioxus interface with hot reload on http://127.0.0.1:8080 (dx serve); `/ws` and `/auth` go to `mise run dev` |
-| `mise run web-build` | Release build of the Dioxus interface into `target/dx/fronde-web/release/web/public` |
 | `mise run build` | Release build: `interface-build`, `components` and `python`, then `target/release/fronde` |
 | `mise run interface-dev` | The React interface with hot reload on http://127.0.0.1:5173; `/ws` and `/auth` go to `mise run dev` |
 | `mise run interface-build` | Release build of the React interface into `interface/dist`, with `.br` and `.gz` copies |
@@ -85,34 +74,12 @@ Builds are heavy: run one cargo command at a time, through `mise exec -- cargo ‚
 is ignored and runs only by hand, with `CLAUDE_CODE_OAUTH_TOKEN` set (the agent has a fresh home there) and `FRONDE_LIVE_AGENT` set to the adapter's path (`agent/node_modules/.bin/claude-agent-acp`, after `mise run agent`):
 `mise exec -- cargo nextest run -p fronde --test live --run-ignored only --no-capture`.
 
-## Dioxus 0.7 usage
-
-Pinned in `Cargo.toml`; `crates/web` is the app, `crates/client` its framework-free model.
-
-- `rsx!` with `#[component]` functions; lists use `for` with a stable `key` (generation and seq,
-  never the row version, which would remount the node on each chunk).
-- Shared state is `Signal`s; the WebSocket lives in one `use_coroutine` (`socket.rs`) that owns the
-  socket and the retry timer. Connection logic stays in `fronde-client`, native and tested.
-- Components and pages take plain props (no context needed to render) so `dioxus-ssr` and
-  VirtualDom tests drive them natively.
-- Browser-only code (sockets, timers, `web_sys`) sits behind `cfg(target_arch = "wasm32")`, with a
-  native stub for tests.
-- Vendored rust-ui components keep upstream classes; changes carry a `// fronde:` marker.
-- Tailwind is built by `mise run web-css`, not by `dx`; `dx` only bundles the wasm.
-- Dev: `mise run web-dev` for the UI (proxies `/ws` and `/auth` to the backend), plus `mise run dev` for the backend
-  in another terminal. Release: `mise run web-build`.
-
 ## React interface
 
-`interface/` replaces the Dioxus interface, which stays until its removal. A fix of an existing
-behaviour goes to both; a new feature goes to `interface/` only.
-
-- `src/model/` is the port of `crates/client` and `src/protocol/check.ts` of
-  `fronde_protocol::request::check`: no React, tested with Vitest.
+- `src/model/` contains the interface logic without React. Vitest tests this logic.
 - `src/protocol/generated.ts` and `vectors.json` are written by `mise run interface-types`: never
   edit them by hand.
 - npm versions are exact, with `package-lock.json`.
-- The node serves `interface/dist` by default.
 
 ## Rules
 
@@ -152,12 +119,6 @@ behaviour goes to both; a new feature goes to `interface/` only.
   as read: fix a loss there, not with a workaround in the component.
 - Tests never touch a real calendar, model or MCP server: use `wiremock`, in-process fakes and
   temporary directories.
-- Rust/UI components are vendored by hand in `crates/web/src/components/ui/`, with
-  `crates/web/src/components/LICENSE-rust-ui` (MIT) beside them: keep their classes and
-  structure, and mark any change to them in place with a `// fronde:` comment. Icons are Lucide's
-  (ISC, `crates/web/src/components/LICENSE-lucide`), drawn inline in
-  `crates/web/src/components/icons.rs`; add one there from Lucide's paths rather than adding an
-  icon crate.
 - Comments explain why, never restate the code. Docs are plain, concise English with no em dashes.
 - The user guide in `docs/src` follows Di√°taxis (tutorials, how-to guides, reference, explanation).
   A change to settings, endpoints, tools or behaviour updates the matching pages in the same commit.

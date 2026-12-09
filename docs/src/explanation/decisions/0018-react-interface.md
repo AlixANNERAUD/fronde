@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-12-08)
 
+Implementation update (2026-12-09). The project removed the Dioxus interface. If an existing
+deployment points `FRONDE_SITE_ROOT` to the old build, set it to the React build directory.
+
 ## Context
 
 Decision 0007 makes the web interface a React and TypeScript progressive web app in `interface/`.
