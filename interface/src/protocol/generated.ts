@@ -32,6 +32,7 @@ woken_by?: WokenBy,
 carries?: number, }
   | { "type": "request_closed", id: number, outcome: Outcome, by?: string, }
   | { "type": "child_ended", thread: ThreadId, title: string, outcome: TurnOutcome, summary: string, truncated?: boolean, }
+  | { "type": "proposal_review" }
   | { "type": "woken", child_ended: number, }
   | { "type": "wakes_held", count: number, 
 /**
@@ -122,7 +123,11 @@ replaced?: boolean, }
 /**
  * Shown above the fields; empty when the fields say it all.
  */
-message?: string, fields: Array<Field>, 
+message?: string, 
+/**
+ * Preformatted material to review before answering.
+ */
+body?: string, fields: Array<Field>, 
 /**
  * The send button's label, "Envoyer" when absent.
  */

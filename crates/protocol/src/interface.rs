@@ -187,6 +187,7 @@ fn form(fields: Vec<Field>) -> Card {
         replaced: false,
         during: Vec::new(),
         url: None,
+        body: None,
     }
 }
 
@@ -541,7 +542,19 @@ fn answers() -> Vec<(Card, Response)> {
     let empty = Response::Form {
         values: Default::default(),
     };
+    // A proposal: a form without fields, the material to review in its body.
+    let proposal = Card::Form {
+        message: "skills/monthly-review/SKILL.md".into(),
+        fields: Vec::new(),
+        submit: Some("Approuver".into()),
+        truncated: false,
+        replaced: false,
+        during: Vec::new(),
+        body: Some("+Review the statement\n-Skip it".into()),
+    };
     cases.extend([
+        (proposal.clone(), empty.clone()),
+        (proposal, Response::Decline),
         (permission.clone(), allow("allow-once")),
         (permission.clone(), allow("allow-always")),
         (permission.clone(), empty.clone()),
