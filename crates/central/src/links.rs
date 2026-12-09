@@ -106,7 +106,8 @@ impl Links {
         let mut task = {
             let mut connected = self.connected.lock().await;
             // Keep the lock from the token check through registration. Revocation must
-            // either be visible here or find this link after it registers.
+            // either be visible here or find this link after it registers. A database error
+            // refuses the new link: the node retries, while links already open stay open.
             if !matches!(self.seen(&node).await, Ok(true)) {
                 return;
             }
