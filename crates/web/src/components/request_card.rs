@@ -2277,7 +2277,7 @@ mod tests {
     }
 
     #[test]
-    fn closed_proposal_preserves_its_path_and_difference() {
+    fn proposal_cards_show_title_path_and_difference_when_open_and_closed() {
         let card = Card::Form {
             message: "skills/monthly-review/SKILL.md".into(),
             fields: Vec::new(),
@@ -2287,14 +2287,32 @@ mod tests {
             during: Vec::new(),
             body: Some("+Review the statement".into()),
         };
-        let page = render(HarnessProps {
-            status: RequestStatus::Closed(Outcome::Declined),
-            ..props(card)
-        });
-        assert!(page.contains("Proposition"));
-        assert!(page.contains("skills/monthly-review/SKILL.md"));
-        assert!(page.contains("+Review the statement") && page.contains("<pre"));
-        assert!(page.contains("unicode-bidi:bidi-override"));
+        let open_page = render(props(card.clone()));
+        assert!(open_page.contains("Proposition"));
+        assert!(open_page.contains("skills/monthly-review/SKILL.md"));
+        assert!(open_page.contains("+Review the statement") && open_page.contains("<pre"));
+        assert!(open_page.contains("Approuver") && open_page.contains("Refuser"));
+        assert!(open_page.contains("unicode-bidi:bidi-override"));
+
+        for (outcome, badge) in [
+            (
+                Outcome::Answered {
+                    summary: "Approuvé".into(),
+                },
+                "Réponse : Approuvé",
+            ),
+            (Outcome::Declined, "Refusée"),
+        ] {
+            let page = render(HarnessProps {
+                status: RequestStatus::Closed(outcome),
+                ..props(card.clone())
+            });
+            assert!(page.contains("Proposition"));
+            assert!(page.contains("skills/monthly-review/SKILL.md"));
+            assert!(page.contains("+Review the statement") && page.contains("<pre"));
+            assert!(page.contains("unicode-bidi:bidi-override"));
+            assert!(page.contains(badge), "{badge}: {page}");
+        }
     }
 
     #[test]

@@ -183,7 +183,10 @@ async fn an_outside_client_never_reaches_the_threads() {
     }
     let description = hub.registry.get("memory_add").unwrap().description;
     assert!(!description.contains("memory_propose"), "{description}");
-    assert!(description.contains("the web, an email or a document"), "{description}");
+    assert!(
+        description.contains("the web, an email or a document"),
+        "{description}"
+    );
     let (a, b) = tokio::io::duplex(1 << 16);
     tokio::spawn(async move {
         let running = HubServer::new(hub).serve(a).await.unwrap();

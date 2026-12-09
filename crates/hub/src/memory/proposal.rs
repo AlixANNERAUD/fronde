@@ -329,3 +329,152 @@ fn difference(before: &str, after: &str) -> String {
     }
     message
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::MemoryConfig;
+    use crate::memory::MemoryStore;
+    use crate::memory::index::MemoryIndex;
+    use crate::memory::tools::with_proposals;
+    use crate::tools::Registry;
+    use fronde_protocol::Outcome;
+    use fronde_requests::{Journal, Requests};
+    use std::sync::Mutex;
+    use tokio_util::sync::CancellationToken;
+
+    #[derive(Default)]
+    struct Cards(Mutex<Vec<Card>>);
+
+    #[async_trait::async_trait]
+    impl Journal for Cards {
+        async fn announce(&self, _: &str, _: u64, card: &Card, _: &Caller) -> anyhow::Result<u64> {
+            self.0.lock().unwrap().push(card.clone());
+            Ok(1)
+        }
+
+        async fn close(&self, _: &str, _: u64, _: &Outcome, _: Option<&str>) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    async fn setup() -> (tempfile::TempDir, Registry, Arc<Cards>) {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = MemoryConfig {
+            memory_limit: 4000,
+            user_limit: 2000,
+            git: false,
+        };
+        let store = Arc::new(
+            MemoryStore::open(&dir.path().join("memory"), &cfg, chrono_tz::Europe::Paris).unwrap(),
+        );
+        let db = fronde_db::open(dir.path()).await.unwrap();
+        let index = Arc::new(MemoryIndex::new(db.clone()));
+        let cards = Arc::new(Cards::default());
+        let requests = Requests::open(db, cards.clone()).await.unwrap();
+        let asking = Asking {
+            requests,
+            threads: None,
+        };
+        let registry = Registry::new();
+        for (def, handler) in with_proposals(
+            store,
+            index,
+            false,
+            Some((asking, dir.path().join("skills"))),
+        ) {
+            registry.register(def, handler).unwrap();
+        }
+        (dir, registry, cards)
+    }
+
+    fn outside() -> CallContext {
+        CallContext {
+            caller: Caller::Mcp("test".into()),
+            topic: "conversation".into(),
+            turn: None,
+            cancelled: CancellationToken::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn crlf_is_normalised_before_difference() {
+        let (dir, registry, cards) = setup().await;
+        std::fs::write(
+            dir.path().join("memory/MEMORY.md"),
+            "- First line\r\n- Second line\r\n",
+        )
+        .unwrap();
+        let context = outside();
+        context.cancelled.cancel();
+        let output = registry
+            .call_as(
+                &context,
+                "memory_propose",
+                json!({"file": "memory", "text": "Third line"}),
+            )
+            .await;
+        assert!(!output.is_error, "{}", output.to_text());
+
+        let skills = dir.path().join("skills");
+        std::fs::create_dir_all(skills.join("review")).unwrap();
+        std::fs::write(skills.join("review/SKILL.md"), "# Review\r\nStep 1\r\n").unwrap();
+        let unchanged = registry
+            .call_as(
+                &context,
+                "skill_propose",
+                json!({"name": "review", "content": "# Review\nStep 1\n"}),
+            )
+            .await;
+        assert!(unchanged.is_error);
+        assert!(unchanged.to_text().contains("makes no change"));
+
+        let changed = registry
+            .call_as(
+                &context,
+                "skill_propose",
+                json!({"name": "review", "content": "# Review\nStep 1\nStep 2\n"}),
+            )
+            .await;
+        assert!(!changed.is_error, "{}", changed.to_text());
+
+        let recorded = cards.0.lock().unwrap();
+        assert_eq!(recorded.len(), 2);
+        let Card::Form {
+            body: Some(mem_diff),
+            ..
+        } = &recorded[0]
+        else {
+            panic!()
+        };
+        assert_eq!(mem_diff, "@@ 3 @@\n+- Third line\n");
+        let Card::Form {
+            body: Some(skill_diff),
+            ..
+        } = &recorded[1]
+        else {
+            panic!()
+        };
+        assert_eq!(skill_diff, "@@ 3 @@\n+Step 2\n");
+    }
+
+    #[tokio::test]
+    async fn oversize_difference_is_refused() {
+        let (_dir, registry, _) = setup().await;
+        let output = registry
+            .call_as(
+                &outside(),
+                "skill_propose",
+                json!({"name": "huge", "content": "x".repeat(33 * 1024)}),
+            )
+            .await;
+        assert!(output.is_error);
+        assert!(
+            output
+                .to_text()
+                .contains("The complete change cannot fit on a card"),
+            "{}",
+            output.to_text()
+        );
+    }
+}
