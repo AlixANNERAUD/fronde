@@ -347,15 +347,17 @@ the history gives no reason, the entry says so.
   tells the user how to install the adapter. Observed: to observe. Scope: general (only Claude
   Code has read it). Evaluation: `start_notices_name_the_thread_provider` checks the text.
 
-- 2026-12-08, `760f9da` and commit `fix: clarify sub-agent account selection`.
-  Surfaces: `threads_list`, `threads_start`, `accounts_list` and `Delegation::Reserve`.
+- 2026-12-08, commits `feat: expose subscription accounts through tools and the command line`
+  and `fix: clarify sub-agent account selection`.
+  Surface: `threads_list`, `threads_start`, `accounts_list` and `Delegation::Reserve`.
   Change: list quota headroom and live counts by account. Tell the caller to consider accounts
   of the selected provider whose background status is not paused. Prefer numeric headroom to
   unknown, then rank by highest headroom and fewest running agent processes. Accept an optional
   account name in `threads_start` and trim it. Treat blank input as an omitted name. If the name
   is invalid or belongs to another provider, tell the caller where to find valid names.
   When the reserve blocks a request, suggest starting the task on another account of the provider.
-  Expected: callers use available subscription capacity. Observed: pending.
+  Rationale: the caller needs quota and activity data to choose an eligible account.
+  Expected: callers use available subscription capacity. Observed: to observe. Scope: general.
   Evaluation: thread tool and command-line tests.
 
 - 2026-12-09, commit `feat(agent): add the Antigravity provider`. Surface: `children.rs`
