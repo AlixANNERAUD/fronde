@@ -22,14 +22,9 @@ base64 = "0.22"
 bytes = "1"
 # Stored secrets (crates/db): XChaCha20-Poly1305, its key state zeroed on drop.
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
-dioxus = { version = "0.7.10", features = ["router"] }
-dioxus-html = "0.7.10"
-dioxus-ssr = "0.7.10"
 clap = { version = "4", features = ["derive"] }
 futures = "0.3"
 etcetera = "0.11"
-gloo-net = { version = "0.6", default-features = false, features = ["websocket"] }
-gloo-timers = { version = "0.3", features = ["futures"] }
 http = "1"
 # Durations in the configuration, such as `[threads] idle_stop = "10m"` (already in the tree).
 jiff = "0.2"
@@ -63,7 +58,6 @@ semver = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_path_to_error = "0.1"
 sha2 = "0.11"
-strum = { version = "0.28", features = ["derive"] }
 subtle = "2"
 tempfile = "3"
 tokio = { version = "1.54", features = ["full"] }
@@ -80,15 +74,10 @@ unicode-properties = { version = "0.1.5", default-features = false, features = [
 # A confusable skeleton (UTS #39) and NFKC, to read a form field's name as a person would.
 unicode-security = "0.1"
 unicode-normalization = "0.1"
-tw_merge = "0.1"
 wiremock = "0.6"
 uuid = { version = "1", features = ["v4"] }
-wasm-bindgen = "0.2"
-# The browser's clock and time zone, for a date and time typed in a card.
-js-sys = "0.3"
 webpki-roots = "1"
 zeroize = "1"
-web-sys = "0.3"
 # Only what a host of tool components uses: no GC, threads, cache or debugging support.
 wasmtime = { version = "50.0.3", default-features = false, features = ["anyhow", "async", "component-model", "cranelift", "parallel-compilation", "runtime", "std", "wat"] }
 # p1 runs CPython for WASI (crates/wasm/src/python.rs), a wasm32-wasip1 core module.
@@ -127,13 +116,3 @@ opt-level = 3
 codegen-units = 1
 lto = true
 strip = true
-
-# `dx build --release --platform web` builds with this profile; without it dx would make one up
-# with `opt-level = "s"`. Stripping would remove the custom sections wasm-bindgen reads, and dx
-# does not turn it off for a profile defined here; wasm-opt shrinks the output afterwards anyway.
-[profile.wasm-release]
-inherits = "release"
-opt-level = "z"
-panic = "abort"
-strip = false
-

@@ -1,13 +1,9 @@
 [tools]
 node = "22.23.5"
-rust = { version = "1.100.0", components = "rustfmt,clippy,llvm-tools", targets = "wasm32-unknown-unknown,wasm32-wasip2", mr_boxington = true }
+rust = { version = "1.100.0", components = "rustfmt,clippy,llvm-tools", targets = "wasm32-wasip2", mr_boxington = true }
 mr-boxington = "latest"
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.149"
 "aqua:EmbarkStudios/cargo-deny" = "0.20.2"
-"aqua:tailwindlabs/tailwindcss" = "4.2.1"
-# The Dioxus CLI builds the web interface. It downloads the tools it needs itself (wasm-bindgen
-# matching Cargo.lock, wasm-opt, esbuild) into ~/.local/share/.dx, or $DX_HOME when set.
-"github:DioxusLabs/dioxus" = "0.7.10"
 # Generates the entities from the migrated schema (mise run entities).
 "github:SeaQL/sea-orm" = { version = "2.0.4", version_prefix = "sea-orm-cli@", bin = "sea-orm-cli" }
 # Builds the documentation in docs/ (mise run docs).
@@ -21,10 +17,6 @@ zig = "0.16.0"
 wasmtime = "50.0.1"
 
 [env]
-# The web interface has wasm-only dependencies and its own lint and test runs, so server-side
-# commands leave it out.
-FRONDE_SERVER_PACKAGES = "--workspace --exclude fronde-web"
-DX_TELEMETRY_ENABLED = "false"
 # Tests and development runs never reach this machine's keychain: with it off, `[secrets]
 # backend = "auto"` keeps a master key in a file. A deployed Fronde does not get this variable;
 # `.cargo/config.toml` sets it too, for Cargo run without mise.
@@ -67,15 +59,13 @@ run = [
 # fronde-wasm's build script hashes components/dist, so lint waits for the components task
 # instead of compiling while `check` rewrites that directory.
 [tasks.lint]
-description = "Check formatting and run clippy on the server, web and component code"
-depends = ["web-css", "components"]
+description = "Check formatting and run clippy on the Rust workspace, component SDK and components"
+depends = ["components"]
 run = [
   "cargo fmt --all --check",
-  "cargo clippy $FRONDE_SERVER_PACKAGES --all-targets -- -D warnings",
+  "cargo clippy --workspace --all-targets -- -D warnings",
   # Without dev-dependencies, so a `testing`-only item used by the binary fails here.
-  "cargo clippy $FRONDE_SERVER_PACKAGES -- -D warnings",
-  "cargo clippy --package fronde-web --all-targets -- -D warnings",
-  "cargo clippy --package fronde-web --target wasm32-unknown-unknown -- -D warnings",
+  "cargo clippy --workspace -- -D warnings",
   # The SDK carries a copy of the frozen WIT it targets.
   "diff -r wit/v0.1 $FRONDE_COMPONENT_SDK/wit",
   "cargo fmt --manifest-path $FRONDE_COMPONENT_SDK/Cargo.toml --all --check",
@@ -88,23 +78,14 @@ run = [
 
 [tasks.test]
 description = "Run the test suite"
-depends = ["web-css", "components", "python"]
+depends = ["components", "python"]
 run = [
-  "cargo nextest run $FRONDE_SERVER_PACKAGES --no-tests=pass",
-  "cargo nextest run --package fronde-web",
+  "cargo nextest run --workspace --no-tests=pass",
   "cargo nextest run --manifest-path $FRONDE_COMPONENT_SDK/Cargo.toml --all-features",
   "cargo test --doc --manifest-path $FRONDE_COMPONENT_SDK/Cargo.toml",
   # The calendar's logic is tested on the host; its export glue only builds for wasm32.
   "cargo nextest run --manifest-path components/calendar/Cargo.toml",
 ]
-
-# The web crate embeds its stylesheet at compile time, so Cargo needs the file. It is built with
-# the Tailwind pinned above for every use; dx would run its own Tailwind on `crates/web/tailwind.css`
-# and ignore its errors, hence the input under `style/`.
-[tasks.web-css]
-description = "Generate the web interface's stylesheet"
-hide = true
-run = "tailwindcss --input crates/web/style/tailwind.css --output crates/web/assets/tailwind.css"
 
 # Each tool component is built for WASI in its own project. Its .wasm is named after its
 # directory and copied to a fresh components/dist (the cached target directory may hold stale
@@ -180,14 +161,13 @@ depends = ["lint", "test", "deny", "interface-test"]
 description = "Check the server packages for Windows GNU and Apple Silicon macOS"
 run = [
   "rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin",
-  "cargo-zigbuild check --locked $FRONDE_SERVER_PACKAGES --target x86_64-pc-windows-gnu",
-  "cargo-zigbuild check --locked $FRONDE_SERVER_PACKAGES --target aarch64-apple-darwin",
+  "cargo-zigbuild check --locked --workspace --target x86_64-pc-windows-gnu",
+  "cargo-zigbuild check --locked --workspace --target aarch64-apple-darwin",
 ]
 
 # Writes a development configuration under target/dev at each run, so it follows this file: a
 # random token and the password `fronde`, both made once, and a data directory of its own.
-# `listen` is where `interface-dev` and `web-dev` send /ws and the sign-in forms
-# (interface/vite.config.ts, crates/web/Dioxus.toml).
+# `listen` is where `interface-dev` sends /ws and the sign-in forms (interface/vite.config.ts).
 [tasks.dev]
 description = "Run the server on http://127.0.0.1:8484 for `mise run interface-dev` (password: fronde)"
 depends = ["python"]
@@ -234,26 +214,6 @@ cargo run --package fronde -- serve --config "$dev/fronde.toml"
 description = "Build the components, the web interface and the release binary, and fetch Python"
 depends = ["interface-build"]
 run = ["mise run components", "mise run python", "cargo build --release --package fronde"]
-
-# dx leaves the assets of earlier builds in place; the output starts empty so that only the
-# current ones are served and copied into the image.
-[tasks.web-build]
-description = "Build the Dioxus interface into target/dx/fronde-web/release/web/public"
-depends = ["web-css"]
-run = [
-  "rm -rf target/dx/fronde-web/release/web/public",
-  "dx build --package fronde-web --platform web --release",
-]
-
-# Tailwind rebuilds the stylesheet as classes change; dx reloads it in the page.
-[tasks.web-dev]
-description = "Serve the Dioxus interface with hot reload; `mise run dev` answers /ws and the sign-in forms"
-depends = ["web-css"]
-run = '''
-tailwindcss --input crates/web/style/tailwind.css --output crates/web/assets/tailwind.css --watch=always &
-trap 'kill $!' EXIT
-dx serve --package fronde-web --platform web
-'''
 
 # `interface/` is the web interface, which the node serves by default; Node.js comes from [tools]. `npm ci` runs again only
 # when the lock file changes.
