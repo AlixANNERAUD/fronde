@@ -28,11 +28,17 @@ pub use sea_orm::DatabaseConnection;
 /// The database's file name in the data directory.
 pub const FILE_NAME: &str = "fronde.db";
 
-/// How long SQLite can wait for a database lock.
+/// How long a connection waits for the write lock, held by another connection, before failing
+/// with `SQLITE_BUSY` ("database is locked"). Writes are short, so a wait this long only happens
+/// if something is stuck or the machine is heavily loaded.
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(20);
 
-// Leave time for pool checkout and connection setup in addition to SQLite's lock wait.
+/// How long a caller waits for a free pool connection. A connection that waits for the lock stays
+/// out of the pool, so this wait must be longer than [`BUSY_TIMEOUT`]: else the pool error comes
+/// first and hides the lock error. In the worst case a caller waits for both, about 65 seconds,
+/// before it sees an error.
 const POOL_ACQUISITION_TIMEOUT: Duration = Duration::from_secs(45);
+const _: () = assert!(POOL_ACQUISITION_TIMEOUT.as_secs() > BUSY_TIMEOUT.as_secs());
 
 /// The database file in `data_dir`.
 pub fn path(data_dir: &Path) -> PathBuf {
