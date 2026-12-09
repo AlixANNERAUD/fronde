@@ -448,6 +448,7 @@ async fn remove(
         ),
         fields: Vec::new(),
         submit: Some("Supprimer".to_owned()),
+        url: None,
         truncated: false,
         replaced: false,
         during: Vec::new(),
@@ -528,6 +529,7 @@ async fn add(
             })
             .collect(),
         submit: Some("Enregistrer".to_owned()),
+        url: None,
         truncated: false,
         replaced: false,
         during: Vec::new(),
