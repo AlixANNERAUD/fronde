@@ -1685,6 +1685,7 @@ async fn threads_list_shows_children_and_models() {
         json!([{"id": "claude", "background": "unknown", "account": "claude", "models": [
             {"id": "fake-small", "name": "fake small"},
             {"id": "fake-large", "name": "fake large"},
+            {"id": "fake-review", "name": "fake review"},
         ]}])
     );
     bench.gate.notify_waiters();
