@@ -182,7 +182,10 @@ mod tests {
         let hash = PasswordHash::new(DUMMY_HASH).unwrap();
         assert_eq!(hash.algorithm.as_str(), "argon2id");
         assert_eq!(hash.version, Some(19));
-        assert_eq!(argon2::Params::try_from(&hash).unwrap(), argon2::Params::DEFAULT);
+        assert_eq!(
+            argon2::Params::try_from(&hash.params).unwrap(),
+            argon2::Params::DEFAULT
+        );
         assert_eq!(hash.hash.unwrap().len(), argon2::Params::DEFAULT_OUTPUT_LEN);
     }
 
