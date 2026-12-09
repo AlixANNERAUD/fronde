@@ -56,17 +56,17 @@ pub(crate) fn prepare_agent(
 ) -> anyhow::Result<PathBuf> {
     let home = prepare_home(data, account)?;
     let settings = json!({"enableTerminalSandbox": false, "useG1Credits": false});
-    // Shape from agy-report.md section 5; `send_message` is also listed among the binary's
-    // sub-agent tools.
+    // The CLI reads PreToolUse rules under a named group. Each rule has a matcher
+    // and a list of shell hooks with a command field.
     let hooks = json!({"fronde": {"PreToolUse": [{
         "matcher": "invoke_subagent|define_subagent|manage_subagents|send_message|run_workflow|schedule|browser_subagent",
         "hooks": [{
             "command": r#"cat >/dev/null; echo '{"decision":"deny","reason":"Use the threads_start tool of the fronde server with provider claude or codex to delegate."}'"#
         }]
     }]}});
-    #[cfg(unix)]
-    prepare_files_unix(&home, &settings, &hooks)?;
-    #[cfg(not(unix))]
+    #[cfg(target_os = "linux")]
+    prepare_files_linux(&home, &settings, &hooks)?;
+    #[cfg(not(target_os = "linux"))]
     prepare_files_portable(&home, &settings, &hooks)?;
     spec.command
         .extend([directory_argument(&home)?, "--disable-telemetry".to_owned()]);
@@ -80,8 +80,8 @@ pub(crate) fn prepare_agent(
     Ok(home)
 }
 
-#[cfg(unix)]
-fn prepare_files_unix(
+#[cfg(target_os = "linux")]
+fn prepare_files_linux(
     home: &Path,
     settings: &serde_json::Value,
     hooks: &serde_json::Value,
@@ -114,17 +114,22 @@ fn prepare_files_unix(
         })?;
     }
     for (dir, name, value) in [
-        (state_dir.as_fd(), "settings.json", settings),
-        (config_dir.as_fd(), "hooks.json", hooks),
-        (config_dir.as_fd(), "mcp_config.json", &json!({})),
+        (state_dir.as_fd(), c"settings.json", settings),
+        (config_dir.as_fd(), c"hooks.json", hooks),
+        (config_dir.as_fd(), c"mcp_config.json", &json!({})),
     ] {
-        dir_ops::write_atomic(dir, name, &serde_json::to_vec(value)?)
-            .with_context(|| format!("cannot write {name} inside {}", home.display()))?;
+        dir_ops::write_atomic(dir, name, &serde_json::to_vec(value)?).with_context(|| {
+            format!(
+                "cannot write {} inside {}",
+                name.to_string_lossy(),
+                home.display()
+            )
+        })?;
     }
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(target_os = "linux"))]
 fn prepare_files_portable(
     home: &Path,
     settings: &serde_json::Value,
@@ -160,23 +165,34 @@ fn prepare_files_portable(
         (configuration.join("hooks.json"), hooks),
         (configuration.join("mcp_config.json"), &json!({})),
     ] {
+        match fs::symlink_metadata(&path) {
+            Ok(entry) if crate::agent_home::is_directory_entry(&entry) => {
+                fs::remove_dir_all(&path)
+                    .with_context(|| format!("cannot remove {}", path.display()))?;
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot inspect {}", path.display()));
+            }
+        }
         fronde_fs::write_atomic(&path, serde_json::to_vec(value)?)
             .with_context(|| format!("cannot write {}", path.display()))?;
     }
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod dir_ops {
     use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
     use rustix::fs::{
-        AtFlags, Mode, OFlags, RawDir, fchmod, fstat, fsync, mkdirat, open, openat, renameat,
-        unlinkat,
+        AtFlags, Dir, FileType, Mode, OFlags, fchmod, fstat, fsync, mkdirat, open, openat,
+        renameat, statat, unlinkat,
     };
-    use std::ffi::CStr;
+    use rustix::io::Errno;
+    use std::ffi::{CStr, CString};
     use std::fs::File;
     use std::io::{self, Write as _};
-    use std::mem::MaybeUninit;
     use std::path::Path;
 
     const DIR_FLAGS: OFlags = OFlags::RDONLY
@@ -195,50 +211,88 @@ mod dir_ops {
             Err(error) => return Err(error.into()),
         }
         let dir = openat(parent, name, DIR_FLAGS, Mode::empty())?;
-        if fstat(&dir)?.st_mode & 0o077 != 0 {
+        if fstat(&dir)?.st_mode & 0o7777 != 0o700 {
             fchmod(&dir, Mode::from_raw_mode(0o700))?;
         }
         Ok(dir)
     }
 
     pub(super) fn remove_entry(parent: BorrowedFd<'_>, name: &CStr) -> io::Result<()> {
-        match unlinkat(parent, name, AtFlags::empty()) {
-            Ok(()) => return Ok(()),
-            Err(error) if error == rustix::io::Errno::NOENT => return Ok(()),
-            Err(error) if error == rustix::io::Errno::ISDIR || error == rustix::io::Errno::PERM => {
+        let Some(directory) = open_for_removal(parent, name)? else {
+            return Ok(());
+        };
+        let mut stack = vec![directory];
+        // Descend through the open descriptors and remove each directory after its children.
+        while let Some(directory) = stack.last_mut() {
+            if let Some(child) = directory.children.next() {
+                if let Some(child_directory) = open_for_removal(directory.handle.as_fd(), &child)? {
+                    stack.push(child_directory);
+                }
+            } else {
+                let directory = stack.pop().expect("the stack has a directory");
+                let parent = stack.last().map_or(parent, |entry| entry.handle.as_fd());
+                unlinkat(parent, directory.name, AtFlags::REMOVEDIR)?;
             }
+        }
+        Ok(())
+    }
+
+    struct DirectoryToRemove {
+        handle: OwnedFd,
+        name: CString,
+        children: std::vec::IntoIter<CString>,
+    }
+
+    fn open_for_removal(
+        parent: BorrowedFd<'_>,
+        name: &CStr,
+    ) -> io::Result<Option<DirectoryToRemove>> {
+        match unlinkat(parent, name, AtFlags::empty()) {
+            Ok(()) | Err(Errno::NOENT) => return Ok(None),
+            Err(Errno::ISDIR | Errno::PERM) => {}
             Err(error) => return Err(error.into()),
         }
-        let dir = openat(parent, name, DIR_FLAGS, Mode::empty())?;
+        let handle = openat(parent, name, DIR_FLAGS, Mode::empty())?;
         let mut children = Vec::new();
-        let mut buffer = [const { MaybeUninit::uninit() }; 4096];
-        let mut entries = RawDir::new(&dir, &mut buffer);
-        while let Some(entry) = entries.next() {
+        // Read all names first because removing children can affect directory iteration.
+        for entry in Dir::read_from(&handle)? {
             let entry = entry?;
             let child = entry.file_name();
             if child.to_bytes() != b"." && child.to_bytes() != b".." {
                 children.push(child.to_owned());
             }
         }
-        for child in &children {
-            remove_entry(dir.as_fd(), child)?;
-        }
-        unlinkat(parent, name, AtFlags::REMOVEDIR)?;
-        Ok(())
+        Ok(Some(DirectoryToRemove {
+            handle,
+            name: name.to_owned(),
+            children: children.into_iter(),
+        }))
     }
 
     pub(super) fn write_atomic(
         parent: BorrowedFd<'_>,
-        name: &str,
+        name: &CStr,
         content: &[u8],
     ) -> io::Result<()> {
+        match statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(entry) if FileType::from_raw_mode(entry.st_mode) == FileType::Directory => {
+                remove_entry(parent, name)?;
+            }
+            Ok(_) | Err(Errno::NOENT) => {}
+            Err(error) => return Err(error.into()),
+        }
         let mut random = [0u8; 8];
         getrandom::fill(&mut random).map_err(io::Error::other)?;
-        let temp = format!(".{name}.{}.tmp", u64::from_ne_bytes(random));
+        let temp = format!(
+            ".{}.{}.tmp",
+            name.to_string_lossy(),
+            u64::from_ne_bytes(random)
+        );
         let flags =
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let fd = openat(parent, &temp, flags, Mode::from_raw_mode(0o600))?;
         let result = (|| -> io::Result<()> {
+            fchmod(&fd, Mode::from_raw_mode(0o600))?;
             let mut file = File::from(fd);
             file.write_all(content)?;
             file.sync_all()?;
@@ -478,13 +532,17 @@ mod tests {
         fs::write(&outside_file, "keep").unwrap();
 
         let config = home.join("config");
-        fs::create_dir_all(&config).unwrap();
-        symlink(&outside_dir, config.join("rules")).unwrap();
-        symlink(
-            &outside_file,
-            home.join(STATE_DIRECTORY).join("settings.json"),
-        )
-        .unwrap();
+        let state = home.join(STATE_DIRECTORY);
+        let settings_path = state.join("settings.json");
+        let hooks_path = config.join("hooks.json");
+        fs::create_dir_all(&settings_path).unwrap();
+        fs::create_dir_all(&hooks_path).unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(settings_path.join("old"), "old").unwrap();
+        fs::create_dir_all(config.join("rules")).unwrap();
+        symlink(&outside_dir, config.join("rules").join("link")).unwrap();
+        symlink(&outside_dir, config.join("plugins")).unwrap();
 
         let mut specification = AgentSpec {
             thread: fronde_protocol::ThreadId::MAIN,
@@ -505,9 +563,21 @@ mod tests {
         prepare_agent(&mut specification, data.path(), "personal").unwrap();
         assert_eq!(fs::read_to_string(&outside_file).unwrap(), "keep");
         assert!(!config.join("rules").exists());
+        assert!(fs::symlink_metadata(config.join("plugins")).is_err());
+        for directory in [&home, &state, &config] {
+            assert_eq!(
+                fs::metadata(directory).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        for path in [&settings_path, &hooks_path, &config.join("mcp_config.json")] {
+            let entry = fs::symlink_metadata(path).unwrap();
+            assert!(entry.is_file());
+            assert_eq!(entry.permissions().mode() & 0o777, 0o600);
+        }
 
         let hooks: serde_json::Value =
-            serde_json::from_slice(&fs::read(config.join("hooks.json")).unwrap()).unwrap();
+            serde_json::from_slice(&fs::read(&hooks_path).unwrap()).unwrap();
         assert!(hooks["fronde"].get("enabled").is_none(), "{hooks}");
         assert!(
             hooks["fronde"]["PreToolUse"][0]["hooks"][0]
@@ -516,10 +586,33 @@ mod tests {
             "{hooks}"
         );
 
+        fs::remove_file(&settings_path).unwrap();
+        symlink(&outside_file, &settings_path).unwrap();
+        prepare_agent(&mut specification, data.path(), "personal").unwrap();
+        assert!(fs::symlink_metadata(&settings_path).unwrap().is_file());
+        assert_eq!(fs::read_to_string(&outside_file).unwrap(), "keep");
+
         fs::remove_dir_all(&config).unwrap();
         symlink(&outside_dir, &config).unwrap();
         assert!(prepare_agent(&mut specification, data.path(), "personal").is_err());
         assert_eq!(fs::read_to_string(&outside_file).unwrap(), "keep");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn prepare_agent_removes_deep_rules_without_recursion() {
+        let data = tempfile::tempdir().unwrap();
+        let home = prepare_home(data.path(), "personal").unwrap();
+        let rules = home.join("config/rules");
+        let mut leaf = rules.clone();
+        for _ in 0..600 {
+            leaf.push("d");
+        }
+        fs::create_dir_all(&leaf).unwrap();
+        fs::write(leaf.join("rule"), "old").unwrap();
+
+        prepare_files_linux(&home, &json!({}), &json!({})).unwrap();
+        assert!(!rules.exists());
     }
 
     #[test]

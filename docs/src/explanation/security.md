@@ -381,6 +381,10 @@ Antigravity can write `config/hooks.json` and `antigravity-cli/settings.json` (w
 `useG1Credits` to `false`) inside its Gemini directory during a session. Fronde rewrites
 both files only at the next agent start, so they are guidance, not a security boundary.
 
+Fronde checks the Gemini directories by path when it sets their permissions and replaces
+the shared skills. A process on the same account can swap a checked directory for a
+symbolic link before these operations and redirect them outside the Gemini directory.
+
 Fronde sets the required permission mode when it opens or resumes a session. If the adapter
 cannot set the mode, Fronde reports the failure and sends no prompt. Tool calls that still ask
 for permission open a card in the chat (see [Requests and cards](requests.md#permission-cards)).
@@ -434,6 +438,8 @@ Two secrets reach the agent through its environment:
   hub with `bearer_token_env_var = "FRONDE_HUB_TOKEN"`, so that Codex reads the token from its
   environment and the token never travels in an ACP message. Antigravity receives a literal bearer
   token in the ACP session's MCP declaration because it sends the header as given.
+  Fronde replaces the full literal hub token with `<hub token>` in agent errors, but a
+  partial token can remain if the 64 KiB standard error limit cuts it short.
 
 Antigravity reads and writes its account's Gemini directory. The credential carries the Google
 `cloud-platform` scope, and the account's processes can read it. Fronde uses a fresh directory

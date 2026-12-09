@@ -11,8 +11,9 @@ It accepts an HTTP MCP server over ACP and sends its headers as given.
 ## Decision
 
 - Pin Antigravity CLI 1.5.21 with mise and verify the installed binary's SHA-512 in
-  `agent-antigravity` because the aqua package carries no checksum. Install it separately from
-  the other providers.
+  `agent-antigravity` because the aqua package carries no checksum. The task fails until the
+  owner records the SHA-512 in `agy_sha512` in `mise.toml`. Each hash covers one platform and
+  architecture. Install the CLI separately from the other providers.
 - Use `<data>/accounts/<name>/gemini` as the Gemini directory. Pass its absolute path with
   `--gemini-dir`. Give processes on that account access to this directory.
 - Run `agy acp --login` with a private staging directory and no keyring. The staging
@@ -49,6 +50,10 @@ so memory written later does not reach a resumed session.
 The agent can write `config/hooks.json` and `antigravity-cli/settings.json` (where
 `useG1Credits` is `false`) inside its Gemini directory during a session. Fronde rewrites
 both files only at the next start, so they are guidance, not a boundary.
+
+Fronde sets Gemini directory permissions and replaces `config/skills` by path. A process
+on the same account can redirect these operations by replacing a checked directory with
+a symbolic link.
 
 A live subscription test is necessary to confirm `--login` exit behaviour, refresh token
 rotation, whether all Google endpoints use TCP port 443, provider hook execution and

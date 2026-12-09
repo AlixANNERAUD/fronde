@@ -12,8 +12,18 @@ Run this command in the Fronde checkout.
 mise run agent-antigravity
 ```
 
-The command installs version 1.5.21 and prints the path to `agy`. Add the directory
-that contains the executable to Fronde's `PATH`, or set `PATH` in `[agent] env`.
+The command installs version 1.5.21. It fails until you record the binary's SHA-512
+in `agy_sha512` in `mise.toml`. Check where the installed binary came from before
+you compute its hash. Use the path from the error message in this command.
+
+```sh
+sha512sum /path/to/agy
+```
+
+Copy the hash into `agy_sha512` and run `mise run agent-antigravity` again. One hash
+covers one platform and architecture. After verification, the task prints the path to
+`agy`. Add the directory that contains the executable to Fronde's `PATH`, or set
+`PATH` in `[agent] env`.
 Keep `agy` in its dedicated installation directory. Fronde's sandbox grants the agent
 read and execute access to that directory. If you run Fronde in a container, make the
 executable available inside the container.
