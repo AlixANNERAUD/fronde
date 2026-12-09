@@ -149,7 +149,7 @@ async fn response(
         }
         let mut message: Value = serde_json::from_slice(&line)
             .map_err(|_| anyhow::anyhow!("invalid app server message"))?;
-        if message["id"].as_u64() == Some(id) {
+        if message["id"].as_u64() == Some(id) && message.get("method").is_none() {
             return message
                 .as_object_mut()
                 .and_then(|message| message.remove("result"))
@@ -160,12 +160,14 @@ async fn response(
 }
 
 fn windows(reading: &Value, as_of: DateTime<Utc>) -> Vec<Window> {
-    let snapshot = reading["rateLimitsByLimitId"]["codex"]
-        .as_object()
-        .or_else(|| reading["rateLimits"].as_object());
-    let Some(snapshot) = snapshot else {
-        return Vec::new();
-    };
+    let windows = snapshot_windows(&reading["rateLimitsByLimitId"]["codex"], as_of);
+    if windows.is_empty() {
+        return snapshot_windows(&reading["rateLimits"], as_of);
+    }
+    windows
+}
+
+fn snapshot_windows(snapshot: &Value, as_of: DateTime<Utc>) -> Vec<Window> {
     let mut windows = Vec::new();
     for (field, default) in [
         ("primary", WindowKind::Session),
@@ -209,4 +211,39 @@ fn window(value: &Value, default: WindowKind, as_of: DateTime<Utc>) -> Option<Wi
         as_of,
         reset_since_reading: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ignores_an_app_server_request_with_the_same_id() {
+        let messages = br#"{"id":2,"method":"account/rateLimits/updated","params":{}}
+{"id":2,"result":{"rateLimits":{}}}
+"#;
+        let mut output = &messages[..];
+        assert_eq!(
+            response(&mut output, 2).await.unwrap(),
+            json!({"rateLimits": {}})
+        );
+    }
+
+    #[test]
+    fn uses_top_level_rate_limits_when_codex_has_no_windows() {
+        for codex in [
+            json!({}),
+            json!({"primary": null, "secondary": null}),
+            json!({"primary": {"usedPercent": 101}}),
+        ] {
+            let reading = json!({
+                "rateLimitsByLimitId": {"codex": codex},
+                "rateLimits": {"primary": {"usedPercent": 42, "windowDurationMins": 300}},
+            });
+            let windows = windows(&reading, Utc::now());
+            assert_eq!(windows.len(), 1);
+            assert_eq!(windows[0].kind, WindowKind::Session);
+            assert_eq!(windows[0].used, Some(0.42));
+        }
+    }
 }
