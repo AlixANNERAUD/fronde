@@ -4,7 +4,7 @@
 use crate::ws;
 use axum::extract::{Request, State};
 use axum::http::uri::Authority;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -19,7 +19,7 @@ use sha2::Sha256;
 use std::io::ErrorKind;
 use std::net::IpAddr;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, watch};
@@ -54,6 +54,8 @@ pub struct Web {
     pub simple: bool,
     pub reports: crate::reports::Reports,
     pub database: fronde_db::DatabaseConnection,
+    /// The settings page's accounts, schedules and password.
+    pub settings: Arc<crate::settings::Settings>,
     /// Signalled at each sign-out: every socket closes, and reconnects only with the cookie.
     pub signed_out: watch::Sender<()>,
     /// Served to the central, which signed the owner in (ADR 0023): no sign-in here, and the
@@ -66,7 +68,8 @@ pub struct Web {
 /// another value, which signs every browser out.
 pub struct SignIn {
     key: Zeroizing<[u8; 32]>,
-    cookie: String,
+    /// A new password changes it.
+    cookie: RwLock<String>,
     /// Held while one attempt is checked, and through the wait after a wrong one: all clients
     /// together get about one guess per [`FAILURE_DELAY`].
     attempt: Arc<Mutex<()>>,
@@ -82,9 +85,46 @@ impl SignIn {
         let cookie = hex(&keyed(key.as_slice(), password.expose_secret().as_bytes()));
         Self {
             key,
-            cookie,
+            cookie: RwLock::new(cookie),
             attempt: Arc::default(),
         }
+    }
+
+    /// The cookie of the current password.
+    fn cookie(&self) -> String {
+        self.cookie
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The password is `password` from now on: every cookie of the old one stops working.
+    pub(crate) fn change(&self, password: &str) {
+        let cookie = hex(&keyed(self.key.as_slice(), password.as_bytes()));
+        *self.cookie.write().unwrap_or_else(PoisonError::into_inner) = cookie;
+    }
+
+    /// Whether `typed` is the password, one attempt at a time: a wrong one holds the check for
+    /// [`FAILURE_DELAY`].
+    pub(crate) async fn check(&self, typed: Zeroizing<String>) -> Checked {
+        // Refused rather than queued: a queue would let one client hold many guesses ready.
+        let Ok(attempt) = self.attempt.clone().try_lock_owned() else {
+            return Checked::Busy;
+        };
+        let right = self.opens(&typed);
+        drop(typed);
+        if right {
+            return Checked::Right;
+        }
+        // In a task of its own: a client that hangs up drops this handler, not the wait.
+        let wait = tokio::spawn(async move {
+            tokio::time::sleep(FAILURE_DELAY).await;
+            drop(attempt);
+        });
+        if let Err(error) = wait.await {
+            tracing::error!("the wait after a wrong password failed: {error}");
+        }
+        Checked::Wrong
     }
 
     /// Whether `typed` is the password.
@@ -95,8 +135,16 @@ impl SignIn {
     /// Whether `value` is the cookie's, compared in constant time: neither the content nor the
     /// length of a password leaks through timing.
     fn accepts(&self, value: &str) -> bool {
-        self.cookie.as_bytes().ct_eq(value.as_bytes()).into()
+        self.cookie().as_bytes().ct_eq(value.as_bytes()).into()
     }
+}
+
+/// What [`SignIn::check`] found.
+pub(crate) enum Checked {
+    Right,
+    Wrong,
+    /// Another attempt is being checked.
+    Busy,
 }
 
 /// The HMAC-SHA256 of `data` under `key`.
@@ -127,12 +175,20 @@ impl Web {
             .any(|(name, value)| name == COOKIE && sign_in.accepts(value))
     }
 
-    /// Starts the cookie's lifetime again, on the answer to a signed-in request.
-    pub fn renew(&self, response: &mut Response) {
+    /// Starts the cookie's lifetime again, on the answer to a request with `headers` that is
+    /// still signed in: one that crossed a password change does not get the new cookie.
+    pub fn renew(&self, headers: &HeaderMap, response: &mut Response) {
+        if self.signed_in(headers) {
+            self.sign_cookie(response);
+        }
+    }
+
+    /// Sets the cookie of the current password.
+    pub(crate) fn sign_cookie(&self, response: &mut Response) {
         if let Some(sign_in) = &self.sign_in {
             response.headers_mut().append(
                 header::SET_COOKIE,
-                self.cookie(&sign_in.cookie, COOKIE_LIFETIME),
+                self.cookie(&sign_in.cookie(), COOKIE_LIFETIME),
             );
         }
     }
@@ -173,8 +229,16 @@ pub(crate) fn router(web: Web, site_root: &Path, browser: Arc<crate::browser::Br
         get(page.clone()).route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in));
     let services = get(list_services)
         .route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in));
+    // The last layer is outermost: another site's request is refused before its sign-in.
+    let settings = crate::settings::routes()
+        .route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in))
+        .route_layer(middleware::from_fn_with_state(
+            web.clone(),
+            require_same_origin,
+        ));
     crate::browser::admin_routes(browser)
         .route("/", signed_in.clone())
+        .route("/settings", signed_in.clone())
         .route("/t/{id}", signed_in.clone())
         .route("/threads", signed_in.clone())
         .route("/new", signed_in.clone())
@@ -188,6 +252,7 @@ pub(crate) fn router(web: Web, site_root: &Path, browser: Arc<crate::browser::Br
         .route("/auth/sign-out", post(sign_out))
         .route("/auth/services", services)
         .route("/ws", get(ws::upgrade).connect(ws::upgrade))
+        .merge(settings)
         .with_state(web.clone())
         .merge(reads.route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in)))
         .merge(assets)
@@ -269,13 +334,26 @@ async fn serve_index(site: &Path) -> Response {
     }
 }
 
+/// Refuses a change that did not come from a page of Fronde's.
+async fn require_same_origin(
+    State(web): State<Arc<Web>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if request.method() != Method::GET && !same_origin(request.headers(), web.secure_cookie) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
 /// Sends visitors who are not signed in to the sign-in page.
 async fn require_sign_in(State(web): State<Arc<Web>>, request: Request, next: Next) -> Response {
     if !web.signed_in(request.headers()) {
         return Redirect::to("/sign-in").into_response();
     }
+    let headers = request.headers().clone();
     let mut response = next.run(request).await;
-    web.renew(&mut response);
+    web.renew(&headers, &mut response);
     response
 }
 
@@ -341,26 +419,17 @@ async fn sign_in(
         form.password.zeroize();
         return Redirect::to("/").into_response();
     };
-    // Refused rather than queued: a queue would let one client hold many guesses ready.
-    let Ok(attempt) = sign_in.attempt.clone().try_lock_owned() else {
-        form.password.zeroize();
-        return Redirect::to("/sign-in?error=2").into_response();
-    };
-    let right = sign_in.opens(&form.password);
-    form.password.zeroize();
-    if !right {
-        // In a task of its own: a client that hangs up drops this handler, not the wait.
-        let wait = tokio::spawn(async move {
-            tokio::time::sleep(FAILURE_DELAY).await;
-            drop(attempt);
-        });
-        if let Err(error) = wait.await {
-            tracing::error!("the wait after a wrong password failed: {error}");
-        }
-        return Redirect::to("/sign-in?error=1").into_response();
+    match sign_in
+        .check(Zeroizing::new(std::mem::take(&mut form.password)))
+        .await
+    {
+        Checked::Right => {}
+        Checked::Wrong => return Redirect::to("/sign-in?error=1").into_response(),
+        Checked::Busy => return Redirect::to("/sign-in?error=2").into_response(),
     }
-    let cookie = web.cookie(&sign_in.cookie, COOKIE_LIFETIME);
-    ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
+    let mut response = Redirect::to("/").into_response();
+    web.sign_cookie(&mut response);
+    response
 }
 
 async fn sign_out(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
@@ -399,15 +468,20 @@ mod tests {
         assert!(sign_in.opens("the password"));
         assert!(!sign_in.opens("another password"));
         assert!(!sign_in.opens(""));
-        assert!(sign_in.accepts(&sign_in.cookie));
-        assert!(!sign_in.cookie.contains("password"));
+        let cookie = sign_in.cookie();
+        assert!(sign_in.accepts(&cookie));
+        assert!(!cookie.contains("password"));
         for other in [
             sign_in_with(TOKEN, "another password"),
             sign_in_with("another token, at least 32 characters", "the password"),
         ] {
-            assert!(!sign_in.accepts(&other.cookie));
+            assert!(!sign_in.accepts(&other.cookie()));
         }
         assert!(!sign_in.accepts(""));
+        sign_in.change("a new password");
+        assert!(!sign_in.accepts(&cookie));
+        assert!(sign_in.opens("a new password"));
+        assert!(!sign_in.opens("the password"));
     }
 
     #[test]

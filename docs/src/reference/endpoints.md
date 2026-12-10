@@ -40,6 +40,15 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `GET /new` | An empty chat whose first message starts a thread. Without a sign-in, a redirect to `/sign-in`. |
 | `GET /documents` and `GET /documents/<id>` | The React report catalogue and reader. Without a sign-in, a redirect to `/sign-in`. |
 | `GET /connections` | The React **Mes connexions** page. Without a sign-in, a redirect to `/sign-in`. |
+| `GET /settings` | The React [settings page](../how-to/use-the-settings-page.md). Without a sign-in, a redirect to `/sign-in`. |
+| `GET /auth/settings` | The settings page's data, as JSON: the accounts (name, provider, default, signed in, how they sign in, usage windows, the sign-in under way), the schedules and whether the password can change. Requires the same sign-in as the chat. No token or password. |
+| `POST /auth/settings/accounts` | JSON `provider` and `name`: adds the account to `fronde.toml`. |
+| `DELETE /auth/settings/accounts/<name>` | Removes the account from `fronde.toml` and deletes its sign-in. |
+| `POST` and `DELETE /auth/settings/accounts/<name>/sign-in` | Starts or stops the sign-in of a Codex or Antigravity account. `GET /auth/settings` shows its page and code. |
+| `POST /auth/settings/accounts/<name>/code` | JSON `code`: the Antigravity authorization code. |
+| `POST /auth/settings/accounts/<name>/token` | JSON `token`: the Claude token, stored sealed in `fronde.db`. |
+| `DELETE /auth/settings/schedules/<id>` | Deletes the schedule, or `404`. |
+| `POST /auth/settings/password` | JSON `current`, `new`, `again`: writes the new password, signs every other browser out and sets a new cookie. `429` while another check runs. |
 | `GET /auth/services` | The configured services in name order. Each JSON entry has `name` and `origins`. Requires the same sign-in as the chat. |
 | `GET /auth/reports` | The report catalogue, newest first. Each JSON entry has `id`, `title` and `at`. Requires the same sign-in as the chat. |
 | `GET /auth/reports/<id>` | One JSON document with `report` metadata and `markdown` text, or `404` for an unknown identifier. Requires the same sign-in as the chat. |
@@ -56,7 +65,12 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `GET /assets/…` | The interface's files, cached for a year: their names change with their content. |
 | Other paths | Files of the built interface, else `404`. |
 
-The chat pages, document pages, `/connections` and `/sign-in` serve the same web interface.
+Every `/auth/settings` change requires the sign-in and an `Origin` that names the same host as
+`Host`, as `/auth/sign-out` does: else `303` to `/sign-in`, or `403`. A refusal is `400` (`404`
+for an unknown schedule) with a JSON `error`, a French sentence that says what to fix.
+
+The chat pages, document pages, `/connections`, `/settings` and `/sign-in` serve the same web
+interface.
 If the build is missing, the server returns `503`. The response names `FRONDE_SITE_ROOT`, its
 current value and `mise run interface-build`. The server serves compressed static files when
 the browser accepts their encoding.
@@ -66,7 +80,8 @@ the browser accepts their encoding.
 The cookie is `fronde_session`: `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` when
 `secure_cookie = true`. Its value is the HMAC-SHA256 of the password under a key derived from
 `server.token`. Fronde stores nothing: a restart signs no one out, and a new password or a new
-`server.token` signs every browser out. It lasts 30 days, and each signed-in page and socket
+`server.token` signs every browser out. A password changed on the settings page does it at once,
+and gives that browser a new cookie. It lasts 30 days, and each signed-in page and socket
 starts the 30 days again. Signing out clears it from the browser; a copy of the value taken
 before stays valid until the password or `server.token` changes. The name `fronde_session` is
 historical: Fronde keeps no session. Sign-in attempts have no total limit. Their rate is about

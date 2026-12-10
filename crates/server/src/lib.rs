@@ -15,6 +15,7 @@ pub mod reports;
 mod scheduler;
 pub mod secret;
 pub mod service;
+mod settings;
 mod stdio;
 pub mod thread_control;
 mod web;
@@ -1408,6 +1409,10 @@ async fn start_with_stdio(
             scheduler.clone().run()
         })
     });
+    // Read before the hub takes the configuration.
+    let settings = chat
+        .as_ref()
+        .map(|_| Arc::new(settings::Settings::new(config.clone(), token.clone())));
     // The `threads_*` tools drive the threads through the bridge, which checks nothing itself:
     // the threads do, against the calling thread the gate found from its token.
     let control = chat.as_ref().map(|(threads, ..)| {
@@ -1450,6 +1455,7 @@ async fn start_with_stdio(
     let mut central_link = None;
     if let Some((threads, requests, sign_in, secure_cookie, simple)) = chat {
         let reports = reports.expect("the chat has a report catalogue");
+        let settings = settings.expect("the chat has settings");
         // The chat as the central relays it: the central signed the owner in, and checks the
         // scheme of its own pages.
         if let Some((url, token)) = central {
@@ -1463,6 +1469,7 @@ async fn start_with_stdio(
                     simple,
                     reports: reports.clone(),
                     database: db.clone(),
+                    settings: settings.clone(),
                     signed_out: Default::default(),
                     relayed: true,
                 },
@@ -1486,6 +1493,7 @@ async fn start_with_stdio(
                 simple,
                 reports,
                 database: db,
+                settings,
                 signed_out: Default::default(),
                 relayed: false,
             },

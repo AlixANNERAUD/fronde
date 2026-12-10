@@ -309,10 +309,16 @@ encrypted: see above, and below.
 - **The chat** needs the password of `[web] password`. A wrong one is answered after a second.
   Nothing else limits the attempts: use a long password, above all when Fronde is reachable from
   the network. The password is read once at start and kept only as the value of the cookie (an
-  HMAC, never a plain digest); a typed one is put through the same HMAC and compared in constant
+  HMAC, never a plain digest), which a change on the settings page replaces; a typed one is put through the same HMAC and compared in constant
   time, so neither its content nor its length leaks through timing. The forms take posts from
   Fronde's own pages only (`Origin`, over https when `secure_cookie` is on): another site can
   neither try passwords from its visitors' browsers nor sign you out.
+- **The settings page** adds and removes accounts, deletes scheduled tasks, stores a Claude
+  token and changes the password. It needs the same sign-in as the chat, and every change an
+  `Origin` of Fronde's own pages. It asks no card: you are the one who acts. No agent tool does
+  these changes. Fronde writes `fronde.toml` and the password file by atomic replacement, and
+  refuses a password file that is a link. With `auth = "none"`, whoever reaches the chat can
+  use the page too; it then offers no password change.
 - **The chat without a password** (`[web] auth = "none"`) is accepted only on a loopback
   address. It trusts the whole machine: every user and every process on it can use the chat,
   answer permission cards and give secrets. That includes a command source and a compromised
@@ -326,6 +332,7 @@ encrypted: see above, and below.
 The sign-in cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` behind https. Its value is the
 HMAC-SHA256 of the password under a key derived from `server.token`. Fronde stores no session.
 Changing the password is thus how you sign every browser out, and so is changing `server.token`.
+A change on the settings page does it at once and gives the browser that made it a new cookie.
 The cookie is the same for every browser, and signing out only clears it from the one that signs
 out: a copy of the value, taken from a browser, stays valid until the password or the token
 changes. Someone who holds `server.token` and a copy of the cookie can test guesses of the

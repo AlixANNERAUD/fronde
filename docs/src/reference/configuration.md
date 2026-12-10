@@ -306,7 +306,7 @@ only the hub: `/health` and `/mcp`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `password` | secret | required without `auth` | The password of the sign-in page, `{ file = "…" }` or `{ env = "…" }`, never stored. Must not be empty, and must not be `server.token`: Fronde refuses the same file, variable or value. `fronde check` warns when it is shorter than 12 characters. Changing it signs every browser out. |
+| `password` | secret | required without `auth` | The password of the sign-in page, `{ file = "…" }` or `{ env = "…" }`, never stored. Must not be empty, and must not be `server.token`: Fronde refuses the same file, variable or value. `fronde check` warns when it is shorter than 12 characters. Changing it signs every browser out. The [settings page](../how-to/use-the-settings-page.md#password) writes a new one to the file of `{ file = "…" }`. |
 | `auth` | `"none"` | none | Turns signing in off. Accepted only while `[server] listen` is a loopback address, and refused beside `password`. Fronde then answers only requests for `localhost` or a loopback address, and warns at each start: every user and every process of this machine can use the chat and answer its cards. |
 | `secure_cookie` | boolean | `false` | Mark the sign-in cookie `Secure`. Set it to `true` when the page is served over https. |
 | `mode` | `"developer"` or `"simple"` | `"developer"` | What the web interface shows. `"simple"` shows one conversation and its cards, see [Use the simple mode](../how-to/use-simple-mode.md). It changes nothing in what Fronde or its agents do. |
@@ -352,6 +352,7 @@ its own Codex home (see [Connect a Codex account](../how-to/connect-a-codex-acco
 An Antigravity account signs in with an authorization code from Google and keeps its
 sign-in in its own Gemini directory. See
 [Connect an Antigravity account](../how-to/connect-an-antigravity-account.md).
+The [settings page](../how-to/use-the-settings-page.md#accounts) adds and removes sections.
 
 The **default provider** is the first configured provider in this order: Claude, Codex,
 Antigravity. The legacy form supplies a Claude account. The threads you start from the page use

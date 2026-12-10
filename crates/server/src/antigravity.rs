@@ -30,6 +30,11 @@ fn prepare_home(data: &Path, account: &str) -> anyhow::Result<PathBuf> {
     Ok(home)
 }
 
+/// The credential file in the Gemini directory `home`.
+pub(crate) fn credential_file(home: &Path) -> PathBuf {
+    home.join(STATE_DIRECTORY).join(CREDENTIAL_NAME)
+}
+
 pub(crate) fn signed_in(home: &Path) -> bool {
     [home.to_path_buf(), home.join(STATE_DIRECTORY)]
         .iter()

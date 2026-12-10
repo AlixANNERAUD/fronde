@@ -1,0 +1,768 @@
+//! The settings page (`/auth/settings`): the subscription accounts, the scheduled tasks and the
+//! web password. Every route needs the web sign-in, and every change the page's own origin
+//! (`web::router`). Refusals are French, for the page, and no answer holds a secret.
+
+use crate::config_edit::{self, AccountEdit};
+use crate::web::{Checked, Web};
+use anyhow::Context as _;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use fronde_agent::provider::Provider;
+use fronde_agent::sign_in::{Challenge, Login, LoginBusy, LoginFailure, SignIn as _};
+use fronde_db::secrets;
+use fronde_hub::config::{Account, Config, Secret};
+use fronde_hub::threads::{AccountWindow, ThreadControl as _};
+use secrecy::SecretString;
+use secrecy::zeroize::Zeroizing;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+
+/// The longest password the page sets, in bytes.
+const MAX_PASSWORD: usize = 1024;
+/// The longest authorization code or token the page sends, in bytes.
+const MAX_PASTED: usize = 8 * 1024;
+
+/// What the settings routes need besides [`Web`], one per server.
+pub(crate) struct Settings {
+    /// The configuration Fronde started with.
+    config: Config,
+    /// `server.token`, which the web password must differ from.
+    token: SecretString,
+    logins: crate::codex::Logins,
+    /// One change of `fronde.toml`, of the password file or of a stored token at a time.
+    writes: tokio::sync::Mutex<()>,
+    /// The latest sign-in started from the page, per account.
+    sign_ins: Mutex<HashMap<String, Attempt>>,
+}
+
+/// A sign-in started from the page.
+struct Attempt {
+    shown: Arc<Mutex<SignInView>>,
+    /// Takes the authorization code, for a provider that asks for one.
+    code: Option<oneshot::Sender<SecretString>>,
+    task: JoinHandle<()>,
+}
+
+/// What the page shows of a sign-in: the page to open, and the code to type there.
+#[derive(Clone, Serialize)]
+struct SignInView {
+    state: SignInState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+    /// The provider gives a code to paste back in the page.
+    paste: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum SignInState {
+    Starting,
+    Waiting,
+    Done,
+    Failed,
+}
+
+impl SignInState {
+    fn running(self) -> bool {
+        matches!(self, Self::Starting | Self::Waiting)
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Settings {
+    pub(crate) fn new(config: Config, token: SecretString) -> Self {
+        let logins = crate::codex::Logins {
+            data: config.data.dir.clone(),
+            path: crate::agent_path(&config),
+            env: crate::codex::login_environment(&config),
+        };
+        Self {
+            config,
+            token,
+            logins,
+            writes: Default::default(),
+            sign_ins: Default::default(),
+        }
+    }
+
+    /// The configuration as the file holds it now: accounts added or removed since Fronde
+    /// started included. The one it started with when the file does not load.
+    fn current(&self) -> (Config, Option<&'static str>) {
+        let Some(path) = self.config.path() else {
+            return (self.config.clone(), None);
+        };
+        match fronde_hub::config::load(path) {
+            Ok(config) => (config, None),
+            Err(_) => (
+                self.config.clone(),
+                Some("fronde.toml ne se charge pas : lance `fronde check`."),
+            ),
+        }
+    }
+
+    /// The file account changes are written to, and the directory its paths are relative to.
+    fn file(&self) -> Result<(&std::path::Path, &std::path::Path), Failure> {
+        self.config
+            .path()
+            .and_then(|path| Some((path, path.parent()?)))
+            .ok_or_else(|| refused("Fronde n'a pas été lancé avec un fichier de configuration."))
+    }
+
+    fn account(&self, name: &str) -> Result<Account, Failure> {
+        self.current()
+            .0
+            .accounts()
+            .into_iter()
+            .find(|account| account.name == name)
+            .ok_or_else(|| {
+                Failure::Refused(StatusCode::NOT_FOUND, "Ce compte n'existe pas.".into())
+            })
+    }
+
+    /// Stops the sign-in of `account`, and the program it runs.
+    fn stop(&self, account: &str) {
+        if let Some(attempt) = lock(&self.sign_ins).remove(account) {
+            attempt.task.abort();
+        }
+    }
+}
+
+/// Why a request was not done.
+enum Failure {
+    /// With what the person can do about it.
+    Refused(StatusCode, String),
+    /// Something broke; the details go to the log only.
+    Internal(anyhow::Error),
+}
+
+fn refused(message: impl Into<String>) -> Failure {
+    Failure::Refused(StatusCode::BAD_REQUEST, message.into())
+}
+
+impl From<anyhow::Error> for Failure {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Internal(error)
+    }
+}
+
+impl From<AccountEdit> for Failure {
+    fn from(edit: AccountEdit) -> Self {
+        match edit {
+            AccountEdit::Refused(message) => refused(message),
+            AccountEdit::Failed(error) => {
+                tracing::error!("cannot change the configuration file: {error:#}");
+                refused(
+                    "Fronde ne peut pas écrire fronde.toml : vérifie ses droits, ou fais le \
+                     changement à la main.",
+                )
+            }
+        }
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            Self::Refused(status, message) => (status, message),
+            Self::Internal(error) => {
+                tracing::error!("a settings request failed: {error:#}");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Impossible pour le moment ; le journal du serveur dit pourquoi.".into(),
+                )
+            }
+        };
+        (status, Json(json!({ "error": message }))).into_response()
+    }
+}
+
+/// The body as JSON. The refusal never quotes it: it may hold a secret.
+fn body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Failure> {
+    serde_json::from_slice(bytes).map_err(|_| refused("Requête invalide."))
+}
+
+pub(crate) fn routes() -> Router<Arc<Web>> {
+    Router::new()
+        .route("/auth/settings", get(show))
+        .route("/auth/settings/accounts", post(add_account))
+        .route("/auth/settings/accounts/{name}", delete(remove_account))
+        .route(
+            "/auth/settings/accounts/{name}/sign-in",
+            post(start_sign_in).delete(stop_sign_in),
+        )
+        .route("/auth/settings/accounts/{name}/code", post(send_code))
+        .route("/auth/settings/accounts/{name}/token", post(set_token))
+        .route("/auth/settings/schedules/{id}", delete(remove_schedule))
+        .route("/auth/settings/password", post(change_password))
+}
+
+#[derive(Serialize)]
+struct View {
+    accounts: Vec<AccountView>,
+    /// Why the accounts shown are those Fronde started with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    accounts_error: Option<&'static str>,
+    /// The file's accounts are not those the node runs with.
+    restart_needed: bool,
+    schedules: Vec<ScheduleView>,
+    password: PasswordView,
+}
+
+#[derive(Serialize)]
+struct AccountView {
+    name: String,
+    provider: String,
+    default: bool,
+    signed_in: bool,
+    /// How it signs in: `device` or `paste` from the page, a `token` stored from the page, or a
+    /// token from a `file` or a variable (`env`) that the owner manages.
+    method: &'static str,
+    windows: Vec<AccountWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sign_in: Option<SignInView>,
+}
+
+#[derive(Serialize)]
+struct ScheduleView {
+    id: i64,
+    title: String,
+    rule: String,
+    provider: String,
+    account: Option<String>,
+    next_run: DateTime<Utc>,
+    last_run: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize)]
+struct PasswordView {
+    change: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
+}
+
+/// The file `[web] password` names, which the page may replace; else why it may not.
+fn password_file(web: &Web) -> Result<PathBuf, &'static str> {
+    if web.sign_in.is_none() {
+        return Err("Cette page n'a pas de mot de passe ([web] auth = \"none\", ou centrale).");
+    }
+    match web
+        .settings
+        .config
+        .web
+        .as_ref()
+        .and_then(|web| web.password.as_ref())
+    {
+        Some(Secret::File { file }) => Ok(file.clone()),
+        _ => Err(
+            "Le mot de passe vient d'une variable d'environnement : change-la, puis redémarre Fronde.",
+        ),
+    }
+}
+
+async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
+    let settings = &web.settings;
+    let (config, accounts_error) = settings.current();
+    let stored = secrets::list(&web.database, secrets::SOURCES).await?;
+    let claude = crate::claude_origin()?;
+    let mut windows: HashMap<String, Vec<AccountWindow>> =
+        crate::thread_control::ThreadBridge(web.threads.clone())
+            .accounts()
+            .into_iter()
+            .map(|account| (account.name, account.windows))
+            .collect();
+    let data = &settings.config.data.dir;
+    let accounts = config.accounts();
+    let shown = accounts
+        .iter()
+        .map(|account| {
+            let name = &account.name;
+            let (method, signed_in) = match account.provider.as_str() {
+                id if id == Provider::CODEX.id => (
+                    "device",
+                    crate::codex::signed_in(&crate::codex::home(data, name)),
+                ),
+                id if id == Provider::AGY.id => (
+                    "paste",
+                    crate::antigravity::signed_in(&crate::antigravity::home(data, name)),
+                ),
+                _ => match &account.token {
+                    Some(Secret::Stored { stored: secret }) => (
+                        "token",
+                        stored
+                            .iter()
+                            .any(|listed| listed.name == *secret && listed.origin == claude),
+                    ),
+                    Some(token @ Secret::File { .. }) => ("file", token.resolve().is_ok()),
+                    Some(token @ Secret::Env { .. }) => ("env", token.resolve().is_ok()),
+                    None => ("none", false),
+                },
+            };
+            AccountView {
+                name: name.clone(),
+                provider: account.provider.clone(),
+                default: account.default,
+                signed_in,
+                method,
+                windows: windows.remove(name).unwrap_or_default(),
+                sign_in: lock(&settings.sign_ins)
+                    .get(name)
+                    .map(|attempt| lock(&attempt.shown).clone()),
+            }
+        })
+        .collect();
+    let declared = |accounts: Vec<Account>| -> HashSet<(String, String, bool)> {
+        accounts
+            .into_iter()
+            .map(|a| (a.name, a.provider, a.default))
+            .collect()
+    };
+    let restart_needed = declared(accounts) != declared(settings.config.accounts());
+    let schedules = fronde_hub::schedules::list(&web.database)
+        .await?
+        .into_iter()
+        .map(|row| ScheduleView {
+            id: row.id,
+            title: row.title,
+            // A stored rule that this version cannot read is still shown, and can be removed.
+            rule: fronde_hub::schedules::Rule::parse(&row.rule)
+                .map_or_else(|_| row.rule.clone(), |rule| rule.french()),
+            provider: row.provider,
+            account: row.account,
+            next_run: row.next_run,
+            last_run: row.last_run,
+        })
+        .collect();
+    let password = match password_file(&web) {
+        Ok(_) => PasswordView {
+            change: true,
+            reason: None,
+        },
+        Err(reason) => PasswordView {
+            change: false,
+            reason: Some(reason),
+        },
+    };
+    let view = View {
+        accounts: shown,
+        accounts_error,
+        restart_needed,
+        schedules,
+        password,
+    };
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(view)).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewAccount {
+    provider: String,
+    name: String,
+}
+
+async fn add_account(State(web): State<Arc<Web>>, bytes: Bytes) -> Result<StatusCode, Failure> {
+    let new: NewAccount = body(&bytes)?;
+    let settings = &web.settings;
+    let _writes = settings.writes.lock().await;
+    let (path, base) = settings.file()?;
+    // A Claude account reads the secret stored under its name: one stored for another use would
+    // never open for it.
+    if new.provider == Provider::CLAUDE.id {
+        let claude = crate::claude_origin()?;
+        let taken = secrets::list(&web.database, secrets::SOURCES)
+            .await?
+            .into_iter()
+            .any(|secret| secret.name == new.name && secret.origin != claude);
+        if taken {
+            return Err(refused(format!(
+                "Un secret nommé « {} » sert déjà à autre chose : choisis un autre nom.",
+                new.name
+            )));
+        }
+    }
+    config_edit::add_account(
+        path,
+        base,
+        &new.name,
+        &new.provider,
+        config_edit::write_atomic,
+    )?;
+    tracing::info!("the settings page added the account {}", new.name);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_account(
+    State(web): State<Arc<Web>>,
+    Path(name): Path<String>,
+) -> Result<StatusCode, Failure> {
+    let settings = &web.settings;
+    let _writes = settings.writes.lock().await;
+    let (path, base) = settings.file()?;
+    let removed = config_edit::remove_account(path, base, &name, config_edit::write_atomic)?;
+    settings.stop(&name);
+    tracing::info!("the settings page removed the account {name}");
+    forget_sign_in(&web, &removed).await.map_err(|error| {
+        tracing::error!("cannot delete the sign-in of the removed account {name}: {error:#}");
+        refused(
+            "Le compte est retiré, mais sa connexion n'a pas pu être effacée : le journal du \
+             serveur dit pourquoi.",
+        )
+    })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes the token of an account that left the file: Codex's and Antigravity's credential
+/// file, or Claude's stored secret that no other account reads. A token in a file or a variable
+/// is the owner's.
+async fn forget_sign_in(web: &Web, account: &Account) -> anyhow::Result<()> {
+    let data = &web.settings.config.data.dir;
+    let credential = match account.provider.as_str() {
+        id if id == Provider::CODEX.id => {
+            Some(crate::codex::home(data, &account.name).join("auth.json"))
+        }
+        id if id == Provider::AGY.id => {
+            // Only through real directories: the account's agents write its home.
+            let home = crate::antigravity::home(data, &account.name);
+            crate::antigravity::signed_in(&home).then(|| crate::antigravity::credential_file(&home))
+        }
+        _ => None,
+    };
+    if let Some(credential) = credential {
+        match std::fs::remove_file(&credential) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("cannot delete {}", credential.display()));
+            }
+        }
+        return Ok(());
+    }
+    let Some(Secret::Stored { stored }) = &account.token else {
+        return Ok(());
+    };
+    let shared = web.settings.current().0.accounts().iter().any(
+        |other| matches!(&other.token, Some(Secret::Stored { stored: name }) if name == stored),
+    );
+    let claude = crate::claude_origin()?;
+    let listed = secrets::list(&web.database, secrets::SOURCES).await?;
+    if !shared
+        && listed
+            .iter()
+            .any(|s| s.name == *stored && s.origin == claude)
+    {
+        secrets::remove(&web.database, secrets::SOURCES, stored).await?;
+    }
+    Ok(())
+}
+
+/// Starts what `fronde account login` runs, and shows its page and code in the settings page.
+async fn start_sign_in(
+    State(web): State<Arc<Web>>,
+    Path(name): Path<String>,
+) -> Result<StatusCode, Failure> {
+    let settings = &web.settings;
+    let account = settings.account(&name)?;
+    let provider = Provider::ALL
+        .into_iter()
+        .find(|p| p.id == account.provider && p.id != Provider::CLAUDE.id)
+        .ok_or_else(|| refused("Un compte Claude se connecte avec son jeton."))?;
+    let mut sign_ins = lock(&settings.sign_ins);
+    if sign_ins
+        .get(&name)
+        .is_some_and(|attempt| lock(&attempt.shown).state.running())
+    {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    let login = settings.logins.login(provider, &name).map_err(|error| {
+        if error.is::<LoginBusy>() {
+            refused("Une autre connexion de ce compte est en cours : termine-la, puis réessaie.")
+        } else {
+            tracing::warn!("cannot start the sign-in of the account {name}: {error:#}");
+            refused(format!(
+                "Impossible de lancer la connexion : vérifie que le programme de {} est installé \
+                 (`mise run agent`), le journal du serveur dit pourquoi.",
+                provider.name
+            ))
+        }
+    })?;
+    let paste = matches!(login, Login::Paste(_));
+    let shown = Arc::new(Mutex::new(SignInView {
+        state: SignInState::Starting,
+        url: None,
+        code: None,
+        paste,
+        message: None,
+    }));
+    let (send_code, code) = oneshot::channel();
+    let logins = crate::codex::Logins {
+        data: settings.logins.data.clone(),
+        path: settings.logins.path.clone(),
+        env: settings.logins.env.clone(),
+    };
+    let task = tokio::spawn(run_sign_in(
+        login,
+        code,
+        shown.clone(),
+        logins,
+        provider,
+        name.clone(),
+    ));
+    sign_ins.insert(
+        name,
+        Attempt {
+            shown,
+            code: paste.then_some(send_code),
+            task,
+        },
+    );
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn run_sign_in(
+    login: Login,
+    code: oneshot::Receiver<SecretString>,
+    shown: Arc<Mutex<SignInView>>,
+    logins: crate::codex::Logins,
+    provider: &'static Provider,
+    account: String,
+) {
+    let ran = login
+        .run(code, |challenge| {
+            let mut view = lock(&shown);
+            view.state = SignInState::Waiting;
+            match challenge {
+                Challenge::Device(device) => {
+                    view.url = Some(device.url);
+                    view.code = Some(device.code);
+                }
+                Challenge::Paste(url) => view.url = Some(url),
+            }
+        })
+        .await;
+    let ended = match ran {
+        Ok(()) => match login {
+            Login::Device(_login) => logins.keep(provider, &account),
+            Login::Paste(login) => (login.install)(),
+        }
+        .map_err(|error| {
+            let message = "La connexion a réussi, mais Fronde n'a pas pu l'enregistrer.";
+            (error, message)
+        }),
+        Err(error) => {
+            let message =
+                if error.downcast_ref::<LoginFailure>() == Some(&LoginFailure::NotCompleted) {
+                    "Code refusé ou expiré : recommence."
+                } else {
+                    "La connexion n'a pas pu démarrer : vérifie le réseau et le programme du \
+                 fournisseur."
+                };
+            Err((error, message))
+        }
+    };
+    let mut view = lock(&shown);
+    view.url = None;
+    view.code = None;
+    match ended {
+        Ok(()) => {
+            tracing::info!("the {} account {account} is signed in", provider.name);
+            view.state = SignInState::Done;
+        }
+        Err((error, message)) => {
+            tracing::warn!("the sign-in of the account {account} failed: {error:#}");
+            view.state = SignInState::Failed;
+            view.message = Some(message);
+        }
+    }
+}
+
+async fn stop_sign_in(State(web): State<Arc<Web>>, Path(name): Path<String>) -> StatusCode {
+    web.settings.stop(&name);
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Code {
+    code: Zeroizing<String>,
+}
+
+/// The secret a person pasted: one line, without the spaces around it.
+fn pasted(text: &str, what: &str) -> Result<SecretString, Failure> {
+    let text = text.trim();
+    if text.is_empty()
+        || text.len() > MAX_PASTED
+        || text.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(refused(format!(
+            "Colle {what}, sur une seule ligne et sans espaces."
+        )));
+    }
+    Ok(SecretString::from(text.to_owned()))
+}
+
+async fn send_code(
+    State(web): State<Arc<Web>>,
+    Path(name): Path<String>,
+    bytes: Bytes,
+) -> Result<StatusCode, Failure> {
+    let sent: Code = body(&bytes)?;
+    let code = pasted(&sent.code, "le code d'autorisation")?;
+    let sender = lock(&web.settings.sign_ins)
+        .get_mut(&name)
+        .and_then(|attempt| attempt.code.take())
+        .ok_or_else(|| refused("Aucune connexion n'attend de code : recommence la connexion."))?;
+    sender
+        .send(code)
+        .map_err(|_| refused("La connexion est terminée : recommence-la."))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Token {
+    token: Zeroizing<String>,
+}
+
+/// Stores the token `claude setup-token` printed, sealed for Claude's API.
+async fn set_token(
+    State(web): State<Arc<Web>>,
+    Path(name): Path<String>,
+    bytes: Bytes,
+) -> Result<StatusCode, Failure> {
+    let sent: Token = body(&bytes)?;
+    let value = pasted(&sent.token, "le jeton affiché par `claude setup-token`")?;
+    let settings = &web.settings;
+    let _writes = settings.writes.lock().await;
+    let Some(Secret::Stored { stored }) = settings.account(&name)?.token else {
+        return Err(refused(
+            "Ce compte ne lit pas son jeton dans Fronde : change-le dans son fichier ou sa \
+             variable.",
+        ));
+    };
+    let claude = crate::claude_origin()?;
+    let taken = secrets::list(&web.database, secrets::SOURCES)
+        .await?
+        .into_iter()
+        .any(|secret| secret.name == stored && secret.origin != claude);
+    if taken {
+        return Err(refused(format!(
+            "Le secret « {stored} » est enregistré pour un autre service : change le nom dans \
+             fronde.toml."
+        )));
+    }
+    let backends = settings.config.master_key_backends()?;
+    secrets::store(
+        &web.database,
+        &backends,
+        secrets::SOURCES,
+        &stored,
+        &claude,
+        &value,
+    )
+    .await?;
+    tracing::info!("the settings page stored the token of the account {name}");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_schedule(
+    State(web): State<Arc<Web>>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, Failure> {
+    if !fronde_hub::schedules::remove(&web.database, id).await? {
+        return Err(Failure::Refused(
+            StatusCode::NOT_FOUND,
+            "Cette tâche n'existe plus.".into(),
+        ));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewPassword {
+    current: Zeroizing<String>,
+    new: Zeroizing<String>,
+    again: Zeroizing<String>,
+}
+
+/// Writes the new password to the file `[web] password` names, and signs every browser out but
+/// this one, which gets a new cookie (ADR 0003).
+async fn change_password(State(web): State<Arc<Web>>, bytes: Bytes) -> Result<Response, Failure> {
+    let sent: NewPassword = body(&bytes)?;
+    let settings = &web.settings;
+    let file = password_file(&web).map_err(refused)?;
+    let Some(sign_in) = &web.sign_in else {
+        return Err(refused("Cette page n'a pas de mot de passe."));
+    };
+    if sent.new != sent.again {
+        return Err(refused("Les deux nouveaux mots de passe sont différents."));
+    }
+    if sent.new.chars().count() < crate::SHORT_PASSWORD || sent.new.len() > MAX_PASSWORD {
+        return Err(refused(format!(
+            "Le nouveau mot de passe doit avoir au moins {} caractères.",
+            crate::SHORT_PASSWORD
+        )));
+    }
+    if sent.new.chars().any(char::is_control) {
+        return Err(refused(
+            "Le nouveau mot de passe tient sur une seule ligne.",
+        ));
+    }
+    let new = SecretString::from(sent.new.as_str());
+    if crate::check_password(&new, &settings.token).is_err() {
+        return Err(refused(
+            "Choisis un autre mot de passe que le jeton du serveur (server.token).",
+        ));
+    }
+    match sign_in.check(sent.current).await {
+        Checked::Right => {}
+        Checked::Wrong => return Err(refused("Le mot de passe actuel est incorrect.")),
+        Checked::Busy => {
+            return Err(Failure::Refused(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Une autre vérification est en cours : réessaie dans une seconde.".into(),
+            ));
+        }
+    }
+    let _writes = settings.writes.lock().await;
+    // A link, as a mounted secret may be, would be replaced by a file: its target would keep the
+    // old password.
+    let written = std::fs::symlink_metadata(&file).and_then(|metadata| {
+        if metadata.is_file() {
+            fronde_fs::write_atomic(&file, sent.new.as_bytes())
+        } else {
+            Err(std::io::Error::other("not a regular file"))
+        }
+    });
+    if let Err(error) = written {
+        tracing::error!("cannot write the password file {}: {error}", file.display());
+        return Err(refused(format!(
+            "Fronde ne peut pas écrire {} : change le mot de passe à la main, puis redémarre.",
+            file.display()
+        )));
+    }
+    sign_in.change(&sent.new);
+    web.signed_out.send_replace(());
+    tracing::info!("the settings page changed the web password");
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    web.sign_cookie(&mut response);
+    Ok(response)
+}

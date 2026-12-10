@@ -41,7 +41,7 @@ pub async fn upgrade(
         move |socket| chat(socket, web, signed_out)
     });
     // The chat page stays open on its socket: opening it renews the cookie too.
-    web.renew(&mut response);
+    web.renew(&headers, &mut response);
     response
 }
 
