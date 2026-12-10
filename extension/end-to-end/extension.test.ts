@@ -108,7 +108,7 @@ function site(hosts: string[]): Server {
         "set-cookie": "session=cookie-secret; HttpOnly; SameSite=Strict; Path=/",
       });
     }
-    if (request.url === "/application") return send("text/html", APPLICATION);
+    if (request.url?.split("?")[0] === "/application") return send("text/html", APPLICATION);
     if (request.url === "/leave") {
       const port = request.headers.host!.split(":")[1];
       return response.writeHead(307, { location: `http://localhost:${port}/api/echo` }).end();
@@ -139,6 +139,27 @@ describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, ()
   let popup: Page;
 
   const click = (name: string) => popup.getByRole("button", { name, exact: true }).click();
+  const pills = (page: Page) => page.locator("[data-fronde=indicator]").count();
+  /** The text of the pill and its first button, which only the debugger can reach: the root is closed. */
+  async function pill(page: Page) {
+    const session = await context.newCDPSession(page);
+    const { root } = await session.send("DOM.getDocument", { depth: -1, pierce: true });
+    const find = (node: any, wanted: (node: any) => boolean): any =>
+      wanted(node)
+        ? node
+        : [...(node.shadowRoots ?? []), ...(node.children ?? [])].map((child) => find(child, wanted)).find(Boolean);
+    const host = find(root, (node) => node.attributes?.includes("data-fronde"));
+    const label = find(host, (node) => node.nodeName === "SPAN").children[0].nodeValue as string;
+    const { nodeId } = find(host, (node) => node.nodeName === "BUTTON");
+    return { session, label, button: nodeId as number };
+  }
+  const badge = (tabId: number) => popup.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), tabId);
+  /** A click as the person makes it. */
+  async function press(page: Page) {
+    const { session, button } = await pill(page);
+    const { model } = await session.send("DOM.getBoxModel", { nodeId: button });
+    await page.mouse.click((model.content[0]! + model.content[4]!) / 2, (model.content[1]! + model.content[5]!) / 2);
+  }
 
   beforeAll(async () => {
     expect(existsSync(`${dist}/chromium/manifest.json`), "run `npm run build` first").toBe(true);
@@ -260,6 +281,45 @@ describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, ()
 
     const image = await node.value({ type: "page", action: "screenshot", tab });
     expect(Buffer.from(image.body, "base64").subarray(1, 4).toString()).toBe("PNG");
+  });
+
+  test("shows the pill on its own tabs only, and pauses there", async () => {
+    const page = context.pages().find((page) => page.url() === `${origin}/application`)!;
+    await vi.waitFor(async () => expect((await pill(page)).label).toBe("Fronde observe"), PATIENT);
+    // A window of its own: Chromium gives a new tab of a window the tab in front as its opener.
+    await popup.evaluate((url) => chrome.windows.create({ url }), `${origin}/application?mine`);
+    const mine = await vi.waitFor(() => {
+      const found = context.pages().find((page) => page.url() === `${origin}/application?mine`);
+      expect(found).toBeDefined();
+      return found!;
+    }, PATIENT);
+    const signIn = context.pages().find((page) => page.url() === `${origin}/login`)!;
+    expect(await pills(signIn)).toBe(1);
+    // Time enough for a pill to come, as on the other tabs.
+    await mine.waitForTimeout(1000);
+    expect(await pills(mine)).toBe(0);
+    await mine.close();
+
+    await vi.waitFor(async () => expect(await badge(tab)).toBe("●"), PATIENT);
+
+    // A script cannot make a trusted click.
+    const { session, button } = await pill(page);
+    const { object } = await session.send("DOM.resolveNode", { nodeId: button });
+    await session.send("Runtime.callFunctionOn", { objectId: object.objectId!, functionDeclaration: "function () { this.click(); }" });
+    await node.value({ type: "page", action: "snapshot", tab, mode: "text" });
+
+    await press(page);
+    await vi.waitFor(async () => expect((await pill(page)).label).toBe("En pause"), PATIENT);
+    await vi.waitFor(async () => expect(await badge(tab)).toBe("II"), PATIENT);
+    const refused = await node.request({ type: "page", action: "click", tab, selector: "button" });
+    expect(refused.error).toMatchObject({ code: "paused" });
+    // The page can remove the pill: it comes back.
+    await page.evaluate(() => document.querySelector("[data-fronde=indicator]")!.remove());
+    await vi.waitFor(async () => expect((await pill(page)).label).toBe("En pause"), PATIENT);
+
+    await press(page);
+    await vi.waitFor(async () => expect((await pill(page)).label).toBe("Fronde observe"), PATIENT);
+    await node.value({ type: "page", action: "snapshot", tab, mode: "text" });
   });
 
   test("records the page's requests, without their secrets", async () => {
