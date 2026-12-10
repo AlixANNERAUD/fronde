@@ -15,6 +15,9 @@ export default defineConfig({
       // reloading the page under the user's fingers.
       injectRegister: false,
       registerType: "autoUpdate",
+      // The browser fetches the manifest with the cookies: behind a central, a node answers
+      // nothing without them.
+      useCredentials: true,
       manifest: {
         name: "Fronde",
         short_name: "Fronde",
@@ -38,8 +41,9 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         dontCacheBustURLsMatching: /^assets\//,
         navigateFallback: "index.html",
-        // Only the pages the node serves with it: anything else goes to the node.
-        navigateFallbackAllowlist: [/^\/(?:sign-in|threads|new|t\/\d+|connections|settings|documents(?:\/[0-9a-f]{32})?)?(?:\?.*)?$/],
+        // Only the pages the node serves with it: anything else goes to the node. `/sign-in`
+        // goes there too: a central answers it when the session ended.
+        navigateFallbackAllowlist: [/^\/(?:threads|new|t\/\d+|connections|settings|documents(?:\/[0-9a-f]{32})?)?(?:\?.*)?$/],
       },
     }),
   ],
