@@ -8,6 +8,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use url::Url;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1961,15 +1962,24 @@ fn calendar_source(old: &toml::Value) -> String {
     entry
 }
 
-/// Where the shipped calendar component is: beside the binary as in the image
-/// (`/app/components`), or in `components/dist` of the checkout this binary was built from.
+/// The directory [`shipped_component`] looks in first, when a program set one.
+static SHIPPED_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
+
+/// Says where the shipped components are, for a program that keeps them elsewhere than beside its
+/// binary: the desktop application. The first call wins.
+pub fn set_shipped_directory(directory: PathBuf) {
+    let _ = SHIPPED_DIRECTORY.set(directory);
+}
+
+/// Where the shipped calendar component is: see [`shipped_component`].
 pub fn shipped_calendar() -> Option<PathBuf> {
     shipped_component("calendar")
 }
 
 /// Where the component `name` shipped with this build is (`<name>.wasm`, its manifest beside
-/// it): beside the binary as in the image (`/app/components`), or in `components/dist` of the
-/// checkout this binary was built from. Canonical.
+/// it): in the directory of [`set_shipped_directory`], beside the binary as in the image
+/// (`/app/components`), or in `components/dist` of the checkout this binary was built from.
+/// Canonical.
 pub fn shipped_component(name: &str) -> Option<PathBuf> {
     if !is_valid_name(name) {
         return None;
@@ -1977,6 +1987,7 @@ pub fn shipped_component(name: &str) -> Option<PathBuf> {
     let file = format!("{name}.wasm");
     let exe = std::env::current_exe().ok();
     let candidates = [
+        SHIPPED_DIRECTORY.get().map(|d| d.join(&file)),
         exe.as_deref()
             .and_then(Path::parent)
             .map(|d| d.join("components").join(&file)),
