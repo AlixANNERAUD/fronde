@@ -67,6 +67,7 @@ through mr-boxington.
 | `mise run docs` | Builds the user guide (mdBook, `docs/`) into `docs/book` |
 | `mise run extension-build` | Builds the browser extension into `extension/dist` (Chromium and Firefox) |
 | `mise run extension-test` | Type check, unit tests and the headless Chromium test of the extension; not part of `test` or `check` |
+| `npm run --prefix extension zip` | Packages the extension for both stores, with the sources archive, in `extension/dist` (after `extension-build`) |
 | `mise run entities` | Regenerates `crates/entity` from the migrations with `sea-orm-cli` |
 
 Builds are heavy: run one cargo command at a time, through `mise exec -- cargo …` or a mise task.

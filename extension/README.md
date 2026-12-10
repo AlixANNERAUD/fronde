@@ -19,6 +19,7 @@ From the root of the repository:
 ```sh
 mise run extension-build   # dist/chromium and dist/firefox
 mise run extension-test    # type check, unit tests, end-to-end test
+npm run --prefix extension zip   # the store packages and the sources archive, in dist/
 ```
 
 The end-to-end test loads the built extension in headless Chromium with a new profile under

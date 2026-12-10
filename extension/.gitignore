@@ -1,3 +1,5 @@
 node_modules
 dist
 .wxt
+# `wxt submit` reads store keys from this file. Give them through the environment.
+.env.submit

@@ -12,5 +12,6 @@ python
 python.lock
 extension/node_modules
 extension/.wxt
+extension/.env.submit
 extension/dist/*
 !extension/dist/signed

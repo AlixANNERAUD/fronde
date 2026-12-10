@@ -84,4 +84,5 @@ export default defineConfig({
       modulePreload: { polyfill: false },
     },
   }),
+  zip: { name: "fronde" },
 });

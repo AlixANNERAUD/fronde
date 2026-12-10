@@ -20,6 +20,14 @@ Fronde uses a WebExtension (Manifest V3) in the browser of the person. One TypeS
 `extension/` builds it for Chrome, Edge, Firefox and Zen. It does not use `chrome.debugger`,
 because Firefox does not have it. Fronde runs no browser on the server.
 
+### WXT builds the extension
+
+[WXT](https://wxt.dev) builds both browser families, writes the manifests and packages them. A
+small script on Vite did the build before. The extension must now go to the Chrome Web Store and
+to addons.mozilla.org. WXT adds the packages, the sources archive that Mozilla asks for and the
+upload to the stores (`wxt submit`), which the script would need as new code. The output is not
+minified, for the store review.
+
 ### Protocol and pairing
 
 The extension opens a WebSocket to the node (`/ws/browser`). The node never connects to the
