@@ -51,7 +51,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 
 [build-dependencies]
-tauri-build = { version = "2.8", optional = true }
+tauri-build = { version = "2.8", features = [], optional = true }
 
 [lints]
 workspace = true

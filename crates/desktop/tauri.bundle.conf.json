@@ -4,9 +4,11 @@
     "targets": ["deb", "appimage"],
     "category": "Productivity",
     "shortDescription": "Personal agent hub",
+    "longDescription": "A Fronde node and its chat in one application.",
     "resources": {
       "../../interface/dist/": "site/",
-      "../../components/dist/": "components/",
+      "../../components/dist/calendar.wasm": "components/calendar.wasm",
+      "../../components/dist/calendar.toml": "components/calendar.toml",
       "../../python/": "python/"
     }
   }
