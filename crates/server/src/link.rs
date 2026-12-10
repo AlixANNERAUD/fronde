@@ -255,6 +255,13 @@ fn edit_routes(
             names.join(", ")
         );
     };
+    if link.central_table {
+        bail!(
+            "[central] has one address, and its token is bound to it: link again with `fronde \
+             link <address> --route <address> --code <code> --link-name {CENTRAL_LINK}` to give \
+             the link several"
+        );
+    }
     let routes = link
         .routes
         .iter()
@@ -329,21 +336,9 @@ fn with_link(text: &str, name: &str, routes: &[Origin]) -> anyhow::Result<String
     Ok(document.to_string())
 }
 
-/// The configuration `text` with the routes of the link `name` replaced. A `[central]` table
-/// becomes `[links.central]`, which can have several routes.
+/// The configuration `text` with the routes of the link `name` replaced.
 fn with_routes(text: &str, name: &str, routes: &[Origin]) -> anyhow::Result<String> {
     let mut document = parse(text)?;
-    if name == CENTRAL_LINK
-        && let Some(central) = document.remove("central")
-    {
-        let mut table = Table::new();
-        table["routes"] = value(Array::new());
-        table["token"] = central
-            .get("token")
-            .cloned()
-            .context("[central] has no token")?;
-        links_table(&mut document)?.insert(name, Item::Table(table));
-    }
     let link = links_table(&mut document)?
         .get_mut(name)
         .and_then(Item::as_table_like_mut)
@@ -436,16 +431,19 @@ pub(crate) async fn targets(
                 let Some(sealed) = sealed.into_iter().find(|sealed| &sealed.name == stored) else {
                     bail!("{table} token: no secret named {stored} is stored; {relink}");
                 };
-                // A link has several addresses, so only `[central]` binds its token to one.
-                if link.central_table {
-                    let origin = route_origin(first.as_str())?.to_string();
-                    if sealed.origin != origin && sealed.origin != format!("link:{}", link.name) {
-                        bail!(
-                            "{table} token: the stored secret {stored} is for {}, not {origin}; \
-                             {relink}",
-                            sealed.origin
-                        );
-                    }
+                // `[central]` has one address, and its token is bound to it. A link has several,
+                // so its token is bound to its name.
+                let expected = if link.central_table {
+                    route_origin(first.as_str())?.to_string()
+                } else {
+                    format!("link:{}", link.name)
+                };
+                if sealed.origin != expected {
+                    bail!(
+                        "{table} token: the stored secret {stored} is for {}, not {expected}; \
+                         {relink}",
+                        sealed.origin
+                    );
                 }
                 let key = key.context("no master key opens the stored secrets")?;
                 sealed.open(key)?
@@ -856,27 +854,5 @@ mod tests {
         assert!(!replaced.contains("old.example"), "{replaced}");
         assert!(replaced.contains("[links.central]"), "{replaced}");
         assert!(replaced.contains("[links.desktop]"), "{replaced}");
-    }
-
-    #[test]
-    fn the_central_table_becomes_a_link_to_get_a_second_route() {
-        let text =
-            "[central]\nurl = \"https://central.example\"\ntoken = { stored = \"central\" }\n";
-        let routed = with_routes(
-            text,
-            "central",
-            &origins(&["https://central.example", "http://localhost:8485"]),
-        )
-        .unwrap();
-        assert!(!routed.contains("[central]"), "{routed}");
-        assert!(routed.contains("[links.central]"), "{routed}");
-        assert!(
-            routed.contains("routes = [\"https://central.example\", \"http://localhost:8485\"]"),
-            "{routed}"
-        );
-        assert!(
-            routed.contains("token = { stored = \"central\" }"),
-            "{routed}"
-        );
     }
 }

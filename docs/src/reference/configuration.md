@@ -21,12 +21,12 @@ A secret is never written in the file. It is one of:
 | --- | --- |
 | `{ file = "/run/secrets/name" }` | The file's content, without its trailing line breaks. A relative path is read from the directory of the configuration file, not from Fronde's working directory. |
 | `{ env = "NAME" }` | The value of the environment variable `NAME`. |
-| `{ stored = "name" }` | The secret stored under `name` by `fronde secret set`, encrypted in `fronde.db`. It is bound to the origin or command source named when it was stored. See [Store a secret](../how-to/store-a-secret.md). |
+| `{ stored = "name" }` | The secret stored under `name`, encrypted in `fronde.db`. `fronde secret set` stores it, bound to the origin or command source named there; see [Store a secret](../how-to/store-a-secret.md). `fronde link` stores the token of a link, bound to the link. |
 
 The settings below marked *secret* take one of these forms, except `{ stored = "…" }`, which only
-a component's credential, an upstream server's `token` or `env` values, and an account's
-`oauth_token` accept. Use `{ file = "…" }` or `{ env = "…" }` for `server.token`, `web.password`
-and `[web] password`.
+a component's credential, an upstream server's `token` or `env` values, an account's
+`oauth_token`, `[links.<name>] token` and `[central] token` accept. Use `{ file = "…" }` or
+`{ env = "…" }` for `server.token` and `[web] password`.
 
 When secrets are stored, Fronde checks the master key as it starts: a key that is not the one
 that sealed them, no key at all, or a keychain that is locked or out of reach, stops it with an
@@ -331,7 +331,7 @@ digits, `-`, `_` or `.`.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `routes` | list of URLs | required | The addresses of the target, in order of preference, each with no path, such as `https://central.example`. An address uses https. It can use plain http only for this machine: `127.0.0.0/8`, `::1` or `localhost`. |
-| `token` | secret | required | The node token. `fronde link` stores it as `{ stored = "<name>" }`. An operator can supply the token from a file or environment variable. |
+| `token` | secret | required | The node token. `fronde link` stores it as `{ stored = "<name>" }`, bound to the name of the link: after a rename of the table, link again. An operator can supply the token from a file or environment variable. |
 
 ```toml
 [links.maison]
@@ -352,8 +352,8 @@ usual sign-in.
 
 An earlier version wrote one `[central]` table, with `url` and `token`. The node still reads it,
 as the link `central` with one route. A stored token of `[central]` must be stored for the
-central's address. `fronde route add` and `fronde link` replace the table with
-`[links.central]`.
+central's address. It has one address: `fronde route` refuses it. `fronde link` replaces the
+table with `[links.central]`.
 
 ## `[accounts.<name>]`
 

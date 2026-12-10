@@ -641,7 +641,7 @@ fn routes_are_added_and_removed() {
     let path = prepare(directory.path(), "Laptop");
     let mut text = std::fs::read_to_string(&path).unwrap();
     text.push_str(
-        "[central]\nurl = \"https://central.example\"\ntoken = { stored = \"central\" }\n",
+        "[links.maison]\nroutes = [\"https://maison.example\"]\ntoken = { stored = \"maison\" }\n",
     );
     fronde_hub::private::write(&path, &text).unwrap();
     let routes = || {
@@ -654,22 +654,71 @@ fn routes_are_added_and_removed() {
             .collect::<Vec<_>>()
     };
     let mut out = Vec::new();
-    fronde::link::add_route(&path, "central", "http://127.0.0.1:8485", &mut out).unwrap();
+    fronde::link::add_route(&path, "maison", "http://127.0.0.1:8485", &mut out).unwrap();
     assert_eq!(
         routes(),
-        ["https://central.example/", "http://127.0.0.1:8485/"]
+        ["https://maison.example/", "http://127.0.0.1:8485/"]
     );
     for refused in [
-        fronde::link::add_route(&path, "central", "http://127.0.0.1:8485", &mut out),
-        fronde::link::add_route(&path, "central", "http://public.example", &mut out),
+        fronde::link::add_route(&path, "maison", "http://127.0.0.1:8485", &mut out),
+        fronde::link::add_route(&path, "maison", "http://192.168.1.10:8484", &mut out),
         fronde::link::add_route(&path, "other", "https://other.example", &mut out),
-        fronde::link::remove_route(&path, "central", "https://other.example", &mut out),
+        fronde::link::remove_route(&path, "maison", "https://other.example", &mut out),
     ] {
         assert!(refused.is_err());
     }
-    fronde::link::remove_route(&path, "central", "https://central.example", &mut out).unwrap();
+    fronde::link::remove_route(&path, "maison", "https://maison.example", &mut out).unwrap();
     assert_eq!(routes(), ["http://127.0.0.1:8485/"]);
-    let error = fronde::link::remove_route(&path, "central", "http://127.0.0.1:8485", &mut out)
-        .unwrap_err();
+    let error =
+        fronde::link::remove_route(&path, "maison", "http://127.0.0.1:8485", &mut out).unwrap_err();
     assert!(error.to_string().contains("only route"), "{error}");
+
+    // `[central]` has one address, bound to its token.
+    let central =
+        "[central]\nurl = \"https://central.example\"\ntoken = { stored = \"central\" }\n";
+    let path = prepare(directory.path(), "Desktop");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(central);
+    fronde_hub::private::write(&path, &text).unwrap();
+    let error =
+        fronde::link::add_route(&path, "central", "https://other.example", &mut out).unwrap_err();
+    assert!(error.to_string().contains("link again"), "{error}");
+    assert!(std::fs::read_to_string(&path).unwrap().contains(central));
+}
+
+/// The stored token of a link is sent only for the link it was stored for.
+#[tokio::test]
+async fn a_node_does_not_start_with_the_token_of_another_link() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = prepare(directory.path(), "Laptop");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(
+        "[links.maison]\nroutes = [\"https://maison.example\"]\ntoken = { stored = \"maison\" }\n",
+    );
+    fronde_hub::private::write(&path, &text).unwrap();
+    let config = fronde_hub::config::load(&path).unwrap();
+    fronde_hub::private::prepare_data_dir(&config.data.dir).unwrap();
+    let database = fronde_db::open(&config.data.dir).await.unwrap();
+    fronde_db::secrets::store(
+        &database,
+        &config.master_key_backends().unwrap(),
+        "central",
+        "maison",
+        "link:desktop",
+        &"a node token".to_owned().into(),
+    )
+    .await
+    .unwrap();
+    database.close().await.unwrap();
+    let site = site(path.parent().unwrap(), LAPTOP);
+    let error = timeout(WAIT, fronde::start_with(config, fake_connector(), &site))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("is for link:desktop, not link:maison"),
+        "{error:#}"
+    );
 }

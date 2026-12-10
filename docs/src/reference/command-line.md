@@ -243,7 +243,8 @@ fronde route remove <link> <address> --config <file>
 
 Changes the addresses of a link in the configuration file. `add` puts the address after the
 others. `remove` refuses to remove the last address: remove the `[links.<name>]` table to end a
-link. Restart `fronde serve` after a change.
+link. Both refuse the `[central]` table: link again with `fronde link` to give that link several
+addresses. Restart `fronde serve` after a change.
 
 ## `fronde pair code`
 
