@@ -202,6 +202,8 @@ function TokenForm({ path, act, done }: { path: string; act: Act; done: () => vo
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const error = await act("POST", `${path}/token`, { token });
+    // The token stays in the page no longer than the request.
+    setToken("");
     setProblem(error);
     if (!error) done();
   };
@@ -232,7 +234,9 @@ function SignInPanel({ path, account, act }: { path: string; account: Account; a
   }
   const send = async (event: FormEvent) => {
     event.preventDefault();
-    setProblem(await act("POST", `${path}/code`, { code: pasted }));
+    const code = pasted;
+    setPasted("");
+    setProblem(await act("POST", `${path}/code`, { code }));
   };
   return (
     <div className="flex flex-col gap-2 rounded-lg border p-3 text-sm">
