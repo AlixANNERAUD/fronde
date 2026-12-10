@@ -336,6 +336,26 @@ async fn adds_and_removes_accounts_and_keeps_the_comments() {
     assert!(!home.join("auth.json").exists());
     assert!(!node.config_text().contains("accounts.work"));
 
+    // A home that an agent replaced with a link: the removal deletes nothing through it.
+    let body = json!({"provider": "codex", "name": "linked"});
+    let (status, text) = node.post("/auth/settings/accounts", &cookie, body).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::write(elsewhere.path().join("auth.json"), "{}").unwrap();
+    std::fs::create_dir_all(node.data().join("accounts/linked")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), node.data().join("accounts/linked/codex"))
+        .unwrap();
+    let (status, text) = node
+        .change(
+            Method::DELETE,
+            "/auth/settings/accounts/linked",
+            &cookie,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
+    assert!(elsewhere.path().join("auth.json").exists());
+
     let (status, text) = node
         .change(
             Method::DELETE,

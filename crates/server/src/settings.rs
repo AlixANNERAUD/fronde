@@ -435,7 +435,26 @@ async fn forget_sign_in(web: &Web, account: &Account) -> anyhow::Result<()> {
     let data = &web.settings.config.data.dir;
     let credential = match account.provider.as_str() {
         id if id == Provider::CODEX.id => {
-            Some(crate::codex::home(data, &account.name).join("auth.json"))
+            // Only through real directories: the account's agents write its home, and could
+            // replace it with a link to elsewhere.
+            let home = crate::codex::home(data, &account.name);
+            let credential = home.join("auth.json");
+            let real = |path: &std::path::Path, directory: bool| {
+                std::fs::symlink_metadata(path).is_ok_and(|entry| {
+                    if directory {
+                        entry.is_dir()
+                    } else {
+                        entry.is_file()
+                    }
+                })
+            };
+            let directories = [
+                data.join("accounts"),
+                data.join("accounts").join(&account.name),
+                home,
+            ];
+            (directories.iter().all(|path| real(path, true)) && real(&credential, false))
+                .then_some(credential)
         }
         id if id == Provider::AGY.id => {
             // Only through real directories: the account's agents write its home.
