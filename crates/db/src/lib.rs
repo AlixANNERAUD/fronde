@@ -12,6 +12,7 @@ pub mod ephemeral;
 pub mod hardening;
 pub mod kv;
 pub mod master_key;
+pub mod peers;
 pub mod running;
 pub mod secrets;
 pub mod services;

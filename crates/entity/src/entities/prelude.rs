@@ -3,6 +3,8 @@
 pub use super::approvals::Entity as Approvals;
 pub use super::browser_devices::Entity as BrowserDevices;
 pub use super::kv::Entity as Kv;
+pub use super::peer_pairing_codes::Entity as PeerPairingCodes;
+pub use super::peers::Entity as Peers;
 pub use super::requests::Entity as Requests;
 pub use super::schedules::Entity as Schedules;
 pub use super::secrets::Entity as Secrets;

@@ -37,6 +37,11 @@ parent if another thread started it, the id of its agent session, resumed after 
 the agent allows it, the subscription account picked for it, empty for the default,
 and when it was archived) and a stream of numbered entries, with the log id
 pages use to notice a new conversation. The chat is thread 1, over the stream `conversation`.
+The `peers` table holds the nodes that link to this node: each one's identifier, name,
+platform, the SHA-256 digest of its token, when it was paired and when this node last saw its
+connection. The `peer_pairing_codes` table holds the SHA-256 digest of each pairing code not used
+yet, and when it expires.
+
 The main thread uses `agent/` and `home/`. Other threads use `threads/<id>/work/` and
 `threads/<id>/home/`. A team review or retry has its own home and uses the workspace recorded
 for the original task. The sandbox lets an agent read and write those two directories and no other

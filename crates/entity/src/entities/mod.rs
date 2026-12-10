@@ -5,6 +5,8 @@ pub mod prelude;
 pub mod approvals;
 pub mod browser_devices;
 pub mod kv;
+pub mod peer_pairing_codes;
+pub mod peers;
 pub mod requests;
 pub mod schedules;
 pub mod secrets;
