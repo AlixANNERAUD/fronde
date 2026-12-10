@@ -967,8 +967,8 @@ to the node that accepts over the link.
 
 The browser shows each machine on an origin of its own, `<id>.localhost`, with a cookie of that
 host only. The pages of a machine cannot read or use the sign-in of the node that accepts, and no
-request for their origin reaches its pages or endpoints. The relay removes `Set-Cookie` and does
-not relay the script of a service worker.
+request for their origin reaches its pages or endpoints. The relay removes `Set-Cookie` and
+`Clear-Site-Data`, and does not relay the script of a service worker.
 
 The central does not give each node its own origin: the pages of one node of a person can use
 their sign-in on the central, and act there on their other nodes

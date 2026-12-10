@@ -89,7 +89,7 @@ this node's own pages or endpoints, also with `[web] auth = "none"`.
 | Request | Answer |
 | --- | --- |
 | `GET /auth/machines/enter?token=<token>` | Exchanges the token of `/auth/machines/<id>/open` for the cookie `fronde_peer_session`, sets `fronde_peer_name` and `fronde_peer_origin`, and redirects to `/`. A used, expired or foreign token gets `403`. |
-| Any other request with the cookie of this machine | Relayed to the machine, WebSockets included, without this node's cookies. `Set-Cookie` and `Service-Worker-Allowed` are removed from the answer, and a request for the script of a service worker gets `404`. An `Origin` of another page gets `403`. A machine that is not connected gets `503`. |
+| Any other request with the cookie of this machine | Relayed to the machine, WebSockets included, without this node's cookies. `Set-Cookie`, `Clear-Site-Data` and `Service-Worker-Allowed` are removed from the answer, and a request for the script of a service worker gets `404`. An `Origin` of another page gets `403`. A machine that is not connected gets `503`. |
 | Any request without that cookie | `403`, on a page of this node. A WebSocket closes with code 4401. |
 
 The three cookies hold for the host `<id>.localhost` only, for 30 days. `fronde_peer_session` is

@@ -64,7 +64,8 @@ request.
 | `/sw.js` | GET | `404`. The central does not relay the service worker of a node. Each page load reaches the central, so the chat has no offline copy through the central. A request for the script of any other service worker gets `404` too. |
 | every other path | any | Sent to the person's node, WebSockets included. Without the sign-in cookie, a page goes to `/central/sign-in`, and a WebSocket closes with code 4401. Without a node, a page goes to `/central/`. A node that is not connected gets `503`. |
 
-The central removes `Set-Cookie` and `Service-Worker-Allowed` from the responses of the nodes.
+The central removes `Set-Cookie`, `Clear-Site-Data` and `Service-Worker-Allowed` from the
+responses of the nodes.
 All the nodes of a person share the origin of the central: see the open point of
 [ADR 0023](../explanation/decisions/0023-fronde-central.md).
 

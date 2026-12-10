@@ -365,6 +365,7 @@ async fn require_sign_in(State(web): State<Arc<Web>>, request: Request, next: Ne
 }
 
 /// `<id>.localhost` is the origin of a paired machine: this node's own pages never answer it.
+///
 /// With `auth = "none"` no cookie tells the user's browser from a page of another site that
 /// resolves its own name to this machine (DNS rebinding): only requests for a loopback name are
 /// answered. Requests relayed by a central or a node come from it alone.

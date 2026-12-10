@@ -71,8 +71,8 @@ worker of a node would answer pages from its cache and hide the central's redire
 queues nothing.
 
 **What a node cannot do in a browser.** The pages of every node of a person share the origin of
-the central. So the central removes `Set-Cookie` and `Service-Worker-Allowed` from each relayed
-response, and answers `404` to a request for the script of a service worker.
+the central. So the central removes `Set-Cookie`, `Clear-Site-Data` and `Service-Worker-Allowed`
+from each relayed response, and answers `404` to a request for the script of a service worker.
 
 **Open point.** The origin is still shared. The pages of one node can use the sign-in of the
 person on the central: choose another node with `/central/open` and act there as the person, or

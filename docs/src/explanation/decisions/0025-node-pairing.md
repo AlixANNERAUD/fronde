@@ -52,8 +52,8 @@ token, valid for 60 seconds. The origin exchanges the token for the cookie
 keyed digest with a key of its own, so neither this cookie nor the sign-in cookie of the node is
 accepted for the other. The node answers each request for `<id>.localhost` itself or relays it to
 that machine, WebSockets included. No such request reaches the pages or the endpoints of the node
-that accepts, also with `[web] auth = "none"`. A relayed answer sets no cookie, and the script of
-a service worker is not relayed.
+that accepts, also with `[web] auth = "none"`. A relayed answer sets and clears no cookie, and
+the script of a service worker is not relayed.
 
 The node keeps the sessions in memory. A restart or a sign-out on the node that accepts ends all
 of them.

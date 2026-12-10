@@ -193,7 +193,7 @@ pub fn for_node(parts: &mut Parts, private: &[&str]) {
 }
 
 /// Sends `request` to the node. The node's pages share a browser with the side that relays, so
-/// the node sets no cookie there and installs no service worker.
+/// the node sets and clears no cookie there and installs no service worker.
 async fn send(
     mut sender: SendRequest<Body>,
     request: axum::http::Request<Body>,
@@ -207,6 +207,8 @@ async fn send(
     let mut response = sender.send_request(request).await?;
     let headers = response.headers_mut();
     headers.remove(header::SET_COOKIE);
+    // It can clear the cookies of a whole domain, those of the side that relays included.
+    headers.remove("clear-site-data");
     headers.remove("service-worker-allowed");
     Ok(response.map(Body::new))
 }
@@ -224,6 +226,7 @@ mod tests {
                 .header(header::SET_COOKIE, "fronde_session=planted")
                 .header(header::SET_COOKIE, "other=planted")
                 .header("service-worker-allowed", "/")
+                .header("clear-site-data", "\"cookies\"")
                 .header("x-kept", "1")
                 .body(Body::from("page"))
                 .unwrap();
@@ -259,6 +262,7 @@ mod tests {
         assert_eq!(response.headers()["x-kept"], "1");
         assert!(!response.headers().contains_key(header::SET_COOKIE));
         assert!(!response.headers().contains_key("service-worker-allowed"));
+        assert!(!response.headers().contains_key("clear-site-data"));
     }
 
     #[tokio::test]
