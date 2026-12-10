@@ -362,7 +362,8 @@ of these is true:
 - A page of an owned tab opened it during a click of the extension. The browser reports such a tab
   with `webNavigation.onCreatedNavigationTarget`: a link, `window.open` or a form. The extension
   clicks for `click`, for `type` with `submit` and for a `download` of an element. The window
-  stays open until 2 seconds after the command.
+  stays open until 2 seconds after the click itself. For a `download`, the wait for the file
+  does not keep it open.
 - The person gave it in the popup (see [`request_tab`](#request_tab)). The tab stays where it is.
 
 The browser sends no navigation target for a new tab that the person opens (Ctrl+T), even when

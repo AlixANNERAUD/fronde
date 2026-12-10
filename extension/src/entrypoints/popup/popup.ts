@@ -61,7 +61,7 @@ function texts(pending: Pending): { text: string; accept: string } {
         text:
           `« ${pending.from} » demande l'onglet que tu regardes : ${pending.reason}\n` +
           (front
-            ? `Onglet : ${front.title} (${front.origin})`
+            ? `Onglet : ${front.title} (${front.origin}). Ce site restera autorisé jusqu'à ce que tu le retires.`
             : "Va sur la page à confier, puis rouvre l'extension."),
         accept: "Confier cet onglet",
       };

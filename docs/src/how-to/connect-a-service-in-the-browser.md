@@ -41,8 +41,8 @@ To take a tab back, open the extension and select **Reprendre la main** next to 
 deletes its record of the requests of that tab. It keeps the passwords and tokens that it replaced
 by placeholders until the browser closes. Fronde never closes a tab that you gave.
 
-A tab that you give stays yours to navigate. Fronde keeps it until you take it back, close it or
-unpair, on each allowed site that you visit in it.
+A tab that you give stays yours to navigate. Fronde keeps it until you take it back, close it,
+unpair or close the browser, on each allowed site that you visit in it.
 
 ## See and pause what Fronde does
 

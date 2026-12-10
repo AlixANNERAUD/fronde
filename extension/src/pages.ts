@@ -217,8 +217,14 @@ async function download(request: PageRequest, dependencies: PageDependencies) {
     const href = String((await inPage(tab, { ...command, action: "link" }, dependencies))["href"] ?? "");
     url = /^(data|blob):/.test(href)
       ? href
-      : await dependencies.tabs.click(tab.id, () =>
-          downloadStarted(tab.url, () => inPage(tab, command, dependencies), request.timeout_ms ?? DEFAULT_TIMEOUT_MS),
+      : // Only the click opens the window in which a new tab becomes Fronde's: the wait for the
+        // download, which the agent sets, must not keep it open.
+        await dependencies.tabs.act(tab.id, () =>
+          downloadStarted(
+            tab.url,
+            () => dependencies.tabs.click(tab.id, () => inPage(tab, command, dependencies)),
+            request.timeout_ms ?? DEFAULT_TIMEOUT_MS,
+          ),
         );
     // The owner can have paused the tab during the click.
     await dependencies.tabs.get(tab.id);
