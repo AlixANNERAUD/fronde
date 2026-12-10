@@ -15,6 +15,7 @@
 - [Read reports](how-to/read-reports.md)
 - [Use several conversations](how-to/use-threads.md)
 - [Send images and files](how-to/send-files.md)
+- [Quote a reply](how-to/quote-a-reply.md)
 - [Set up a recurring task](how-to/set-up-a-recurring-task.md)
 - [Run in Docker](how-to/run-in-docker.md)
 - [Run as a systemd service](how-to/run-as-a-service.md)

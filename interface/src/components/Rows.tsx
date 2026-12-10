@@ -2,6 +2,7 @@
 
 import { memo, type ReactNode } from "react";
 import { carriesLine, type Item, type PermissionStatus, type ToolStatus } from "../model/chat";
+import { splitQuotes } from "../model/quote";
 import type { Send } from "../page";
 import type { Attachment, ThreadId, TurnOutcome } from "../protocol/generated";
 import { SentFiles } from "./Files";
@@ -87,17 +88,32 @@ export function UserBubble({
       {(text !== "" || files.length === 0) && (
         <Bubble className="bg-primary text-primary-foreground">
           {/* The owner's words show as typed; an agent wrote the others. */}
-          {by === undefined ? <span className="whitespace-pre-wrap">{text}</span> : <Markdown text={text} />}
+          {by === undefined ? <OwnerText text={text} /> : <Markdown text={text} />}
         </Bubble>
       )}
     </div>
   );
 }
 
+/** The owner's words, as typed but for the blockquotes, which show as quotes. */
+function OwnerText({ text }: { text: string }) {
+  return splitQuotes(text).map((part, index) =>
+    part.quote ? (
+      <blockquote key={index} className="my-1 border-s-3 border-current/40 ps-2 whitespace-pre-wrap opacity-80">
+        {part.text}
+      </blockquote>
+    ) : (
+      <span key={index} className="whitespace-pre-wrap">
+        {part.text}
+      </span>
+    ),
+  );
+}
+
 function AssistantBubble({ text }: { text: string }) {
   // Wider than the owner's bubble: a table or a code block needs the room on a phone.
   return (
-    <Bubble className="max-w-full self-start bg-muted sm:max-w-[85%]">
+    <Bubble quotable className="max-w-full self-start bg-muted sm:max-w-[85%]">
       <Markdown text={text} />
     </Bubble>
   );
@@ -107,9 +123,10 @@ function NoticeLine({ text }: { text: string }) {
   return <p className="px-4 text-center text-xs text-muted-foreground">{text}</p>;
 }
 
-function Bubble({ className, children }: { className: string; children: ReactNode }) {
+/** `quotable`: a selection inside it may be quoted. */
+function Bubble({ className, quotable, children }: { className: string; quotable?: boolean; children: ReactNode }) {
   return (
-    <div className={cn("w-fit max-w-[80%] rounded-xl px-3 py-2 text-sm leading-relaxed wrap-break-word", className)}>
+    <div data-quotable={quotable || undefined} className={cn("w-fit max-w-[80%] rounded-xl px-3 py-2 text-sm leading-relaxed wrap-break-word", className)}>
       {children}
     </div>
   );

@@ -1,13 +1,15 @@
 // The message box: Enter sends, Shift+Enter adds a line; Stop while a turn runs. Files come by
-// paste, by drag and drop, or by the paperclip button.
+// paste, by drag and drop, or by the paperclip button. Quotes of the agent go with the message.
 
 import { useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { DraftFiles } from "../model/files";
+import { quoteMessage, type DraftQuotes } from "../model/quote";
 import { trim } from "../protocol/check";
 import type { Attachment } from "../protocol/generated";
 import type { Status } from "../session";
 import { DraftChips } from "./Files";
 import { ArrowUp, Paperclip, Square } from "./icons";
+import { QuoteChips } from "./Quotes";
 import { Button, cn, Spinner } from "./primitives";
 
 type Props = {
@@ -20,6 +22,7 @@ type Props = {
   draft: string;
   onDraft: (text: string) => void;
   files: DraftFiles;
+  quotes: DraftQuotes;
   /** The most bytes one file may have, once the server said it. */
   fileLimit: number | undefined;
   /** False when the message did not go out: the draft stays. */
@@ -28,13 +31,14 @@ type Props = {
 };
 
 export function Composer(props: Props) {
-  const { running, status, creating, onDraft, files } = props;
+  const { running, status, creating, onDraft, files, quotes } = props;
   const [draft, setDraft] = useState(props.draft);
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   useSyncExternalStore(files.subscribe, files.snapshot);
+  useSyncExternalStore(quotes.subscribe, quotes.snapshot);
   const open = status === "open";
-  const empty = trim(draft) === "" && files.items.length === 0;
+  const empty = trim(draft) === "" && files.items.length === 0 && quotes.items.length === 0;
   // The message waits for its uploads, and a failed one has to be removed first.
   const waiting = files.uploading || files.failed;
   const write = (text: string) => {
@@ -44,9 +48,10 @@ export function Composer(props: Props) {
   const submit = () => {
     // The server refuses a message while a turn runs: the draft stays for later.
     if (running || !open || creating || waiting || empty) return;
-    if (props.onSubmit(trim(draft), files.attachments())) {
+    if (props.onSubmit(quoteMessage(quotes.items, trim(draft)), files.attachments())) {
       write("");
       files.clear();
+      quotes.clear();
     }
   };
   const keys = (event: KeyboardEvent) => {
@@ -89,6 +94,12 @@ export function Composer(props: Props) {
         dragging && "border-ring ring-[3px] ring-ring/50",
       )}
     >
+      {quotes.items.length > 0 && <QuoteChips quotes={quotes} onKeyDown={keys} />}
+      {quotes.notice !== undefined && (
+        <p role="alert" className="px-3 pt-2 text-xs text-destructive">
+          {quotes.notice}
+        </p>
+      )}
       {files.items.length > 0 && <DraftChips files={files.items} onRemove={(key) => files.remove(key)} />}
       {files.notice !== undefined && (
         <p role="alert" className="px-3 pt-2 text-xs text-destructive">

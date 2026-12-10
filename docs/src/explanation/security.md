@@ -445,7 +445,7 @@ from a web page or an e-mail, so the page limits what it can do:
   shows as a link with its description and its host. A report does load `https` images (see
   [Read reports](../how-to/read-reports.md)).
 
-Your own messages show as you typed them. A message that another thread or client wrote, such
+Your own messages show as you typed them, but for their [quotes](../how-to/quote-a-reply.md). A message that another thread or client wrote, such
 as a sub-agent's task, is rendered as Markdown. Request cards show their text as it is.
 
 ## The agent

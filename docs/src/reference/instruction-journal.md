@@ -30,7 +30,8 @@ does. Text shown only to people (card labels, page text, French chat notices) is
   `user_ask`, `user_secret` and `integrations_request_setup`, the form refusal `SECRET_REFUSAL`
   (`crates/requests/src/elicitation.rs`), and the wake prompts `prompt` and `with_held`
   (`crates/agent/src/threads/wakes.rs`), and the note that names the files of a message
-  (`prompt_blocks` in `crates/agent/src/attachments.rs`).
+  (`prompt_blocks` in `crates/agent/src/attachments.rs`), and the quotes that the web interface
+  writes into the owner's message (`quoteMessage` in `interface/src/model/quote.ts`).
 - Error messages of the browser extension (`RequestError` in `extension/src`), which a node returns
   to the agent when a browser request fails.
 
@@ -790,6 +791,19 @@ the history gives no reason, the entry says so.
   `browser_request_tab_returns_the_tab_that_the_owner_gives` in `server/src/browser/tests.rs` and
   `extension/test/ownership.test.ts`.
 
+## The owner quotes a reply
+
+- 2026-12-10, commit `feat: quote passages of a reply in the next message`. Surface:
+  `interface/src/model/quote.ts` `quoteMessage`. Change: the owner's message starts with each
+  quoted passage as a Markdown blockquote (`> ` on each line), followed by the owner's comment on
+  it when there is one, then the message. Nothing else is added: no heading or instruction.
+  Rationale: every provider reads Markdown quotes, and the agent gets the text as the owner sends
+  it. Expected: the agent reads each comment as about the passage above it and answers the
+  message. A risk is that it reads the message as one more comment on the last quote. Observed:
+  to observe. Scope: general (no agent has read it yet). Evaluation:
+  `writes each quote as a blockquote, its comment after it, then the message` and `sends the
+  quotes and their comments in the message` check the text, not that an agent obeys it.
+
 ## Surfaces
 
 | Surface | File and symbol | Last journal entry |
@@ -815,6 +829,7 @@ the history gives no reason, the entry says so.
 | Proposal review prompt | `crates/agent/src/assistant.rs` `PROPOSAL_REVIEW` | 2026-12-08 |
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
 | Attached files note | `crates/agent/src/attachments.rs` `prompt_blocks` | 2026-12-10 |
+| Quoted passages | `interface/src/model/quote.ts` `quoteMessage` | 2026-12-10 |
 | Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `not_installed`, `SignInFailed::notice` | 2026-12-08 |
 | Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |
 | Antigravity instructions | `crates/agent/src/provider.rs` `SessionMeta::Antigravity`, `crates/server/src/antigravity.rs` `prepare_agent` | 2026-12-08 |

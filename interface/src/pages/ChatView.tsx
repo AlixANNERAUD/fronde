@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, FileText, Gear, KeyRound, LogOut, Menu, Plus } from "../components/icons";
 import { Composer } from "../components/Composer";
 import { ModelPicker } from "../components/ModelPicker";
+import { QuoteButton } from "../components/Quotes";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Button, cn, Spinner } from "../components/primitives";
 import { Refusal } from "../components/Refusal";
@@ -14,6 +15,7 @@ import { Renamer, ThreadMenu } from "../components/ThreadList";
 import { UsageMeter } from "../components/UsageMeter";
 import type { Chat } from "../model/chat";
 import { DraftFiles } from "../model/files";
+import { DraftQuotes } from "../model/quote";
 import { agentLabel, chosen, type Choice } from "../model/choice";
 import { trayCount, trayHeading, type Tray } from "../model/tray";
 import type { Usage } from "../model/usage";
@@ -35,6 +37,8 @@ export type Kept = {
   drafts: Map<ThreadId | undefined, string>;
   /** The files of each chat's draft. */
   files: Map<ThreadId | undefined, DraftFiles>;
+  /** The quotes of each chat's draft. */
+  quotes: Map<ThreadId | undefined, DraftQuotes>;
   scrolls: Map<ThreadId, number>;
   /** What the new thread being written is to run on. */
   choice?: Choice;
@@ -89,6 +93,11 @@ export function ChatView(props: Props) {
   if (!files) {
     files = new DraftFiles(upload);
     kept.files.set(id, files);
+  }
+  let quotes = kept.quotes.get(id);
+  if (!quotes) {
+    quotes = new DraftQuotes();
+    kept.quotes.set(id, quotes);
   }
   const open = status === "open";
   const fresh = id === undefined;
@@ -198,6 +207,8 @@ export function ChatView(props: Props) {
       {/* Reversed, so the view starts at the end and stays there as the chat grows. */}
       <div
         ref={view}
+        // The quote button keeps within it.
+        data-quote-view
         className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto"
         onScroll={(event) => {
           if (id !== undefined) kept.scrolls.set(id, event.currentTarget.scrollTop);
@@ -206,7 +217,7 @@ export function ChatView(props: Props) {
         <ol aria-label="Conversation" className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4">
           {rows.map(({ key, item }) => (
             // The id is where the tray scrolls to.
-            <li key={key} id={item.kind === "request" ? `request-${item.id}` : undefined} className="scroll-mt-4">
+            <li key={key} id={item.kind === "request" ? `request-${item.id}` : undefined} className="relative scroll-mt-4">
               <RowView item={item} open={open} send={send} simple={simple} />
             </li>
           ))}
@@ -252,7 +263,9 @@ export function ChatView(props: Props) {
             {fresh && props.providers.length > 0 && (
               <ModelPicker providers={props.providers} choice={choice} disabled={pending !== undefined} onChange={pick} />
             )}
+            <QuoteButton onQuote={(text) => quotes.add(text)} />
             <Composer
+              quotes={quotes}
               running={chat.running}
               status={status}
               creating={pending !== undefined}

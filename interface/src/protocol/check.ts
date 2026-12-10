@@ -25,7 +25,7 @@ type TextFieldType = Extract<Field, { type: "text" }>;
 type NumberFieldType = Extract<Field, { type: "number" }>;
 
 /** The characters a card never shows as they are, as `fronde_protocol::text::hidden`. */
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
+export const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
 
 /** `text` without the blank around it, as Rust's `trim`: `String.trim` also drops U+FEFF. */
 export function trim(text: string): string {
