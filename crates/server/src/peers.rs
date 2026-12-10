@@ -18,7 +18,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use fronde_db::{DatabaseConnection, peers};
-use fronde_link::pairing::{self, CODE_LIFETIME};
+use fronde_link::pairing::{self, Attempts, CODE_LIFETIME};
 use fronde_link::registry::{Node, Registry, Store};
 use fronde_protocol::node::{CONNECT_PATH, PAIR_PATH, PairRequest, PairResponse};
 use serde::Serialize;
@@ -33,6 +33,7 @@ pub(crate) struct Machines {
     links: Status,
     /// The browsers that opened one of these machines.
     pub(crate) sessions: origin::Sessions,
+    attempts: Attempts,
 }
 
 impl Machines {
@@ -45,6 +46,7 @@ impl Machines {
             database,
             links,
             sessions: origin::Sessions::new()?,
+            attempts: Attempts::default(),
         })
     }
 }
@@ -145,6 +147,24 @@ async fn pair(State(machines): State<Arc<Machines>>, Json(request): Json<PairReq
         Ok(_) => {}
         Err(error) => return failed(error),
     }
+    let Some(attempt) = machines.attempts.begin() else {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            "another pairing attempt is being checked; try again",
+        )
+            .into_response();
+    };
+    match peers::use_code(&machines.database, &pairing::code_digest(&request.code)).await {
+        Ok(true) => {}
+        Ok(false) => {
+            attempt.failed().await;
+            return refuse(
+                "the pairing code is wrong, used or expired; make a new one on this node's page \
+                 Mes connexions, or with `fronde pair code`",
+            );
+        }
+        Err(error) => return failed(error),
+    }
     let (token, token_digest) = match pairing::new_token() {
         Ok(token) => token,
         Err(error) => return failed(error),
@@ -155,30 +175,18 @@ async fn pair(State(machines): State<Arc<Machines>>, Json(request): Json<PairReq
         platform: request.platform.clone(),
         token_digest,
     };
-    match peers::pair(
-        &machines.database,
-        &pairing::code_digest(&request.code),
-        node,
-    )
-    .await
-    {
-        Ok(true) => {
-            if let Err(error) = machines.registry.disconnect_revoked(&request.node_id).await {
-                tracing::warn!("cannot close a replaced node's connection: {error:#}");
-            }
-            tracing::info!("paired with the node {}", request.name.trim());
-            (
-                [(header::CACHE_CONTROL, "no-store")],
-                Json(PairResponse { token }),
-            )
-                .into_response()
-        }
-        Ok(false) => refuse(
-            "the pairing code is wrong, used or expired; make a new one on this node's page Mes \
-             connexions, or with `fronde pair code`",
-        ),
-        Err(error) => failed(error),
+    if let Err(error) = peers::add(&machines.database, node).await {
+        return failed(error);
     }
+    if let Err(error) = machines.registry.disconnect_revoked(&request.node_id).await {
+        tracing::warn!("cannot close a replaced node's connection: {error:#}");
+    }
+    tracing::info!("paired with the node {}", request.name.trim());
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(PairResponse { token }),
+    )
+        .into_response()
 }
 
 /// The interface's pages for the machines, on the local node and on a relayed one.

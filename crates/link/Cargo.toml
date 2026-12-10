@@ -29,6 +29,7 @@ zeroize.workspace = true
 [dev-dependencies]
 # The tests stand for a node: the HTTP/2 server of a relay.
 hyper = { workspace = true, features = ["server", "http2"] }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

@@ -17,7 +17,9 @@ the protocol of ADR 0023: the same `NODE_PROTOCOL` version, the same one-time co
 10 minutes) and the same node token (256 bits). The node keeps only the SHA-256 digests, in
 `fronde.db`. A node has no people and no user name: its owner is the owner of the other machines,
 and the sign-in of the node protects its pages. The owner makes a code on the page *Mes
-connexions* or with `fronde pair code`. A node refuses to pair with itself.
+connexions* or with `fronde pair code`. A node refuses to pair with itself. A node and a central
+check one pairing attempt at a time, and a wrong code waits one second, as a wrong password
+does.
 
 **Shared code.** The crate `crates/link` (`fronde-link`) holds what a central and a node share:
 the codes and the tokens, the registry of connected machines, and the relay of browser requests

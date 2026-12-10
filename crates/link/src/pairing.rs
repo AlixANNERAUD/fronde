@@ -3,7 +3,45 @@
 
 use fronde_protocol::node::PairRequest;
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::{Mutex, OwnedMutexGuard};
+
+/// How long a wrong pairing code waits before its answer.
+const FAILURE_DELAY: Duration = Duration::from_secs(1);
+
+/// Pairing attempts, one at a time. With the wait after a wrong code, all clients together get
+/// about one guess per [`FAILURE_DELAY`].
+#[derive(Default)]
+pub struct Attempts(Arc<Mutex<()>>);
+
+/// The attempt that is being checked.
+pub struct Attempt {
+    _guard: OwnedMutexGuard<()>,
+}
+
+impl Attempts {
+    /// `None` while another attempt is checked: refused rather than queued, so that no client
+    /// holds many guesses ready.
+    pub fn begin(&self) -> Option<Attempt> {
+        let guard = self.0.clone().try_lock_owned().ok()?;
+        Some(Attempt { _guard: guard })
+    }
+}
+
+impl Attempt {
+    /// The code was wrong: waits before the answer, and keeps other attempts out meanwhile.
+    pub async fn failed(self) {
+        // In a task of its own: a client that hangs up drops its request, not the wait.
+        let wait = tokio::spawn(async move {
+            tokio::time::sleep(FAILURE_DELAY).await;
+            drop(self);
+        });
+        if let Err(error) = wait.await {
+            tracing::error!("the wait after a wrong pairing code failed: {error}");
+        }
+    }
+}
 
 /// How long a pairing code stays valid.
 pub const CODE_LIFETIME: Duration = Duration::from_secs(10 * 60);
@@ -118,6 +156,21 @@ mod tests {
         assert_eq!(normalize_code(" O1L I-0000 "), "01110000");
         let (shown, stored) = new_code().unwrap();
         assert_eq!(code_digest(&shown.to_lowercase()), stored);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wrong_code_keeps_other_attempts_out_for_a_while() {
+        let attempts = Attempts::default();
+        let first = attempts.begin().unwrap();
+        assert!(attempts.begin().is_none());
+        let before = tokio::time::Instant::now();
+        // The client gives up: the wait goes on.
+        let wait = tokio::time::timeout(Duration::from_millis(10), first.failed()).await;
+        assert!(wait.is_err());
+        assert!(attempts.begin().is_none());
+        tokio::time::sleep(FAILURE_DELAY).await;
+        assert!(attempts.begin().is_some());
+        assert!(before.elapsed() >= FAILURE_DELAY);
     }
 
     #[test]

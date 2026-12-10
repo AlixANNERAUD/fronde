@@ -11,6 +11,7 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
 use fronde_entity::central::people::Model as Person;
+use fronde_link::pairing::Attempts;
 use fronde_link::registry::Registry;
 pub(crate) use fronde_link::relay::cookies;
 use fronde_protocol::node::{CONNECT_PATH, PAIR_PATH, PairRequest};
@@ -46,6 +47,8 @@ pub struct Central {
     /// Held while one password is checked, and through the wait after a wrong one: all clients
     /// together get about one guess per [`FAILURE_DELAY`].
     attempt: Arc<Mutex<()>>,
+    /// The same for pairing codes, apart, so that guessing codes does not block signing in.
+    pairing: Attempts,
 }
 
 impl Central {
@@ -59,6 +62,7 @@ impl Central {
             secure_cookie,
             signed_out: broadcast::channel(16).0,
             attempt: Arc::default(),
+            pairing: Attempts::default(),
         }
     }
 
@@ -500,6 +504,13 @@ async fn change_password(
 
 /// `POST /node/pair`: a node uses a pairing code and gets its token.
 async fn pair(State(central): State<Arc<Central>>, Json(request): Json<PairRequest>) -> Response {
+    let Some(attempt) = central.pairing.begin() else {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            "another pairing attempt is being checked; try again",
+        )
+            .into_response();
+    };
     match nodes::pair(&central.db, &request).await {
         Ok(Ok(response)) => {
             if let Err(error) = central.links.disconnect_revoked(&request.node_id).await {
@@ -507,7 +518,12 @@ async fn pair(State(central): State<Arc<Central>>, Json(request): Json<PairReque
             }
             ([(header::CACHE_CONTROL, "no-store")], Json(response)).into_response()
         }
-        Ok(Err(refusal)) => (StatusCode::FORBIDDEN, refusal.to_string()).into_response(),
+        Ok(Err(refusal)) => {
+            if refusal == nodes::Refusal::Code {
+                attempt.failed().await;
+            }
+            (StatusCode::FORBIDDEN, refusal.to_string()).into_response()
+        }
         Err(error) => {
             tracing::error!("cannot pair a node: {error:#}");
             (

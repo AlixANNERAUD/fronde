@@ -59,7 +59,7 @@ request.
 | `/central/remove` | POST | Removes the node `node`: its token stops working, its connection closes and the browser sockets that relay to it close. |
 | `/central/password` | POST | Changes the password (`current`, `new`, `again`). The new password has at least 10 characters. Every other browser of the person is signed out. |
 | `/central/sign-out` | POST | Signs this browser out. |
-| `/node/pair` | POST | JSON `{ "code", "node_id", "name", "platform" }`. Answers `{ "token" }`, or `403` with the reason as text. |
+| `/node/pair` | POST | JSON `{ "code", "node_id", "name", "platform" }`. Answers `{ "token" }`, or `403` with the reason as text. A wrong code waits one second. One attempt is checked at a time, that second included; another one meanwhile gets `429`. |
 | `/node/ws` | GET | The node's WebSocket, with `Authorization: Bearer <token>` and `Fronde-Node-Protocol: 1`. A wrong version gets `400` with both versions in the text, and an unknown token gets `401`. |
 | `/sw.js` | GET | `404`. The central does not relay the service worker of a node. Each page load reaches the central, so the chat has no offline copy through the central. A request for the script of any other service worker gets `404` too. |
 | every other path | any | Sent to the person's node, WebSockets included. Without the sign-in cookie, a page goes to `/central/sign-in`, and a WebSocket closes with code 4401. Without a node, a page goes to `/central/`. A node that is not connected gets `503`. |

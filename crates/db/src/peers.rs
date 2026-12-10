@@ -35,23 +35,21 @@ pub async fn add_code(
     Ok(())
 }
 
-/// Uses the code of `code_digest` and records the node. False when there is no such code or it
-/// expired. A node that pairs again gets its new token, and its old one stops working.
-pub async fn pair(
-    database: &DatabaseConnection,
-    code_digest: &str,
-    pairing: Pairing,
-) -> Result<bool, DbErr> {
+/// Uses the code of `digest`. False when there is no such code or it expired. One statement, so
+/// that a code works once.
+pub async fn use_code(database: &DatabaseConnection, digest: &str) -> Result<bool, DbErr> {
+    let used = peer_pairing_codes::Entity::delete_many()
+        .filter(peer_pairing_codes::Column::Digest.eq(digest))
+        .filter(peer_pairing_codes::Column::ExpiresAt.gt(Utc::now()))
+        .exec(database)
+        .await?;
+    Ok(used.rows_affected != 0)
+}
+
+/// Records a node that used a code. A node that pairs again gets its new token, and its old one
+/// stops working.
+pub async fn add(database: &DatabaseConnection, pairing: Pairing) -> Result<(), DbErr> {
     let transaction = crate::begin_write(database).await?;
-    let code = peer_pairing_codes::Entity::find_by_id(code_digest)
-        .one(&transaction)
-        .await?;
-    if code.is_none_or(|code| code.expires_at <= Utc::now()) {
-        return Ok(false);
-    }
-    peer_pairing_codes::Entity::delete_by_id(code_digest)
-        .exec(&transaction)
-        .await?;
     let exists = peers::Entity::find_by_id(pairing.id.as_str())
         .one(&transaction)
         .await?
@@ -73,8 +71,7 @@ pub async fn pair(
     } else {
         row.insert(&transaction).await?;
     }
-    transaction.commit().await?;
-    Ok(true)
+    transaction.commit().await
 }
 
 pub async fn find(database: &DatabaseConnection, id: &str) -> Result<Option<Peer>, DbErr> {
@@ -136,7 +133,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_code_pairs_once_and_expires() {
+    async fn a_code_works_once_and_a_node_that_pairs_again_keeps_its_row() {
         let directory = tempfile::tempdir().unwrap();
         let database = crate::open(directory.path()).await.unwrap();
         let valid = Utc::now() + Duration::minutes(10);
@@ -145,17 +142,17 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(!pair(&database, "wrong", pairing("t1")).await.unwrap());
-        assert!(!pair(&database, "old", pairing("t1")).await.unwrap());
-        assert!(pair(&database, "code", pairing("t1")).await.unwrap());
-        assert!(!pair(&database, "code", pairing("t2")).await.unwrap());
+        assert!(!use_code(&database, "wrong").await.unwrap());
+        assert!(!use_code(&database, "old").await.unwrap());
+        assert!(use_code(&database, "code").await.unwrap());
+        assert!(!use_code(&database, "code").await.unwrap());
+        add(&database, pairing("t1")).await.unwrap();
         assert!(seen(&database, "t1").await.unwrap());
         let first = by_digest(&database, "t1").await.unwrap().unwrap();
         assert!(first.last_seen.is_some());
 
         // The node pairs again: the new token replaces the old one, and it keeps its history.
-        add_code(&database, "again", valid).await.unwrap();
-        assert!(pair(&database, "again", pairing("t2")).await.unwrap());
+        add(&database, pairing("t2")).await.unwrap();
         assert!(!seen(&database, "t1").await.unwrap());
         let second = find(&database, "n1").await.unwrap().unwrap();
         assert_eq!(second.token_digest, "t2");

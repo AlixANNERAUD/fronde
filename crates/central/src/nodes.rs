@@ -63,7 +63,6 @@ pub async fn pair(
     if let Err(why) = pairing::check(request) {
         return Ok(Err(Refusal::Invalid(why)));
     }
-    let (token, token_digest) = pairing::new_token()?;
     let transaction = fronde_db::begin_write(db).await?;
     let code = pairing_codes::Entity::find_by_id(pairing::code_digest(&request.code))
         .one(&transaction)
@@ -74,6 +73,7 @@ pub async fn pair(
     pairing_codes::Entity::delete_by_id(code.digest.clone())
         .exec(&transaction)
         .await?;
+    let (token, token_digest) = pairing::new_token()?;
     let existing = nodes::Entity::find_by_id(request.node_id.clone())
         .one(&transaction)
         .await?;

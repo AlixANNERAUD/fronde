@@ -53,7 +53,7 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `POST /auth/machines/code` | Makes a pairing code: JSON `{ "code" }`. Requires web sign-in and the same origin. |
 | `POST /auth/machines/<id>/open` | JSON `{ "url" }`: the address that opens the machine on `<id>.localhost`, with a token that works once, for 60 seconds. `403` unless the page is on this node at a loopback address, and `403` on a relayed page. Requires web sign-in and the same origin. |
 | `POST /auth/machines/<id>/remove` | Removes the machine: its token stops working, its connection and the relayed sockets close. Requires web sign-in and the same origin. |
-| `POST /node/pair` | Another node pairs: JSON `{ "code", "node_id", "name", "platform" }`. Answers `{ "token" }`, or `403` with the reason as text. |
+| `POST /node/pair` | Another node pairs: JSON `{ "code", "node_id", "name", "platform" }`. Answers `{ "token" }`, or `403` with the reason as text. A wrong code waits one second. One attempt is checked at a time, that second included; another one meanwhile gets `429`. |
 | `GET /node/ws` | A paired node's WebSocket, with `Authorization: Bearer <token>` and `Fronde-Node-Protocol: 1`. A wrong version gets `400` with both versions in the text, and an unknown token gets `401`. |
 | `GET /auth/services` | The configured services in name order. Each JSON entry has `name` and `origins`. Requires the same sign-in as the chat. |
 | `GET /auth/reports` | The report catalogue, newest first. Each JSON entry has `id`, `title` and `at`. Requires the same sign-in as the chat. |
