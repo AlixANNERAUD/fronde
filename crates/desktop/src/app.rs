@@ -24,6 +24,8 @@ use tracing_subscriber::layer::{Layer as _, SubscriberExt as _};
 use tracing_subscriber::util::SubscriberInitExt as _;
 
 const WINDOW: &str = "main";
+/// The window that says why the node did not start.
+const ERROR_WINDOW: &str = "error";
 /// How often the application looks for new cards.
 const POLL: Duration = Duration::from_secs(2);
 /// How long quitting waits for blocking work still running, as `fronde serve` does.
@@ -283,7 +285,11 @@ fn open_outside(url: &Url) {
 }
 
 fn show(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(WINDOW) else {
+    // After a failed start, the window to show is the one that says why.
+    let window = app
+        .get_webview_window(ERROR_WINDOW)
+        .or_else(|| app.get_webview_window(WINDOW));
+    let Some(window) = window else {
         return;
     };
     let raised = window
@@ -423,7 +429,7 @@ fn tray(app: &tauri::App, program: PathBuf) -> anyhow::Result<()> {
 /// A window that says why the node did not start: the application has no terminal.
 fn show_error(app: &tauri::App, error: &anyhow::Error) -> anyhow::Result<()> {
     let message = serde_json::to_string(&format!("{error:#}"))?;
-    WebviewWindowBuilder::new(app, "error", WebviewUrl::App("error.html".into()))
+    WebviewWindowBuilder::new(app, ERROR_WINDOW, WebviewUrl::App("error.html".into()))
         .title("Fronde")
         .inner_size(640.0, 400.0)
         // The private storage may be what failed, and this page keeps nothing.
