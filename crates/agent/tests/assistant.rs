@@ -228,6 +228,7 @@ fn permission_card() -> Card {
     let choice = |id: &str, kind, detail: Option<&str>| PermissionChoice {
         id: id.into(),
         kind,
+        label: None,
         detail: detail.map(str::to_owned),
     };
     Card::Permission {

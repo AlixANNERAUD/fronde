@@ -416,11 +416,13 @@ fn permission(title: String, body: String) -> Card {
             PermissionChoice {
                 id: "allow".into(),
                 kind: PermissionKind::AllowOnce,
+                label: None,
                 detail: None,
             },
             PermissionChoice {
                 id: "deny".into(),
                 kind: PermissionKind::RejectOnce,
+                label: None,
                 detail: None,
             },
         ],

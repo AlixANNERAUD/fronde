@@ -100,6 +100,7 @@ pub fn card(
         choices.push(PermissionChoice {
             id,
             kind,
+            label: None,
             detail: (!detail.is_empty() && !plain).then_some(detail),
         });
     }

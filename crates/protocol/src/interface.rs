@@ -540,6 +540,7 @@ fn answers() -> Vec<(Card, Response)> {
         options: vec![PermissionChoice {
             id: "allow-once".into(),
             kind: PermissionKind::AllowOnce,
+            label: None,
             detail: None,
         }],
         truncated: false,

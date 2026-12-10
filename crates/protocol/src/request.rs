@@ -170,6 +170,9 @@ impl Card {
                         return Err(format!("option id {:?} is empty or repeated", option.id));
                     }
                     text("an option id", &option.id, MAX_OPTION_ID, false)?;
+                    if let Some(label) = &option.label {
+                        text("an option label", label, MAX_LABEL, false)?;
+                    }
                     if let Some(detail) = &option.detail {
                         text("an option detail", detail, MAX_OPTION_DETAIL, false)?;
                     }
@@ -432,6 +435,9 @@ pub struct PermissionChoice {
     /// The agent's id for the option: what the answer names.
     pub id: String,
     pub kind: PermissionKind,
+    /// The button's words, when its kind's do not say enough: only on Fronde's own cards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     /// The agent's own words for the option, when they say more than its kind, such as what
     /// "always" covers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1249,7 +1255,15 @@ pub fn summary(card: &Card, response: &Response) -> String {
         (Card::Permission { options, .. }, Response::Permission { choice }) => options
             .iter()
             .find(|option| option.id == *choice)
-            .map_or_else(|| choice.clone(), |option| option.kind.label().to_owned()),
+            .map_or_else(
+                || choice.clone(),
+                |option| {
+                    option
+                        .label
+                        .clone()
+                        .unwrap_or_else(|| option.kind.label().to_owned())
+                },
+            ),
         (_, Response::Permission { choice }) => choice.clone(),
         // `check` refuses a form's answers to a permission.
         (Card::Permission { .. }, Response::Form { .. }) | (_, Response::Decline) => String::new(),
@@ -1625,16 +1639,19 @@ mod tests {
                 PermissionChoice {
                     id: "allow-once".into(),
                     kind: PermissionKind::AllowOnce,
+                    label: None,
                     detail: None,
                 },
                 PermissionChoice {
                     id: "allow-with-updates".into(),
                     kind: PermissionKind::AllowAlways,
+                    label: None,
                     detail: Some("Yes, and don't ask again for notes.md".into()),
                 },
                 PermissionChoice {
                     id: "reject".into(),
                     kind: PermissionKind::RejectOnce,
+                    label: None,
                     detail: None,
                 },
             ],

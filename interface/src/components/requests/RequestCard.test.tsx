@@ -74,6 +74,20 @@ describe("permission card", () => {
     expect(button("Refuser").hasAttribute("disabled")).toBe(true);
   });
 
+  it("labels the buttons of Fronde's own cards as the server says", async () => {
+    const { answered } = show({
+      kind: "permission",
+      title: "Lancer une commande dans un dossier",
+      options: [
+        { id: "once", kind: "allow_once", label: "Cette fois" },
+        { id: "always", kind: "allow_always", label: "Toujours pour ce dossier" },
+      ],
+    });
+    expect(screen.queryByRole("button", { name: "Toujours autoriser" })).toBeNull();
+    await userEvent.click(button("Toujours pour ce dossier"));
+    expect(answered()).toEqual({ type: "answer", id: 7, response: { type: "permission", choice: "always" } });
+  });
+
   it("says how it ended, and who answered", () => {
     show(PERMISSION, { outcome: { type: "expired" }, by: "sam" });
     expect(screen.getByText("Expirée, refusée")).toBeTruthy();

@@ -721,11 +721,13 @@ fn permission() -> Card {
             PermissionChoice {
                 id: "allow-once".into(),
                 kind: PermissionKind::AllowOnce,
+                label: None,
                 detail: None,
             },
             PermissionChoice {
                 id: "reject".into(),
                 kind: PermissionKind::RejectOnce,
+                label: None,
                 detail: None,
             },
         ],

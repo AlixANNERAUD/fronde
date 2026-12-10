@@ -359,6 +359,10 @@ export type PermissionChoice = {
  */
 id: string, kind: PermissionKind, 
 /**
+ * The button's words, when its kind's do not say enough: only on Fronde's own cards.
+ */
+label?: string, 
+/**
  * The agent's own words for the option, when they say more than its kind, such as what
  * "always" covers.
  */

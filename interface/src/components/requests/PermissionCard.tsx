@@ -1,5 +1,5 @@
 // The agent asks to use a tool: what it would do, then one button per option it offers, labelled
-// by kind, its own words for the option under the button. Its texts are shown as text, never
+// by kind or with Fronde's own label, the agent's words for the option under the button. Its texts are shown as text, never
 // markup; the server already capped them and replaced hidden characters.
 
 import { useState } from "react";
@@ -54,7 +54,7 @@ export function PermissionCard({ item, card, open, send }: CardProps<"permission
                   }
                 }}
               >
-                {PERMISSION_LABELS[option.kind]}
+                {option.label ?? PERMISSION_LABELS[option.kind]}
               </Button>
               {option.detail !== undefined && (
                 <p className="max-w-xs text-xs wrap-break-word text-muted-foreground">« {option.detail} »</p>
