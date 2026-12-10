@@ -66,7 +66,21 @@ public directory.
      --artifacts-dir extension/dist/signed --upload-source-code extension/dist/fronde-source.zip
    ```
 
-5. Open the signed `.xpi` file of `extension/dist/signed` in Firefox or Zen.
+5. Give the package to your node.
+
+### Give the package to your node
+
+The node serves the signed package to your own browser, and the chat then installs it with one
+button. Fronde signs nothing and holds no signing key.
+
+| Node | Where the package goes |
+| --- | --- |
+| In a checkout of the repository | Nothing to do: the node serves the newest `.xpi` file of `extension/dist/signed`. |
+| Container image | Sign before you build the image: the build copies `extension/dist/signed` into it. |
+| Any other node | Copy the `.xpi` file to the node and set [`[browser] firefox_package`](../reference/configuration.md#browser). |
+
+`mise run extension-build` keeps `extension/dist/signed`. Mozilla signs a version only once, so
+keep the signed file. Raise `version` before the next signature.
 
 The manifest declares to Mozilla that the extension transmits authentication information, website
 activity and website content. Keep this declaration true when the behaviour changes.

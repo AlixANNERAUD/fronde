@@ -9,6 +9,7 @@ The `Dockerfile` at the root of the repository builds the image. See
 | --- | --- |
 | `/app/fronde` | The server. |
 | `/app/site` | The built web interface (`FRONDE_SITE_ROOT`). |
+| `/app/extension` | The signed browser extension packages that `extension/dist/signed` held at the build, if any (`FRONDE_EXTENSION_ROOT`). |
 | `/app/components` | Tool components with their manifests: `calendar.wasm` and `calendar.toml`. A `[[sources]]` entry enables one; `/app/fronde` approves them without hashes in the entry, being built from the same files. |
 | `/app/python` | CPython 3.15 for WASI (`python.wasm`) and its byte-compiled standard library (`lib/`), with the `tzdata` time zone database, for `code_run_python`. Licences: `LICENSE` (PSF License, CPython) and `LICENSE.tzdata` (Apache-2.0). Fronde refuses a `python.wasm` other than the build it pins. |
 | `/opt/agent` | The Claude and Codex ACP adapters, installed from `agent/package-lock.json`. They bring their own Claude Code and Codex CLI. |

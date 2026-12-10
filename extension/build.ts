@@ -15,7 +15,10 @@ const entries: Record<string, string> = {
 };
 
 const scripts = `${root}dist/scripts`;
-await rm(`${root}dist`, { recursive: true, force: true });
+// `dist/signed` stays: Mozilla signs a version only once.
+for (const built of ["scripts", "chromium", "firefox"]) {
+  await rm(`${root}dist/${built}`, { recursive: true, force: true });
+}
 for (const [name, entry] of Object.entries(entries)) {
   await build({
     configFile: false,

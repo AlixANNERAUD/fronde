@@ -55,7 +55,11 @@ RUN --mount=type=cache,target=/opt/cargo/registry \
     && cp target/release/fronde /out/fronde \
     && cp -r interface/dist /out/site \
     && cp components/dist/calendar.wasm components/dist/calendar.toml /out/components/ \
-    && cp -r python /out/python
+    && cp -r python /out/python \
+    && mkdir -p /out/extension \
+    && for package in extension/dist/signed/*.xpi; do \
+        if [ -f "$package" ]; then cp "$package" /out/extension/; fi; \
+    done
 
 # The Claude and Codex ACP adapters need Node.js 22 or later, newer than Debian's. They bring
 # their own Claude Code and Codex CLI.
@@ -87,10 +91,13 @@ COPY --from=builder /out/site /app/site
 COPY --from=builder /out/components /app/components
 # CPython for WASI and its standard library, for code_run_python ([python] dir = "/app/python").
 COPY --from=builder /out/python /app/python
+# The signed browser extension packages of the build context, if any.
+COPY --from=builder /out/extension /app/extension
 
 # HOME is on the volume so the agent's Claude sign-in and settings (~/.claude) survive restarts.
 ENV PATH=/opt/agent/node_modules/.bin:$PATH \
     FRONDE_SITE_ROOT=/app/site \
+    FRONDE_EXTENSION_ROOT=/app/extension \
     HOME=/data/home
 
 # The data directory must exist in the image, owned by Fronde's user; a new named volume mounted
