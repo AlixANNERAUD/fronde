@@ -77,7 +77,7 @@ describe("pairing", () => {
     await vi.advanceTimersByTimeAsync(0);
     run.socket().onopen!();
     expect(run.socket().url).toBe("ws://127.0.0.1:8484/ws/browser");
-    expect(run.socket().sent).toEqual([{ type: "pair", protocol: 2, code: "K7QF2MXD", device }]);
+    expect(run.socket().sent).toEqual([{ type: "pair", protocol: 3, code: "K7QF2MXD", device }]);
     await run.socket().receive({ type: "paired", ...credentials });
     await paired;
     expect(run.stored()).toEqual(credentials);
@@ -149,7 +149,7 @@ describe("pairing", () => {
 describe("connection", () => {
   test("says hello with the token", async () => {
     const run = await connected();
-    expect(run.socket().sent[0]).toEqual({ type: "hello", protocol: 2, device, ...credentials });
+    expect(run.socket().sent[0]).toEqual({ type: "hello", protocol: 3, device, ...credentials });
   });
 
   test("reconnects with a growing delay, and starts over after a welcome", async () => {

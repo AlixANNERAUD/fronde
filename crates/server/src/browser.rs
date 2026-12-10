@@ -36,7 +36,7 @@ pub(super) use cookies::imported_header;
 pub(super) use tools::Cards;
 
 pub(super) const BODY_LIMIT: usize = 8 * 1024 * 1024;
-const PROTOCOL_VERSION: u32 = 2;
+const PROTOCOL_VERSION: u32 = 3;
 const FRAME_LIMIT: usize = 16 * 1024 * 1024;
 const CODE_LIFETIME: Duration = Duration::from_secs(600);
 const KEEPALIVE: Duration = Duration::from_secs(60);

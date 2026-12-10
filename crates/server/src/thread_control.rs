@@ -264,4 +264,8 @@ impl ThreadControl for ThreadBridge {
             }
         }
     }
+
+    async fn is_wake_turn(&self, thread: ThreadId) -> bool {
+        self.0.is_wake_turn(thread).await
+    }
 }

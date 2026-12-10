@@ -1,6 +1,6 @@
 // The messages of PROTOCOL.md. Change both together.
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
@@ -110,6 +110,7 @@ export interface PageRequest {
   ref?: string;
   selector?: string;
   text?: string;
+  secret?: boolean;
   submit?: boolean;
   timeout_ms?: number;
 }
@@ -167,6 +168,7 @@ const REQUESTS: Record<NodeRequest["type"], [Record<string, Kind>, Record<string
       ref: "string",
       selector: "string",
       text: "string",
+      secret: "boolean",
       submit: "boolean",
       timeout_ms: "number",
     },

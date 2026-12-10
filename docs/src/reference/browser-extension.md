@@ -5,7 +5,7 @@ the node is [PROTOCOL.md](https://github.com/AlixANNERAUD/fronde/blob/main/exten
 pairing, the gateway `fetch`, site permissions, sign-in, cookie export, page driving and the
 network record.
 
-The extension connects to `/ws/browser` on the node. Both must support protocol version 2.
+The extension connects to `/ws/browser` on the node. Both must support protocol version 3.
 See [Browser devices](browser-devices.md) for pairing and tool use.
 
 After the installation, the extension opens its first page, which leads to pairing. In Firefox and

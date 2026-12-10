@@ -317,3 +317,46 @@ async fn a_database_from_before_expiries() {
     assert_eq!(sealed[0].expires_at, None);
     assert_eq!(sealed[0].open(&key).unwrap().expose_secret(), CANARY);
 }
+
+#[tokio::test]
+async fn reserve_consumes_only_on_success_and_blocks_concurrent_use() {
+    let bench = bench().await;
+    let Kept::Memory { reference, .. } = bench.put(None, Lifetime::Once).await.unwrap() else {
+        panic!("expected in-memory secret");
+    };
+    let ref_str = reference.as_str();
+
+    // Holding a reservation blocks a second concurrent reservation or take, and dropping releases it.
+    let first = bench.store.reserve(ref_str, &scope()).unwrap();
+    assert_eq!(first.value().expose_secret(), CANARY);
+    assert!(bench.store.reserve(ref_str, &scope()).is_err());
+    assert!(bench.store.take(ref_str, &scope()).is_err());
+    drop(first);
+
+    // After release, it can be reserved again and consumed on success.
+    let second = bench.store.reserve(ref_str, &scope()).unwrap();
+    assert_eq!(second.value().expose_secret(), CANARY);
+    second.consume();
+    assert!(bench.store.reserve(ref_str, &scope()).is_err());
+    assert!(bench.store.take(ref_str, &scope()).is_err());
+
+    // A 24h secret stays reusable regardless of reserve/drop/consume.
+    let Kept::Memory { reference, .. } = bench
+        .put(None, Lifetime::For(Duration::from_secs(24 * 60 * 60)))
+        .await
+        .unwrap()
+    else {
+        panic!("expected in-memory secret");
+    };
+    let day_ref = reference.as_str();
+    let a = bench.store.reserve(day_ref, &scope()).unwrap();
+    let b = bench.store.reserve(day_ref, &scope()).unwrap();
+    assert_eq!(a.value().expose_secret(), CANARY);
+    assert_eq!(b.value().expose_secret(), CANARY);
+    a.consume();
+    b.consume();
+    assert_eq!(
+        bench.store.take(day_ref, &scope()).unwrap().expose_secret(),
+        CANARY
+    );
+}

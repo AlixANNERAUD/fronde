@@ -50,14 +50,16 @@ exported cookie.
 
 Open the sign-in tab in the extension and complete the sign-in. When the popup offers
 confirmation, confirm in the chat or in the extension to make the tab available to page tools.
-If you clicked the chat card too early, confirm in the extension. Use protocol version 2 on
+If you clicked the chat card too early, confirm in the extension. Use protocol version 3 on
 both the node and the extension.
 
 ## Page actions
 
 Page tools such as `browser_click` and `browser_type` bypass the service write policy and
-journal. The extension still checks the origin permission. If the browser disconnects or times out
-after a click or form submission, check the page before you send the action again.
+journal. The extension still checks the origin permission. `browser_type` accepts either plain
+`text` or a `secret_ref` from `user_secret` (only on a password input, text input, or textarea,
+never in a wake turn). If the browser disconnects or times out after a click or form submission,
+check the page before you send the action again.
 
 Use `fronde describe browser_open` or `fronde ls browser` to inspect the available tools.
 For example:

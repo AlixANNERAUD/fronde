@@ -63,6 +63,10 @@ the owner. They store the secret as `fronde secret set <name> --origin <origin>`
 `--expires 30d` for 30 days): `fronde secret list` shows it, and you use it as below. Check the
 origin on the card before you choose one of them: Fronde sends the secret only there.
 
+For a secret kept in memory (`1 h` or `24 h`), the agent gets a `secret_ref` and never reads the
+value. It can pass that `secret_ref` to `browser_type` to type the secret into a password or text
+field on an allowed browser tab, where snapshots keep the field masked.
+
 Never paste a secret in a chat message: that one goes through the model and the conversation.
 Refuse the card if you did not expect it.
 

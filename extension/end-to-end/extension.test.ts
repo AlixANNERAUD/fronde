@@ -209,7 +209,7 @@ describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, ()
     await popup.getByLabel("Code d'appairage").fill("K7QF-2MXD");
     await click("Appairer");
     await popup.getByText(`Connecté à ${node.url}`).waitFor();
-    expect(node.received[0]).toMatchObject({ type: "pair", protocol: 2, code: "K7QF-2MXD" });
+    expect(node.received[0]).toMatchObject({ type: "pair", protocol: 3, code: "K7QF-2MXD" });
   });
 
   test("acts on an origin only after the person allows it", async () => {

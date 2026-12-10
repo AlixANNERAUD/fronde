@@ -257,8 +257,9 @@ first answer wins, and the second is refused before anything is kept.
 A `secret_ref` is useless outside its conversation and to another asker, and every refusal says
 the same thing, so a guess learns nothing. Outside clients that give the same name share one
 asker (see [Security](security.md#secrets-given-in-a-card)). Starting a new conversation will
-forget its references (**planned**). No tool takes one yet (see
-[Tools](../reference/tools.md#user_secret)); the stored name is what a component can use today.
+forget its references (**planned**). `browser_type` accepts a `secret_ref` to type into a password
+or text field on an allowed browser tab (see [Tools](../reference/tools.md#user_secret)); the
+stored name is what a component uses.
 
 ## Restarts and retries
 
@@ -366,11 +367,11 @@ changes a few things:
 
 These use the same requests and cards, and are **not built yet**:
 
-- **Tools that take a `secret_ref`**: commands that read a secret from a file in threads that
-  have a shell. (Integration setup from the chat takes its secrets on its own card.) The first of them must refuse a reference in
-  a turn a sub-agent's result started, or one such a turn started, as a secret card is refused
-  there (see [Wakes](threads.md#wakes)): a reference given earlier in the conversation would
-  still work in it.
+- **More tools that take a `secret_ref`**: commands that read a secret from a file in threads that
+  have a shell (besides `browser_type`, which already takes one). (Integration setup from the chat takes its secrets on its own card.) Each such tool refuses a reference in
+  a turn a sub-agent's result started, or one such a turn started, as a secret card and
+  `browser_type` refuse it there (see [Wakes](threads.md#wakes)): a reference given earlier in the
+  conversation would still work in it.
 - **Forms by URL**: an MCP server's sign-in page, sent as a URL elicitation, shown as a link on a
   card. Today such a form is cancelled.
 - **Notifications on the phone** (Web Push, step 3): a notification for each card, with *Autoriser*

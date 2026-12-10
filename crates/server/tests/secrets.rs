@@ -162,6 +162,8 @@ const ALLOWED: &[(&str, usize)] = &[
     ("crates/server/src/browser.rs", 3),
     // Open the sealed cookie export to select cookies for the request.
     ("crates/server/src/browser/cookies.rs", 1),
+    // Send an ephemeral secret from `user_secret` to the paired browser extension's `type` command.
+    ("crates/server/src/browser/tools.rs", 1),
     // The node token in the `Authorization` header of the node's WebSocket to a central or
     // another node.
     ("crates/server/src/link.rs", 1),

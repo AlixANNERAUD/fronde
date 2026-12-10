@@ -388,12 +388,30 @@ impl SecretStore {
     /// The value behind `reference`, for a consumer acting in `scope`. A single-use secret is
     /// removed by this call. Any refusal is the same [`RefError`].
     ///
-    /// No tool takes a reference yet. The first one must refuse it in a thread's turn of wake
-    /// origin (`Assistant::turn_and_wake`), as a secret card is refused there: that turn follows
-    /// a sub-agent's text, not the owner's, and a reference given earlier in the conversation
+    /// A tool that takes a reference must refuse it in a thread's turn of wake origin
+    /// (`Assistant::turn_and_wake`), as a secret card is refused there: that turn follows a
+    /// sub-agent's text, not the owner's, and a reference given earlier in the conversation
     /// still works in it.
     pub fn take(&self, reference: &str, scope: &EphemeralScope) -> Result<SecretString, RefError> {
         self.memory.take(reference, scope)
+    }
+
+    /// Reserves the value behind `reference` for `scope`. Calling [`ReservedSecret::consume`]
+    /// removes a single-use secret; dropping without consuming releases it so a refusal before use
+    /// does not lose it.
+    pub fn reserve(
+        &self,
+        reference: &str,
+        scope: &EphemeralScope,
+    ) -> Result<ReservedSecret<'_>, RefError> {
+        let (value, once) = self.memory.reserve(reference, scope)?;
+        Ok(ReservedSecret {
+            store: self,
+            reference: reference.to_owned(),
+            value,
+            once,
+            done: false,
+        })
     }
 
     /// Forgets the secret held in memory behind `reference`; true if there was one.
@@ -480,6 +498,37 @@ pub fn parse_expiry(text: &str) -> anyhow::Result<Duration> {
             "--expires is too long: give at most {max_days}d, or leave it out to keep the secret \
              until it is removed"
         ),
+    }
+}
+
+/// An ephemeral secret held while a tool uses it. Consuming removes a single-use secret; dropping
+/// without consuming releases it so a refusal before use leaves it available.
+pub struct ReservedSecret<'a> {
+    store: &'a SecretStore,
+    reference: String,
+    value: SecretString,
+    once: bool,
+    done: bool,
+}
+
+impl ReservedSecret<'_> {
+    pub fn value(&self) -> &SecretString {
+        &self.value
+    }
+
+    pub fn consume(mut self) {
+        self.done = true;
+        if self.once {
+            self.store.memory.consume(&self.reference);
+        }
+    }
+}
+
+impl Drop for ReservedSecret<'_> {
+    fn drop(&mut self) {
+        if !self.done && self.once {
+            self.store.memory.release(&self.reference);
+        }
     }
 }
 

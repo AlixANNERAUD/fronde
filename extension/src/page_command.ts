@@ -8,6 +8,7 @@ export interface PageCommand {
   ref?: string;
   selector?: string;
   text?: string;
+  secret?: boolean;
   submit?: boolean;
 }
 

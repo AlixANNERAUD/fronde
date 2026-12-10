@@ -165,6 +165,23 @@ the history gives no reason, the entry says so.
   agent has read it yet). Evaluation: `user_secret_says_how_long_it_lasts` in
   `hub/tests/user_secret.rs` and `answers_read_as_the_owner_would_write_them` in
   `requests/src/late.rs` check that the text is sent, not that an agent obeys it.
+- 2026-12-10, `feat: type ephemeral secrets in browser_type`. Surfaces: `user.rs` `saved_secret`
+  `next` hint; `browser/tools.rs` `browser_type` description, `Type` schema fields, argument
+  refusals and wake-turn refusal; `extension/src/entrypoints/page.ts` field-kind refusal. Change:
+  `user_secret` tells the agent to pass `secret_ref` to `browser_type` to type into a password or
+  text field without reading it; `browser_type` says to give `text` or `secret_ref` (for a
+  password input, text input, or textarea), refuses both or neither, refuses `secret_ref` in a
+  wake turn (telling the agent to use it in the turn the user's next message starts), and the
+  extension refuses any element other than a password input, text input, or textarea with what
+  fields are accepted. Rationale: `browser_type` is the first tool to take `secret_ref`, so the
+  agent must know to use it instead of letting references expire unused, and refusals must name
+  what is accepted without leaking the secret. Expected: the agent passes `secret_ref` to
+  `browser_type`, chooses a password or text field, and defers secret typing after a wake turn.
+  Observed: to observe. Scope: general. Evaluation: `user_secret_returns_a_reference_not_the_value`
+  and `user_secret_says_how_long_it_lasts` in `hub/tests/user_secret.rs`,
+  `browser_type_types_secret_ref_once_without_returning_it` and
+  `browser_type_keeps_secret_ref_on_refusal_and_wake_turn` in `server/src/browser/tests.rs`, and
+  `extension/test/pages.test.ts` check the texts and refusals.
 - 2026-11-17, `83e0d92`. Surface: `threads.rs` `START_DESCRIPTION`; `guide.rs` rule. Change:
   "No secrets in `task`", "with the whole task and no secret in it". Rationale: not recorded.
   Expected: no secret is copied into a sub-agent's task. Observed: not recorded. Scope: general

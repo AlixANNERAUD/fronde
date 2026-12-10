@@ -126,4 +126,26 @@ describe("network record", () => {
       expect(pageReport(bad)).toBeUndefined();
     }
   });
+
+  test("redacts typed secrets in URLs, headers, and bodies without keeping them in the vault", () => {
+    const vault = new Vault();
+    const store = new RecordStore(vault);
+    const typed = "typed-secret value&1";
+    store.redactSecret(typed);
+    store.begin("1", 1, "POST", `${origin}/login?q=${encodeURIComponent(typed)}`, `passphrase=${new URLSearchParams([["k", typed]]).toString().slice(2)}`);
+    store.requestHeaders("1", [["x-auth-custom", typed]]);
+    store.response("1", 200, [["x-echo", typed]]);
+    store.report(1, {
+      ...report,
+      url: `${origin}/login?q=${encodeURIComponent(typed)}`,
+      response_body: JSON.stringify({ echoed: typed }),
+    }, origin);
+    const { records } = store.query();
+    const serialized = JSON.stringify(records);
+    expect(serialized).not.toContain(typed);
+    expect(serialized).not.toContain(encodeURIComponent(typed));
+    expect(serialized).toContain("{{fronde:secret}}");
+    expect(vault.lookup(origin, "secret")).toBeUndefined();
+    expect(vault.lookup(origin, "passphrase")).toBeUndefined();
+  });
 });

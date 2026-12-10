@@ -28,6 +28,7 @@ const ACCOUNT_CANARY: &str = "canary-account-token-8c1d4e";
 const USER_CANARY: &str = "canary-user-password-2d7f3a";
 /// A password typed wrong.
 const WRONG_CANARY: &str = "canary-wrong-password-7c3e5b";
+const BROWSER_CANARY: &str = "canary-browser-password-6b2e91";
 
 fn dist(file: &str) -> PathBuf {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1183,6 +1184,274 @@ async fn a_broken_config_line_never_appears() {
     assert!(out.to_text().contains("fronde check"), "{}", out.to_text());
     assert!(!out.to_text().contains(CONFIG_CANARY), "{}", out.to_text());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+
+    let scan = std::mem::take(&mut *scanner.0.lock().unwrap());
+    assert!(scan.lines > 0, "nothing was captured");
+    assert!(scan.leaked.is_empty(), "{:#?}", scan.leaked);
+    for want in &scan.wanted {
+        assert!(scan.seen.contains(want), "{want} is not in the log");
+    }
+}
+
+/// A secret given through `user_secret` and typed with `browser_type` never reaches the log at
+/// TRACE, nor the tool result.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn browser_type_secret_never_reaches_log() {
+    use fronde_agent::acp::{AgentClient, AgentSpec};
+    use fronde_agent::assistant::Connector;
+    use fronde_agent::fake::{FakeScript, fake_agent, text_chunk};
+    use fronde_protocol::{ClientMsg, Keep, Response, SecretValue, ServerMsg};
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    const WAIT: Duration = Duration::from_secs(10);
+    let _serial = SERIAL.lock().await;
+    let scanner = capture();
+    *scanner.0.lock().unwrap() = Scan {
+        secrets: vec![BROWSER_CANARY.to_owned()],
+        wanted: vec!["user_secret".to_string(), "use_tool".to_string()],
+        ..Scan::default()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let token_file = dir.path().join("mcp_token");
+    let user_file = dir.path().join("user_pass");
+    let account_file = dir.path().join("account_token");
+    fronde_hub::private::write(&token_file, MCP_CANARY).unwrap();
+    fronde_hub::private::write(&user_file, USER_CANARY).unwrap();
+    fronde_hub::private::write(&account_file, ACCOUNT_CANARY).unwrap();
+    let config: Config = toml::from_str(&format!(
+        "[server]\nlisten = \"127.0.0.1:0\"\ntoken = {{ file = {:?} }}\n\
+         [data]\ndir = {:?}\ntimezone = \"Europe/Paris\"\n\
+         [memory]\ngit = false\n\
+         [secrets]\nbackend = \"file\"\nmaster_key = {{ file = {:?} }}\n\
+         [web]\npassword = {{ file = {:?} }}\n\
+         [accounts.me]\nprovider = \"claude\"\noauth_token = {{ file = {:?} }}\n",
+        token_file.display().to_string(),
+        dir.path().join("data").display().to_string(),
+        dir.path().join("master.key").display().to_string(),
+        user_file.display().to_string(),
+        account_file.display().to_string(),
+    ))
+    .unwrap();
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let script = FakeScript {
+        updates: vec![text_chunk("Je regarde."), text_chunk(" Voilà.")],
+        pause: Some((1, gate.clone())),
+        ..FakeScript::default()
+    };
+    let seen: Arc<Mutex<Option<AgentSpec>>> = Arc::default();
+    let connector: Connector = Arc::new({
+        let seen = seen.clone();
+        move |spec: &AgentSpec, resume, events| {
+            *seen.lock().unwrap() = Some(spec.clone());
+            let (spec, script) = (spec.clone(), script.clone());
+            Box::pin(async move {
+                let (transport, _handle) = fake_agent(script);
+                AgentClient::connect(transport, &spec, resume, events).await
+            })
+        }
+    });
+    let (addr, server) = fronde::start_with(config, connector, &dir.path().join("site"))
+        .await
+        .unwrap();
+
+    let client_http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let signed_in = client_http
+        .post(format!("http://{addr}/auth/sign-in"))
+        .header("origin", format!("http://{addr}"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(format!("password={USER_CANARY}"))
+        .send()
+        .await
+        .unwrap();
+    let cookie = signed_in.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    // Create a browser pairing code and connect a fake extension.
+    let pair_page = client_http
+        .post(format!("http://{addr}/auth/browser/pair"))
+        .header("origin", format!("http://{addr}"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let marker = r#"id="fronde-pairing-code""#;
+    let start = pair_page.find(marker).unwrap() + marker.len();
+    let gt = pair_page[start..].find('>').unwrap() + start + 1;
+    let end = pair_page[gt..].find('<').unwrap() + gt;
+    let code = pair_page[gt..end].to_owned();
+
+    let (mut browser_socket, _) = tokio_websockets::ClientBuilder::new()
+        .uri(&format!("ws://{addr}/ws/browser"))
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    send_text(
+        &mut browser_socket,
+        json!({
+            "type": "pair",
+            "protocol": 3,
+            "code": code,
+            "device": {"name": "Fake browser", "browser": "firefox", "extension_version": "0.1.0"},
+        })
+        .to_string(),
+    )
+    .await;
+    let paired: serde_json::Value = serde_json::from_str(
+        &timeout(WAIT, next_text(&mut browser_socket))
+            .await
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(paired["type"], "paired");
+
+    let mut chat_socket = open_page(addr, &cookie).await;
+    for message in [
+        ClientMsg::Hello {
+            last_seq: 0,
+            log_id: None,
+            thread: None,
+        },
+        ClientMsg::Send {
+            text: "Salut".into(),
+            thread: None,
+        },
+    ] {
+        send_text(&mut chat_socket, serde_json::to_string(&message).unwrap()).await;
+    }
+    let token = timeout(WAIT, async {
+        loop {
+            if let Some(spec) = seen.lock().unwrap().clone() {
+                return secrecy::ExposeSecret::expose_secret(&spec.hub_token).to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let transport = StreamableHttpClientTransport::from_config(
+        StreamableHttpClientTransportConfig::with_uri(format!("http://{addr}/mcp"))
+            .auth_header(token),
+    );
+    let client = ().serve(transport).await.unwrap();
+
+    let ask = json!({
+        "label": "Mot de passe",
+        "reason": "Pour se connecter.",
+        "timeout_ms": 5000,
+    });
+    let secret_call = tokio::spawn({
+        let client = client.clone();
+        async move {
+            client
+                .call_tool(
+                    CallToolRequestParams::new("user_secret")
+                        .with_arguments(ask.as_object().unwrap().clone()),
+                )
+                .await
+                .unwrap()
+        }
+    });
+    let request_id = timeout(WAIT, async {
+        while let Some(text) = next_text(&mut chat_socket).await {
+            if let Ok(ServerMsg::Entry(entry)) = serde_json::from_str(&text)
+                && let fronde_protocol::Event::Request { id, .. } = entry.event
+            {
+                return id;
+            }
+        }
+        panic!("no request event");
+    })
+    .await
+    .unwrap();
+    send_text(
+        &mut chat_socket,
+        serde_json::to_string(&ClientMsg::Answer {
+            id: request_id,
+            response: Response::Secret {
+                value: SecretValue::new(BROWSER_CANARY.into()),
+                keep: Keep::Conversation,
+            },
+        })
+        .unwrap(),
+    )
+    .await;
+    let secret_result = timeout(WAIT, secret_call).await.unwrap().unwrap();
+    assert!(
+        !secret_result.is_error.unwrap_or(false),
+        "{secret_result:?}"
+    );
+    let secret_json: serde_json::Value =
+        serde_json::from_str(secret_result.content[0].as_text().unwrap().text.as_str()).unwrap();
+    let secret_ref = secret_json["result"]["secret_ref"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let type_args = json!({
+        "name": "browser_type",
+        "arguments": {"tab": 42, "ref": "e1", "secret_ref": secret_ref, "submit": true}
+    });
+    let type_call = tokio::spawn({
+        let client = client.clone();
+        async move {
+            client
+                .call_tool(
+                    CallToolRequestParams::new("use_tool")
+                        .with_arguments(type_args.as_object().unwrap().clone()),
+                )
+                .await
+                .unwrap()
+        }
+    });
+    let wire: serde_json::Value = serde_json::from_str(
+        &timeout(WAIT, next_text(&mut browser_socket))
+            .await
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(wire["action"], "type");
+    assert_eq!(wire["secret"], true);
+    assert_eq!(wire["text"], BROWSER_CANARY);
+    send_text(
+        &mut browser_socket,
+        json!({"type": "result", "id": wire["id"], "ok": true, "value": {}}).to_string(),
+    )
+    .await;
+    let type_result = timeout(WAIT, type_call).await.unwrap().unwrap();
+    assert!(!type_result.is_error.unwrap_or(false), "{type_result:?}");
+    let type_text = type_result.content[0].as_text().unwrap().text.as_str();
+    assert!(!type_text.contains(BROWSER_CANARY), "{type_text}");
+
+    gate.notify_one();
+    timeout(WAIT, async {
+        while let Some(text) = next_text(&mut chat_socket).await {
+            if text.contains("turn_ended") {
+                return;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    drop(client);
+    server.abort();
 
     let scan = std::mem::take(&mut *scanner.0.lock().unwrap());
     assert!(scan.lines > 0, "nothing was captured");

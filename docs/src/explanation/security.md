@@ -221,7 +221,10 @@ the card: one use within one hour, or any number of uses for 24 hours. Every ref
 same message, so a probe learns nothing. Expired ones are wiped at the next use of the store and
 every hour, all of them when Fronde stops. Starting a new
 conversation will forget that conversation's references (**planned**: nothing starts a new
-conversation yet). No tool takes a reference yet.
+conversation yet). `browser_type` takes a `secret_ref`, refuses it in a wake turn, consumes a
+single-use reference on a successful type only, checks the tab's origin right before typing,
+accepts only a password input, text input or textarea, masks the field in later snapshots and
+redacts the typed value from the network record.
 
 The asker is a thread's agent, in its own thread (see [Threads](#threads)), or an outside MCP
 client by the name it gave in `clientInfo`.

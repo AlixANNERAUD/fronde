@@ -1147,6 +1147,15 @@ impl Threads {
         }
     }
 
+    /// Whether `thread` is running a wake or proposal-review turn.
+    pub async fn is_wake_turn(&self, thread: ThreadId) -> bool {
+        let assistant = self.open.lock().await.get(&thread).cloned();
+        match assistant {
+            Some(assistant) => assistant.turn_and_wake().await.1,
+            None => false,
+        }
+    }
+
     /// The live hub tokens of the threads' agent processes.
     pub fn tokens(&self) -> &Tokens {
         &self.tokens

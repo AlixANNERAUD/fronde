@@ -194,14 +194,15 @@ The user picks how long the secret is kept. The result says what the agent got:
   ```json
   {"result": {"status": "saved", "lifetime": "1h", "single_use": true, "secret_ref": "sr_k3Jq…",
               "expires_at": "2026-11-17T11:00:00Z"},
-   "next": "Kept for this conversation only, … No tool accepts a secret_ref yet: …"}
+   "next": "Kept for this conversation only, … Pass secret_ref to browser_type …"}
   ```
 
-  **No tool accepts a `secret_ref` yet.** The first ones to take one will be commands that read a
-  secret from a file (**planned**); until then the reference expires unused, and the `next` says
-  so. To give a component a credential now, use `remember`, or set the component up with
-  [`integrations_request_setup`](#setting-up-an-integration), whose card takes the password
-  itself.
+  Pass `secret_ref` to [`browser_type`](#browser) to type the value into a password input, text
+  input, or textarea without reading it. A `1h` reference is consumed on a successful type only; a
+  refusal before typing does not consume it. A `secret_ref` is refused in a wake turn (see
+  [Threads](#threads)), as `user_secret` is. To give a component a credential, use `remember`, or
+  set the component up with [`integrations_request_setup`](#setting-up-an-integration), whose card
+  takes the password itself.
 
 - **Kept for an origin** (`30d` and `forever`), offered only when the call gives
   `remember: { name, origin }`. `name` is lower-case letters, digits and `_`, starting with a
@@ -532,6 +533,12 @@ thread's home without a card. Claude Code's `Agent` tool is off. The agent deleg
 
 Use `browser_tabs`, `browser_open`, `browser_navigate` and `browser_close` to work with tabs.
 Use `browser_snapshot`, `browser_click`, `browser_type` and `browser_wait` to act on a page.
+`browser_type` accepts either `text` or a `secret_ref` from [`user_secret`](#user_secret) (not
+both). With `secret_ref`, Fronde checks the tab's origin right before typing, accepts only a
+password input (`<input type="password">`), a text input (`<input type="text">`) or a
+`<textarea>`, masks the field in later snapshots (`value="***"`), redacts the typed value from
+the network record, and refuses the call in a wake turn. A wrong, expired, used or foreign
+`secret_ref` gets the same refusal, which tells the agent to ask again with `user_secret`.
 Run `fronde run browser_screenshot` or `fronde run browser_download` to save a file and print
 its path. The file tools require the command-line client. Use `browser_requests` to read
 the network record. Use `services_connect` to show a sign-in card and `services_export_cookies`

@@ -2,9 +2,9 @@ use super::*;
 use fronde_db::secret_store::Placed;
 use fronde_hub::tools::CallContext;
 use fronde_protocol::{
-    Card, ChoiceAnswer, Field, FieldValue, Outcome, RequestId, Response as CardResponse,
+    Card, ChoiceAnswer, Field, FieldValue, Outcome, RequestId, Response as CardResponse, ThreadId,
 };
-use fronde_requests::{Caller, Journal, Requests};
+use fronde_requests::{Ask, Caller, Journal, Requests};
 use futures::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
@@ -56,7 +56,7 @@ async fn browser_protocol_pairs_once_routes_results_and_revokes() {
     let (mut socket, _) = connect_async(&address).await.unwrap();
     write_frame(&mut socket, json!({"type": "future_message"})).await;
     let pair = json!({
-        "type": "pair", "protocol": 2, "code": code,
+        "type": "pair", "protocol": 3, "code": code,
         "device": {"name": "Fake browser", "browser": "firefox", "extension_version": "0.1.0"}
     });
     write_frame(&mut socket, pair.clone()).await;
@@ -173,7 +173,7 @@ async fn browser_protocol_pairs_once_routes_results_and_revokes() {
     assert!(hint.ends_with("Check the page."));
     assert!(hint.chars().count() <= 512);
 
-    let hello = json!({"type": "hello", "protocol": 2, "device_id": id, "device_token": token, "device": pair["device"]});
+    let hello = json!({"type": "hello", "protocol": 3, "device_id": id, "device_token": token, "device": pair["device"]});
     let (mut reconnect, _) = connect_async(&address).await.unwrap();
     write_frame(&mut reconnect, hello.clone()).await;
     assert_eq!(read_frame(&mut reconnect).await["type"], "welcome");
@@ -264,7 +264,7 @@ master_key = { file = "master.key" }
     write_frame(
         &mut socket,
         json!({
-            "type": "pair", "protocol": 2, "code": code,
+            "type": "pair", "protocol": 3, "code": code,
             "device": {"name": "Fake browser", "browser": "chrome", "extension_version": "0.1.0"}
         }),
     )
@@ -963,7 +963,7 @@ firefox_package = "absent.xpi"
     write_frame(
         &mut socket,
         json!({
-            "type": "pair", "protocol": 2, "code": browser.pairing_code().await.unwrap(),
+            "type": "pair", "protocol": 3, "code": browser.pairing_code().await.unwrap(),
             "device": {"name": "Fake browser", "browser": "firefox", "extension_version": "0.1.0"}
         }),
     )
@@ -991,7 +991,7 @@ firefox_package = "absent.xpi"
     let (mut socket, _) = connect_async(&address).await.unwrap();
     write_frame(
         &mut socket,
-        json!({"type": "hello", "protocol": 2, "device_id": paired["device_id"],
+        json!({"type": "hello", "protocol": 3, "device_id": paired["device_id"],
         "device_token": paired["device_token"],
         "device": {"name": "Fake browser", "browser": "firefox", "extension_version": "0.1.0"}}),
     )
@@ -1007,4 +1007,447 @@ firefox_package = "absent.xpi"
 fn a_paused_tab_tells_the_agent_to_ask_the_user() {
     let hint = Failure::rejected("paused").hint();
     assert!(hint.contains("Ask them to resume") && hint.contains("Reprendre"));
+}
+
+struct WakeThreadControl {
+    woken: Arc<AtomicBool>,
+}
+
+#[async_trait::async_trait]
+impl fronde_hub::threads::ThreadControl for WakeThreadControl {
+    async fn delegation(&self, _: ThreadId) -> Result<(), fronde_hub::threads::ThreadError> {
+        Err(fronde_hub::threads::ThreadError::NoSuchThread)
+    }
+
+    async fn providers(
+        &self,
+        _: ThreadId,
+    ) -> Result<Vec<fronde_hub::threads::ProviderModels>, fronde_hub::threads::ThreadError> {
+        Ok(Vec::new())
+    }
+
+    fn accounts(&self) -> Vec<fronde_hub::threads::AccountStatus> {
+        Vec::new()
+    }
+
+    async fn start(
+        &self,
+        _: ThreadId,
+        _: Option<u64>,
+        _: fronde_hub::threads::NewChild,
+    ) -> Result<fronde_hub::threads::Started, fronde_hub::threads::ThreadError> {
+        Err(fronde_hub::threads::ThreadError::NoSuchThread)
+    }
+
+    async fn send(
+        &self,
+        _: ThreadId,
+        _: Option<u64>,
+        _: ThreadId,
+        _: String,
+    ) -> Result<u64, fronde_hub::threads::ThreadError> {
+        Err(fronde_hub::threads::ThreadError::NoSuchThread)
+    }
+
+    async fn read(
+        &self,
+        _: ThreadId,
+        _: ThreadId,
+        _: u64,
+    ) -> Result<fronde_hub::threads::ReadThread, fronde_hub::threads::ThreadError> {
+        Err(fronde_hub::threads::ThreadError::NoSuchThread)
+    }
+
+    async fn children(
+        &self,
+        _: ThreadId,
+    ) -> Result<(Vec<fronde_hub::threads::Child>, usize), fronde_hub::threads::ThreadError> {
+        Ok((Vec::new(), 0))
+    }
+
+    async fn cancel(
+        &self,
+        _: ThreadId,
+        _: ThreadId,
+        _: Option<String>,
+    ) -> Result<bool, fronde_hub::threads::ThreadError> {
+        Ok(false)
+    }
+
+    async fn wait(
+        &self,
+        _: ThreadId,
+        _: Option<u64>,
+        _: ThreadId,
+        _: u64,
+        _: Duration,
+        _: tokio_util::sync::CancellationToken,
+    ) -> Result<fronde_hub::threads::Waited, fronde_hub::threads::ThreadError> {
+        Err(fronde_hub::threads::ThreadError::NoSuchThread)
+    }
+
+    async fn ask(
+        &self,
+        _: ThreadId,
+        ask: Ask,
+    ) -> Result<Option<fronde_requests::Waiter>, fronde_hub::threads::ThreadError> {
+        let _ = ask;
+        Ok(None)
+    }
+
+    async fn is_sub_agent(&self, _: ThreadId) -> bool {
+        false
+    }
+
+    async fn is_wake_turn(&self, _: ThreadId) -> bool {
+        self.woken.load(Ordering::Relaxed)
+    }
+}
+
+struct SecretBrowserBench {
+    _directory: tempfile::TempDir,
+    _cards: mpsc::UnboundedReceiver<(RequestId, Card)>,
+    hub: Arc<fronde_hub::Hub>,
+    browser: Arc<Browser>,
+    secrets: Arc<fronde_db::secret_store::SecretStore>,
+    woken: Arc<AtomicBool>,
+    address: String,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl SecretBrowserBench {
+    async fn start() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("fronde.toml");
+        std::fs::write(
+            &file,
+            r#"
+[server]
+token = { env = "UNUSED" }
+[data]
+dir = "data"
+timezone = "UTC"
+user = "Test"
+[memory]
+git = false
+[secrets]
+backend = "file"
+master_key = { file = "master.key" }
+"#,
+        )
+        .unwrap();
+        let configuration = fronde_hub::config::load(&file).unwrap();
+        fronde_hub::private::prepare_data_dir(&configuration.data.dir).unwrap();
+        let database = fronde_db::open(&configuration.data.dir).await.unwrap();
+        let backends = configuration.master_key_backends().unwrap();
+        let secrets = Arc::new(fronde_db::secret_store::SecretStore::new(
+            database.clone(),
+            backends,
+        ));
+        let (send, cards) = mpsc::unbounded_channel();
+        let requests = Requests::open_with(
+            database.clone(),
+            Arc::new(TestJournal(send)),
+            Some(fronde_requests::CardSecrets::new(secrets.clone())),
+        )
+        .await
+        .unwrap();
+        let woken = Arc::new(AtomicBool::new(false));
+        let threads: Arc<dyn fronde_hub::threads::ThreadControl> = Arc::new(WakeThreadControl {
+            woken: woken.clone(),
+        });
+        let hub = Arc::new(
+            fronde_hub::Hub::start(
+                configuration,
+                database.clone(),
+                vec![],
+                Some(requests),
+                Some(threads),
+                None,
+            )
+            .await
+            .unwrap(),
+        );
+        let browser = Arc::new(Browser::new(database));
+        browser.register(&hub);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("ws://{}/ws/browser", listener.local_addr().unwrap());
+        let router = browser.clone().router();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        Self {
+            _directory: directory,
+            _cards: cards,
+            hub,
+            browser,
+            secrets,
+            woken,
+            address,
+            server,
+        }
+    }
+
+    async fn pair(&self) -> FakeBrowser {
+        let code = self.browser.pairing_code().await.unwrap();
+        let (mut socket, _) = connect_async(&self.address).await.unwrap();
+        write_frame(
+            &mut socket,
+            json!({
+                "type": "pair", "protocol": PROTOCOL_VERSION, "code": code,
+                "device": {"name": "Fake browser", "browser": "firefox", "extension_version": "0.1.0"}
+            }),
+        )
+        .await;
+        assert_eq!(read_frame(&mut socket).await["type"], "paired");
+        socket
+    }
+
+    fn context(caller: Caller, topic: &str) -> CallContext {
+        CallContext {
+            caller,
+            topic: topic.into(),
+            turn: Some(1),
+            cancelled: tokio_util::sync::CancellationToken::new(),
+        }
+    }
+
+    async fn put_secret(
+        &self,
+        context: &CallContext,
+        value: &str,
+        lifetime: fronde_db::secret_store::Lifetime,
+    ) -> String {
+        let fronde_db::secret_store::Kept::Memory { reference, .. } = self
+            .secrets
+            .put(
+                context.secret_scope(),
+                None,
+                SecretString::from(value),
+                lifetime,
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("expected in-memory secret");
+        };
+        reference.as_str().to_owned()
+    }
+
+    fn call_type(
+        &self,
+        context: CallContext,
+        arguments: Value,
+    ) -> tokio::task::JoinHandle<fronde_hub::tools::ToolOutput> {
+        let hub = self.hub.clone();
+        tokio::spawn(async move {
+            hub.registry
+                .call_as(&context, "browser_type", arguments)
+                .await
+        })
+    }
+}
+
+#[tokio::test]
+async fn browser_type_types_secret_ref_once_without_returning_it() {
+    use fronde_db::secret_store::Lifetime;
+
+    const SECRET: &str = "canary-browser-secret-8f4e2a";
+    let bench = SecretBrowserBench::start().await;
+    let mut socket = bench.pair().await;
+    let context = SecretBrowserBench::context(Caller::Thread(ThreadId::MAIN), "conversation");
+    let secret_ref = bench.put_secret(&context, SECRET, Lifetime::Once).await;
+
+    let call = bench.call_type(
+        context.clone(),
+        json!({"tab": 42, "ref": "e1", "secret_ref": secret_ref, "submit": true}),
+    );
+    let wire = read_frame(&mut socket).await;
+    assert_eq!(wire["type"], "page");
+    assert_eq!(wire["action"], "type");
+    assert_eq!(wire["tab"], 42);
+    assert_eq!(wire["ref"], "e1");
+    assert_eq!(wire["text"], SECRET);
+    assert_eq!(wire["secret"], true);
+    assert_eq!(wire["submit"], true);
+    assert!(wire.get("secret_ref").is_none(), "{wire}");
+
+    write_frame(
+        &mut socket,
+        json!({"type": "result", "id": wire["id"], "ok": true, "value": {}}),
+    )
+    .await;
+    let output = call.await.unwrap();
+    assert!(!output.is_error, "{}", output.to_text());
+    assert!(!output.to_text().contains(SECRET));
+
+    // Single-use 1h reference is consumed on success and refused on reuse.
+    let reused = bench
+        .call_type(
+            context,
+            json!({"tab": 42, "ref": "e1", "secret_ref": secret_ref}),
+        )
+        .await
+        .unwrap();
+    assert!(reused.is_error);
+    let text = reused.to_text();
+    assert!(
+        text.contains("ask the user again with user_secret"),
+        "{text}"
+    );
+    assert!(!text.contains(SECRET));
+    bench.server.abort();
+}
+
+#[tokio::test]
+async fn browser_type_keeps_secret_ref_on_refusal_and_wake_turn() {
+    use fronde_db::secret_store::Lifetime;
+
+    const SECRET: &str = "canary-refusal-secret-3c91d0";
+    let bench = SecretBrowserBench::start().await;
+    let context = SecretBrowserBench::context(Caller::Thread(ThreadId::MAIN), "conversation");
+    let secret_ref = bench.put_secret(&context, SECRET, Lifetime::Once).await;
+
+    // Disconnected / unpaired browser refuses before taking the secret.
+    let no_browser = bench
+        .call_type(
+            context.clone(),
+            json!({"tab": 42, "selector": "#pw", "secret_ref": secret_ref}),
+        )
+        .await
+        .unwrap();
+    assert!(no_browser.is_error);
+    assert!(!no_browser.to_text().contains(SECRET));
+
+    let mut socket = bench.pair().await;
+
+    // Argument errors do not consume the secret.
+    for args in [
+        json!({"tab": 42, "selector": "#pw", "text": "plain", "secret_ref": secret_ref}),
+        json!({"tab": 42, "selector": "#pw"}),
+        json!({"tab": 42, "secret_ref": secret_ref}),
+    ] {
+        let invalid = bench.call_type(context.clone(), args).await.unwrap();
+        assert!(invalid.is_error);
+        assert!(!invalid.to_text().contains(SECRET));
+    }
+
+    // Wake turns refuse secret_ref without consuming it.
+    bench.woken.store(true, Ordering::Relaxed);
+    let wake_refused = bench
+        .call_type(
+            context.clone(),
+            json!({"tab": 42, "selector": "#pw", "secret_ref": secret_ref}),
+        )
+        .await
+        .unwrap();
+    assert!(wake_refused.is_error);
+    assert!(
+        wake_refused
+            .to_text()
+            .contains("started by a sub-agent's result"),
+        "{}",
+        wake_refused.to_text()
+    );
+    bench.woken.store(false, Ordering::Relaxed);
+
+    // Extension refusals before typing do not consume the single-use reference.
+    for error in [
+        json!({"code": "no_such_element", "message": "No element e1"}),
+        json!({"code": "paused"}),
+        json!({"code": "origin_not_permitted", "origin": "https://other.example"}),
+        json!({"code": "invalid_request", "message": "A secret can only be typed into a password input, a text input, or a textarea."}),
+        json!({"code": "failed", "message": "The tab left https://bank.example: take a new snapshot, then try again."}),
+    ] {
+        let call = bench.call_type(
+            context.clone(),
+            json!({"tab": 42, "selector": "#pw", "secret_ref": secret_ref}),
+        );
+        let wire = read_frame(&mut socket).await;
+        assert_eq!(wire["secret"], true);
+        write_frame(
+            &mut socket,
+            json!({"type": "result", "id": wire["id"], "ok": false, "error": error}),
+        )
+        .await;
+        let refused = call.await.unwrap();
+        assert!(refused.is_error);
+        assert!(!refused.to_text().contains(SECRET));
+    }
+
+    // After all refusals, the 1h reference still works once.
+    let call = bench.call_type(
+        context,
+        json!({"tab": 42, "selector": "#pw", "secret_ref": secret_ref}),
+    );
+    let wire = read_frame(&mut socket).await;
+    assert_eq!(wire["text"], SECRET);
+    write_frame(
+        &mut socket,
+        json!({"type": "result", "id": wire["id"], "ok": true, "value": {}}),
+    )
+    .await;
+    assert!(!call.await.unwrap().is_error);
+    bench.server.abort();
+}
+
+#[tokio::test]
+async fn browser_type_reuses_day_secret_ref_and_checks_scope() {
+    use fronde_db::secret_store::Lifetime;
+
+    const SECRET: &str = "canary-day-secret-9e12a4";
+    let bench = SecretBrowserBench::start().await;
+    let mut socket = bench.pair().await;
+    let owner = SecretBrowserBench::context(Caller::Thread(ThreadId::MAIN), "conversation");
+    let day_ref = bench
+        .put_secret(&owner, SECRET, Lifetime::For(Duration::from_secs(3600)))
+        .await;
+
+    // A foreign thread, a foreign stream, or an unknown reference gets the same refusal.
+    let foreign_thread = SecretBrowserBench::context(Caller::Thread(ThreadId(2)), "conversation");
+    let foreign_topic = SecretBrowserBench::context(Caller::Thread(ThreadId::MAIN), "thread:2");
+    let foreign_mcp = SecretBrowserBench::context(Caller::Mcp("other".into()), "conversation");
+    let mut expected_error = None;
+    for (ctx, ref_arg) in [
+        (foreign_thread, day_ref.as_str()),
+        (foreign_topic, day_ref.as_str()),
+        (foreign_mcp, day_ref.as_str()),
+        (owner.clone(), "sr_AAAAAAAAAAAAAAAAAAAAAA"),
+    ] {
+        let refused = bench
+            .call_type(
+                ctx,
+                json!({"tab": 42, "selector": "#pw", "secret_ref": ref_arg}),
+            )
+            .await
+            .unwrap();
+        assert!(refused.is_error);
+        let text = refused.to_text();
+        assert!(
+            text.contains("ask the user again with user_secret"),
+            "{text}"
+        );
+        assert!(!text.contains(SECRET));
+        if let Some(prev) = &expected_error {
+            assert_eq!(&text, prev);
+        } else {
+            expected_error = Some(text);
+        }
+    }
+
+    // Reusable reference works twice for its owner.
+    for _ in 0..2 {
+        let call = bench.call_type(
+            owner.clone(),
+            json!({"tab": 42, "selector": "#pw", "secret_ref": day_ref}),
+        );
+        let wire = read_frame(&mut socket).await;
+        assert_eq!(wire["text"], SECRET);
+        assert_eq!(wire["secret"], true);
+        write_frame(
+            &mut socket,
+            json!({"type": "result", "id": wire["id"], "ok": true, "value": {}}),
+        )
+        .await;
+        assert!(!call.await.unwrap().is_error);
+    }
+    bench.server.abort();
 }

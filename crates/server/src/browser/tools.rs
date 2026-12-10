@@ -1,5 +1,5 @@
 use super::{Browser, Connection, Failure, Setup, cookies, package::Package};
-use fronde_db::secret_store::{Placed, SecretStore, parse_expiry};
+use fronde_db::secret_store::{Placed, RefError, SecretStore, parse_expiry};
 use fronde_db::services::{self, AllowedOrigin, browser_cookies};
 use fronde_hub::Hub;
 use fronde_hub::config::is_valid_name;
@@ -12,6 +12,7 @@ use fronde_protocol::{Card, Response, ThreadId};
 use fronde_requests::{Ask, Caller, Requests, Resolution, Waiter};
 use reqwest::Url;
 use schemars::JsonSchema;
+use secrecy::ExposeSecret as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -221,7 +222,16 @@ arguments!(Snapshot {
     mode: Mode
 });
 arguments!(Click { tab: u64, r#ref: Option<String>, selector: Option<String> });
-arguments!(Type { tab: u64, r#ref: Option<String>, selector: Option<String>, text: String, submit: Option<bool> });
+arguments!(Type {
+    tab: u64,
+    r#ref: Option<String>,
+    selector: Option<String>,
+    /// Plain text to type. Give either text or secret_ref, not both.
+    text: Option<String>,
+    /// Secret reference from user_secret (sr_...). Accepted only on a password input, text input, or textarea.
+    secret_ref: Option<String>,
+    submit: Option<bool>,
+});
 arguments!(Wait { tab: u64, selector: Option<String>, text: Option<String>, timeout_ms: Option<u32> });
 arguments!(Download { tab: u64, url: Option<String>, r#ref: Option<String>, selector: Option<String>, timeout_ms: Option<u32> });
 arguments!(Record { tab: Option<u64>, after: Option<u64>, limit: Option<u32> });
@@ -298,12 +308,26 @@ impl Browser {
                 Click,
                 "click"
             ),
-            action!(
-                "browser_type",
-                "Replace the text in a field in a Fronde tab.",
-                Type,
-                "type"
-            ),
+            {
+                let browser = self.clone();
+                let secrets = secrets.clone();
+                let threads = hub.threads.clone();
+                typed_tool_with_context(
+                    "browser_type",
+                    "Replace the text in a field in a Fronde tab. Give text, or secret_ref from user_secret for a password or text field.",
+                    true,
+                    move |context, args: Type| {
+                        let browser = browser.clone();
+                        let secrets = secrets.clone();
+                        let threads = threads.clone();
+                        async move {
+                            browser
+                                .type_action(&context, secrets.as_deref(), threads.as_deref(), args)
+                                .await
+                        }
+                    },
+                )
+            },
             action!(
                 "browser_wait",
                 "Wait for a selector, text or page load in a Fronde tab.",
@@ -370,6 +394,100 @@ impl Browser {
             Ok(connection) => connection,
             Err(error) => return self.unavailable(&context.topic, error).await,
         };
+        match self.dispatch(&connection, context, request).await {
+            Ok(output) | Err(output) => output,
+        }
+    }
+
+    async fn type_action(
+        &self,
+        context: &CallContext,
+        secrets: Option<&SecretStore>,
+        threads: Option<&dyn ThreadControl>,
+        args: Type,
+    ) -> ToolOutput {
+        let secret_ref = match (args.text, args.secret_ref) {
+            (Some(text), None) => {
+                let mut request = json!({
+                    "type": "page",
+                    "action": "type",
+                    "tab": args.tab,
+                    "text": text,
+                });
+                if let Some(reference) = args.r#ref {
+                    request["ref"] = json!(reference);
+                }
+                if let Some(selector) = args.selector {
+                    request["selector"] = json!(selector);
+                }
+                if let Some(submit) = args.submit {
+                    request["submit"] = json!(submit);
+                }
+                return self.action(context, args.device.as_deref(), request).await;
+            }
+            (None, Some(secret_ref)) => secret_ref,
+            (Some(_), Some(_)) => {
+                return ToolOutput::error("Give either text or secret_ref, not both.");
+            }
+            (None, None) => {
+                return ToolOutput::error("Give either text or secret_ref.");
+            }
+        };
+        if let (Caller::Thread(thread), Some(threads)) = (&context.caller, threads)
+            && threads.is_wake_turn(*thread).await
+        {
+            return ToolOutput::error(
+                "this turn was started by a sub-agent's result (or by a turn that was), not by the user: it cannot use a secret_ref; end your turn saying what you need, and use it in the turn the user's next message starts",
+            );
+        }
+        let connection = match self.connection(args.device.as_deref()).await {
+            Ok(connection) => connection,
+            Err(error) => return self.unavailable(&context.topic, error).await,
+        };
+        if args.r#ref.as_deref().is_none_or(str::is_empty)
+            && args.selector.as_deref().is_none_or(str::is_empty)
+        {
+            return ToolOutput::error("Send \"ref\" or \"selector\".");
+        }
+        let Some(secrets) = secrets else {
+            return ToolOutput::error(RefError.to_string());
+        };
+        let reserved = match secrets.reserve(&secret_ref, &context.secret_scope()) {
+            Ok(reserved) => reserved,
+            Err(error) => return ToolOutput::error(error.to_string()),
+        };
+        let mut request = json!({
+            "type": "page",
+            "action": "type",
+            "tab": args.tab,
+            "text": reserved.value().expose_secret(),
+            "secret": true,
+        });
+        if let Some(reference) = args.r#ref {
+            request["ref"] = json!(reference);
+        }
+        if let Some(selector) = args.selector {
+            request["selector"] = json!(selector);
+        }
+        if let Some(submit) = args.submit {
+            request["submit"] = json!(submit);
+        }
+        match self.dispatch(&connection, context, request).await {
+            Ok(output) => {
+                reserved.consume();
+                output
+            }
+            // A refusal or failure releases the reservation without consuming a single-use secret.
+            Err(output) => output,
+        }
+    }
+
+    async fn dispatch(
+        &self,
+        connection: &Connection,
+        context: &CallContext,
+        request: Value,
+    ) -> Result<ToolOutput, ToolOutput> {
         let requested = Duration::from_millis(request["timeout_ms"].as_u64().unwrap_or(30_000));
         let wait = match request["action"].as_str() {
             Some("screenshot") => APPROVAL_TIME,
@@ -410,22 +528,24 @@ impl Browser {
                     .as_object_mut()
                     .and_then(|fields| fields.remove("body"))
                 else {
-                    return ToolOutput::error(Failure::Invalid.hint());
+                    return Err(ToolOutput::error(Failure::Invalid.hint()));
                 };
                 let mut output = ToolOutput::ok(value);
                 output.binary_body = Some(body.into_boxed_str());
-                output
+                Ok(output)
             }
-            Ok(value) => ToolOutput::ok(value),
+            Ok(value) => Ok(ToolOutput::ok(value)),
             Err(error)
                 if writes
                     && dispatched.load(Ordering::Relaxed)
                     && (matches!(error, Failure::Disconnected | Failure::Timeout)
                         || matches!(&error, Failure::Rejected { code, .. } if code == "timeout")) =>
             {
-                ToolOutput::error(Failure::WriteOutcomeUnknown(Box::new(error)).hint())
+                Err(ToolOutput::error(
+                    Failure::WriteOutcomeUnknown(Box::new(error)).hint(),
+                ))
             }
-            Err(error) => ToolOutput::error(error.hint()),
+            Err(error) => Err(ToolOutput::error(error.hint())),
         }
     }
 

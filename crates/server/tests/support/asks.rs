@@ -83,4 +83,8 @@ impl ThreadControl for Asks {
     async fn is_sub_agent(&self, _: ThreadId) -> bool {
         false
     }
+
+    async fn is_wake_turn(&self, _: ThreadId) -> bool {
+        false
+    }
 }

@@ -8,7 +8,12 @@ const MAX_SNAPSHOT_CHARACTERS = 200_000;
 const world = globalThis as unknown as {
   frondePage?: (command: PageCommand) => PageOutcome;
   frondeReferences?: Map<string, Element>;
+  frondeSecretFields?: WeakSet<Element>;
 };
+
+function secretFields(): WeakSet<Element> {
+  return (world.frondeSecretFields ??= new WeakSet<Element>());
+}
 
 const INTERACTIVE = "a[href],button,input,select,textarea,summary,[contenteditable=''],[contenteditable=true],[onclick]," +
   "[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch]," +
@@ -77,15 +82,23 @@ function state(element: Element): string {
   if (element.tagName === "INPUT") {
     parts.push(`type=${input.type}`);
     if (input.type === "checkbox" || input.type === "radio") parts.push(input.checked ? "checked" : "unchecked");
-    // A password never goes into a snapshot.
-    else if (input.type !== "password" && input.value) parts.push(`value=${JSON.stringify(clean(input.value))}`);
+    // A password or secret-typed field never exposes its value in a snapshot.
+    else if (input.value) {
+      parts.push(
+        input.type === "password" || secretFields().has(element)
+          ? 'value="***"'
+          : `value=${JSON.stringify(clean(input.value))}`,
+      );
+    }
   }
   if (element.tagName === "SELECT") {
     const select = element as HTMLSelectElement;
     parts.push(`value=${JSON.stringify(clean(select.selectedOptions[0]?.text))}`);
     parts.push(`options=${JSON.stringify([...select.options].slice(0, 50).map((option) => clean(option.text)))}`);
   }
-  if (element.tagName === "TEXTAREA" && input.value) parts.push(`value=${JSON.stringify(clean(input.value))}`);
+  if (element.tagName === "TEXTAREA" && input.value) {
+    parts.push(secretFields().has(element) ? 'value="***"' : `value=${JSON.stringify(clean(input.value))}`);
+  }
   if (input.disabled) parts.push("disabled");
   return parts.length ? ` ${parts.join(" ")}` : "";
 }
@@ -154,7 +167,22 @@ function find(command: { ref?: string; selector?: string }): Element | PageOutco
   };
 }
 
-function type(element: Element, text: string, submit: boolean): PageOutcome {
+function isSecretTarget(element: Element): boolean {
+  if (element instanceof HTMLInputElement) {
+    return element.type === "password" || element.type === "text";
+  }
+  return element instanceof HTMLTextAreaElement;
+}
+
+function type(element: Element, text: string, submit: boolean, secret = false): PageOutcome {
+  if (secret && !isSecretTarget(element)) {
+    return {
+      ok: false,
+      code: "invalid_request",
+      message: "A secret can only be typed into a password input, a text input, or a textarea.",
+    };
+  }
+  element.scrollIntoView({ block: "center" });
   const target = element as HTMLInputElement;
   target.focus();
   if (element instanceof HTMLSelectElement) {
@@ -170,6 +198,8 @@ function type(element: Element, text: string, submit: boolean): PageOutcome {
   } else {
     return { ok: false, code: "invalid_request", message: "This element takes no text: pick an input." };
   }
+  if (secret) secretFields().add(element);
+  else secretFields().delete(element);
   element.dispatchEvent(new Event("input", { bubbles: true }));
   element.dispatchEvent(new Event("change", { bubbles: true }));
   if (submit) {
@@ -211,11 +241,14 @@ export default defineUnlistedScript(() => {
       const link = element.closest<HTMLAnchorElement>("a[download]");
       return { ok: true, value: { href: link?.href ?? "" } };
     }
+    if (command.action === "type") {
+      return type(element, command.text ?? "", command.submit === true, command.secret === true);
+    }
     element.scrollIntoView({ block: "center" });
     if (command.action === "click") {
       (element as HTMLElement).click();
       return { ok: true, value: {} };
     }
-    return type(element, command.text ?? "", command.submit === true);
+    return { ok: false, code: "unsupported", message: "Unknown page action." };
   };
 });

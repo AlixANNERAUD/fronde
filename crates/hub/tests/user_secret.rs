@@ -288,7 +288,7 @@ async fn user_secret_returns_a_reference_not_the_value() {
         value["next"]
             .as_str()
             .unwrap()
-            .contains("No tool accepts a secret_ref yet"),
+            .contains("Pass secret_ref to browser_type"),
         "{value}"
     );
     let secret_ref = value["result"]["secret_ref"].as_str().unwrap();
@@ -434,7 +434,7 @@ async fn user_secret_says_how_long_it_lasts() {
     assert_eq!(value["result"]["single_use"], false, "{value}");
     let next = value["next"].as_str().unwrap();
     assert!(next.contains("usable more than once"), "{next}");
-    assert!(next.contains("No tool accepts a secret_ref yet"), "{next}");
+    assert!(next.contains("Pass secret_ref to browser_type"), "{next}");
 
     let remember = json!({"remember": {"name": "nextcloud", "origin": "https://cloud.example"}});
     let call = bench.call(context(), with(remember));

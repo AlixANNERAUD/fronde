@@ -96,9 +96,7 @@ summarise.
   showed you a card offering "always" earlier, whatever you answered, Fronde restarts the agent
   and resumes its session before sending the wake's prompt. This clears the permission rules
   granted through the earlier process. Fronde marks that process when it shows the card, so a
-  late answer cannot carry the permission into the wake. Fronde refuses `user_secret` on a wake and tells the agent to ask in the turn your next message starts. No tool takes a `secret_ref` yet;
-  the first one will refuse it there too, since a reference given earlier in the conversation
-  still works in that turn.
+  late answer cannot carry the permission into the wake. Fronde refuses `user_secret` on a wake and tells the agent to ask in the turn your next message starts. Tools that take a `secret_ref` (`browser_type`) refuse it there too, since a reference given earlier in the conversation still works in that turn.
 - **What it hands on.** A sub-agent's turn that a wake's turn starts (`threads_start`) or sends
   (`threads_send`) follows the same text, so it gets the same limits: its cards name the same
   sub-agent, offer only one-time options and refuse a secret, and its agent is restarted first

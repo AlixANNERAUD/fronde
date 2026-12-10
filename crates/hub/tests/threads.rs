@@ -114,6 +114,11 @@ impl ThreadControl for Recording {
         self.record("is_sub_agent");
         false
     }
+
+    async fn is_wake_turn(&self, _: ThreadId) -> bool {
+        self.record("is_wake_turn");
+        false
+    }
 }
 
 #[async_trait]

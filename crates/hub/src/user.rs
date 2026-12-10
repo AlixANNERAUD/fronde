@@ -336,7 +336,7 @@ fn saved_secret(saved: Saved) -> ToolOutput {
                 "expires_at": expires_at,
             }))
             .with_next(format!(
-                "Kept for this conversation only, usable {uses} until expires_at. No tool accepts a secret_ref yet: it expires unused. For a component's credential, ask again with remember so the owner can store it."
+                "Kept for this conversation only, usable {uses} until expires_at. Pass secret_ref to browser_type to type it into a password or text field without reading it. For a component's credential, ask again with remember so the owner can store it."
             ))
         }
         Saved::Stored {

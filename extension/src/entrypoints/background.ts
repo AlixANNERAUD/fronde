@@ -92,6 +92,7 @@ export default defineBackground(() => {
         tabs,
         gate,
         runner,
+        redactSecret: (secret) => records.redactSecret(secret),
         allowScreenshots: async ({ id }) => {
           const allowed = await approvals.ask({
             id,

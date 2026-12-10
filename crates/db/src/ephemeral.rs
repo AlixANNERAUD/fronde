@@ -83,6 +83,9 @@ struct Held {
     value: SecretString,
     expires_at: DateTime<Utc>,
     once: bool,
+    /// True while a single-use secret is being sent to a tool's target: a second call cannot
+    /// take it concurrently, and a refusal releases it back.
+    in_use: bool,
 }
 
 struct AtPlace {
@@ -136,6 +139,7 @@ impl EphemeralSecrets {
                 value,
                 expires_at,
                 once,
+                in_use: false,
             },
         );
         Ok((reference, expires_at))
@@ -144,9 +148,9 @@ impl EphemeralSecrets {
     /// The value behind `reference`, for a consumer acting in `scope`. A single-use secret is
     /// removed by this call. Any refusal is the same [`RefError`].
     ///
-    /// No tool takes a reference yet. The first one must refuse it in a thread's turn of wake
-    /// origin (`Assistant::turn_and_wake`), as a secret card is refused there: that turn follows
-    /// a sub-agent's text, not the owner's, and a reference given earlier in the conversation
+    /// A tool that takes a reference must refuse it in a thread's turn of wake origin
+    /// (`Assistant::turn_and_wake`), as a secret card is refused there: that turn follows a
+    /// sub-agent's text, not the owner's, and a reference given earlier in the conversation
     /// still works in it.
     pub fn take(&self, reference: &str, scope: &EphemeralScope) -> Result<SecretString, RefError> {
         self.take_at(reference, scope, Utc::now())
@@ -161,7 +165,7 @@ impl EphemeralSecrets {
         let mut held = self.held();
         sweep(&mut held, now);
         let entry = held.get(reference).ok_or(RefError)?;
-        if entry.scope != *scope {
+        if entry.scope != *scope || (entry.once && entry.in_use) {
             return Err(RefError);
         }
         if entry.once {
@@ -171,6 +175,52 @@ impl EphemeralSecrets {
                 .ok_or(RefError);
         }
         Ok(entry.value.clone())
+    }
+
+    /// Reads the value behind `reference` for `scope`. A single-use secret is marked in use until
+    /// [`Self::consume`] or [`Self::release`] is called, so a refusal before use does not lose it
+    /// and a concurrent call cannot take it twice. Returns the value and whether it is single use.
+    pub fn reserve(
+        &self,
+        reference: &str,
+        scope: &EphemeralScope,
+    ) -> Result<(SecretString, bool), RefError> {
+        self.reserve_at(reference, scope, Utc::now())
+    }
+
+    fn reserve_at(
+        &self,
+        reference: &str,
+        scope: &EphemeralScope,
+        now: DateTime<Utc>,
+    ) -> Result<(SecretString, bool), RefError> {
+        let mut held = self.held();
+        sweep(&mut held, now);
+        let entry = held.get_mut(reference).ok_or(RefError)?;
+        if entry.scope != *scope || (entry.once && entry.in_use) {
+            return Err(RefError);
+        }
+        if entry.once {
+            entry.in_use = true;
+        }
+        Ok((entry.value.clone(), entry.once))
+    }
+
+    /// Removes a single-use secret after its reserved use succeeded.
+    pub fn consume(&self, reference: &str) {
+        let mut held = self.held();
+        if held.get(reference).is_some_and(|entry| entry.once) {
+            held.remove(reference);
+        }
+    }
+
+    /// Releases a single-use secret reservation after a refusal or failed attempt.
+    pub fn release(&self, reference: &str) {
+        let mut held = self.held();
+        if let Some(entry) = held.get_mut(reference) {
+            entry.in_use = false;
+        }
+        sweep(&mut held, Utc::now());
     }
 
     /// Forgets every secret of `topic`, for when its conversation starts over (nothing starts a

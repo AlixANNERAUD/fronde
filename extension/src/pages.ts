@@ -14,6 +14,8 @@ export interface PageDependencies {
   runner: RunnerDependencies;
   /** Asks the person for the permission that screenshots need. */
   allowScreenshots(request: PageRequest): Promise<void>;
+  /** Registers a typed secret for redaction in the network record. */
+  redactSecret?(secret: string): void;
 }
 
 function required(value: string | undefined, field: string): string {
@@ -22,7 +24,7 @@ function required(value: string | undefined, field: string): string {
 }
 
 /** An owned tab whose current origin the person allowed. */
-async function allowedTab(request: PageRequest, { tabs, gate }: PageDependencies) {
+async function allowedTab(request: { tab?: number }, { tabs, gate }: PageDependencies) {
   const tab = await tabs.get(request.tab);
   await gate.require(originOf(tab.url));
   return tab;
@@ -32,10 +34,18 @@ async function allowedTab(request: PageRequest, { tabs, gate }: PageDependencies
 const moved = (origin: string): RequestError =>
   new RequestError("failed", `The tab left ${origin}: take a new snapshot, then try again.`);
 
-async function inPage(tab: { id: number; url: string }, command: PageCommand): Promise<Record<string, unknown>> {
+async function inPage(
+  tab: { id: number; url: string },
+  command: PageCommand,
+  dependencies: PageDependencies,
+): Promise<Record<string, unknown>> {
   const target = { tabId: tab.id };
   const origin = originOf(tab.url);
   await browser.scripting.executeScript({ target, files: ["page.js"] });
+  // Check the tab's origin right before passing command (which may carry a secret) to the page.
+  const current = await allowedTab({ tab: tab.id }, dependencies);
+  if (originOf(current.url) !== origin) throw moved(origin);
+  if (command.secret && command.text) dependencies.redactSecret?.(command.text);
   const [injected] = await browser.scripting.executeScript({
     target,
     func: (given: PageCommand, expected: string) =>
@@ -74,7 +84,7 @@ async function wait(request: PageRequest, dependencies: PageDependencies) {
       const command: PageCommand = { action: "wait" };
       if (request.selector) command.selector = request.selector;
       if (request.text) command.text = request.text;
-      if ((await inPage(tab, command))["found"]) return {};
+      if ((await inPage(tab, command, dependencies))["found"]) return {};
     } catch (error) {
       // A page that is loading takes no script, and a sign-in may pass through another site.
       const transient = !(error instanceof RequestError) || ["failed", "origin_not_permitted"].includes(error.code);
@@ -182,11 +192,11 @@ async function download(request: PageRequest, dependencies: PageDependencies) {
     if (request.selector) command.selector = request.selector;
     // A link that holds its own file needs no click. Firefox also names no referrer for the
     // download of a `data:` address, so a click could not tell it from another site's.
-    const href = String((await inPage(tab, { ...command, action: "link" }))["href"] ?? "");
+    const href = String((await inPage(tab, { ...command, action: "link" }, dependencies))["href"] ?? "");
     url = /^(data|blob):/.test(href)
       ? href
       : await dependencies.tabs.act(tab.id, () =>
-          downloadStarted(tab.url, () => inPage(tab, command), request.timeout_ms ?? DEFAULT_TIMEOUT_MS),
+          downloadStarted(tab.url, () => inPage(tab, command, dependencies), request.timeout_ms ?? DEFAULT_TIMEOUT_MS),
         );
     // The owner can have paused the tab during the click.
     await dependencies.tabs.get(tab.id);
@@ -240,9 +250,15 @@ export async function runPage(request: PageRequest, dependencies: PageDependenci
       if (request.action === "type") {
         if (request.text === undefined) throw new RequestError("invalid_request", 'Send "text".');
         command.text = request.text;
+        command.secret = request.secret === true;
         command.submit = request.submit === true;
       }
-      return request.action === "snapshot" ? inPage(tab, command) : tabs.act(tab.id, () => inPage(tab, command));
+      return request.action === "snapshot"
+        ? inPage(tab, command, dependencies)
+        : tabs.act(tab.id, async () => {
+            const current = await allowedTab(request, dependencies);
+            return inPage(current, command, dependencies);
+          });
     }
     default:
       throw new RequestError("unsupported", `Unknown page action "${request.action}": update the extension.`);

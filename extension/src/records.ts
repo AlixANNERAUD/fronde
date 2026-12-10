@@ -9,6 +9,8 @@ export const MAX_RECORDED_CHARACTERS = 256 * 1024;
 export const MAX_TOTAL_CHARACTERS = 16 * 1024 * 1024;
 /** One `requests` answer stays well under the frame limit. */
 const MAX_ANSWER_CHARACTERS = 6 * 1024 * 1024;
+const MAX_TYPED_SECRETS = 200;
+const MIN_SECRET_LENGTH = 4;
 /** Redacts and keeps no value. */
 const DISCARD: Keeper = { remember: () => undefined };
 
@@ -57,9 +59,28 @@ export class RecordStore {
   private seq = 0;
   private total = 0;
   private readonly vault: Vault;
+  private typedSecrets: string[] = [];
 
   constructor(vault: Vault) {
     this.vault = vault;
+  }
+
+  /** Remembers a typed secret in memory so future records replace it before storing or sending. */
+  redactSecret(secret: string): void {
+    if (secret.length < MIN_SECRET_LENGTH) return;
+    const candidates = new Set<string>([
+      secret,
+      encodeURIComponent(secret),
+      new URLSearchParams([["k", secret]]).toString().slice(2),
+      JSON.stringify(secret).slice(1, -1),
+    ]);
+    for (const candidate of candidates) {
+      if (candidate.length < MIN_SECRET_LENGTH) continue;
+      const existing = this.typedSecrets.indexOf(candidate);
+      if (existing >= 0) this.typedSecrets.splice(existing, 1);
+      this.typedSecrets.push(candidate);
+      if (this.typedSecrets.length > MAX_TYPED_SECRETS) this.typedSecrets.shift();
+    }
   }
 
   begin(
@@ -76,7 +97,7 @@ export class RecordStore {
       tab,
       time: Date.now(),
       method: method.toUpperCase(),
-      url: redactText(origin, url, keeper),
+      url: this.text(origin, url, keeper),
       request_headers: [],
     };
     if (body) entry.request_body = this.body(origin, body, keeper);
@@ -89,7 +110,7 @@ export class RecordStore {
   requestHeaders(requestId: string, headers: HeaderList): void {
     const kept = this.find(requestId);
     if (!kept) return;
-    kept.entry.request_headers = redactHeaders(new URL(kept.address).origin, headers, this.vault);
+    kept.entry.request_headers = this.headers(new URL(kept.address).origin, headers, this.vault);
     this.measure(kept);
   }
 
@@ -97,7 +118,7 @@ export class RecordStore {
     const kept = this.find(requestId);
     if (!kept) return;
     kept.entry.status = status;
-    kept.entry.response_headers = redactHeaders(new URL(kept.address).origin, headers, this.vault);
+    kept.entry.response_headers = this.headers(new URL(kept.address).origin, headers, this.vault);
     this.measure(kept);
   }
 
@@ -121,13 +142,13 @@ export class RecordStore {
     kept.reported = true;
     const { entry } = kept;
     if (!entry.request_headers.length) {
-      entry.request_headers = redactHeaders(origin, report.request_headers, DISCARD);
+      entry.request_headers = this.headers(origin, report.request_headers, DISCARD);
     }
     if (!entry.request_body && report.request_body) {
       entry.request_body = this.body(origin, report.request_body, keeper);
     }
     entry.status ??= report.status;
-    entry.response_headers ??= redactHeaders(origin, report.response_headers, DISCARD);
+    entry.response_headers ??= this.headers(origin, report.response_headers, DISCARD);
     if (report.response_body !== undefined) {
       entry.response_body = this.body(origin, report.response_body, keeper);
       entry.response_body.truncated ||= report.response_truncated === true;
@@ -151,6 +172,7 @@ export class RecordStore {
   clear(): void {
     this.kept = [];
     this.total = 0;
+    this.typedSecrets = [];
   }
 
   /** Counts a request that changed, then drops the oldest ones over a limit. */
@@ -168,9 +190,28 @@ export class RecordStore {
     return this.kept.findLast((kept) => kept.requestId === requestId);
   }
 
+  private redactTyped(value: string): string {
+    if (!this.typedSecrets.length || !value) return value;
+    let out = value;
+    for (const secret of [...this.typedSecrets].sort((a, b) => b.length - a.length)) {
+      out = out.replaceAll(secret, "{{fronde:secret}}");
+    }
+    return out;
+  }
+
+  private text(origin: string, value: string, keeper: Keeper): string {
+    return redactText(origin, this.redactTyped(value), keeper);
+  }
+
+  private headers(origin: string, headers: HeaderList, keeper: Keeper): HeaderList {
+    if (!this.typedSecrets.length) return redactHeaders(origin, headers, keeper);
+    const cleaned: HeaderList = headers.map(([name, value]) => [name, this.redactTyped(value)]);
+    return redactHeaders(origin, cleaned, keeper);
+  }
+
   private body(origin: string, text: string, keeper: Keeper): Body {
     // Redact first: a cut could split a secret in a way that no rule matches.
-    const redacted = redactText(origin, text, keeper);
+    const redacted = this.text(origin, text, keeper);
     return {
       text: redacted.slice(0, MAX_RECORDED_CHARACTERS),
       truncated: redacted.length > MAX_RECORDED_CHARACTERS,

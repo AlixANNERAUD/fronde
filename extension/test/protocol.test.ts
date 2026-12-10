@@ -24,6 +24,12 @@ describe("frames", () => {
     expect(parseRequest({ type: "requests", id: "1", tab: null, after: null })).toEqual({ type: "requests", id: "1" });
   });
 
+  test("accepts secret on page type and checks its type", () => {
+    const request = { type: "page", id: "1", action: "type", tab: 1, ref: "e1", text: "pw", secret: true };
+    expect(parseRequest(request)).toBe(request);
+    expect(() => parseRequest({ ...request, secret: "yes" })).toThrow('Send "secret" as boolean');
+  });
+
   test("refuses an unknown request type", () => {
     for (const type of ["reboot", "toString", "__proto__"]) {
       expect(() => parseRequest({ type, id: "1" })).toThrow(expect.objectContaining({ code: "unsupported" }));

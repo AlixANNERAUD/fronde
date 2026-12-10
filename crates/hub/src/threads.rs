@@ -254,6 +254,9 @@ pub trait ThreadControl: Send + Sync {
     /// Whether `thread` is a sub-agent's, another thread's agent having started it; an unknown
     /// thread counts as one.
     async fn is_sub_agent(&self, thread: ThreadId) -> bool;
+    /// Whether `thread` is currently running a wake or proposal-review turn, where secrets must
+    /// not be asked or used.
+    async fn is_wake_turn(&self, thread: ThreadId) -> bool;
 }
 
 #[derive(Deserialize, JsonSchema)]

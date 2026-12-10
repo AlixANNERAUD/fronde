@@ -1,6 +1,6 @@
 # Protocol between a node and the browser extension
 
-Version: 2.
+Version: 3.
 
 The extension connects to the node. The node never connects to the extension. After the extension
 authenticates, the node sends requests and the extension answers each one.
@@ -41,7 +41,7 @@ The node shows a one-time code with four groups of uppercase letters. The person
 spaces, opens the WebSocket and sends:
 
 ```json
-{"type": "pair", "protocol": 2, "code": "KMQF-TPWD-AJNH-RGCW",
+{"type": "pair", "protocol": 3, "code": "KMQF-TPWD-AJNH-RGCW",
  "device": {"name": "Firefox on Linux", "browser": "firefox", "extension_version": "0.1.0"}}
 ```
 
@@ -93,7 +93,7 @@ relays holds no such element.
 On each later connection, the extension sends:
 
 ```json
-{"type": "hello", "protocol": 2, "device_id": "d1", "device_token": "...",
+{"type": "hello", "protocol": 3, "device_id": "d1", "device_token": "...",
  "device": {"name": "...", "browser": "firefox", "extension_version": "0.1.0"}}
 ```
 
@@ -323,7 +323,7 @@ and the result is `failed`.
 | `close` | `tab` | `{}` |
 | `snapshot` | `tab`, `mode`: `text` or `accessibility` | `{"url", "title", "content", "truncated"}` |
 | `click` | `tab`, `ref` or `selector` | `{}` |
-| `type` | `tab`, `ref` or `selector`, `text`, `submit` (optional) | `{}` |
+| `type` | `tab`, `ref` or `selector`, `text`, `secret` (optional), `submit` (optional) | `{}` |
 | `wait` | `tab`, `selector` or `text` (optional), `timeout_ms` (optional) | `{}` |
 | `screenshot` | `tab` | `{"mime": "image/png", "body"}` |
 | `download` | `tab`, and `url`, `ref` or `selector`, `timeout_ms` (optional) | `{"url", "mime", "filename", "body", "truncated"}` |
@@ -332,10 +332,17 @@ and the result is `failed`.
 - `open` and `navigate` wait until the page has loaded, at most 30 seconds.
 - An `accessibility` snapshot has one line per element: role, name, state and, for elements that
   accept input, a reference such as `[e7]`. A reference stays valid until the page changes. Use it
-  as `ref`. The value of a password field is not included. A `text` snapshot is the visible text.
+  as `ref`. The value of a non-empty password field, or of a field where a secret was typed, is
+  shown as `value="***"`. A `text` snapshot is the visible text.
   `content` is at most 200,000 characters.
 - `type` replaces the content of the field. `submit` then submits its form, or presses Enter when
-  there is no form.
+  there is no form. When `secret` is `true`, neither the node nor the extension logs the message
+  or its value. The extension checks the tab's origin right before passing the value to the page,
+  refuses (`invalid_request`) any element other than a password input (`<input type="password">`),
+  a text input (`<input type="text">`) or a `<textarea>`, masks the field in later snapshots and
+  redacts the typed value from the network record (`{{fronde:secret}}`, not kept in the
+  placeholder vault). Protocol version 3 is required so older extensions that ignore unknown
+  fields cannot accept a secret `type` message.
 - `wait` waits for a CSS selector to match a visible element, or for the page text to contain
   `text`. Without either, it waits for the page to load. The default time limit is 30 seconds.
 - `screenshot` captures the visible part of the tab. The first screenshot needs the person: the
