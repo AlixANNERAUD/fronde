@@ -35,7 +35,8 @@ Each tab that Fronde opened shows a small pill in a corner of the page:
 | **En pause** | You paused the tab. | Grey `II` |
 
 A tab that Fronde neither observes nor drives has no pill, for example a sign-in tab before you
-confirm. The pill does not show on a site that you did not allow. While a request waits for
+confirm. The observe and act pills do not show on a site that you did not allow. A paused tab
+keeps its pill on every site. While a request waits for
 you, the badge shows the number of requests instead of the symbol.
 
 To stop Fronde on one tab:
