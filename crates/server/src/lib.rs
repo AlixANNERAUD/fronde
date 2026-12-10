@@ -11,6 +11,7 @@ pub use fronde_db::hardening;
 pub mod init;
 pub mod integrations;
 pub mod link;
+pub mod node;
 pub mod peers;
 pub mod reports;
 mod scheduler;
@@ -378,7 +379,7 @@ fn system_prompt(user: &str) -> String {
 
 /// Where the web interface's files are: `FRONDE_SITE_ROOT`, else where `mise run
 /// interface-build` writes them.
-fn site_root() -> PathBuf {
+pub fn default_site_root() -> PathBuf {
     std::env::var_os("FRONDE_SITE_ROOT")
         .map_or_else(|| PathBuf::from("interface/dist"), PathBuf::from)
 }
@@ -493,6 +494,17 @@ pub async fn start_with_helper(
     config: Config,
     helper: &Path,
 ) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
+    let node = start_node(config, helper, &default_site_root()).await?;
+    Ok((node.address, node.server))
+}
+
+/// [`start_with_helper`], with the web interface's files in `site_root`, as a [`node::Node`]
+/// that the caller stops.
+pub async fn start_node(
+    config: Config,
+    helper: &Path,
+    site_root: &Path,
+) -> anyhow::Result<node::Node> {
     let connector = match &config.web {
         Some(_) => {
             let mut confine = agent_confine(&config, helper)?;
@@ -525,7 +537,7 @@ pub async fn start_with_helper(
         } else {
             None
         };
-    start_with_stdio(config, connector, &site_root(), launcher, helper).await
+    start_with_stdio(config, connector, site_root, launcher, helper).await
 }
 
 /// How agents are started through `helper`, the `fronde` binary: each in its thread's
@@ -1199,7 +1211,8 @@ pub async fn start_with(
     site_root: &Path,
 ) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
     let executable = std::env::current_exe().context("cannot find the running executable")?;
-    start_with_stdio(config, connector, site_root, None, &executable).await
+    let node = start_with_stdio(config, connector, site_root, None, &executable).await?;
+    Ok((node.address, node.server))
 }
 
 async fn start_with_stdio(
@@ -1208,7 +1221,7 @@ async fn start_with_stdio(
     site_root: &Path,
     launcher: Option<Arc<dyn fronde_hub::upstream::StdioLauncher>>,
     executable: &Path,
-) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
+) -> anyhow::Result<node::Node> {
     let token = config.server.token.resolve().context("server.token")?;
     check_token(&token)?;
     config.check_web()?;
@@ -1221,7 +1234,7 @@ async fn start_with_stdio(
                     if let Some(warning) = check_password(&password, &token)? {
                         tracing::warn!("{warning}");
                     }
-                    Some(web::SignIn::new(&password, &token))
+                    Some(Arc::new(web::SignIn::new(&password, &token)))
                 }
                 None => {
                     tracing::warn!("{NO_SIGN_IN}");
@@ -1408,6 +1421,11 @@ async fn start_with_stdio(
         None => None,
     };
     let requests = chat.as_ref().map(|(_, requests, ..)| requests.clone());
+    let own_requests = requests.clone();
+    let session = chat
+        .as_ref()
+        .and_then(|(_, _, sign_in, ..)| sign_in.as_ref())
+        .map(|sign_in| node::Session(sign_in.clone()));
     let scheduler = chat.as_ref().map(|(threads, ..)| {
         let scheduler = scheduler::Scheduler::new(db.clone(), threads.clone(), timezone);
         restart_on_panic("the scheduler", RESTART_AFTER, move || {
@@ -1537,7 +1555,12 @@ async fn start_with_stdio(
             tracing::error!("http server stopped: {e}");
         }
     });
-    Ok((addr, handle))
+    Ok(node::Node {
+        address: addr,
+        server: handle,
+        requests: own_requests,
+        session,
+    })
 }
 
 #[cfg(test)]

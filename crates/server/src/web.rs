@@ -47,7 +47,7 @@ pub struct Web {
     /// `[data] user`, the name a closed card gives to who answered it.
     pub owner: String,
     /// `None` with `[web] auth = "none"`: whoever reaches the server is the user.
-    pub sign_in: Option<SignIn>,
+    pub sign_in: Option<Arc<SignIn>>,
     /// Served behind https: the cookie is `Secure`, and only https pages are Fronde's.
     pub secure_cookie: bool,
     /// `[web] mode = "simple"`: the page shows one conversation and its cards.
@@ -125,6 +125,12 @@ impl SignIn {
             tracing::error!("the wait after a wrong password failed: {error}");
         }
         Checked::Wrong
+    }
+
+    /// The cookie's value now, for a page that this process shows to the owner
+    /// ([`crate::node::Session`]).
+    pub(crate) fn session_value(&self) -> SecretString {
+        SecretString::from(self.cookie())
     }
 
     /// Whether `typed` is the password.
