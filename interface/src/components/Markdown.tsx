@@ -1,10 +1,10 @@
 // Markdown that an agent wrote: chat messages and reports. Raw HTML is dropped.
 
 import type { Element, ElementContent } from "hast";
-import { createContext, memo, useContext } from "react";
+import { createContext, memo, useContext, useEffect, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { imageHost, linkTarget } from "../model/markdown";
+import { imageHost, linkTarget, mayHaveMath } from "../model/markdown";
 import { CodeBlock } from "./CodeBlock";
 import { cn } from "./primitives";
 
@@ -90,11 +90,43 @@ const REPORT: Components = {
 
 const PLUGINS = [remarkGfm];
 
+type Math = typeof import("../model/math");
+
+/** Set once loaded, so that a later formula is drawn on its first render. */
+let math: Math | undefined;
+
+/** The math plugins for a text that needs them, once they arrived. */
+function useMath(needed: boolean): Math | undefined {
+  const [loaded, setLoaded] = useState(() => math);
+  useEffect(() => {
+    if (!needed || loaded) return;
+    let shown = true;
+    import("../model/math").then(
+      (module) => {
+        math = module;
+        if (shown) setLoaded(module);
+      },
+      // No network, or a newer build replaced the file: the formulas stay as written.
+      () => {},
+    );
+    return () => {
+      shown = false;
+    };
+  }, [needed, loaded]);
+  return needed ? loaded : undefined;
+}
+
 /** Memoized: only the message that is arriving is parsed again. */
 export const Markdown = memo(function Markdown({ text, report = false }: { text: string; report?: boolean }) {
+  const plugins = useMath(mayHaveMath(text));
   return (
     <div className={cn("markdown wrap-break-word", !report && "markdown-chat")}>
-      <ReactMarkdown skipHtml remarkPlugins={PLUGINS} components={report ? REPORT : CHAT}>
+      <ReactMarkdown
+        skipHtml
+        remarkPlugins={plugins?.remarkPlugins ?? PLUGINS}
+        rehypePlugins={plugins?.rehypePlugins}
+        components={report ? REPORT : CHAT}
+      >
         {text}
       </ReactMarkdown>
     </div>

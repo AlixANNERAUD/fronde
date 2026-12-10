@@ -164,6 +164,19 @@
 .markdown-chat h1 { font-size: 1.25rem; }
 .markdown-chat h2 { font-size: 1.125rem; }
 
+/* Math (`model/math.ts`): KaTeX draws in the text's colour. A wide formula scrolls. */
+.markdown .katex {
+  font-size: 1.1em;
+  white-space: normal;
+}
+
+.markdown .katex-display {
+  margin-block: 0.75rem;
+  padding-block: 0.25rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
 /* Code keeps the page's own colours in every bubble, which the token colours are chosen for. */
 .markdown-code {
   border: 1px solid var(--border);

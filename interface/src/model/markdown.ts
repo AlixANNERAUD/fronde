@@ -86,3 +86,11 @@ export function grammarOf(language: string | undefined, code: string): string | 
   if (language === undefined || code.length > LONGEST_HIGHLIGHTED) return undefined;
   return GRAMMARS.get(language.toLowerCase());
 }
+
+// `$…$` by the rules of `math.ts`, `$$`, or a `math` fence.
+const MATH = /\$\$|\$(?!\s)(?:\\[\s\S]|[^$\\])+?(?<!\s)\$(?![\p{L}\p{N}])|(```|~~~)[ \t]*math\b/u;
+
+/** Whether the text may hold math, which is what loads KaTeX. */
+export function mayHaveMath(text: string): boolean {
+  return MATH.test(text);
+}

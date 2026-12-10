@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import ReactMarkdown from "react-markdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Item } from "../model/chat";
+import { mayHaveMath } from "../model/markdown";
+import { quotable, rangeText } from "../model/quote";
 import type { Send } from "../page";
 import { Markdown } from "./Markdown";
 import { RowView } from "./Rows";
@@ -155,5 +157,98 @@ describe("Markdown of an agent", () => {
     owner.unmount();
     const parent = render(<RowView item={{ kind: "user", text: "**a**", by: "Budget" }} open send={send} />);
     expect(parent.container.querySelector("strong")?.textContent).toBe("a");
+  });
+});
+
+describe("math in an agent's Markdown", () => {
+  /** Rendered once KaTeX has arrived. */
+  async function formulas(...lines: string[]) {
+    const container = message(...lines);
+    await waitFor(() => expect(container.querySelector(".katex, .katex-error")).toBeTruthy());
+    return container;
+  }
+
+  const sources = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll("annotation"), (annotation) => annotation.textContent?.trim());
+
+  it("leaves prices and shell variables as text", () => {
+    for (const text of [
+      "Ça coûte $5 et $10.",
+      "De $5/$10 à ($20-$30).",
+      "Ajoute $HOME/bin:$PATH.",
+      "Un seul $ ne fait rien, ni 5$ et 10$.",
+    ]) {
+      const { container } = render(<Markdown text={text} />);
+      expect(container.textContent?.trim()).toBe(text);
+      expect(mayHaveMath(text), text).toBe(false);
+    }
+  });
+
+  it("renders inline and displayed formulas", async () => {
+    const container = await formulas(
+      "Soit $x^2$ et $$y$$ ici.",
+      "",
+      "$$",
+      "\\int_0^1 f",
+      "$$",
+      "",
+      "$$e=mc^2$$",
+      "",
+      "```math",
+      "a+b",
+      "```",
+    );
+    expect(sources(container)).toEqual(["x^2", "y", "\\int_0^1 f", "e=mc^2", "a+b"]);
+    expect(container.querySelectorAll(".katex-display")).toHaveLength(3);
+  });
+
+  it("keeps prices and code beside a formula", async () => {
+    const container = await formulas("Pour $5, mets $HOME puis `echo $PATH` : $n$ fois, soit $10.");
+    expect(sources(container)).toEqual(["n"]);
+    expect(container.querySelector("code")?.textContent).toBe("echo $PATH");
+    expect(container.textContent).toContain("Pour $5, mets $HOME puis");
+    expect(container.textContent).toContain("soit $10.");
+  });
+
+  it("makes no link, image or HTML of a formula", async () => {
+    const container = await formulas(
+      "$\\href{javascript:alert(1)}{x}$ $\\url{https://evil.example}$ $\\includegraphics{https://evil.example/a.png}$",
+      "",
+      "$\\htmlData{x=1}{y}$",
+    );
+    expect(container.querySelector("a, img, [data-x]")).toBeNull();
+  });
+
+  it("shows a malformed or hostile formula as its source", async () => {
+    const container = await formulas("$\\frac{1}{$", "", "$\\def\\a{\\a\\a}\\a$");
+    const errors = Array.from(container.querySelectorAll(".katex-error"), (error) => error.textContent);
+    expect(errors).toEqual(["\\frac{1}{", "\\def\\a{\\a\\a}\\a"]);
+  });
+
+  it("shows a formula still arriving as its source", async () => {
+    const view = render(<Markdown text={"Voici $$\n\\frac{1}"} />);
+    view.rerender(<Markdown text={"Voici :\n\n$$\n\\frac{1}{"} />);
+    await waitFor(() => expect(view.container.querySelector(".markdown-code")).toBeTruthy());
+    expect(view.container.querySelector(".markdown-code code")?.textContent).toBe("$$\n\\frac{1}{");
+    expect(view.container.querySelector(".katex, .katex-error")).toBeNull();
+    view.rerender(<Markdown text={"Voici :\n\n$$\n\\frac{1}{2}\n$$"} />);
+    expect(view.container.querySelector(".katex-display")).toBeTruthy();
+    view.rerender(<Markdown text={"Soit $\\frac{1}{"} />);
+    expect(view.container.textContent).toContain("Soit $\\frac{1}{");
+  });
+
+  it("quotes a formula as its source, whole", async () => {
+    const container = await formulas("Soit $x^2$ ici.");
+    const range = document.createRange();
+    const letter = container.querySelector(".katex-html .mord")!.firstChild!;
+    range.setStart(container.querySelector("p")!.firstChild!, 0);
+    range.setEnd(letter, 1);
+    container.firstElementChild!.setAttribute("data-quotable", "");
+    const selection = document.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const found = quotable(selection)!;
+    expect(rangeText(found.range)).toBe("Soit $x^2$");
+    selection.removeAllRanges();
   });
 });

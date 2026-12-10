@@ -444,6 +444,8 @@ from a web page or an e-mail, so the page limits what it can do:
 - A chat message never loads an image: the address could carry data to its server. The image
   shows as a link with its description and its host. A report does load `https` images (see
   [Read reports](../how-to/read-reports.md)).
+- A [formula](../how-to/read-reports.md#math) makes no link, image or HTML (KaTeX `trust` is off),
+  and its sizes, macro expansions and length are bounded, so that it cannot freeze the page.
 
 Your own messages show as you typed them, but for their [quotes](../how-to/quote-a-reply.md). A message that another thread or client wrote, such
 as a sub-agent's task, is rendered as Markdown. Request cards show their text as it is.
