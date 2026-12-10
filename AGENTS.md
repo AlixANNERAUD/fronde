@@ -105,6 +105,9 @@ is ignored and runs only by hand, with `CLAUDE_CODE_OAUTH_TOKEN` set (the agent 
 - Durable structured state lives in the one database, `fronde.db`, through SeaORM; raw SQL only
   for FTS5. A schema change is a new migration, never an edit of a pushed one, followed by
   `mise run entities`: entities are generated, never edited by hand.
+  Until the first release, breaking changes are allowed: no code to convert or read old data,
+  old logs, old configuration or old messages between the node, the interface and the
+  extension. A migration only changes the schema; it does not carry old rows over.
   The bundled SQLite is held at `libsqlite3-sys` 0.37 by sqlx-sqlite, so `deny.toml` ignores
   RUSTSEC-2026-0459: drop that ignore as soon as a sqlx release accepts 0.39.
   It also ignores the zbus 5 sub-crates flagged unmaintained (RUSTSEC-2026-0370 to 0372), which
