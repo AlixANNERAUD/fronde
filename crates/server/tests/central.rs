@@ -106,7 +106,7 @@ async fn the_owner_chats_with_their_node_through_the_central() {
 
     let cookie = sign_in(central, &password).await;
     let (node_address, _server) = timeout(
-        WAIT,
+        START,
         fronde::start_with(config, fake_connector(), &site(&node_directory, INDEX)),
     )
     .await
@@ -265,7 +265,7 @@ async fn a_central_table_that_was_written_before_keeps_working() {
 
     let cookie = sign_in(central, &password).await;
     let (_, _server) = timeout(
-        WAIT,
+        START,
         fronde::start_with(config, fake_connector(), &site(&node_directory, INDEX)),
     )
     .await

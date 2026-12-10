@@ -18,6 +18,8 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 pub const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 pub const WAIT: Duration = Duration::from_secs(20);
+/// A node's start opens its database and derives its keys: slow on a loaded machine.
+pub const START: Duration = Duration::from_secs(90);
 
 pub type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 

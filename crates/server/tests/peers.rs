@@ -40,7 +40,7 @@ async fn start(config: &Path, index: &str) -> Node {
     let directory = config.parent().unwrap();
     let loaded = fronde_hub::config::load(config).unwrap();
     let (address, server) = timeout(
-        WAIT,
+        START,
         fronde::start_with(loaded, fake_connector(), &site(directory, index)),
     )
     .await
