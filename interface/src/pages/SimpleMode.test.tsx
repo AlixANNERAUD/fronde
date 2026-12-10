@@ -32,6 +32,8 @@ const hello = (thread: number): ServerMsg => ({
 const SEVERAL: ServerMsg = {
   type: "threads",
   threads: [summary(1, "Fronde", "09:00"), summary(2, "Budget de novembre", "11:00", { open_requests: 1 })],
+  // Providers to choose from: the simple mode still shows no picker and no model label.
+  providers: [{ id: "claude", name: "Claude", models: [{ id: "opus", name: "Opus" }] }],
 };
 
 const USAGE: ServerMsg = {
@@ -68,6 +70,8 @@ describe("the simple mode", () => {
     await receive(hello(2), SEVERAL, CARD);
     expect(screen.getByRole("button", { name: "Autoriser une fois" })).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Fournisseur" })).toBeNull();
+    expect(screen.queryByText(/modèle par défaut/i)).toBeNull();
   });
 
   it("shows one conversation: no thread list, no new thread, no meter", async () => {
