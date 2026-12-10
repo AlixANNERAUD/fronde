@@ -671,7 +671,7 @@ impl AgentClient {
         let request = PromptRequest::new(self.session_id.clone(), blocks);
         // A cancel that came after the previous turn ended is not about this one.
         self.permissions.end_turn();
-        self.steps.start_turn().await;
+        self.steps.start_turn();
         let response = self
             .connection
             .send_request(request)

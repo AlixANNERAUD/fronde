@@ -1422,6 +1422,8 @@ async fn start_with_stdio(
     if let Some(key) = &key {
         fronde_db::secrets::upgrade_key_check(&db, key).await?;
     }
+    // Opened once, with the key just loaded, to be kept out of the agents' logs.
+    secrets.read_sealed(key.as_deref()).await?;
     // Read once, here: a new token comes with `fronde link`, which asks for a restart.
     let targets: Vec<Arc<link::Target>> = link::targets(&config, &db, key.as_deref())
         .await?
@@ -1510,7 +1512,6 @@ async fn start_with_stdio(
             // What the log of an agent's turn must not show, beside the tokens it gets.
             let held = Held {
                 configured: config.configured_secrets().into(),
-                env: agent.env.values().cloned().collect(),
                 store: Some(secrets.clone()),
             };
             let spec = AgentSpec {
@@ -1659,6 +1660,7 @@ async fn start_with_stdio(
                     simple,
                     attachment_size,
                     database: db.clone(),
+                    secrets: secrets.clone(),
                     settings: settings.clone(),
                     signed_out: Default::default(),
                     relayed: true,
@@ -1685,6 +1687,7 @@ async fn start_with_stdio(
                 simple,
                 attachment_size,
                 database: db,
+                secrets: secrets.clone(),
                 settings,
                 signed_out: Default::default(),
                 relayed: false,

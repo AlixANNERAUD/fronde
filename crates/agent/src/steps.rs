@@ -113,9 +113,8 @@ impl Steps {
         self.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Forgets the last turn, and reads the stored secrets again.
-    pub(crate) async fn start_turn(&self) {
-        self.held.reload().await;
+    /// Forgets the last turn.
+    pub(crate) fn start_turn(&self) {
         *self.turn() = Turn::default();
     }
 
@@ -707,7 +706,7 @@ mod tests {
                 if text.chars().count() == 9 + 1 && text.ends_with('…')
         ));
         assert_eq!(steps.events(thought("encore")), []);
-        steps.start_turn().await;
+        steps.start_turn();
         assert_eq!(
             steps.events(thought("encore")),
             [AgentEvent::Thought {

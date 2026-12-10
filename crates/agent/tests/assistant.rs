@@ -286,19 +286,27 @@ fn asking() -> FakeScript {
     }
 }
 
-/// A command and its output keep none of what Fronde holds: a secret that another process
-/// stored, one typed after the agent started, a value of `[agent] env`.
+/// A command and its output keep none of what Fronde holds: a secret sealed before the start,
+/// one sealed and one typed after the agent started, a value the configuration names.
 #[tokio::test]
 async fn secrets_fronde_holds_never_reach_the_log() {
-    const STORED: &str = "stored-canary-value";
+    const SEALED: &str = "sealed-canary-value";
+    const SET: &str = "set-canary-value";
     const TYPED: &str = "typed-canary-value";
-    const ENV: &str = "env-canary-value";
+    const NAMED: &str = "named-canary-value";
     let dir = tempfile::tempdir().unwrap();
     let db = fronde_db::open(dir.path()).await.unwrap();
-    let key_file = dir.path().join("master.key");
-    let store = |db| Arc::new(SecretStore::new(db, Backends::file(key_file.clone())));
-    let (own, other) = (store(db.clone()), store(db));
-    let shown = format!("{STORED} {TYPED} {ENV}");
+    let backends = Backends::file(dir.path().join("master.key"));
+    // Stored while no node ran.
+    SecretStore::new(db.clone(), backends.clone())
+        .seal("before", "https://api.example", &SEALED.into(), None)
+        .await
+        .unwrap();
+    let store = Arc::new(SecretStore::new(db.clone(), backends.clone()));
+    let key = backends.load(&db).await.unwrap();
+    store.read_sealed(key.as_deref()).await.unwrap();
+
+    let shown = format!("{SEALED} {SET} {TYPED} {NAMED}");
     let script = FakeScript {
         updates: vec![
             SessionUpdate::ToolCall(
@@ -318,9 +326,8 @@ async fn secrets_fronde_holds_never_reach_the_log() {
     let (connector, _fakes) = fake_connector(script, None);
     let spec = AgentSpec {
         held: Held {
-            env: vec![ENV.to_owned()].into(),
-            store: Some(own.clone()),
-            ..Held::default()
+            configured: vec![NAMED.into()].into(),
+            store: Some(store.clone()),
         },
         ..spec()
     };
@@ -328,15 +335,16 @@ async fn secrets_fronde_holds_never_reach_the_log() {
     assistant.send("Salut".into()).await;
     let first = wait_for_turns(&assistant, 1).await.len();
 
-    other
-        .seal("api", "https://api.example", &STORED.into(), None)
+    store
+        .seal("after", "https://api.example", &SET.into(), None)
         .await
         .unwrap();
     let scope = EphemeralScope {
         topic: TOPIC.into(),
         asker: "assistant".into(),
     };
-    own.put(scope, None, TYPED.into(), Lifetime::Once)
+    store
+        .put(scope, None, TYPED.into(), Lifetime::Once)
         .await
         .unwrap();
     assistant.send("Encore".into()).await;
@@ -354,7 +362,7 @@ async fn secrets_fronde_holds_never_reach_the_log() {
             _ => None,
         })
         .expect("a finished call");
-    let redacted = "<secret> <secret> <agent env>";
+    let redacted = "<secret> <secret> <secret> <secret>";
     assert_eq!(finished.0, &format!("echo {redacted}"));
     assert_eq!(
         finished.1.command.as_deref(),

@@ -589,7 +589,7 @@ async fn forget_stored(web: &Web, secret: &Secret, origin: &str) -> anyhow::Resu
             .iter()
             .any(|s| s.name == *stored && s.origin == origin)
     {
-        secrets::remove(&web.database, secrets::SOURCES, stored).await?;
+        web.secrets.remove(stored).await?;
     }
     Ok(())
 }
@@ -933,16 +933,7 @@ async fn set_token(
              fronde.toml."
         )));
     }
-    let backends = settings.config.master_key_backends()?;
-    secrets::store(
-        &web.database,
-        &backends,
-        secrets::SOURCES,
-        &stored,
-        &claude,
-        &value,
-    )
-    .await?;
+    web.secrets.seal(&stored, &claude, &value, None).await?;
     tracing::info!("the settings page stored the token of the account {name}");
     Ok(StatusCode::NO_CONTENT)
 }

@@ -12,17 +12,15 @@ use std::sync::Arc;
 pub const MIN_REDACTED: usize = 6;
 
 const SECRET: &str = "<secret>";
-const AGENT_ENV: &str = "<agent env>";
 /// Headers of a service's credential that say where a request comes from, not who sends it.
 const PUBLIC_HEADERS: [&str; 4] = ["host", "origin", "referer", "x-requested-with"];
 
 /// What Fronde holds besides the tokens that each agent gets.
 #[derive(Clone, Default)]
 pub struct Held {
-    /// The values the configuration names in a file or a variable.
+    /// The values the configuration names in a file or a variable. Its literal values, `[agent]
+    /// env` among them, are no secrets.
     pub configured: Arc<[SecretString]>,
-    /// The values of `[agent] env`.
-    pub env: Arc<[String]>,
     /// The secrets of cards, of services and of `fronde secret`.
     pub store: Option<Arc<SecretStore>>,
 }
@@ -31,20 +29,8 @@ impl fmt::Debug for Held {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Held")
             .field("configured", &self.configured.len())
-            .field("env", &self.env.len())
             .field("store", &self.store.is_some())
             .finish()
-    }
-}
-
-impl Held {
-    /// Reads the sealed secrets again, for those that another process stored or removed.
-    pub(crate) async fn reload(&self) {
-        if let Some(store) = &self.store
-            && let Err(error) = store.reload_sealed().await
-        {
-            tracing::warn!("cannot read the stored secrets to keep them out of the log: {error:#}");
-        }
     }
 }
 
@@ -58,9 +44,6 @@ impl Needles {
     pub(crate) fn collect(&mut self, given: &[(SecretString, &'static str)], held: &Held) {
         for (token, placeholder) in given {
             self.add(token.expose_secret(), placeholder);
-        }
-        for value in held.env.iter() {
-            self.add(value, AGENT_ENV);
         }
         let stored = held.store.iter().flat_map(|store| store.values());
         for value in held.configured.iter().cloned().chain(stored) {

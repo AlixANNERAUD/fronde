@@ -55,6 +55,8 @@ pub struct Web {
     /// `[web] attachment_size`: the most bytes one file sent with a message may have.
     pub attachment_size: u64,
     pub database: fronde_db::DatabaseConnection,
+    /// The node's one secret store: what the page stores or removes goes through it.
+    pub secrets: Arc<fronde_db::secret_store::SecretStore>,
     /// The settings page's accounts, schedules and password.
     pub settings: Arc<crate::settings::Settings>,
     /// Signalled at each sign-out: every socket closes, and reconnects only with the cookie.

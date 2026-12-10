@@ -368,3 +368,47 @@ async fn reserve_consumes_only_a_sent_secret_and_blocks_concurrent_use() {
         CANARY
     );
 }
+
+async fn seal(store: &SecretStore, name: &str, value: &str, lifetime: Option<Duration>) {
+    let value = SecretString::from(value);
+    store.seal(name, ORIGIN, &value, lifetime).await.unwrap();
+}
+
+/// What a log must not show follows the store: what was sealed before it is read once with the
+/// key, then each write and each expiry. What another process stores shows at the next read.
+#[tokio::test]
+async fn values_follow_what_this_store_seals_and_removes() {
+    let bench = bench().await;
+    let other = SecretStore::new(bench.db.clone(), bench.backends.clone());
+    let values = |store: &SecretStore| {
+        let mut values: Vec<String> = store
+            .values()
+            .iter()
+            .map(|value| value.expose_secret().to_owned())
+            .collect();
+        values.sort();
+        values
+    };
+    seal(&other, "before", "sealed-before", None).await;
+    assert_eq!(values(&bench.store), Vec::<String>::new());
+    let key = bench.backends.load(&bench.db).await.unwrap();
+    bench.store.read_sealed(key.as_deref()).await.unwrap();
+    assert_eq!(values(&bench.store), ["sealed-before"]);
+
+    seal(&bench.store, "before", "replaced", None).await;
+    seal(&bench.store, "after", "set-after", Some(DAY * 2)).await;
+    seal(&other, "elsewhere", "stored-elsewhere", None).await;
+    assert_eq!(values(&bench.store), ["replaced", "set-after"]);
+
+    assert!(bench.store.remove("before").await.unwrap());
+    // A second is the shortest a sealed secret's end can be told apart from now.
+    seal(
+        &bench.store,
+        "after",
+        "set-after",
+        Some(Duration::from_secs(1)),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(values(&bench.store), Vec::<String>::new());
+}

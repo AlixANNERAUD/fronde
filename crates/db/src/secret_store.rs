@@ -19,6 +19,7 @@ use anyhow::{Context as _, bail, ensure};
 use chrono::{DateTime, SubsecRound as _, Utc};
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use secrecy::SecretString;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -159,10 +160,13 @@ impl Placing<'_> {
                 self.store
                     .memory
                     .place(place.scope, place.name, origin, value.clone(), end);
+                // The write deleted the sealed row.
+                self.store.forget_sealed(place.scope, place.name);
             }
             _ => {
                 self.store.memory.unplace(place.scope, place.name);
-                self.store.sealed().push(value.clone());
+                self.store
+                    .know(place.scope, place.name, value.clone(), self.expires_at);
             }
         }
     }
@@ -281,9 +285,15 @@ pub struct SecretStore {
     memory: EphemeralSecrets,
     /// Held by one [`Placing`] at a time, so that the database and the memory agree.
     placing: tokio::sync::Mutex<()>,
-    /// The values of the sealed secrets, as last read or since written here, for
-    /// [`SecretStore::values`].
-    sealed: Mutex<Vec<SecretString>>,
+    /// The sealed secrets this process knows, by scope and name, for [`SecretStore::values`]:
+    /// read by [`SecretStore::read_sealed`], then followed write by write.
+    sealed: Mutex<HashMap<(String, String), Known>>,
+}
+
+/// A sealed secret's value, and when it ends.
+struct Known {
+    value: SecretString,
+    expires_at: Option<DateTime<Utc>>,
 }
 
 impl SecretStore {
@@ -297,34 +307,53 @@ impl SecretStore {
         }
     }
 
-    fn sealed(&self) -> MutexGuard<'_, Vec<SecretString>> {
+    fn sealed(&self) -> MutexGuard<'_, HashMap<(String, String), Known>> {
         self.sealed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Every value this process holds or knows sealed, of every scope: for what must keep them
-    /// out of a log. A sealed secret that another process stored shows after
-    /// [`SecretStore::reload_sealed`].
+    /// Every value this process holds in memory or knows sealed, of every scope: for what must
+    /// keep them out of a log. A sealed secret that another process stores shows at the next
+    /// [`SecretStore::read_sealed`].
     pub fn values(&self) -> Vec<SecretString> {
+        let now = Utc::now();
         let mut values = self.memory.values();
-        values.extend(self.sealed().iter().cloned());
+        values.extend(
+            self.sealed()
+                .values()
+                .filter(|known| known.expires_at.is_none_or(|at| at > now))
+                .map(|known| known.value.clone()),
+        );
         values
     }
 
-    /// Opens every sealed secret again. One that expired or does not open is left out.
-    pub async fn reload_sealed(&self) -> anyhow::Result<()> {
-        let rows = secrets::load_all(&self.db).await?;
-        let values = if rows.is_empty() {
-            Vec::new()
-        } else {
-            let key = self
-                .backends
-                .load(&self.db)
-                .await?
-                .context("The master key is missing.")?;
-            rows.iter().filter_map(|row| row.open(&key).ok()).collect()
+    /// Opens every sealed secret with `key`, once, at start: `None` when there is no master key,
+    /// so nothing is sealed. One that expired or does not open is left out. No key is loaded
+    /// here, nor later: a keychain would ask to be unlocked.
+    pub async fn read_sealed(&self, key: Option<&MasterKey>) -> anyhow::Result<()> {
+        let Some(key) = key else {
+            return Ok(());
         };
-        *self.sealed() = values;
+        for row in secrets::load_all(&self.db).await? {
+            if let Ok(value) = row.open(key) {
+                self.know(&row.scope, &row.name, value, row.expires_at);
+            }
+        }
         Ok(())
+    }
+
+    fn know(
+        &self,
+        scope: &str,
+        name: &str,
+        value: SecretString,
+        expires_at: Option<DateTime<Utc>>,
+    ) {
+        let place = (scope.to_owned(), name.to_owned());
+        self.sealed().insert(place, Known { value, expires_at });
+    }
+
+    fn forget_sealed(&self, scope: &str, name: &str) {
+        self.sealed().remove(&(scope.to_owned(), name.to_owned()));
     }
 
     /// Prepares a write of secrets that live `lifetime` from now, or until removed: more than
@@ -351,9 +380,10 @@ impl SecretStore {
         &self.db
     }
 
-    /// Forgets what is held in memory at `place`.
+    /// Forgets what was at `place`, in memory or sealed, once it is removed.
     pub(crate) fn unplace(&self, place: Place<'_>) {
         self.memory.unplace(place.scope, place.name);
+        self.forget_sealed(place.scope, place.name);
     }
 
     /// Keeps `value` for `lifetime`: in memory for `scope` when it ends within
@@ -411,7 +441,7 @@ impl SecretStore {
             expires_at,
         )
         .await?;
-        self.sealed().push(value.clone());
+        self.know(SOURCES, name, value.clone(), expires_at);
         Ok(Seal {
             expires_at,
             key,
@@ -504,7 +534,9 @@ impl SecretStore {
     /// Removes the sealed secret `name`; true if there was one that had not expired.
     pub async fn remove(&self, name: &str) -> anyhow::Result<bool> {
         secrets::purge_expired(&self.db).await?;
-        secrets::remove(&self.db, SOURCES, name).await
+        let removed = secrets::remove(&self.db, SOURCES, name).await?;
+        self.forget_sealed(SOURCES, name);
+        Ok(removed)
     }
 }
 

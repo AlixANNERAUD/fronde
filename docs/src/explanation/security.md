@@ -52,9 +52,9 @@ stay in free pages of the database file until SQLite reuses them. A component th
 keeps the value that it read, also after the secret expires.
 
 A stored secret is used only as a component's credential, `{ stored = "name" }` in
-`[[sources.credentials]]`; the configuration refuses it anywhere else. Rows are read still sealed,
-and a value is opened only when a component that names it is prepared, just before it loads, and
-only when the origin the secret was stored for is the credential's origin, both normalised. A
+`[[sources.credentials]]`; the configuration refuses it anywhere else. For a component, rows are
+read still sealed, and a value is opened only when a component that names it is prepared, just
+before it loads, and only when the origin the secret was stored for is the credential's origin, both normalised. A
 secret stored for one origin is never sent to another, even when the configuration names it for
 one: the component is refused with the command that stores it for the right origin. The opened
 value goes to the component's gate, which adds it to requests for that origin; the component
@@ -171,7 +171,13 @@ A component's `Authorization` header is built by the gate for each request, mark
 
 The master key is read when a component that names a stored secret starts, used to open that
 secret and dropped (zeroed) once the component is prepared; nothing kept for the whole run holds
-it. `fronde serve` also reads it once at start, to check it, and drops it.
+it. `fronde serve` also reads it once at start, to check it and to open every sealed secret, and
+drops it.
+
+Fronde keeps the values of the sealed secrets in memory for the whole run, so that it can keep
+them out of the conversation log (see
+[What the log keeps of a turn](#what-the-log-keeps-of-a-turn)). It forgets one when it removes
+it or when it expires.
 
 Some plain copies remain:
 
@@ -485,24 +491,27 @@ output, or the thinking, it replaces each secret that Fronde holds:
 | --- | --- | --- |
 | The hub token of the agent and the sign-in token of its account | `<hub token>`, `<sign-in token>` | When the agent starts |
 | Secrets that the configuration names with `{ file = "…" }` or `{ env = "…" }`, the master key's included | `<secret>` | When Fronde starts |
-| Values of `[agent] env` | `<agent env>` | When Fronde starts |
 | Secrets held in memory: typed in a card, or a service's credential kept for 24 hours or less | `<secret>` | At each update from the agent |
-| Secrets sealed in `fronde.db`: `fronde secret set`, cards, service credentials and browser cookies, provider and link tokens | `<secret>` | At the start of each turn, and when this Fronde stores one |
+| Secrets sealed in `fronde.db`: `fronde secret set`, cards, service credentials and browser cookies, provider and link tokens | `<secret>` | When Fronde starts, then at each one that Fronde stores or removes while it runs, and at its expiry |
 
 - A value shorter than 6 characters stays: replacing it would wipe ordinary words.
 - Every occurrence of a value is replaced, also where it is not used as a secret. For example,
-  a path in `[agent] env` is replaced in every command that names it.
+  a password that is an ordinary word is replaced everywhere.
+- A literal value in the configuration, such as one of `[agent] env`, stays: secrets never
+  appear there.
 - Inside a service's credential, Fronde also recognises each header value, the token after
   `Bearer`, `Basic` or `token`, and each cookie value. It leaves the `Host`, `Origin`,
   `Referer` and `X-Requested-With` headers.
-- A single-use secret that a command consumed stays replaced until the end of its turn.
+- A single-use secret that a command consumed, or a secret removed during a turn, stays
+  replaced until the end of that turn.
 
 Fronde recognises exact copies only. The log keeps in clear:
 
 - a secret that Fronde never held, such as a password that the agent read from a file, or the
   sign-in files that Codex and Antigravity keep for themselves;
 - an encoded, cut or reworded copy of a secret, such as its Base64 or URL-encoded form;
-- a secret that another process stored (`fronde secret set`) during the running turn;
+- a secret that another process stores while Fronde runs, such as with `fronde secret set`.
+  Fronde does not open the master key again for it, and replaces it from its next start;
 - the agent's answers, your messages and the request cards: this replacement does not apply to
   them. A permission card shows the command as the agent gave it.
 
