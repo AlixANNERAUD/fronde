@@ -65,8 +65,8 @@ address that it uses. Click *Ouvrir*. The browser shows the pages of the laptop 
 desktop again. The laptop does not ask for its password: the desktop signed you in.
 
 The laptop has its own browser origin, so its pages cannot use your sign-in on the desktop. A
-sign-out on the desktop, or a restart of the desktop, closes the laptop pages: open it again
-from *Mes connexions*.
+sign-out, a new password or a restart of the desktop closes the laptop pages: open the laptop
+again from *Mes connexions*.
 
 A machine does not open from another computer, and not through a reverse proxy at another name.
 The browser must resolve `<name>.localhost` to your computer, as Chromium and Firefox do.

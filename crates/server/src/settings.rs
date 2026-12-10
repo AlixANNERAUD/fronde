@@ -3,6 +3,7 @@
 //! (`web::router`). Refusals are French, for the page, and no answer holds a secret.
 
 use crate::config_edit::{self, AccountEdit};
+use crate::peers::Machines;
 use crate::web::{Checked, Web};
 use anyhow::Context as _;
 use axum::body::Bytes;
@@ -10,7 +11,7 @@ use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use chrono::{DateTime, Utc};
 use fronde_agent::provider::Provider;
 use fronde_agent::sign_in::{Challenge, Login, LoginBusy, LoginFailure, SignIn as _};
@@ -724,7 +725,11 @@ struct NewPassword {
 
 /// Writes the new password to the file `[web] password` names, and signs every browser out but
 /// this one, which gets a new cookie (ADR 0003).
-async fn change_password(State(web): State<Arc<Web>>, bytes: Bytes) -> Result<Response, Failure> {
+async fn change_password(
+    State(web): State<Arc<Web>>,
+    Extension(machines): Extension<Arc<Machines>>,
+    bytes: Bytes,
+) -> Result<Response, Failure> {
     let sent: NewPassword = body(&bytes)?;
     let settings = &web.settings;
     let file = password_file(&web).map_err(refused)?;
@@ -780,6 +785,8 @@ async fn change_password(State(web): State<Arc<Web>>, bytes: Bytes) -> Result<Re
     }
     sign_in.change(&sent.new);
     web.signed_out.send_replace(());
+    // The origins of the machines have cookies of their own, which no password signs.
+    machines.sessions.end();
     tracing::info!("the settings page changed the web password");
     let mut response = StatusCode::NO_CONTENT.into_response();
     web.sign_cookie(&mut response);

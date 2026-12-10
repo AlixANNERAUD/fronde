@@ -55,8 +55,8 @@ that machine, WebSockets included. No such request reaches the pages or the endp
 that accepts, also with `[web] auth = "none"`. A relayed answer sets and clears no cookie, and
 the script of a service worker is not relayed.
 
-The node keeps the sessions in memory. A restart or a sign-out on the node that accepts ends all
-of them.
+The node keeps the sessions in memory. A restart, a sign-out or a new password on the node that
+accepts ends all of them.
 
 A machine opens only from a page of the node itself at a loopback address (`localhost`,
 `127.0.0.1` or `::1`): `<id>.localhost` names the computer of the browser. Behind a reverse proxy

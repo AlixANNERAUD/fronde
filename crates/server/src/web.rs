@@ -236,6 +236,8 @@ pub(crate) fn router(
         .route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in));
     // The last layer is outermost: another site's request is refused before its sign-in.
     let settings = crate::settings::routes()
+        // A new password ends the sessions of the machines.
+        .layer(Extension(machines.clone()))
         .route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in))
         .route_layer(middleware::from_fn_with_state(
             web.clone(),

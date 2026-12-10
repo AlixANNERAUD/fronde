@@ -314,14 +314,32 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
         host: &host,
     };
     // The sign-in of this node opens nothing there, and none of this node's own is reached.
-    for path in ["/", "/auth/machines", "/auth/services", "/mcp", "/node/ws"] {
+    for path in [
+        "/",
+        "/auth/machines",
+        "/auth/services",
+        "/auth/settings",
+        "/auth/browser",
+        "/auth/browser/setup",
+        "/auth/browser/fronde.xpi",
+        "/mcp",
+        "/node/ws",
+    ] {
         let closed = machine.get(path, Some(&session)).await;
         assert_eq!(closed.status(), StatusCode::FORBIDDEN, "{path}");
         assert!(closed.text().await.unwrap().contains("Machine fermée"));
     }
-    for path in ["/auth/machines/code", "/auth/sign-in", "/node/pair"] {
+    for path in [
+        "/auth/machines/code",
+        "/auth/sign-in",
+        "/auth/settings/accounts",
+        "/auth/settings/password",
+        "/auth/browser/pair",
+        "/node/pair",
+    ] {
         let closed = machine.post(path, &session).await;
         assert_eq!(closed.status(), StatusCode::FORBIDDEN, "{path}");
+        assert!(closed.text().await.unwrap().contains("Machine fermée"));
     }
     let mut socket = chat_on(address, &host, &format!("http://{host}"), &session)
         .await
@@ -351,6 +369,11 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
     assert_eq!(relayed["links"][0]["name"], "desktop");
     let chained = machine.post(&open_path, &cookies).await;
     assert_eq!(chained.status(), StatusCode::FORBIDDEN);
+    // The settings there are the laptop's: no sign-in, so no password to change.
+    let settings = json(machine.get("/auth/settings", Some(&cookies)).await).await;
+    assert_eq!(settings["password"]["change"], false);
+    let settings = json(get(address, "/auth/settings", Some(&session)).await).await;
+    assert_eq!(settings["password"]["change"], true);
     // No service worker installs through a relay, whatever its path.
     let worker = client()
         .get(format!("http://{address}/sw.js"))
@@ -407,6 +430,33 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
 
     // Signing out on this node ends the sessions of the machines.
     post(address, "/auth/sign-out", "", &session).await;
+    chat_closes(&mut socket, WAIT).await;
+    let closed = machine.get("/", Some(&cookies)).await;
+    assert_eq!(closed.status(), StatusCode::FORBIDDEN);
+
+    // A new password ends them too.
+    let (_, enter) = open(address, &id, &session).await;
+    let cookies = machine_cookies(&machine.get(&enter, None).await);
+    let mut socket = chat_on(address, &host, &format!("http://{host}"), &cookies)
+        .await
+        .unwrap();
+    assert_eq!(hello(&mut socket).await, (Some("Laptop".into()), true));
+    let new = serde_json::json!({
+        "current": PASSWORD,
+        "new": "a new password of the owner",
+        "again": "a new password of the owner",
+    });
+    let changed = client()
+        .post(format!("http://{address}/auth/settings/password"))
+        .header(ORIGIN, format!("http://{address}"))
+        .header(CONTENT_TYPE, "application/json")
+        .header(COOKIE, &session)
+        .body(new.to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(changed.status(), StatusCode::NO_CONTENT);
+    let session = set_cookie(&changed, "fronde_session");
     chat_closes(&mut socket, WAIT).await;
     let closed = machine.get("/", Some(&cookies)).await;
     assert_eq!(closed.status(), StatusCode::FORBIDDEN);

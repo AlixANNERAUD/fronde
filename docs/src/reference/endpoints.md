@@ -48,7 +48,7 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `POST /auth/settings/accounts/<name>/code` | JSON `code`: the Antigravity authorization code. |
 | `POST /auth/settings/accounts/<name>/token` | JSON `token`: the Claude token, stored sealed in `fronde.db`. |
 | `DELETE /auth/settings/schedules/<id>` | Deletes the schedule, or `404`. |
-| `POST /auth/settings/password` | JSON `current`, `new`, `again`: writes the new password, signs every other browser out and sets a new cookie. `429` while another check runs. |
+| `POST /auth/settings/password` | JSON `current`, `new`, `again`: writes the new password, signs every other browser out, ends the sessions of the paired machines and sets a new cookie. `429` while another check runs. |
 | `GET /auth/machines` | JSON with `peers` (`id`, `name`, `platform`, `connected`, `route`, `last_seen`), `links` (`name`, `routes`, `active`, `problem`) and `can_open`. Requires the same sign-in as the chat. |
 | `POST /auth/machines/code` | Makes a pairing code: JSON `{ "code" }`. Requires web sign-in and the same origin. |
 | `POST /auth/machines/<id>/open` | JSON `{ "url" }`: the address that opens the machine on `<id>.localhost`, with a token that works once, for 60 seconds. `403` unless the page is on this node at a loopback address, and `403` on a relayed page. Requires web sign-in and the same origin. |
@@ -93,7 +93,8 @@ this node's own pages or endpoints, also with `[web] auth = "none"`.
 | Any request without that cookie | `403`, on a page of this node. A WebSocket closes with code 4401. |
 
 The three cookies hold for the host `<id>.localhost` only, for 30 days. `fronde_peer_session` is
-`HttpOnly`. A sign-out or a restart of this node ends every session.
+`HttpOnly`. A sign-out, a new password on the settings page or a restart of this node ends every
+session.
 
 ### The sign-in cookie
 
