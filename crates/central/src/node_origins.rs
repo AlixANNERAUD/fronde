@@ -232,11 +232,12 @@ struct Enter {
 async fn enter(central: &Central, domain: &str, id: &str, request: Request) -> Response {
     let (request, _) = request.into_parts();
     // The redirect from the central's page is same-site. A link that another site or an
-    // application holds must not sign this browser in to a node that its sender chose.
+    // application holds must not sign this browser in to a node that its sender chose, and a
+    // client that does not say where the request comes from is refused.
     let from_central = request
         .headers
         .get("sec-fetch-site")
-        .is_none_or(|site| matches!(site.as_bytes(), b"same-site" | b"same-origin"));
+        .is_some_and(|site| matches!(site.as_bytes(), b"same-site" | b"same-origin"));
     let session = match Query::<Enter>::try_from_uri(&request.uri) {
         Ok(Query(Enter { token })) if request.method == Method::GET && from_central => {
             sessions::enter(&central.db, &token, id).await

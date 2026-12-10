@@ -230,10 +230,7 @@ pub fn router(central: Arc<Central>) -> Router {
             // the central's redirects and pages. Without it, each page load reaches the central.
             .layer(middleware::from_fn(refuse_service_worker))
     };
-    router.layer(middleware::map_response_with_state(
-        central,
-        security_headers,
-    ))
+    router.layer(middleware::map_response(security_headers))
 }
 
 /// Prevent the node's service worker from hiding the central's pages, including encoded paths.
@@ -263,15 +260,13 @@ async fn connect(
 }
 
 /// No page may be framed by another site, sniffed into another type, or leak its address.
-async fn security_headers(State(central): State<Arc<Central>>, mut response: Response) -> Response {
+async fn security_headers(mut response: Response) -> Response {
     let headers = response.headers_mut();
-    let framing = HeaderValue::from_static("frame-ancestors 'none'");
-    if central.node_domain.is_some() {
-        // A node's own policy, such as the sandbox of a file, applies too.
-        headers.append(header::CONTENT_SECURITY_POLICY, framing);
-    } else {
-        headers.insert(header::CONTENT_SECURITY_POLICY, framing);
-    }
+    // Added beside a node's own policy, such as the sandbox of a file: the browser applies both.
+    headers.append(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'none'"),
+    );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

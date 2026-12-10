@@ -313,7 +313,8 @@ async fn request_for(
             .header("origin", format!("https://{host}"))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(body.to_owned()),
-        None => client().get(url),
+        // As a browser says for the central's redirect to a node's origin.
+        None => client().get(url).header("sec-fetch-site", "same-site"),
     };
     request = request.header("host", host);
     if let Some(cookie) = cookie {

@@ -143,7 +143,17 @@ impl Central {
     /// Opens the node `id`: the session cookie of its origin.
     async fn open(&self, id: &str, cookie: &str) -> String {
         let path = self.hand_over(id, cookie).await;
-        let response = self.get(&node_host(id), &path, None).await;
+        let response = self
+            .send(Request {
+                host: &node_host(id),
+                method: Method::GET,
+                path: &path,
+                origin: None,
+                cookie: None,
+                headers: &[("sec-fetch-site", "same-site")],
+                body: "",
+            })
+            .await;
         assert_eq!(location(&response), "/");
         set_cookie(&response, SESSION_COOKIE)
     }
@@ -311,6 +321,9 @@ async fn only_the_owner_opens_a_node_and_a_token_works_once() {
             .await;
         assert!(response.headers().get(SET_COOKIE).is_none(), "{site}");
     }
+    // A client that does not say where the request comes from is refused too.
+    let response = central.get(&node_host(&id), &path, None).await;
+    assert!(response.headers().get(SET_COOKIE).is_none());
     let response = central
         .send(Request {
             host: &node_host(&id),
