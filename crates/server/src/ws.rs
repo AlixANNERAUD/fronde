@@ -10,8 +10,7 @@ use axum::response::{IntoResponse, Response};
 use fronde_agent::assistant::Assistant;
 use fronde_agent::threads::{Refusal, ThreadRow, Threads};
 use fronde_protocol::{
-    CLOSE_SIGNED_OUT, ClientMsg, Entry, MAX_CLIENT_ID, ServerMsg, ThreadId, ThreadSummary,
-    check_title,
+    CLOSE_SIGNED_OUT, ClientMsg, Entry, MAX_CLIENT_ID, ServerMsg, ThreadId, check_title,
 };
 use std::sync::Arc;
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -151,7 +150,7 @@ struct Talk<'a> {
     /// nothing of threads, and gets the main thread's log only, as before threads.
     list: Option<watch::Receiver<u64>>,
     /// The thread list last sent.
-    shown: Option<Vec<ThreadSummary>>,
+    shown: Option<ServerMsg>,
     /// The usage book's changes, once a hello came.
     usage: Option<watch::Receiver<u64>>,
     /// Live count changes, once a hello came.
@@ -227,7 +226,15 @@ impl Talk<'_> {
                 }
                 Ok(())
             }
-            ClientMsg::Create { client_id, text } => self.create(socket, client_id, text).await,
+            ClientMsg::Create {
+                client_id,
+                text,
+                provider,
+                model,
+            } => {
+                let choice = (provider.as_deref(), model.as_deref());
+                self.create(socket, client_id, text, choice).await
+            }
             ClientMsg::Rename { thread, title } => {
                 let renamed = async {
                     let row = self.web.threads.existing(thread).await?;
@@ -344,13 +351,14 @@ impl Talk<'_> {
         Ok(())
     }
 
-    /// Makes the thread the page asked for with its first message, says which, and sends the
-    /// message to it.
+    /// Makes the thread the page asked for with its first message, on the provider and model it
+    /// chose, says which, and sends the message to it.
     async fn create(
         &mut self,
         socket: &mut WebSocket,
         client_id: String,
         text: String,
+        (provider, model): (Option<&str>, Option<&str>),
     ) -> Result<(), ()> {
         let created = async {
             if client_id.is_empty()
@@ -364,7 +372,11 @@ impl Talk<'_> {
             if text.trim().is_empty() {
                 bail!(Invalid("Le premier message est vide."));
             }
-            let (row, fresh) = self.web.threads.create_from_chat(&client_id, &text).await?;
+            let (row, fresh) = self
+                .web
+                .threads
+                .create_from_chat(&client_id, &text, provider, model)
+                .await?;
             let assistant = self
                 .web
                 .threads
@@ -421,18 +433,25 @@ impl Talk<'_> {
 
     /// Sends the thread list, unless the page has it as it is.
     async fn send_list(&mut self, socket: &mut WebSocket) -> Result<(), ()> {
-        let threads = match self.web.threads.summaries().await {
-            Ok(threads) => threads,
+        let listed = async {
+            anyhow::Ok(ServerMsg::Threads {
+                threads: self.web.threads.summaries().await?,
+                providers: self.web.threads.choices().await?,
+            })
+        };
+        let message = match listed.await {
+            Ok(message) => message,
             Err(error) => {
                 tracing::error!("cannot list the threads: {error:#}");
                 return Ok(());
             }
         };
-        if self.shown.as_ref() == Some(&threads) {
+        if self.shown.as_ref() == Some(&message) {
             return Ok(());
         }
-        self.shown = Some(threads.clone());
-        send(socket, &ServerMsg::Threads { threads }).await
+        send(socket, &message).await?;
+        self.shown = Some(message);
+        Ok(())
     }
 }
 

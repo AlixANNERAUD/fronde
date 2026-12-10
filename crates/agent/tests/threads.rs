@@ -1142,7 +1142,7 @@ async fn create_from_chat_titles_and_retries() {
     let threads = open(dir.path(), connector).await;
     let mut changes = threads.changes();
     let (row, fresh) = threads
-        .create_from_chat("c1", "Range\nle garage\u{202E} demain")
+        .create_from_chat("c1", "Range\nle garage\u{202E} demain", None, None)
         .await
         .unwrap();
     assert!(fresh);
@@ -1152,7 +1152,7 @@ async fn create_from_chat_titles_and_retries() {
     changes.mark_unchanged();
 
     let (again, fresh) = threads
-        .create_from_chat("c1", "Range le garage")
+        .create_from_chat("c1", "Range le garage", None, None)
         .await
         .unwrap();
     assert!(!fresh);
@@ -1160,10 +1160,115 @@ async fn create_from_chat_titles_and_retries() {
     assert!(!changes.has_changed().unwrap());
     // Once archived, the id may start a new thread.
     threads.set_archived(row.id, true).await.unwrap();
-    let (other, fresh) = threads.create_from_chat("c1", "Encore").await.unwrap();
+    let (other, fresh) = threads
+        .create_from_chat("c1", "Encore", None, None)
+        .await
+        .unwrap();
     assert!(fresh);
     assert_ne!(other.id, row.id);
     assert_eq!(threads.list(true).await.unwrap().len(), 3);
+}
+
+/// A thread made from the chat runs on the provider and model asked: a provider that runs no
+/// background turn too, since the owner starts its turns. A provider that is not configured or
+/// has no account, and a model that the provider's agent does not offer, are refused.
+#[tokio::test]
+async fn create_from_chat_takes_a_provider_and_model() {
+    use fronde_agent::provider::Provider;
+
+    let directory = tempfile::tempdir().unwrap();
+    let database = fronde_db::open(directory.path()).await.unwrap();
+    let mut accounts = Accounts::default();
+    for provider in [&Provider::CLAUDE, &Provider::CODEX, &Provider::AGY] {
+        accounts.add_provider(provider, vec![provider.id.to_owned()]);
+    }
+    accounts.insert(binding("claude", Provider::CLAUDE.id));
+    accounts.insert(binding("google", Provider::AGY.id));
+    let (connector, _) = fake_connector(FakeScript {
+        models: true,
+        ..FakeScript::default()
+    });
+    let threads = Threads::open_accounts(
+        database,
+        directory.path(),
+        spec(),
+        connector,
+        accounts,
+        Budget::default(),
+    )
+    .await
+    .unwrap();
+
+    // Codex has no account: not offered. The base provider comes first.
+    let choices = threads.choices().await.unwrap();
+    let offered: Vec<_> = choices
+        .iter()
+        .map(|choice| (choice.id.as_str(), choice.name.as_str()))
+        .collect();
+    assert_eq!(offered, [("claude", "Claude"), ("agy", "Antigravity")]);
+    assert!(choices.iter().all(|choice| choice.models.is_empty()));
+
+    let refused = async |provider, model| {
+        threads
+            .create_from_chat("c1", "Salut", provider, model)
+            .await
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(
+        refused(Some("gemini"), None).await,
+        "Ce fournisseur n'est pas configuré : choisis-en un dans la liste."
+    );
+    assert!(
+        refused(Some("codex"), None)
+            .await
+            .starts_with("Aucun abonnement Codex n'est configuré")
+    );
+    assert!(
+        refused(None, Some(FAKE_MODELS[1]))
+            .await
+            .starts_with("Les modèles de Claude ne sont connus qu'après")
+    );
+    assert_eq!(threads.list(true).await.unwrap().len(), 1);
+
+    let (row, _) = threads
+        .create_from_chat("c1", "Salut", Some("agy"), None)
+        .await
+        .unwrap();
+    assert_eq!((row.provider.as_str(), row.model), ("agy", None));
+    // A retry gets the thread made, whatever it asks.
+    let (again, fresh) = threads
+        .create_from_chat("c1", "Salut", Some("gemini"), None)
+        .await
+        .unwrap();
+    assert_eq!((again.id, fresh), (row.id, false));
+
+    // The agent's first start tells which models it offers.
+    let assistant = threads.main();
+    assistant.send("Bonjour".into()).await;
+    wait_for_turns(&assistant, 1).await;
+    let choices = threads.choices().await.unwrap();
+    assert_eq!(choices[0].models.len(), FAKE_MODELS.len());
+    assert!(
+        threads
+            .create_from_chat("c2", "Salut", Some("claude"), Some("fake-huge"))
+            .await
+            .unwrap_err()
+            .to_string()
+            .starts_with("Claude ne propose pas ce modèle")
+    );
+    let (row, fresh) = threads
+        .create_from_chat("c2", "Salut", Some("claude"), Some(FAKE_MODELS[1]))
+        .await
+        .unwrap();
+    assert!(fresh);
+    assert_eq!(row.provider, "claude");
+    assert_eq!(row.model.as_deref(), Some(FAKE_MODELS[1]));
+    assert_eq!(threads.get(row.id).await.unwrap().unwrap(), row);
+    let list = threads.summaries().await.unwrap();
+    let summary = summary_of(&list, row.id);
+    assert_eq!(summary.provider, "claude");
+    assert_eq!(summary.model.as_deref(), Some(FAKE_MODELS[1]));
 }
 
 /// The thread list shows each thread's status live (queued, running, how its last turn ended),

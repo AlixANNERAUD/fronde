@@ -294,7 +294,16 @@ pub enum ClientMsg {
     /// Starts a thread with its first message, so that no thread is ever empty. `client_id`
     /// names the attempt, made by the page: a second `Create` with the same id (a retry after
     /// a lost reply) gets the thread the first one made, without sending `text` again.
-    Create { client_id: String, text: String },
+    /// `provider` and `model` name what runs it, as [`ServerMsg::Threads`] lists them: without
+    /// `provider`, the node's default provider; without `model`, the agent's default model.
+    Create {
+        client_id: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
     /// Renames `thread`: at most [`MAX_TITLE`] characters, none of them hidden.
     Rename { thread: ThreadId, title: String },
     /// Archives `thread`, or brings it back. An archived thread is read-only; the main thread is
@@ -387,6 +396,30 @@ pub struct ThreadSummary {
     pub updated_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,
+    /// The provider whose agent runs it: [`ProviderChoice::id`].
+    pub provider: String,
+    /// The model it was given, a [`ModelChoice::id`]; none for the agent's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// A provider a new thread may run on: one with an account.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ProviderChoice {
+    pub id: String,
+    /// The product's name.
+    pub name: String,
+    /// The models its agent offered when it last started; empty until it started once.
+    pub models: Vec<ModelChoice>,
+}
+
+/// A model a provider's agent offers.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ModelChoice {
+    pub id: String,
+    pub name: String,
 }
 
 /// What the server sends over the WebSocket.
@@ -422,9 +455,12 @@ pub enum ServerMsg {
     },
     /// Every thread, archived ones included, oldest first: after a hello
     /// that named a thread, and on every change (a thread made, renamed or archived, a turn
-    /// started, queued or ended, a card opened or closed).
+    /// started, queued or ended, a card opened or closed). `providers`: what a new thread may
+    /// run on, the default first.
     Threads {
         threads: Vec<ThreadSummary>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        providers: Vec<ProviderChoice>,
     },
     /// The thread [`ClientMsg::Create`] `client_id` made; the page says hello to it to stream it.
     Created {
@@ -727,6 +763,17 @@ mod tests {
                 ClientMsg::Create {
                     client_id: "c1".into(),
                     text: "Range le garage".into(),
+                    provider: None,
+                    model: None,
+                },
+            ),
+            (
+                r#"{"type":"create","client_id":"c2","text":"Vols","provider":"codex","model":"m1"}"#,
+                ClientMsg::Create {
+                    client_id: "c2".into(),
+                    text: "Vols".into(),
+                    provider: Some("codex".into()),
+                    model: Some("m1".into()),
                 },
             ),
             (
@@ -778,6 +825,8 @@ mod tests {
                     open_requests: 0,
                     updated_at: at,
                     archived: false,
+                    provider: "claude".into(),
+                    model: None,
                 },
                 ThreadSummary {
                     id: ThreadId(3),
@@ -787,13 +836,16 @@ mod tests {
                     open_requests: 1,
                     updated_at: at,
                     archived: true,
+                    provider: "codex".into(),
+                    model: Some("m1".into()),
                 },
             ],
+            providers: Vec::new(),
         };
         let json = serde_json::to_string(&list).unwrap();
         assert_eq!(
             json,
-            r#"{"type":"threads","threads":[{"id":1,"title":"Fronde","status":"idle","open_requests":0,"updated_at":"2026-11-17T10:00:00Z"},{"id":3,"title":"Recherche","parent":2,"status":"queued","open_requests":1,"updated_at":"2026-11-17T10:00:00Z","archived":true}]}"#
+            r#"{"type":"threads","threads":[{"id":1,"title":"Fronde","status":"idle","open_requests":0,"updated_at":"2026-11-17T10:00:00Z","provider":"claude"},{"id":3,"title":"Recherche","parent":2,"status":"queued","open_requests":1,"updated_at":"2026-11-17T10:00:00Z","archived":true,"provider":"codex","model":"m1"}]}"#
         );
         assert_eq!(serde_json::from_str::<ServerMsg>(&json).unwrap(), list);
 

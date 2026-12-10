@@ -2307,7 +2307,7 @@ async fn hello_thread(
         }
     };
     match next_message(socket).await {
-        ServerMsg::Threads { threads } => (log_id, newest, threads),
+        ServerMsg::Threads { threads, .. } => (log_id, newest, threads),
         other => panic!("expected the thread list, got {other:?}"),
     }
 }
@@ -2319,7 +2319,7 @@ async fn list_until(
 ) -> Vec<ThreadSummary> {
     loop {
         match next_message(socket).await {
-            ServerMsg::Threads { threads } if done(&threads) => return threads,
+            ServerMsg::Threads { threads, .. } if done(&threads) => return threads,
             ServerMsg::Threads { .. } | ServerMsg::Entry(_) => {}
             other => panic!("expected a thread list, got {other:?}"),
         }
@@ -2337,6 +2337,8 @@ async fn create(socket: &mut Socket, client_id: &str, text: &str) -> ThreadId {
         ClientMsg::Create {
             client_id: client_id.into(),
             text: text.into(),
+            provider: None,
+            model: None,
         },
     )
     .await;
@@ -2435,6 +2437,8 @@ async fn create_streams_the_new_thread() {
             ClientMsg::Create {
                 client_id: client_id.into(),
                 text: text.into(),
+                provider: None,
+                model: None,
             },
         )
         .await;
@@ -2446,10 +2450,120 @@ async fn create_streams_the_new_thread() {
         ClientMsg::Create {
             client_id: "x".repeat(65),
             text: "Salut".into(),
+            provider: None,
+            model: None,
         },
     )
     .await;
     next_thread_refusal(&mut socket).await;
+}
+
+/// The thread list names what a new thread may run on; `create` makes the thread on the
+/// provider and model chosen, and refuses the others with the reason.
+#[tokio::test]
+async fn create_runs_on_the_chosen_provider_and_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    // Writes the server's token and the password.
+    config(path, false);
+    let mut config = fronde_hub::config::load_str(
+        "[server]\nlisten = \"127.0.0.1:0\"\ntoken = { file = \"token\" }\n\
+         [data]\ndir = \"data\"\ntimezone = \"Europe/Paris\"\nuser = \"Alix\"\n\
+         [memory]\ngit = false\n\
+         [secrets]\nbackend = \"file\"\nmaster_key = { file = \"master.key\" }\n\
+         [web]\npassword = { file = \"password\" }\n\
+         [accounts.family]\nprovider = \"claude\"\noauth_token = { file = \"token\" }\n\
+         [accounts.chatgpt]\nprovider = \"codex\"\n",
+        path,
+    )
+    .unwrap();
+    // No real provider program may be found, and the Codex account is signed in already, so
+    // that no login starts.
+    config
+        .agent
+        .env
+        .insert("PATH".into(), path.join("bin").display().to_string());
+    let codex_home = config.data.dir.join("accounts/chatgpt/codex");
+    fronde_hub::private::create_dir_all(&codex_home).unwrap();
+    fronde_hub::private::write(codex_home.join("auth.json"), "{}").unwrap();
+    let (connector, seen) = fake_connector_with(FakeScript {
+        updates: vec![text_chunk("Bonjour")],
+        models: true,
+        ..FakeScript::default()
+    });
+    let addr = start_with(config, connector, &site(path)).await;
+    let cookie = sign_in(addr).await;
+    let mut socket = open_chat(addr, &cookie).await;
+    say(
+        &mut socket,
+        ClientMsg::Hello {
+            last_seq: 0,
+            log_id: None,
+            thread: Some(ThreadId::MAIN),
+        },
+    )
+    .await;
+    let providers = loop {
+        if let ServerMsg::Threads { providers, .. } = next_message(&mut socket).await {
+            break providers;
+        }
+    };
+    let ids: Vec<_> = providers.iter().map(|choice| choice.id.as_str()).collect();
+    assert_eq!(ids, ["claude", "codex"]);
+
+    // The default provider, whose agent tells which models it offers.
+    let first = create(&mut socket, "c1", "Salut").await;
+    let (_, _, threads) = hello_thread(&mut socket, first, 0, None).await;
+    assert_eq!(listed(&threads, first).unwrap().provider, "claude");
+    assert_eq!(listed(&threads, first).unwrap().model, None);
+    until_turn_ended(&mut socket).await;
+
+    let choose = |client_id: &str, provider: &str, model: Option<&str>| ClientMsg::Create {
+        client_id: client_id.into(),
+        text: "Salut".into(),
+        provider: Some(provider.into()),
+        model: model.map(str::to_owned),
+    };
+    for (provider, model, reason) in [
+        (
+            "agy",
+            None,
+            "Ce fournisseur n'est pas configuré : choisis-en un dans la liste.",
+        ),
+        (
+            "claude",
+            Some("fake-huge"),
+            "Claude ne propose pas ce modèle : choisis-en un dans la liste, ou laisse le modèle \
+             par défaut.",
+        ),
+    ] {
+        say(&mut socket, choose("c2", provider, model)).await;
+        let (thread, client_id, refused) = next_thread_refusal(&mut socket).await;
+        assert_eq!((thread, client_id.as_deref()), (None, Some("c2")));
+        assert_eq!(refused, reason);
+    }
+
+    for (client_id, provider, model) in
+        [("c3", "claude", Some("fake-large")), ("c4", "codex", None)]
+    {
+        say(&mut socket, choose(client_id, provider, model)).await;
+        let thread = loop {
+            match next_message(&mut socket).await {
+                ServerMsg::Created { thread, .. } => break thread,
+                ServerMsg::Threads { .. } | ServerMsg::Entry(_) => {}
+                other => panic!("expected the new thread, got {other:?}"),
+            }
+        };
+        let (_, _, threads) = hello_thread(&mut socket, thread, 0, None).await;
+        let summary = listed(&threads, thread).unwrap();
+        assert_eq!(
+            (summary.provider.as_str(), summary.model.as_deref()),
+            (provider, model)
+        );
+        until_turn_ended(&mut socket).await;
+        let spec = seen.lock().unwrap().clone().unwrap();
+        assert_eq!((spec.thread, spec.provider.id), (thread, provider));
+    }
 }
 
 /// A page streams one thread at a time; a hello switches it, and replays the other thread's
@@ -2548,7 +2662,7 @@ async fn send_and_stop_on_thread_two() {
     while stopped.len() < 2 {
         match next_message(&mut socket).await {
             ServerMsg::Entry(entry) => stopped.push(entry.event),
-            ServerMsg::Threads { threads } => last_list = Some(threads),
+            ServerMsg::Threads { threads, .. } => last_list = Some(threads),
             other => panic!("{other:?}"),
         }
     }

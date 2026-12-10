@@ -25,7 +25,9 @@ use chrono::{DateTime, Utc};
 use fronde_db::DatabaseConnection;
 use fronde_entity::{stream_entries, streams, threads};
 use fronde_protocol::team::TeamPolicy;
-use fronde_protocol::{Card, Outcome, RequestId, ThreadStatus, ThreadSummary};
+use fronde_protocol::{
+    Card, ModelChoice, Outcome, ProviderChoice, RequestId, ThreadStatus, ThreadSummary,
+};
 use fronde_requests::{Ask, Caller, Journal, LateAnswer, Requests, Waiter};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
@@ -504,11 +506,43 @@ pub enum Refusal {
     UnknownAccount,
     /// A turn runs or waits for an agent in the thread or under it: no switch until it ends.
     Busy,
+    /// A new thread named a provider that is not configured.
+    UnknownProvider,
+    /// A new thread named a provider with no account; its product name.
+    NoAccount(&'static str),
+    /// A new thread named a model before the provider's agent said which it offers.
+    ModelsUnknown(&'static str),
+    /// A new thread named a model that the provider's agent does not offer.
+    UnknownModel(&'static str),
 }
 
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::UnknownProvider => {
+                "Ce fournisseur n'est pas configuré : choisis-en un dans la liste."
+            }
+            Self::NoAccount(name) => {
+                return write!(
+                    f,
+                    "Aucun abonnement {name} n'est configuré : choisis un autre fournisseur, ou \
+                     ajoute un compte dans [accounts] de fronde.toml."
+                );
+            }
+            Self::ModelsUnknown(name) => {
+                return write!(
+                    f,
+                    "Les modèles de {name} ne sont connus qu'après le premier démarrage de son \
+                     agent : laisse le modèle par défaut."
+                );
+            }
+            Self::UnknownModel(name) => {
+                return write!(
+                    f,
+                    "{name} ne propose pas ce modèle : choisis-en un dans la liste, ou laisse le \
+                     modèle par défaut."
+                );
+            }
             Self::NotFound => "Conversation introuvable.",
             Self::Archived => "Cette conversation est archivée : elle ne reçoit plus de message.",
             Self::Main => "La conversation principale ne s'archive pas.",
@@ -1131,14 +1165,19 @@ impl Threads {
     }
 
     /// Makes a thread from the chat, titled after its first message `text`: the thread
-    /// [`ClientMsg::Create`](fronde_protocol::ClientMsg::Create) `client_id` asks for. When
-    /// that `client_id` already made a thread not archived (a retry after a lost reply), that
-    /// thread, and `false`: its first message was sent already.
+    /// [`ClientMsg::Create`](fronde_protocol::ClientMsg::Create) `client_id` asks for, on
+    /// `provider` and `model` ([`Threads::choices`]). When that `client_id` already made a
+    /// thread not archived (a retry after a lost reply), that thread, and `false`: its first
+    /// message was sent already. A provider or model it cannot run on is a [`Refusal`].
     pub async fn create_from_chat(
         &self,
         client_id: &str,
         text: &str,
+        provider: Option<&str>,
+        model: Option<&str>,
     ) -> anyhow::Result<(ThreadRow, bool)> {
+        // Read before the transaction, which holds the write lock; a retry ignores it.
+        let checked = self.check_choice(provider, model).await;
         let transaction = fronde_db::begin_write(&self.db).await?;
         let earlier = threads::Entity::find()
             .filter(threads::Column::StartedBy.eq(StartedBy::User.stored()))
@@ -1149,21 +1188,84 @@ impl Threads {
         if let Some(earlier) = earlier {
             return Ok((ThreadRow::from_model(earlier)?, false));
         }
+        checked?;
         let title = fronde_protocol::first_title(text);
-        let row = self
+        let mut row = self
             .insert(
                 &transaction,
                 StartedBy::User,
                 None,
-                None,
+                provider,
                 &title,
                 Some(client_id),
                 None,
             )
             .await?;
+        if let Some(model) = model {
+            threads::Entity::update_many()
+                .col_expr(threads::Column::Model, Expr::value(model.to_owned()))
+                .filter(threads::Column::Id.eq(row.id.0))
+                .exec(&transaction)
+                .await?;
+            row.model = Some(model.to_owned());
+        }
         transaction.commit().await?;
         self.changes.notify();
         Ok((row, true))
+    }
+
+    /// What a new thread may run on: each provider with an account, the default first, with the
+    /// models its agent offered when it last started.
+    pub async fn choices(&self) -> anyhow::Result<Vec<ProviderChoice>> {
+        let mut choices = Vec::new();
+        for id in self.providers() {
+            if self.account_on(id, None).is_none() {
+                continue;
+            }
+            let models = self.models(id).await?;
+            choices.push(ProviderChoice {
+                id: id.to_owned(),
+                name: product_name(id).to_owned(),
+                models: models
+                    .into_iter()
+                    .map(|model| ModelChoice {
+                        id: model.id,
+                        name: model.name,
+                    })
+                    .collect(),
+            });
+        }
+        Ok(choices)
+    }
+
+    /// Whether a new thread may run on `provider` with `model`, absent ones being the defaults:
+    /// the checks of `threads_start`, but that the owner starts the turn, so a provider that
+    /// runs no background turn is allowed. A [`Refusal`] else.
+    async fn check_choice(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+    ) -> anyhow::Result<()> {
+        if provider.is_none() && model.is_none() {
+            return Ok(());
+        }
+        let provider = provider.unwrap_or(self.spec.provider.id);
+        let Some(id) = self.providers().into_iter().find(|id| *id == provider) else {
+            bail!(Refusal::UnknownProvider);
+        };
+        if self.account_on(id, None).is_none() {
+            bail!(Refusal::NoAccount(product_name(id)));
+        }
+        if let Some(model) = model {
+            let offered = self.models(id).await?;
+            if offered.is_empty() {
+                bail!(Refusal::ModelsUnknown(product_name(id)));
+            }
+            if !offered.iter().any(|offered| offered.id == model) {
+                bail!(Refusal::UnknownModel(product_name(id)));
+            }
+        }
+        Ok(())
     }
 
     /// Inserts a thread's stream and row within `transaction`, which holds the write lock. It
@@ -1439,6 +1541,8 @@ impl Threads {
             updated_at: at.map_or(row.updated_at, |at| at.max(row.updated_at)),
             archived: row.archived_at.is_some(),
             title: row.title,
+            provider: row.provider,
+            model: row.model,
         })
     }
 
@@ -1682,6 +1786,11 @@ pub(crate) async fn model(db: &DatabaseConnection, id: ThreadId) -> anyhow::Resu
         .await?
         .with_context(|| format!("no thread {id}"))?
         .model)
+}
+
+/// The product's name of provider `id`, which a thread's configuration names.
+fn product_name(id: &'static str) -> &'static str {
+    Provider::named(id).map_or(id, |provider| provider.name)
 }
 
 /// Where the models an agent offered are kept, for choosing one before it starts: the key-value

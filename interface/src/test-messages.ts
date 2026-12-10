@@ -36,6 +36,7 @@ export function summary(
     status: "idle",
     open_requests: 0,
     updated_at: `2026-11-17T${updated}:00Z`,
+    provider: "claude",
     ...more,
   };
 }

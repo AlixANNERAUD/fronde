@@ -79,20 +79,40 @@ open_requests: number,
 /**
  * Its last activity: its newest entry, or its last change.
  */
-updated_at: string, archived?: boolean, };
+updated_at: string, archived?: boolean, 
+/**
+ * The provider whose agent runs it: [`ProviderChoice::id`].
+ */
+provider: string, 
+/**
+ * The model it was given, a [`ModelChoice::id`]; none for the agent's default.
+ */
+model?: string, };
+
+export type ProviderChoice = { id: string, 
+/**
+ * The product's name.
+ */
+name: string, 
+/**
+ * The models its agent offered when it last started; empty until it started once.
+ */
+models: Array<ModelChoice>, };
+
+export type ModelChoice = { id: string, name: string, };
 
 export type ClientMsg = { "type": "hello", last_seq: number, log_id?: string, thread?: ThreadId, }
   | { "type": "send", text: string, thread?: ThreadId, }
   | { "type": "cancel", thread?: ThreadId, }
   | { "type": "answer", id: number, response: Response, }
-  | { "type": "create", client_id: string, text: string, }
+  | { "type": "create", client_id: string, text: string, provider?: string, model?: string, }
   | { "type": "rename", thread: ThreadId, title: string, }
   | { "type": "archive", thread: ThreadId, archived: boolean, };
 
 export type ServerMsg = { "type": "hello", log_id: string, last_seq: number, user?: string, thread?: ThreadId, no_sign_in?: boolean, simple?: boolean, }
   | { "type": "entry" } & Entry
   | { "type": "refused", id: number, reason: string, }
-  | { "type": "threads", threads: Array<ThreadSummary>, }
+  | { "type": "threads", threads: Array<ThreadSummary>, providers?: Array<ProviderChoice>, }
   | { "type": "created", client_id: string, thread: ThreadId, }
   | { "type": "thread_refused", thread?: ThreadId, client_id?: string, reason: string, }
   | { "type": "usage", reserve: number, usage: Array<AccountUsage>, accounts?: Array<AccountActivity>, };

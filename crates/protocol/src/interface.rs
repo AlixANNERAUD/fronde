@@ -76,6 +76,8 @@ fn typescript_types_are_current() {
         HoldReason,
         ThreadStatus,
         ThreadSummary,
+        ProviderChoice,
+        ModelChoice,
         ClientMsg,
         ServerMsg,
         // Requests and their answers.
