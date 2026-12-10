@@ -47,7 +47,13 @@ in the window.
 **Web view storage.** WebKitGTK writes its cookies in a text file, with the permissions of the
 user's umask, and the sign-in cookie lasts 30 days. The web view thus stores everything in
 `fronde-desktop/webview`, in a directory that only its owner can open. The application refuses a
-link in place of this directory, of `fronde-desktop` or of `fronde-desktop/bin`. It also closes
+link in place of this directory, of `fronde-desktop` or of `fronde-desktop/bin`. A private
+directory is not enough when another user can change a directory above it: that user could move
+it aside and put a link to their own directory in its place. The application thus refuses to
+start when a directory on the way, links followed, belongs to another user than root or the
+owner, or when others can write it. A sticky directory such as `/tmp` is accepted, because
+others cannot move what is not theirs there. The owner's primary group may write, because
+Debian gives each user a group of their own and a umask of 002. It also closes
 to others `fr.anneraud.fronde`, where Tauri puts the storage of a window that has none of its
 own, as the window of a failed start does.
 

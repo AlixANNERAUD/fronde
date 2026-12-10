@@ -162,3 +162,10 @@ Some graphics drivers and WebKitGTK disagree. Start Fronde with
 ### Fronde says it could not start
 
 The window shows the reason. Run `fronde-desktop` from a terminal to read the log.
+
+### Fronde says that another user can change a directory
+
+The application keeps its sign-in cookie in `~/.local/share/fronde-desktop`. It refuses to start
+when another user can write a directory on the way to it, or owns it. Make the directory that
+the message names yours and run `chmod go-w` on it. You can also set `XDG_DATA_HOME` to a
+directory of your own.

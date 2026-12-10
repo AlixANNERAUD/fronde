@@ -115,7 +115,8 @@ pub fn run(hidden: bool, quit: bool) -> ExitCode {
 fn start(app: &tauri::App, hidden: bool) -> anyhow::Result<()> {
     let data = fronde_hub::config::default_data_dir()
         .context("cannot work out the data directory: there is no home directory")?;
-    // Before anything can fail and show the error's window, which writes in this directory.
+    // Tauri makes this directory open to others: close it before Tauri makes it, and remove the
+    // cookies that an earlier build left there. The error's window is incognito and writes nothing.
     if let Ok(default) = app.path().app_local_data_dir()
         && let Err(error) = setup::close_default_storage(&default)
     {

@@ -2371,6 +2371,7 @@ dependencies = [
  "fronde-protocol",
  "fronde-requests",
  "open",
+ "rustix",
  "secrecy",
  "serde_json",
  "tauri",

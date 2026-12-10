@@ -24,13 +24,59 @@ pub fn private_directory(path: &Path) -> anyhow::Result<()> {
         path.display()
     );
     created.with_context(|| format!("cannot create {}", path.display()))?;
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        trusted(parent, rustix::process::geteuid().as_raw(), 0)?;
+    }
     fronde_hub::private::tighten_dir(path)
         .with_context(|| format!("cannot restrict {}", path.display()))
 }
 
+/// Refuses `path` when another user can change a directory on the way to it: that user could then
+/// move the private directory aside and put a link to their own in its place. Each directory,
+/// through the links too, must belong to root or to `user` and be writable by no one else, unless
+/// it is sticky like `/tmp`, where others cannot move what is not theirs. The user's primary group
+/// may write: it is assumed to be the user's own, as on Debian.
+#[cfg(unix)]
+fn trusted(path: &Path, user: u32, links: u8) -> anyhow::Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    ensure!(
+        path.is_absolute(),
+        "{} is not an absolute path",
+        path.display()
+    );
+    ensure!(links < 40, "{} goes through too many links", path.display());
+    let mut walked = PathBuf::new();
+    for component in path.components() {
+        walked.push(component);
+        let metadata = fs::symlink_metadata(&walked)
+            .with_context(|| format!("cannot read {}", walked.display()))?;
+        if metadata.file_type().is_symlink() {
+            // The link itself cannot change: only the directory that holds it, checked already.
+            let target = fs::read_link(&walked)
+                .with_context(|| format!("cannot read {}", walked.display()))?;
+            let parent = walked.parent().unwrap_or(Path::new("/"));
+            trusted(&parent.join(target), user, links + 1)?;
+            continue;
+        }
+        let mode = metadata.mode();
+        let owner = metadata.uid() == 0 || metadata.uid() == user;
+        // With a umask of 002, a group of the user's own (Debian gives each user one) can write.
+        let group = mode & 0o020 != 0 && metadata.gid() != rustix::process::getegid().as_raw();
+        let writable = (group || mode & 0o002 != 0) && mode & 0o1000 == 0;
+        ensure!(
+            owner && !writable,
+            "another user can change {}: make it yours and run chmod go-w on it, or set \
+             XDG_DATA_HOME to a directory of yours, then start Fronde again",
+            walked.display()
+        );
+    }
+    Ok(())
+}
+
 /// Closes to others `default`, the directory where Tauri puts the storage of a window that has
-/// none of its own: the error's window writes there, and an earlier build left in it the cookies
-/// that signed the window in, which are removed.
+/// none of its own. An earlier build left in it the cookies that signed the window in, which are
+/// removed.
 pub fn close_default_storage(default: &Path) -> anyhow::Result<()> {
     private_directory(default)?;
     let cookies = default.join("cookies");
@@ -290,6 +336,27 @@ mod tests {
             assert!(error.contains("is a link"), "{error}");
         }
         assert_eq!(mode(&elsewhere), 0o755);
+
+        // A directory that others can write, on the way or behind a link, is refused unless sticky.
+        let shared = dir.path().join("shared");
+        fs::create_dir(&shared).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
+        let error = private_directory(&shared.join("application"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("another user can change"), "{error}");
+        symlink(&shared, dir.path().join("through")).unwrap();
+        let error = private_directory(&dir.path().join("through/application"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("another user can change"), "{error}");
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o1777)).unwrap();
+        private_directory(&shared.join("application")).unwrap();
+        // A directory of another user is refused even when only its owner can write it. Root owns
+        // the test's files when root runs it, and root's files are trusted.
+        let user = rustix::process::geteuid().as_raw();
+        assert!(user == 0 || trusted(&shared, user + 1, 0).is_err());
+        assert!(trusted(Path::new("relative"), user, 0).is_err());
 
         // The command's directory is refused in the same way.
         symlink(&elsewhere, dir.path().join("bin")).unwrap();
