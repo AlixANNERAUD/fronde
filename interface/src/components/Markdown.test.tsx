@@ -164,7 +164,8 @@ describe("math in an agent's Markdown", () => {
   /** Rendered once KaTeX has arrived. */
   async function formulas(...lines: string[]) {
     const container = message(...lines);
-    await waitFor(() => expect(container.querySelector(".katex, .katex-error")).toBeTruthy());
+    // KaTeX arrives through a dynamic import, slow when every test file runs at once.
+    await waitFor(() => expect(container.querySelector(".katex, .katex-error")).toBeTruthy(), { timeout: 10_000 });
     return container;
   }
 
@@ -228,7 +229,7 @@ describe("math in an agent's Markdown", () => {
   it("shows a formula still arriving as its source", async () => {
     const view = render(<Markdown text={"Voici $$\n\\frac{1}"} />);
     view.rerender(<Markdown text={"Voici :\n\n$$\n\\frac{1}{"} />);
-    await waitFor(() => expect(view.container.querySelector(".markdown-code")).toBeTruthy());
+    await waitFor(() => expect(view.container.querySelector(".markdown-code")).toBeTruthy(), { timeout: 10_000 });
     expect(view.container.querySelector(".markdown-code code")?.textContent).toBe("$$\n\\frac{1}{");
     expect(view.container.querySelector(".katex, .katex-error")).toBeNull();
     view.rerender(<Markdown text={"Voici :\n\n$$\n\\frac{1}{2}\n$$"} />);
@@ -249,6 +250,21 @@ describe("math in an agent's Markdown", () => {
     selection.addRange(range);
     const found = quotable(selection)!;
     expect(rangeText(found.range)).toBe("Soit $x^2$");
+    selection.removeAllRanges();
+  });
+
+  it("quotes a displayed formula with its double dollars", async () => {
+    const container = await formulas("Avant", "", "$$", "\\int_0^1 f", "$$");
+    const range = document.createRange();
+    const symbol = container.querySelector(".katex-display .katex-html .mop")!.firstChild!;
+    range.setStart(symbol, 0);
+    range.setEnd(symbol, 1);
+    container.firstElementChild!.setAttribute("data-quotable", "");
+    const selection = document.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const found = quotable(selection)!;
+    expect(rangeText(found.range)).toBe("$$\\int_0^1 f$$");
     selection.removeAllRanges();
   });
 });

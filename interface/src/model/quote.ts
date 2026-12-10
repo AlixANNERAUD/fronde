@@ -78,9 +78,11 @@ export function quotable(selection: Selection | null): { root: Element; range: R
     range.setEnd(root, root.childNodes.length);
   }
   // A formula is quoted whole: half of its drawing says nothing.
-  const first = element(range.startContainer)?.closest(".katex");
+  // A displayed formula keeps its wrapper, which tells `rangeText` to fence it with `$$`.
+  const formula = (node: Node) => element(node)?.closest(".katex-display") ?? element(node)?.closest(".katex");
+  const first = formula(range.startContainer);
   if (first) range.setStartBefore(first);
-  const last = element(range.endContainer)?.closest(".katex");
+  const last = formula(range.endContainer);
   if (last) range.setEndAfter(last);
   return { root, range };
 }
@@ -92,8 +94,9 @@ export function rangeText(range: Range): string {
   for (const formula of copy.querySelectorAll(".katex")) {
     const source = formula.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
     if (source === undefined || source === null) continue;
-    const fence = formula.closest(".katex-display") ? "$$" : "$";
-    formula.replaceWith(`${fence}${source}${fence}`);
+    const display = formula.closest(".katex-display");
+    const fence = display ? "$$" : "$";
+    (display ?? formula).replaceWith(`${fence}${source}${fence}`);
   }
   return passage(copy.textContent ?? "");
 }

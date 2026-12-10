@@ -14,7 +14,7 @@ import type { Processor } from "unified";
 const LONGEST_FORMULA = 5000;
 
 const WORD = /[\p{L}\p{N}]/u;
-const character = (code: number | null) => (code !== null && code > 0 ? String.fromCharCode(code) : "");
+const character = (code: number | null) => (code !== null && code > 0 ? String.fromCodePoint(code) : "");
 
 /**
  * remark-math reads `$5 and $10` as a formula. A single dollar opens or closes one only as Pandoc
