@@ -5,7 +5,7 @@
   "type": "module",
   "description": "The browser extension of a Fronde node",
   "scripts": {
-    "build": "node build.ts",
+    "build": "wxt build -b chromium && wxt build -b firefox",
     "check": "tsc --noEmit",
     "stand-in-node": "node stand_in_node.ts",
     "test": "vitest run test/ --testTimeout=60000",
@@ -19,6 +19,7 @@
     "typescript": "7.0.2",
     "vite": "8.4.2",
     "vitest": "5.1.2",
-    "ws": "8.23.1"
+    "ws": "8.23.1",
+    "wxt": "0.21.5"
   }
 }

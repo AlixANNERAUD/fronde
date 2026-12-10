@@ -11,5 +11,6 @@ components/dist
 python
 python.lock
 extension/node_modules
+extension/.wxt
 extension/dist/*
 !extension/dist/signed

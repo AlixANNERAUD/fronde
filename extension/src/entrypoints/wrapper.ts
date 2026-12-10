@@ -1,6 +1,6 @@
 // Runs in the page's main world. Wraps `fetch` and `XMLHttpRequest` and posts a copy of each
 // exchange to the relay script. It must never change what the page gets.
-export {};
+import { defineUnlistedScript } from "wxt/utils/define-unlisted-script";
 
 const LIMIT = 2 * 1024 * 1024;
 const TEXTUAL = /json|text\/(?!event-stream)|xml|javascript|x-www-form-urlencoded|graphql/i;
@@ -135,9 +135,11 @@ function wrapXmlHttpRequest(): void {
   };
 }
 
-const marked = window as unknown as { frondeWrapped?: boolean };
-if (!marked.frondeWrapped) {
-  marked.frondeWrapped = true;
-  wrapFetch();
-  wrapXmlHttpRequest();
-}
+export default defineUnlistedScript(() => {
+  const marked = window as unknown as { frondeWrapped?: boolean };
+  if (!marked.frondeWrapped) {
+    marked.frondeWrapped = true;
+    wrapFetch();
+    wrapXmlHttpRequest();
+  }
+});

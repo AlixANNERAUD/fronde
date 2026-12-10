@@ -15,5 +15,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "end-to-end", "build.ts", "manifest.ts", "stand_in_node.ts"]
+  "include": ["src", "test", "end-to-end", "wxt.config.ts", "stand_in_node.ts"]
 }

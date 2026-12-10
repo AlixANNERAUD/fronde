@@ -1,0 +1,245 @@
+// The background script: a service worker in Chrome and Edge, an event page in Firefox. It wires the
+// parts to the browser. `main` registers the listeners synchronously, so that events wake it. WXT also
+// imports this module in Node at build time: everything that uses the browser is in `main`.
+import { defineBackground } from "wxt/utils/define-background";
+import { Approvals, type Pending } from "../approvals.ts";
+import { browser, isFirefox } from "../browser.ts";
+import { Connection, type Socket } from "../connection.ts";
+import { exportCookies } from "../cookies.ts";
+import { clearRules, forceHeaders } from "../force_headers.ts";
+import { Gate, hostPattern } from "../gate.ts";
+import type { PopupMessage, PopupState } from "../popup_messages.ts";
+import { Vault } from "../placeholders.ts";
+import { runPage } from "../pages.ts";
+import { type Credentials, type Device, RequestError } from "../protocol.ts";
+import { inject, listen, pageReport } from "../recorder.ts";
+import { RecordStore } from "../records.ts";
+import { enforceOrigins, watchRedirects } from "../redirects.ts";
+import { handleRequest, type RequestDependencies } from "../requests.ts";
+import type { RunnerDependencies } from "../runner.ts";
+import { Tabs } from "../tabs.ts";
+
+const DEFAULT_NODE_URL = "http://127.0.0.1:8484";
+
+export default defineBackground(() => {
+  const gate = new Gate({
+    load: async () => ((await browser.storage.local.get("origins"))["origins"] as string[] | undefined) ?? [],
+    save: (origins) => browser.storage.local.set({ origins }),
+    contains: (pattern) => browser.permissions.contains({ origins: [pattern] }),
+    enforce: enforceOrigins,
+  });
+
+  const vault = new Vault((secrets) => void browser.storage.session.set({ secrets }));
+  const records = new RecordStore(vault);
+  const tabs = new Tabs();
+  const ready = Promise.all([
+    tabs.ready,
+    clearRules(),
+    gate.sync(),
+    browser.storage.session.get("secrets").then((s) => vault.load((s["secrets"] as [string, string][]) ?? [])),
+  ]);
+
+  const approvals = new Approvals((added) => {
+    void browser.action.setBadgeText({ text: approvals.list().length ? String(approvals.list().length) : "" });
+    if (added) notify(added);
+  });
+
+  function notify(pending: Pending): void {
+    const messages: Record<Pending["kind"], string> = {
+      permission: `${pending.service} demande l'accès à ${pending.origins[0]}.`,
+      sign_in: pending.stage === "confirm" ? "" : `Connecter ${pending.service}.`,
+      export_cookies: `Copier les cookies de ${pending.service} vers ton nœud ?`,
+      screenshot: "Fronde demande à faire des captures d'écran.",
+    };
+    const message = messages[pending.kind];
+    if (!message) return;
+    void browser.notifications.create(`fronde-${pending.id}`, {
+      type: "basic",
+      iconUrl: browser.runtime.getURL("icons/icon-128.png"),
+      title: "Fronde",
+      message: `${message} Ouvre l'extension Fronde pour répondre.`,
+    });
+  }
+
+  const runner: RunnerDependencies = {
+    fetch: (input, init) => fetch(input, init),
+    gate,
+    vault,
+    forceHeaders,
+    watchRedirects,
+  };
+
+  const requestDependencies: RequestDependencies = {
+    gate,
+    approvals,
+    runner,
+    records,
+    exportCookies,
+    page: (request) =>
+      runPage(request, {
+        tabs,
+        gate,
+        runner,
+        allowScreenshots: async ({ id }) => {
+          const allowed = await approvals.ask({
+            id,
+            kind: "screenshot",
+            service: "",
+            origins: [],
+            patterns: ["<all_urls>"],
+          });
+          if (allowed !== true) {
+            throw new RequestError("declined", "The person refused screenshots. Read the page with a snapshot.");
+          }
+        },
+      }),
+    openSignIn: (url) => tabs.open(url, { focus: true, recorded: false }),
+    signedIn: async (id) => {
+      const tab = await tabs.get(id, true);
+      tabs.record(id);
+      if (gate.holds(tab.url)) inject(id);
+      return { tab: id, url: tab.url };
+    },
+  };
+
+  async function device(): Promise<Device> {
+    const { os } = await browser.runtime.getPlatformInfo();
+    const kind = isFirefox() ? "firefox" : navigator.userAgent.includes("Edg/") ? "edge" : "chrome";
+    const label = { firefox: "Firefox", edge: "Edge", chrome: "Chrome" }[kind];
+    return { name: `${label} (${os})`, browser: kind, extension_version: browser.runtime.getManifest().version };
+  }
+
+  async function stored(): Promise<{ nodeUrl: string; credentials?: Credentials }> {
+    const { nodeUrl = DEFAULT_NODE_URL, credentials } = (await browser.storage.local.get(["nodeUrl", "credentials"])) as {
+      nodeUrl?: string;
+      credentials?: Credentials;
+    };
+    return credentials ? { nodeUrl, credentials } : { nodeUrl };
+  }
+
+  /** Removes the device token and every permission that the person gave to the node. */
+  async function forget(): Promise<void> {
+    const patterns = (await gate.approved()).map(hostPattern);
+    const screenshots = await browser.permissions.contains({ origins: ["<all_urls>"] });
+    const origins = screenshots ? [...patterns, "<all_urls>"] : patterns;
+    if (origins.length) await browser.permissions.remove({ origins }).catch(() => undefined);
+    await gate.clear();
+    vault.clear();
+    records.clear();
+    await browser.storage.local.remove("credentials");
+  }
+
+  const connection = new Connection({
+    socket: (url) => new WebSocket(url) as unknown as Socket,
+    load: stored,
+    save: (nodeUrl, credentials) => browser.storage.local.set({ nodeUrl, credentials }),
+    forget,
+    device,
+    handle: async (request, signals) => {
+      await ready;
+      return handleRequest(request, requestDependencies, signals);
+    },
+    cancel: (id) => approvals.answer(id, "cancelled"),
+    dropped: () => approvals.clear(),
+    alive: () => void browser.runtime.getPlatformInfo(),
+  });
+
+  /** Takes the person's acceptance only when the browser gave the permissions. */
+  async function accept(id: string): Promise<void> {
+    const pending = approvals.get(id);
+    if (!pending) return;
+    const granted = !pending.patterns.length || (await browser.permissions.contains({ origins: pending.patterns }));
+    if (granted) for (const origin of pending.origins) await gate.approve(origin);
+    approvals.answer(id, granted);
+  }
+
+  browser.permissions.onAdded.addListener(() => void gate.sync());
+  browser.permissions.onRemoved.addListener(() => void gate.sync());
+
+  // The popup may close when the browser shows its permission prompt, before it can answer.
+  const approving = new Set<string>();
+  browser.permissions.onAdded.addListener(() => {
+    for (const id of approving) {
+      const patterns = approvals.get(id)?.patterns;
+      if (!patterns) approving.delete(id);
+      else {
+        void browser.permissions.contains({ origins: patterns }).then((granted) => {
+          if (granted && approving.delete(id)) void accept(id);
+        });
+      }
+    }
+  });
+
+  async function state(): Promise<PopupState> {
+    const { nodeUrl, credentials } = await stored();
+    const result: PopupState = {
+      nodeUrl,
+      paired: credentials !== undefined,
+      status: connection.status,
+      pending: approvals.list(),
+      origins: await gate.approved(),
+    };
+    if (connection.error) result.error = connection.error;
+    return result;
+  }
+
+  async function popup(message: PopupMessage): Promise<PopupState> {
+    switch (message.kind) {
+      case "pair":
+        // The error shows in the state.
+        await connection.pair(message.nodeUrl, message.code).catch((error: Error) => (connection.error = error.message));
+        break;
+      case "unpair":
+        await connection.unpair();
+        break;
+      case "approving":
+        approving.add(message.id);
+        break;
+      case "answer":
+        approving.delete(message.id);
+        if (message.accepted) await accept(message.id);
+        else approvals.answer(message.id, false);
+        break;
+      case "forget_origin":
+        await gate.forget(message.origin);
+        break;
+      case "state":
+        void connection.start();
+        break;
+    }
+    return state();
+  }
+
+  browser.runtime.onMessage.addListener((message: PopupMessage | { kind: "record"; report: unknown }, sender, respond) => {
+    if (message.kind === "record") {
+      const tab = sender.tab?.id;
+      const report = pageReport(message.report);
+      const url = sender.url;
+      if (report && tab !== undefined && url) {
+        void ready.then(() => {
+          // The page may have lost its approval since the script went in.
+          if (tabs.recorded(tab) && gate.holds(url)) records.report(tab, report, new URL(url).origin);
+        });
+      }
+      return false;
+    }
+    // Only the extension's own pages give orders; a content script runs inside a web page.
+    if (!sender.url?.startsWith(browser.runtime.getURL(""))) return false;
+    void popup(message).then(respond);
+    return true;
+  });
+
+  // The first run leads the person to pairing.
+  browser.runtime.onInstalled.addListener(({ reason }) => {
+    if (reason === "install") void browser.tabs.create({ url: browser.runtime.getURL("popup.html#welcome") });
+  });
+
+  tabs.listen();
+  listen(records, { tab: (id) => tabs.recorded(id), url: (url) => gate.holds(url) }, ready);
+
+  // An alarm wakes a stopped background page, which then reconnects.
+  browser.alarms.onAlarm.addListener(() => void connection.start());
+  browser.runtime.onStartup.addListener(() => void connection.start());
+  void browser.alarms.create("reconnect", { periodInMinutes: 0.5 });
+  void connection.start();
+});

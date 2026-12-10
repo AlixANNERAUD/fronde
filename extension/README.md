@@ -55,15 +55,17 @@ package: see [Publish the browser extension](../docs/src/how-to/publish-the-brow
 
 | Path | Role |
 | --- | --- |
-| `src/background.ts` | Wires the parts to the browser |
+| `src/entrypoints/` | The files that WXT builds: the background script, the popup and the injected scripts |
+| `src/entrypoints/background.ts` | Wires the parts to the browser |
 | `src/connection.ts`, `src/protocol.ts` | The WebSocket to the node: pairing, reconnection, messages |
 | `src/requests.ts`, `src/approvals.ts` | Carries out a request; the requests that wait for the person |
 | `src/gate.ts` | The origins that the person allowed |
 | `src/runner.ts`, `src/force_headers.ts`, `src/redirects.ts` | The gateway `fetch`, kept on the allowed origins |
-| `src/pages.ts`, `src/tabs.ts`, `src/content/page.ts` | Page driving, in the extension's own tabs |
-| `src/records.ts`, `src/recorder.ts`, `src/content/wrapper.ts`, `src/content/relay.ts` | The network record |
+| `src/pages.ts`, `src/tabs.ts`, `src/entrypoints/page.ts` | Page driving, in the extension's own tabs |
+| `src/records.ts`, `src/recorder.ts`, `src/entrypoints/wrapper.ts`, `src/entrypoints/relay.ts` | The network record |
 | `src/placeholders.ts` | Replaces secrets, and puts them back for the same origin |
 | `src/hand_over.ts` | Reads the pairing code on the node's page |
-| `src/popup/` | The popup, in French like the rest of the interface |
-| `manifest.ts`, `build.ts` | The two manifests and the build |
+| `src/entrypoints/popup/` | The popup, in French like the rest of the interface |
+| `wxt.config.ts` | The two manifests and the [WXT](https://wxt.dev) build |
+| `public/icons/` | The icons |
 | `stand_in_node.ts` | A stand-in for the node, for checks by hand |

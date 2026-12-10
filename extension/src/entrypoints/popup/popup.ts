@@ -1,9 +1,9 @@
 // The popup: pairing, connection state, the requests that wait, the allowed sites.
-import type { Pending } from "../approvals.ts";
-import { browser } from "../browser.ts";
-import { hostPattern } from "../gate.ts";
-import { isPairingAddress, offerFrom, readPairingPage } from "../hand_over.ts";
-import type { PopupMessage, PopupState } from "../popup_messages.ts";
+import type { Pending } from "../../approvals.ts";
+import { browser } from "../../browser.ts";
+import { hostPattern } from "../../gate.ts";
+import { isPairingAddress, offerFrom, readPairingPage } from "../../hand_over.ts";
+import type { PopupMessage, PopupState } from "../../popup_messages.ts";
 
 const element = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 let shown = "";

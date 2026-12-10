@@ -1,5 +1,6 @@
 // Page driving in the extension's isolated world. The background page injects this file, then calls
 // `frondePage` with one command.
+import { defineUnlistedScript } from "wxt/utils/define-unlisted-script";
 import type { PageCommand, PageOutcome } from "../page_command.ts";
 
 const MAX_SNAPSHOT_CHARACTERS = 200_000;
@@ -182,37 +183,39 @@ function type(element: Element, text: string, submit: boolean): PageOutcome {
   return { ok: true, value: {} };
 }
 
-world.frondePage = (command: PageCommand): PageOutcome => {
-  if (command.action === "snapshot") {
-    const content = command.mode === "text" ? (document.body?.innerText ?? "") : accessibility();
-    return {
-      ok: true,
-      value: {
-        url: location.href,
-        title: document.title,
-        content: content.slice(0, MAX_SNAPSHOT_CHARACTERS),
-        truncated: content.length > MAX_SNAPSHOT_CHARACTERS,
-      },
-    };
-  }
-  if (command.action === "wait") {
-    if (command.selector) {
-      const element = find(command);
-      if (element instanceof Element) return { ok: true, value: { found: visible(element) } };
-      return element.ok === false && element.code === "invalid_request" ? element : { ok: true, value: { found: false } };
+export default defineUnlistedScript(() => {
+  world.frondePage = (command: PageCommand): PageOutcome => {
+    if (command.action === "snapshot") {
+      const content = command.mode === "text" ? (document.body?.innerText ?? "") : accessibility();
+      return {
+        ok: true,
+        value: {
+          url: location.href,
+          title: document.title,
+          content: content.slice(0, MAX_SNAPSHOT_CHARACTERS),
+          truncated: content.length > MAX_SNAPSHOT_CHARACTERS,
+        },
+      };
     }
-    return { ok: true, value: { found: (document.body?.innerText ?? "").includes(command.text ?? "") } };
-  }
-  const element = find(command);
-  if (!(element instanceof Element)) return element;
-  if (command.action === "link") {
-    const link = element.closest<HTMLAnchorElement>("a[download]");
-    return { ok: true, value: { href: link?.href ?? "" } };
-  }
-  element.scrollIntoView({ block: "center" });
-  if (command.action === "click") {
-    (element as HTMLElement).click();
-    return { ok: true, value: {} };
-  }
-  return type(element, command.text ?? "", command.submit === true);
-};
+    if (command.action === "wait") {
+      if (command.selector) {
+        const element = find(command);
+        if (element instanceof Element) return { ok: true, value: { found: visible(element) } };
+        return element.ok === false && element.code === "invalid_request" ? element : { ok: true, value: { found: false } };
+      }
+      return { ok: true, value: { found: (document.body?.innerText ?? "").includes(command.text ?? "") } };
+    }
+    const element = find(command);
+    if (!(element instanceof Element)) return element;
+    if (command.action === "link") {
+      const link = element.closest<HTMLAnchorElement>("a[download]");
+      return { ok: true, value: { href: link?.href ?? "" } };
+    }
+    element.scrollIntoView({ block: "center" });
+    if (command.action === "click") {
+      (element as HTMLElement).click();
+      return { ok: true, value: {} };
+    }
+    return type(element, command.text ?? "", command.submit === true);
+  };
+});

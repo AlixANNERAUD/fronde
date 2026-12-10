@@ -6,7 +6,7 @@ repository, and no task publishes anything.
 ## Before the first publication
 
 - Choose the Firefox add-on identifier. It is `browser-extension@fronde` in
-  `extension/manifest.ts`, and it cannot change after the first signature.
+  `extension/wxt.config.ts`, and it cannot change after the first signature.
 - Write a privacy policy page and host it. Both stores ask for one, because the extension reads
   cookies and page content. It must say that the data goes only to the node that the person paired.
 - For each upload, raise `version` in `extension/package.json`, then run `mise run extension-test`.
