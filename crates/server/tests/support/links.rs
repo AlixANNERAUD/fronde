@@ -29,7 +29,7 @@ pub fn write_config(dir: &Path, user: &str) -> PathBuf {
     fronde_hub::private::write(dir.join("token"), TOKEN).unwrap();
     fronde_hub::private::write(dir.join("password"), PASSWORD).unwrap();
     let toml = format!(
-        "[server]\nlisten = \"127.0.0.1:0\"\ntoken = {{ file = \"token\" }}\n[data]\ndir = \"data\"\ntimezone = \"Europe/Paris\"\nuser = \"{user}\"\n[memory]\ngit = false\n[secrets]\nmaster_key = {{ file = \"master.key\" }}\n[agent]\nenv = {{ FRONDE_TEST = \"1\" }}\n[web]\npassword = {{ file = \"password\" }}\n"
+        "[server]\nlisten = \"127.0.0.1:0\"\ntoken = {{ file = \"token\" }}\n[data]\ndir = \"data\"\ntimezone = \"Europe/Paris\"\nuser = \"{user}\"\n[memory]\ngit = false\n[secrets]\nmaster_key = {{ file = \"master.key\" }}\n[agent]\nenv = {{ FRONDE_TEST = \"1\", PATH = \"\" }}\n[web]\npassword = {{ file = \"password\" }}\n"
     );
     let path = dir.join("fronde.toml");
     fronde_hub::private::write(&path, toml).unwrap();
