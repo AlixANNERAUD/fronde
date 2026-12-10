@@ -280,16 +280,20 @@ pub(crate) fn router(
 struct ConnectedService {
     name: String,
     origins: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    credentials: Vec<fronde_hub::services::StoredCredential>,
 }
 
 async fn list_services(State(web): State<Arc<Web>>) -> Response {
-    match fronde_hub::services::list(&web.database).await {
+    let secrets = web.requests.secrets().map(|cards| cards.store().as_ref());
+    match fronde_hub::services::list(&web.database, secrets).await {
         Ok(services) => {
             let services: Vec<_> = services
                 .into_iter()
                 .map(|service| ConnectedService {
                     name: service.name,
                     origins: service.origins,
+                    credentials: service.credentials,
                 })
                 .collect();
             ([(header::CACHE_CONTROL, "no-store")], Json(services)).into_response()

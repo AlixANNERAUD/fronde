@@ -1,18 +1,22 @@
 //! Services and their credentials, setup cards and discovery.
 
 mod credentials;
+mod lifetime;
 mod operations;
 mod tools;
 
 pub use operations::SCHEMA_LIMIT;
 
 pub use credentials::{credential_headers, is_hop_header};
+pub use lifetime::{A_DAY, A_MONTH, LifetimeChoice};
 pub(crate) use tools::service_tools;
 
 use crate::origin::{Locality, Origin, is_local, is_loopback, is_never_allowed};
 use anyhow::{Context as _, ensure};
+use chrono::{DateTime, Utc};
 use fronde_db::DatabaseConnection;
-use fronde_db::services;
+use fronde_db::secret_store::{Placed, Retention, SecretStore};
+use fronde_db::services::{self, browser_cookies};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
@@ -27,6 +31,76 @@ pub struct Listing {
     pub policy: String,
     pub via: String,
     pub description: String,
+    /// What the owner gave each origin, and how long it lasts. Never a value.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub credentials: Vec<StoredCredential>,
+}
+
+/// A credential that the owner gave an origin of a service.
+#[derive(Serialize)]
+pub struct StoredCredential {
+    pub origin: String,
+    pub kind: CredentialKind,
+    pub status: CredentialStatus,
+    /// When it ends or ended; absent for one with no end, and for one that is gone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
+    /// Held in memory only: a restart of Fronde loses it.
+    pub in_memory: bool,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialKind {
+    /// Headers: an API token or a copied request.
+    Headers,
+    BrowserCookies,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialStatus {
+    Kept,
+    Expired,
+    /// It was held in memory, and Fronde restarted.
+    Gone,
+}
+
+impl StoredCredential {
+    fn of(origin: &str, kind: CredentialKind, placed: Placed<Retention>) -> Option<Self> {
+        let (status, expires_at, in_memory) = match placed {
+            Placed::Absent => return None,
+            Placed::Kept(retention) => (
+                CredentialStatus::Kept,
+                retention.expires_at,
+                retention.in_memory,
+            ),
+            Placed::Expired(at) => (CredentialStatus::Expired, Some(at), false),
+            Placed::Lost => (CredentialStatus::Gone, None, false),
+        };
+        Some(Self {
+            origin: origin.to_owned(),
+            kind,
+            status,
+            expires_at,
+            in_memory,
+        })
+    }
+
+    /// How long it lasts, in words.
+    pub fn lifetime(&self) -> String {
+        let at = |at: DateTime<Utc>| at.format("%Y-%m-%d %H:%M:%S UTC").to_string();
+        match (self.status, self.expires_at) {
+            (CredentialStatus::Kept, None) => "no expiry".to_owned(),
+            (CredentialStatus::Kept, Some(end)) if self.in_memory => {
+                format!("expires {}, in memory only", at(end))
+            }
+            (CredentialStatus::Kept, Some(end)) => format!("expires {}", at(end)),
+            (CredentialStatus::Expired, Some(end)) => format!("expired {}", at(end)),
+            (CredentialStatus::Expired, None) => "expired".to_owned(),
+            (CredentialStatus::Gone, _) => "gone since Fronde restarted".to_owned(),
+        }
+    }
 }
 
 impl Listing {
@@ -44,12 +118,51 @@ impl Listing {
     }
 }
 
-pub async fn list(db: &DatabaseConnection) -> anyhow::Result<Vec<Listing>> {
-    Ok(services::list(db)
-        .await?
-        .into_iter()
-        .map(|(service, origins)| listing(service, &origins))
-        .collect())
+/// The services, with the lifetime of their credentials. `store` holds those kept in memory.
+pub async fn list(
+    db: &DatabaseConnection,
+    store: Option<&SecretStore>,
+) -> anyhow::Result<Vec<Listing>> {
+    let mut listings = Vec::new();
+    for (service, origins) in services::list(db).await? {
+        let mut listing = listing(service, &origins);
+        for origin in &origins {
+            let headers = services::credential_retention(db, store, origin).await?;
+            let cookies = browser_cookies::retention(db, store, origin).await?;
+            listing.credentials.extend(
+                [
+                    (CredentialKind::Headers, headers),
+                    (CredentialKind::BrowserCookies, cookies),
+                ]
+                .into_iter()
+                .filter_map(|(kind, placed)| StoredCredential::of(&origin.origin, kind, placed)),
+            );
+        }
+        if !listing.credentials.is_empty() {
+            let credentials: Vec<_> = listing
+                .credentials
+                .iter()
+                .map(|credential| {
+                    let what = match credential.kind {
+                        CredentialKind::Headers => "credential",
+                        CredentialKind::BrowserCookies => "browser cookies",
+                    };
+                    format!(
+                        "{what} for {} ({})",
+                        credential.origin,
+                        credential.lifetime()
+                    )
+                })
+                .collect();
+            listing.description = format!(
+                "{} Stored: {}.",
+                listing.description,
+                credentials.join("; ")
+            );
+        }
+        listings.push(listing);
+    }
+    Ok(listings)
 }
 
 fn listing(service: services::Service, origins: &[services::AllowedOrigin]) -> Listing {
@@ -67,6 +180,7 @@ fn listing(service: services::Service, origins: &[services::AllowedOrigin]) -> L
         policy: service.policy,
         via: service.via,
         description,
+        credentials: Vec::new(),
     }
 }
 

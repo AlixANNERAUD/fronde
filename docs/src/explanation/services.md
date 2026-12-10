@@ -31,6 +31,38 @@ A service can use plain HTTP for a local origin. Credentials over plain HTTP req
 loopback. Fronde checks resolved addresses before connecting and blocks link-local and
 cloud metadata addresses.
 
+## Credential lifetime
+
+When you give a service a credential, the card asks how long Fronde keeps it. The choices are
+`24 h`, `30 jours` and `Toujours` (until you remove the service). One choice is already selected.
+
+| Credential | Selected first | Reason |
+| --- | --- | --- |
+| API token | `Toujours` | The service sets the expiry of its token, and you can revoke it there. |
+| Copy as cURL | `30 jours` | The command holds a browser session, which gives full access to your account. |
+| Browser cookie export | `30 jours` | The same reason. |
+
+`--expires <n>h|<n>d` on `fronde services add` and `fronde services export-cookies` adds that
+lifetime to the card and selects it. You make the final choice on the card.
+
+The lifetime decides where Fronde keeps the credential, as for other secrets (see
+[Stored secrets](security.md#stored-secrets)):
+
+- 24 hours or less: in memory only. Fronde never writes the value to disk. A restart loses it.
+  The database keeps only the expiry time, so that Fronde can say that the credential is gone.
+- Longer, or no end: encrypted in `fronde.db`. Fronde does not use an expired credential, and
+  deletes it.
+
+A new credential replaces the earlier one for the same origin, whatever its lifetime was.
+`fronde services ls` and **Mes connexions** show when each credential expires.
+
+A request to an origin whose credential expired or is gone fails with `502`. Fronde does not
+send it without the credential, and a write does not use up the lease. The error names the
+command to run. Run the same setup again, with the same `--credential` and `--header` options.
+
+A browser session cookie has no expiry of its own. Fronde stops using it 24 hours after the
+export, also when you keep the export for longer. A cookie with its own expiry ends then.
+
 ## Approve a batch
 
 A service with `read_only` allows `GET` and `HEAD`. Set this policy with `--bank` for a bank.

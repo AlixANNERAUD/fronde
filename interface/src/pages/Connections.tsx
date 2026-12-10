@@ -4,7 +4,27 @@ import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import type { ThreadId } from "../protocol/generated";
 import { Machines } from "./Machines";
 
-type Service = { name: string; origins: string[] };
+type Credential = {
+  origin: string;
+  kind: "headers" | "browser_cookies";
+  status: "kept" | "expired" | "gone";
+  expires_at?: string;
+  in_memory: boolean;
+};
+
+type Service = { name: string; origins: string[]; credentials?: Credential[] };
+
+const when = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" });
+
+/** How long a credential lasts, in a sentence. */
+function lifetime({ kind, status, expires_at, in_memory }: Credential): string {
+  const what = kind === "browser_cookies" ? "Cookies du navigateur" : "Identifiant";
+  const at = expires_at === undefined ? undefined : when.format(new Date(expires_at));
+  if (status === "gone") return `${what} : perdu au redémarrage, à ressaisir`;
+  if (status === "expired") return `${what} : expiré le ${at}, à ressaisir`;
+  if (at === undefined) return `${what} : sans expiration`;
+  return `${what} : expire le ${at}${in_memory ? ", en mémoire seulement" : ""}`;
+}
 
 export function Connections({ thread }: { thread: ThreadId }) {
   const [services, setServices] = useState<Service[]>();
@@ -48,11 +68,18 @@ export function Connections({ thread }: { thread: ThreadId }) {
           {services?.length === 0 && <p>Aucun service configuré.</p>}
           {services && services.length > 0 && (
             <ul className="divide-y">
-              {services.map(({ name, origins }) => (
+              {services.map(({ name, origins, credentials }) => (
                 <li key={name} className="wrap-break-word py-3">
                   <h2 className="font-medium">{name}</h2>
                   {origins.map((origin) => (
-                    <p key={origin} className="text-sm text-muted-foreground">{origin}</p>
+                    <div key={origin} className="text-sm text-muted-foreground">
+                      <p>{origin}</p>
+                      {credentials
+                        ?.filter((credential) => credential.origin === origin)
+                        .map((credential) => (
+                          <p key={credential.kind} className="pl-3">{lifetime(credential)}</p>
+                        ))}
+                    </div>
                   ))}
                 </li>
               ))}

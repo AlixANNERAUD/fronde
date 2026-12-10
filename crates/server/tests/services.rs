@@ -1,14 +1,19 @@
 use async_trait::async_trait;
 use chrono::{TimeDelta, Utc};
-use fronde_db::services::{self, AllowedOrigin, journal};
+use fronde_db::secret_store::SecretStore;
+use fronde_db::secrets;
+use fronde_db::services::{self, AllowedOrigin, browser_cookies, journal};
 use fronde_hub::Hub;
 use fronde_hub::config;
 use fronde_hub::origin::Origin;
 use fronde_hub::tools::{CallContext, ToolOutput};
-use fronde_protocol::{Card, FieldValue, Outcome, RequestId, Response, SecretAnswer, SecretValue};
+use fronde_protocol::{
+    Card, ChoiceAnswer, Field, FieldValue, Outcome, RequestId, Response, SecretAnswer, SecretValue,
+};
 use fronde_requests::{Caller, Journal, Requests, ThreadId};
 use reqwest::StatusCode;
 use sea_orm::EntityTrait as _;
+use secrecy::SecretString;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -114,6 +119,11 @@ master_key = { file = "master.key" }
         }
     }
 
+    /// The node's secret store, as the gateway uses it.
+    fn store(&self) -> &SecretStore {
+        self.hub.secrets.as_deref().unwrap()
+    }
+
     fn call(&self, caller: Caller, name: &'static str, arguments: Value) -> JoinHandle<ToolOutput> {
         let hub = self.hub.clone();
         let context = CallContext {
@@ -159,8 +169,7 @@ master_key = { file = "master.key" }
     async fn add(&self, name: &str, origin: &str, policy: &str, via: &str) {
         let origin = Origin::parse(origin).unwrap();
         services::save(
-            &self.hub.db,
-            &self.hub.config.master_key_backends().unwrap(),
+            self.store(),
             AllowedOrigin {
                 service: name.into(),
                 origin: origin.to_string(),
@@ -186,15 +195,77 @@ async fn output(call: JoinHandle<ToolOutput>) -> ToolOutput {
     tokio::time::timeout(WAIT, call).await.unwrap().unwrap()
 }
 
-fn secret(value: String) -> Response {
+/// The answer to a setup card: the credential, and the lifetime picked.
+fn secret(value: String, lifetime: &str) -> Response {
     Response::Form {
-        values: BTreeMap::from([(
-            "credential".to_owned(),
-            FieldValue::Secret(SecretAnswer {
-                secret: SecretValue::new(value),
-            }),
-        )]),
+        values: BTreeMap::from([
+            (
+                "credential".to_owned(),
+                FieldValue::Secret(SecretAnswer {
+                    secret: SecretValue::new(value),
+                }),
+            ),
+            (
+                "lifetime".to_owned(),
+                FieldValue::Choice(ChoiceAnswer {
+                    selected: vec![lifetime.to_owned()],
+                    ..Default::default()
+                }),
+            ),
+        ]),
     }
+}
+
+/// The lifetimes a setup card offers, and the one picked when it opens.
+fn lifetimes(card: &Card) -> (Vec<&str>, &str) {
+    let Card::Form { fields, .. } = card else {
+        panic!("{card:?}");
+    };
+    let [
+        Field::Secret { .. },
+        Field::Choice {
+            options,
+            default: Some(default),
+            ..
+        },
+    ] = &fields[..]
+    else {
+        panic!("{fields:?}");
+    };
+    (
+        options.iter().map(|option| option.label.as_str()).collect(),
+        default,
+    )
+}
+
+async fn get(bench: &Bench, route: &str) -> (StatusCode, String) {
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(bench.url(route))
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    (response.status(), response.text().await.unwrap())
+}
+
+fn files_containing(directory: &std::path::Path, needle: &str) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files_containing(&path, needle));
+        } else if std::fs::read(&path)
+            .unwrap()
+            .windows(needle.len())
+            .any(|window| window == needle.as_bytes())
+        {
+            found.push(path);
+        }
+    }
+    found
 }
 
 #[tokio::test]
@@ -211,7 +282,11 @@ async fn service_setup_seals_copied_credentials_and_the_gateway_streams_writes()
         }),
     );
     let (id, card, _) = bench.card().await;
-    assert!(matches!(card, Card::Form { .. }));
+    // A copied request is a browser session: 30 days unless the owner says otherwise.
+    assert_eq!(
+        lifetimes(&card),
+        (vec!["24 h", "30 jours", "Toujours"], "30 jours")
+    );
     let copied = format!(
         "curl '{origin}/items' -H 'Authorization: Bearer {CREDENTIAL}' -b 'session={COOKIE}' \
          -H 'client-token: 1' -H 'app-platform: WebPlayer' \
@@ -223,7 +298,7 @@ async fn service_setup_seals_copied_credentials_and_the_gateway_streams_writes()
     );
     bench
         .requests
-        .answer(id, secret(copied), "owner")
+        .answer(id, secret(copied, "Toujours"), "owner")
         .await
         .unwrap();
     let result = output(call).await;
@@ -235,7 +310,10 @@ async fn service_setup_seals_copied_credentials_and_the_gateway_streams_writes()
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(row.response, Some(json!({"type": "form", "values": {}})));
+    assert_eq!(
+        row.response,
+        Some(json!({"type": "form", "values": {"lifetime": {"selected": ["Toujours"]}}}))
+    );
     let stored = services::origin(&bench.hub.db, "inventory", &host)
         .await
         .unwrap()
@@ -690,9 +768,12 @@ async fn service_setup_refuses_cross_origin_curl_and_accepts_a_named_token() {
         .requests
         .answer(
             id,
-            secret(format!(
-                "curl 'https://other.example/secret' -H 'Authorization: Bearer {CREDENTIAL}'"
-            )),
+            secret(
+                format!(
+                    "curl 'https://other.example/secret' -H 'Authorization: Bearer {CREDENTIAL}'"
+                ),
+                "30 jours",
+            ),
             "owner",
         )
         .await
@@ -715,10 +796,15 @@ async fn service_setup_refuses_cross_origin_curl_and_accepts_a_named_token() {
             "name": "catalogue", "origin": upstream.uri(), "header": "X-API-Key", "bank": true
         }),
     );
-    let (id, _, _) = bench.card().await;
+    let (id, card, _) = bench.card().await;
+    // An API token ends when the service says: no end here unless the owner picks one.
+    assert_eq!(
+        lifetimes(&card),
+        (vec!["24 h", "30 jours", "Toujours"], "Toujours")
+    );
     bench
         .requests
-        .answer(id, secret(CREDENTIAL.to_owned()), "owner")
+        .answer(id, secret(CREDENTIAL.to_owned(), "Toujours"), "owner")
         .await
         .unwrap();
     assert!(!output(call).await.is_error);
@@ -846,8 +932,7 @@ async fn service_gateway_rewrites_same_origin_redirects_and_relays_encoded_respo
     let origin = Origin::parse(&upstream.uri()).unwrap();
     let host = origin.authority();
     services::save(
-        &bench.hub.db,
-        &bench.hub.config.master_key_backends().unwrap(),
+        bench.store(),
         AllowedOrigin {
             service: "inventory".into(),
             origin: origin.to_string(),
@@ -856,7 +941,7 @@ async fn service_gateway_rewrites_same_origin_redirects_and_relays_encoded_respo
         },
         Some("read_only"),
         None,
-        Some(&r#"{"client-token":"1"}"#.into()),
+        Some((&r#"{"client-token":"1"}"#.into(), None)),
     )
     .await
     .unwrap();
@@ -967,8 +1052,7 @@ async fn services_remove_recovers_from_a_missing_key_and_preserves_the_journal()
     let backends = bench.hub.config.master_key_backends().unwrap();
     for host in ["api.example.org", "files.example.org"] {
         services::save(
-            &bench.hub.db,
-            &backends,
+            bench.store(),
             AllowedOrigin {
                 service: "inventory".into(),
                 origin: format!("https://{host}"),
@@ -977,7 +1061,7 @@ async fn services_remove_recovers_from_a_missing_key_and_preserves_the_journal()
             },
             None,
             None,
-            Some(&r#"{"client-token":"1"}"#.into()),
+            Some((&r#"{"client-token":"1"}"#.into(), None)),
         )
         .await
         .unwrap();
@@ -1045,4 +1129,296 @@ async fn services_remove_recovers_from_a_missing_key_and_preserves_the_journal()
         1
     );
     assert!(backends.load(&bench.hub.db).await.unwrap().is_none());
+}
+
+/// The sealed credential rows of the database.
+async fn sealed_rows(bench: &Bench) -> usize {
+    fronde_entity::secrets::Entity::find()
+        .all(&bench.hub.db)
+        .await
+        .unwrap()
+        .len()
+}
+
+#[tokio::test]
+async fn a_day_credential_stays_in_memory_until_fronde_restarts() {
+    let upstream = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(header(
+            "authorization",
+            format!("Bearer {CREDENTIAL}").as_str(),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_string("1 fruit"))
+        .expect(2)
+        .mount(&upstream)
+        .await;
+    let mut bench = Bench::new().await;
+    let host = Origin::parse(&upstream.uri()).unwrap().authority();
+    let route = format!("/s/inventory/{host}/items");
+    let setup = |lifetime: &str| {
+        bench.call(
+            Bench::outside(),
+            "services_add",
+            json!({"name": "inventory", "origin": upstream.uri(), "expires": lifetime}),
+        )
+    };
+
+    // First kept without end, so that the shorter one has a sealed row to replace.
+    let call = setup("90d");
+    let (id, card, _) = bench.card().await;
+    assert_eq!(
+        lifetimes(&card),
+        (vec!["24 h", "30 jours", "90 jours", "Toujours"], "90 jours")
+    );
+    bench
+        .requests
+        .answer(id, secret("replaced-token".to_owned(), "Toujours"), "owner")
+        .await
+        .unwrap();
+    assert!(!output(call).await.is_error);
+    assert_eq!(sealed_rows(&bench).await, 1);
+
+    // `--expires` on the command line is what the card picks first.
+    let origin = upstream.uri();
+    let command = tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"))
+        .args(["services", "add", "inventory", "--origin", &origin])
+        .args(["--expires", "12h"])
+        .env("FRONDE_URL", bench.url(""))
+        .env("FRONDE_HUB_TOKEN", HUB_TOKEN)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (id, card, _) = bench.card().await;
+    assert_eq!(
+        lifetimes(&card),
+        (vec!["12 h", "24 h", "30 jours", "Toujours"], "12 h")
+    );
+    bench
+        .requests
+        .answer(id, secret(CREDENTIAL.to_owned(), "12 h"), "owner")
+        .await
+        .unwrap();
+    let added = tokio::time::timeout(WAIT, command.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let added: Value = serde_json::from_slice(&added.stdout).unwrap();
+    assert!(added["expires_at"].is_string(), "{added}");
+
+    assert_eq!(
+        get(&bench, &route).await,
+        (StatusCode::OK, "1 fruit".into())
+    );
+    assert_eq!(sealed_rows(&bench).await, 0);
+    assert_eq!(
+        files_containing(bench._directory.path(), CREDENTIAL),
+        Vec::<std::path::PathBuf>::new()
+    );
+    let listed = String::from_utf8(bench.command(&["services", "ls"]).await).unwrap();
+    assert!(listed.contains("in memory only"), "{listed}");
+
+    // What a restart does to the memory.
+    bench.store().clear_memory();
+    let (status, message) = get(&bench, &route).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        message,
+        format!(
+            "The credential of the service inventory for {origin} is gone: Fronde kept it in \
+             memory only and restarted. Run `fronde services add inventory --origin {origin}` to \
+             ask the owner for it again. Add the --credential and --header options of the first \
+             setup."
+        )
+    );
+    let listed = String::from_utf8(bench.command(&["services", "ls"]).await).unwrap();
+    assert!(listed.contains("gone since Fronde restarted"), "{listed}");
+
+    // Entered again, it works again.
+    let call = bench.call(
+        Bench::outside(),
+        "services_add",
+        json!({"name": "inventory", "origin": upstream.uri()}),
+    );
+    let (id, _, _) = bench.card().await;
+    bench
+        .requests
+        .answer(id, secret(CREDENTIAL.to_owned(), "24 h"), "owner")
+        .await
+        .unwrap();
+    assert!(!output(call).await.is_error);
+    assert_eq!(get(&bench, &route).await.0, StatusCode::OK);
+
+    // Removing the service forgets what the memory holds.
+    let removal = bench.call(
+        Bench::outside(),
+        "services_remove",
+        json!({"name": "inventory"}),
+    );
+    let (id, _, _) = bench.card().await;
+    bench
+        .requests
+        .answer(
+            id,
+            Response::Form {
+                values: BTreeMap::new(),
+            },
+            "owner",
+        )
+        .await
+        .unwrap();
+    assert!(!output(removal).await.is_error);
+    assert_eq!(bench.store().held_in_memory(), 0);
+}
+
+#[tokio::test]
+async fn an_expired_credential_is_refused_without_spending_a_write() {
+    let upstream = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&upstream)
+        .await;
+    let bench = Bench::new().await;
+    let origin = Origin::parse(&upstream.uri()).unwrap();
+    let host = origin.authority();
+    let headers = SecretString::from(format!(r#"{{"authorization":"Bearer {CREDENTIAL}"}}"#));
+    bench
+        .add("inventory", &upstream.uri(), "allow", "direct")
+        .await;
+    let route = format!("/s/inventory/{host}/items");
+    let expected = |what: &str| {
+        format!("The credential of the service inventory for {origin} expired on {what}")
+    };
+
+    // Sealed, and past its end: the row is refused, then deleted.
+    let end = Utc::now() - TimeDelta::days(1);
+    secrets::store_expiring(
+        &bench.hub.db,
+        &bench.hub.config.master_key_backends().unwrap(),
+        &format!("service:inventory:{host}"),
+        "credentials",
+        &origin.to_string(),
+        &headers,
+        Some(end),
+    )
+    .await
+    .unwrap();
+    let end = end.format("%Y-%m-%d %H:%M:%S UTC").to_string();
+    for _ in 0..2 {
+        let (status, message) = get(&bench, &route).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert!(message.starts_with(&expected(&end)), "{message}");
+        assert!(message.contains("fronde services add inventory --origin"));
+        bench.store().purge_expired().await.unwrap();
+    }
+    assert_eq!(sealed_rows(&bench).await, 0);
+
+    // Held in memory, and past its end.
+    let allowed = services::origin(&bench.hub.db, "inventory", &host)
+        .await
+        .unwrap()
+        .unwrap();
+    services::save(
+        bench.store(),
+        allowed.clone(),
+        None,
+        None,
+        Some((&headers, Some(Duration::from_millis(1)))),
+    )
+    .await
+    .unwrap();
+    let (status, message) = get(&bench, &route).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(message.starts_with(&expected("")), "{message}");
+    assert_eq!(sealed_rows(&bench).await, 0);
+
+    // A write that cannot be sent leaves the lease as it was.
+    services::save(bench.store(), allowed, Some("lease"), None, None)
+        .await
+        .unwrap();
+    journal::open_lease(&bench.hub.db, "inventory", 7, 1, Utc::now())
+        .await
+        .unwrap();
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(bench.url(&route))
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let lease = fronde_entity::service_leases::Entity::find()
+        .one(&bench.hub.db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(lease.remaining, 1);
+}
+
+#[tokio::test]
+async fn expired_cookie_exports_are_named_when_the_browser_is_closed() {
+    let bench = Bench::new().await;
+    bench
+        .add("shop", "https://shop.example", "read_only", "browser")
+        .await;
+    let allowed = services::origin(&bench.hub.db, "shop", "shop.example")
+        .await
+        .unwrap()
+        .unwrap();
+    let cookies = SecretString::from("[]");
+    for (lifetime, what) in [
+        (Duration::from_millis(1), "expired on"),
+        (Duration::from_secs(3600), "is gone"),
+    ] {
+        browser_cookies::save(
+            bench.store(),
+            "shop",
+            &[(allowed.clone(), cookies.clone())],
+            Some(lifetime),
+        )
+        .await
+        .unwrap();
+        bench.store().clear_memory();
+        let (status, message) = get(&bench, "/s/shop/shop.example/orders").await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert!(message.contains(what), "{message}");
+        assert!(
+            message.contains("fronde services export-cookies shop"),
+            "{message}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_bad_expiry_opens_no_card() {
+    let mut bench = Bench::new().await;
+    for arguments in [
+        json!({"name": "inventory", "origin": "https://example.org", "expires": "5m"}),
+        json!({
+            "name": "inventory", "origin": "https://example.org",
+            "credential": "none", "expires": "1d"
+        }),
+    ] {
+        let result = output(bench.call(Bench::outside(), "services_add", arguments)).await;
+        assert!(result.is_error);
+        assert!(result.to_text().contains("expires"), "{}", result.to_text());
+    }
+    let refused = tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"))
+        .args(["services", "export-cookies", "shop", "--expires", "0h"])
+        .env("FRONDE_URL", bench.url(""))
+        .env("FRONDE_HUB_TOKEN", HUB_TOKEN)
+        .output()
+        .await
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--expires cannot be 0"));
+    assert!(bench.cards.try_recv().is_err());
 }

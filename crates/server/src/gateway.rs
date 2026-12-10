@@ -14,9 +14,9 @@ use axum::routing::any;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use browser::BrowserRequest;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use fronde_db::DatabaseConnection;
-use fronde_db::master_key::Backends;
+use fronde_db::secret_store::{Placed, SecretStore};
 use fronde_db::services::{self, journal};
 use fronde_hub::Hub;
 use fronde_hub::config::is_valid_name;
@@ -33,7 +33,7 @@ use tokio::sync::mpsc;
 
 struct Gateway {
     database: DatabaseConnection,
-    backends: Option<Backends>,
+    secrets: Option<Arc<SecretStore>>,
     gate: Arc<Gate>,
     browser: Arc<Browser>,
     cards: Cards,
@@ -44,7 +44,7 @@ pub(super) fn router(hub: &Hub, gate: Arc<Gate>, browser: Arc<Browser>) -> Route
         .route("/s/{*target}", any(handle))
         .with_state(Arc::new(Gateway {
             database: hub.db.clone(),
-            backends: hub.config.master_key_backends().ok(),
+            secrets: hub.secrets.clone(),
             gate,
             browser,
             cards: Cards::new(hub),
@@ -69,6 +69,8 @@ type Refusal = (StatusCode, &'static str);
 
 enum PreparationFailure {
     Refused(Refusal),
+    /// A refusal that names the service and what to run.
+    Credentials(String),
     Browser(Failure),
 }
 
@@ -80,6 +82,36 @@ impl From<Refusal> for PreparationFailure {
 
 const COOKIE_FALLBACK_HINT: &str = "Open the paired browser to send requests with an Authorization header or a browser placeholder.";
 const EXPORT_COOKIES_HINT: &str = "Export the service cookies again.";
+
+/// Why a credential is not there any more.
+enum Ended {
+    Expired(DateTime<Utc>),
+    /// It was held in memory only, and Fronde restarted.
+    Lost,
+}
+
+impl Ended {
+    fn what_happened(&self) -> String {
+        match self {
+            Self::Expired(at) => format!("expired on {}", at.format("%Y-%m-%d %H:%M:%S UTC")),
+            Self::Lost => "is gone: Fronde kept it in memory only and restarted".to_owned(),
+        }
+    }
+
+    fn headers(&self, service: &str, origin: &str) -> String {
+        format!(
+            "The credential of the service {service} for {origin} {}. Run `fronde services add {service} --origin {origin}` to ask the owner for it again. Add the --credential and --header options of the first setup.",
+            self.what_happened()
+        )
+    }
+
+    fn cookies(&self, service: &str, origin: &str) -> String {
+        format!(
+            "The paired browser is not connected, and the cookie export of the service {service} for {origin} {}. Ask the owner to open the paired browser, then send the request again. To work while the browser is closed, run `fronde services export-cookies {service}`.",
+            self.what_happened()
+        )
+    }
+}
 
 enum Outbound {
     Direct {
@@ -288,6 +320,9 @@ async fn handle(State(gateway): State<Arc<Gateway>>, request: Request) -> Respon
                 PreparationFailure::Refused((status, message)) => {
                     refusal(capture, status, message).await
                 }
+                PreparationFailure::Credentials(message) => {
+                    refusal(capture, StatusCode::BAD_GATEWAY, message).await
+                }
                 PreparationFailure::Browser(error) => {
                     refusal(capture, browser::refusal_status(&error), error.hint()).await
                 }
@@ -396,11 +431,22 @@ impl Gateway {
                 }
                 Err(error @ (Failure::Disconnected | Failure::NoPairedDevice)) => {
                     // An explicit choice of device must not silently change transport.
+                    let mut ended = None;
                     if device.is_none() {
-                        fallback =
-                            imported_header(&self.database, self.backends.as_ref(), &allowed, &url)
-                                .await
-                                .map_err(|_| (StatusCode::BAD_GATEWAY, EXPORT_COOKIES_HINT))?;
+                        let imported = imported_header(
+                            &self.database,
+                            self.secrets.as_deref(),
+                            &allowed,
+                            &url,
+                        )
+                        .await
+                        .map_err(|_| (StatusCode::BAD_GATEWAY, EXPORT_COOKIES_HINT))?;
+                        match imported {
+                            Placed::Kept(cookie) => fallback = Some(cookie),
+                            Placed::Absent => {}
+                            Placed::Expired(at) => ended = Some(Ended::Expired(at)),
+                            Placed::Lost => ended = Some(Ended::Lost),
+                        }
                     }
                     if fallback.is_none() {
                         if matches!(error, Failure::Disconnected) {
@@ -408,7 +454,12 @@ impl Gateway {
                                 .disconnected(thread.map(ThreadId), target.service, false)
                                 .await;
                         }
-                        return Err(PreparationFailure::Browser(error));
+                        return Err(match ended {
+                            Some(ended) => PreparationFailure::Credentials(
+                                ended.cookies(target.service, &allowed.origin),
+                            ),
+                            None => PreparationFailure::Browser(error),
+                        });
                     }
                 }
                 Err(error) => return Err(PreparationFailure::Browser(error)),
@@ -424,25 +475,31 @@ impl Gateway {
         {
             return Err((StatusCode::SERVICE_UNAVAILABLE, COOKIE_FALLBACK_HINT).into());
         }
-        if write && !cookie_fallback {
-            self.authorize(target.service, thread, true).await?;
-        }
-
         let credential_error = (StatusCode::BAD_GATEWAY, UPSTREAM_HINT);
         let credentials = if let Some(cookie) = fallback {
             let mut headers = HeaderMap::new();
             headers.insert(header::COOKIE, cookie);
             headers
         } else {
-            services::credential(&self.database, self.backends.as_ref(), &allowed)
+            let ended = |ended: Ended| {
+                PreparationFailure::Credentials(ended.headers(target.service, &allowed.origin))
+            };
+            match services::credential(&self.database, self.secrets.as_deref(), &allowed)
                 .await
                 .map_err(|_| credential_error)?
-                .as_ref()
-                .map(credential_headers)
-                .transpose()
-                .map_err(|_| credential_error)?
-                .unwrap_or_default()
+            {
+                Placed::Kept(secret) => {
+                    credential_headers(&secret).map_err(|_| credential_error)?
+                }
+                Placed::Absent => HeaderMap::new(),
+                Placed::Expired(at) => return Err(ended(Ended::Expired(at))),
+                Placed::Lost => return Err(ended(Ended::Lost)),
+            }
         };
+        // Spent only once there is something to send the write with.
+        if write && !cookie_fallback {
+            self.authorize(target.service, thread, true).await?;
+        }
         let client = direct_client(&origin, !credentials.is_empty())
             .await
             .map_err(|_| (StatusCode::BAD_GATEWAY, UNAVAILABLE))?;

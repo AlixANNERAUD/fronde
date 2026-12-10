@@ -520,6 +520,23 @@ the history gives no reason, the entry says so.
   retrying a blocked redirect. Observed: to observe. Evaluation:
   `crates/server/src/browser/tests.rs`.
 
+- 2026-12-10, commit `feat: let the owner choose how long a service credential lasts`.
+  Surfaces: the `services_add`, `services_list` and `services_export_cookies` descriptions, the
+  `expires` argument and its refusals, their results, the service listing and the gateway
+  refusals in `gateway.rs`. Change: the descriptions say that the owner chooses the lifetime.
+  The listing says when each stored credential and cookie export ends, or that it is gone since
+  a restart. For an expired or lost credential the gateway names the service, the origin, what
+  happened and the command: `fronde services add <service> --origin <origin>` with the options
+  of the first setup, or `fronde services export-cookies <service>` once the browser is open.
+  Rationale: a credential can now end, and one kept for 24 hours or less does not survive a
+  restart. The general hint "may need new credentials" does not say which. Expected: the agent
+  runs the named command to show the owner the card, and does not retry a request that cannot
+  work. Observed: to observe. Scope: general (no agent has read it yet). Evaluation:
+  `a_day_credential_stays_in_memory_until_fronde_restarts`,
+  `an_expired_credential_is_refused_without_spending_a_write` and
+  `expired_cookie_exports_are_named_when_the_browser_is_closed` in
+  `crates/server/tests/services.rs` check that the text is sent, not that an agent obeys it.
+
 ## Agent cannot recover from a failed browser request
 
 - 2026-12-09, commit `fix: check browser leases and cookie fallback before sending`. Surface:
@@ -714,9 +731,9 @@ the history gives no reason, the entry says so.
 | Sub-agent persona | `crates/agent/src/threads/children.rs` `SYSTEM_PROMPT` | 2026-11-17 |
 | MCP instructions | `crates/hub/src/guide.rs` `instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-12-08 |
 | `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools` | 2026-12-08 |
-| Service tools | `crates/hub/src/services/tools.rs` | 2026-12-08 |
+| Service tools | `crates/hub/src/services/tools.rs`, listing in `crates/hub/src/services.rs` | 2026-12-10 |
 | Browser tools | `crates/server/src/browser/tools.rs`, `setup.rs` | 2026-12-10 |
-| Gateway refusals and hints | `crates/server/src/gateway.rs` | 2026-12-08 |
+| Gateway refusals and hints | `crates/server/src/gateway.rs` | 2026-12-10 |
 | Unknown tool answer | `crates/hub/src/tools.rs` `unknown_tool` | 2026-11-18 |
 | `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-12-08 |
 | `memory_propose`, `skill_propose` | `crates/hub/src/memory/proposal.rs` | 2026-12-08 |

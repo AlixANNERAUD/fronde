@@ -314,8 +314,14 @@ fn check_field(field: &Field) -> Result<(), String> {
             header,
             question,
             options,
+            default,
             ..
         } => {
+            if let Some(default) = default
+                && !options.iter().any(|option| option.label == *default)
+            {
+                return Err(format!("the default {default:?} names no option"));
+            }
             if let Some(header) = header {
                 text("header", header, MAX_HEADER, false)?;
             }
@@ -613,6 +619,10 @@ pub enum Field {
         /// it, such as a plain choice of an elicitation.
         #[serde(default = "yes", skip_serializing_if = "is_yes")]
         note: bool,
+        /// The label of the option picked when the card opens; none by default. Only the hub's
+        /// own cards set it, never a card that asks the user's opinion.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default: Option<String>,
     },
     /// One line of free text, answered with [`FieldValue::Text`].
     Text {
@@ -1261,6 +1271,7 @@ mod tests {
             other,
             required,
             note: true,
+            default: None,
         }
     }
 
@@ -1318,6 +1329,7 @@ mod tests {
                 other: true,
                 required: true,
                 note: true,
+                default: None,
             }],
             submit: None,
             truncated: false,

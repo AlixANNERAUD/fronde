@@ -352,19 +352,32 @@ The online commands use `FRONDE_URL` and `FRONDE_HUB_TOKEN` like the tool comman
 fronde services ls
 fronde services add <name> --origin <origin> [--credential token|curl|none]
                     [--header <name>] [--policy read_only|lease|allow] [--bank]
+                    [--expires <n>h|<n>d]
+fronde services connect <service> --start <url> [--bank] [--device <identifier>]
+fronde services export-cookies <service> [--expires <n>h|<n>d] [--device <identifier>]
 fronde services schema <service> <host[:port]> <file> [--path <path>]
 fronde services remove <name> [--config <file>]
 fronde lease <service> --plan <file> --max <writes>
 fronde journal <service> [--since <timestamp>]
 ```
 
-- `services ls` lists the origins and gateway route for each service. `fronde ls services/`
-  includes services and their tools.
+- `services ls` lists the origins and gateway route for each service. It says when each
+  stored credential and cookie export expires, that it expired, or that it is gone since a
+  restart. `fronde ls services/` includes services and their tools.
 - `services add` opens a setup card in the chat. The default card asks for a token. The
   default header is `Authorization: Bearer <token>`. With `--header`, Fronde sends the
   token as the selected header's value. With `--credential curl`, the card asks for the
   browser's Copy as cURL (bash) command. With `--credential none`, the card confirms the
   settings without collecting or removing a credential.
+- `--expires` takes the same values as for [`fronde secret set`](#fronde-secret): a whole
+  number of hours (`12h`) or days (`30d`), at most `3650d`. The card then selects this
+  lifetime first, and the owner makes the choice. Without it, the card selects `Toujours` for
+  a token and `30 jours` for a copied command or a cookie export. It is not allowed with
+  `--credential none`. See [Credential lifetime](../explanation/services.md#credential-lifetime).
+- `services connect` signs in to a service in the paired browser. See
+  [Connect a service in the browser](../how-to/connect-a-service-in-the-browser.md).
+- `services export-cookies` shows a card for the lifetime, then asks the extension to copy
+  the cookies.
 - `--bank` selects `read_only` unless you give an explicit policy. With neither option,
   a new service uses `lease` and an existing service keeps its policy.
 - `services schema` reads an OpenAPI 3 document or a GraphQL introspection result in JSON.

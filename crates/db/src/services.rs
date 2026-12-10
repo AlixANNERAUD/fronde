@@ -3,18 +3,20 @@
 pub mod browser_cookies;
 pub mod journal;
 
-use crate::master_key::Backends;
-use crate::{DatabaseConnection, begin_write, secrets};
-use anyhow::{Context as _, ensure};
+use crate::secret_store::{self, Place, Placed, Retention, SecretStore};
+use crate::{DatabaseConnection, begin_write};
 use fronde_entity::{service_leases, service_origins, services};
 use sea_orm::sea_query::Expr;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 use secrecy::SecretString;
+use std::time::Duration;
 
 pub use fronde_entity::{service_origins::Model as AllowedOrigin, services::Model as Service};
 
 const CREDENTIALS: &str = "credentials";
+/// The names that an origin of a service keeps secrets under.
+const KINDS: [&str; 2] = [CREDENTIALS, browser_cookies::NAME];
 
 fn scope(service: &str, authority: &str) -> String {
     format!("service:{service}:{authority}")
@@ -60,20 +62,26 @@ pub async fn save_operations(
     Ok(updated.rows_affected == 1)
 }
 
-/// Remove a service and its credentials without opening the master key. Keep the write journal.
-pub async fn remove(db: &DatabaseConnection, name: &str) -> anyhow::Result<bool> {
-    use fronde_entity::secrets as sealed_secrets;
-
+/// Remove a service and its credentials, from the database and from the memory of `store`,
+/// without opening the master key. Keep the write journal.
+pub async fn remove(
+    db: &DatabaseConnection,
+    store: Option<&SecretStore>,
+    name: &str,
+) -> anyhow::Result<bool> {
     let transaction = begin_write(db).await?;
     let origins = service_origins::Entity::find()
         .filter(service_origins::Column::Service.eq(name))
         .all(&transaction)
         .await?;
-    for origin in origins {
-        sealed_secrets::Entity::delete_many()
-            .filter(sealed_secrets::Column::Scope.eq(scope(name, &origin.authority)))
-            .exec(&transaction)
-            .await?;
+    let scopes: Vec<_> = origins
+        .iter()
+        .map(|origin| scope(name, &origin.authority))
+        .collect();
+    for scope in &scopes {
+        for name in KINDS {
+            secret_store::delete_place(&transaction, Place { scope, name }).await?;
+        }
     }
     service_leases::Entity::delete_many()
         .filter(service_leases::Column::Service.eq(name))
@@ -88,41 +96,52 @@ pub async fn remove(db: &DatabaseConnection, name: &str) -> anyhow::Result<bool>
         .await?
         .rows_affected
         > 0;
-    if removed {
-        secrets::clear_key_check_if_empty(&transaction).await?;
-    }
     transaction.commit().await?;
+    if let Some(store) = store {
+        for scope in &scopes {
+            for name in KINDS {
+                store.unplace(Place { scope, name });
+            }
+        }
+    }
     Ok(removed)
 }
 
+/// The headers of `allowed`, if its owner entered some and they still last.
 pub async fn credential(
     db: &DatabaseConnection,
-    backends: Option<&Backends>,
+    store: Option<&SecretStore>,
     allowed: &AllowedOrigin,
-) -> anyhow::Result<Option<SecretString>> {
-    load_credential(db, backends, allowed, CREDENTIALS).await
+) -> anyhow::Result<Placed<SecretString>> {
+    load_credential(db, store, allowed, CREDENTIALS).await
+}
+
+/// How long the headers of `allowed` stay, without opening them.
+pub async fn credential_retention(
+    db: &DatabaseConnection,
+    store: Option<&SecretStore>,
+    allowed: &AllowedOrigin,
+) -> anyhow::Result<Placed<Retention>> {
+    let scope = scope(&allowed.service, &allowed.authority);
+    let place = Place {
+        scope: &scope,
+        name: CREDENTIALS,
+    };
+    secret_store::retention(db, store, place).await
 }
 
 async fn load_credential(
     db: &DatabaseConnection,
-    backends: Option<&Backends>,
+    store: Option<&SecretStore>,
     allowed: &AllowedOrigin,
     name: &str,
-) -> anyhow::Result<Option<SecretString>> {
-    let sealed = secrets::load_sealed(db, &scope(&allowed.service, &allowed.authority)).await?;
-    let Some(sealed) = sealed.into_iter().find(|row| row.name == name) else {
-        return Ok(None);
+) -> anyhow::Result<Placed<SecretString>> {
+    let scope = scope(&allowed.service, &allowed.authority);
+    let place = Place {
+        scope: &scope,
+        name,
     };
-    ensure!(
-        sealed.origin == allowed.origin,
-        "The credentials are for another origin."
-    );
-    let backends = backends.context("The master key is not configured.")?;
-    let key = backends
-        .load(db)
-        .await?
-        .context("The master key is missing.")?;
-    Ok(Some(sealed.open(&key)?))
+    secret_store::placed(db, store, place, &allowed.origin).await
 }
 
 #[derive(Debug)]
@@ -137,22 +156,19 @@ impl std::fmt::Display for OriginConflict {
 
 impl std::error::Error for OriginConflict {}
 
-/// Save the approved origin, credentials and settings together.
+/// Save the approved origin, credentials and settings together. A `credential` comes with its
+/// lifetime, `None` for no end: [`SecretStore`] holds a short one in memory and seals a longer
+/// one.
 pub async fn save(
-    db: &DatabaseConnection,
-    backends: &Backends,
+    store: &SecretStore,
     allowed: AllowedOrigin,
     policy: Option<&str>,
     via: Option<&str>,
-    credential: Option<&SecretString>,
+    credential: Option<(&SecretString, Option<Duration>)>,
 ) -> anyhow::Result<()> {
-    let lock = if credential.is_some() {
-        Some(backends.lock().await?)
-    } else {
-        None
-    };
-    let key = match &lock {
-        Some(lock) => Some(backends.load_or_create_locked(db, lock).await?.0),
+    let db = store.database();
+    let placing = match credential {
+        Some((value, lifetime)) => Some((store.placing(lifetime).await?, value)),
         None => None,
     };
     let transaction = begin_write(db).await?;
@@ -203,19 +219,19 @@ pub async fn save(
             .exec(&transaction)
             .await?;
     }
-    if let Some((key, credential)) = key.as_deref().zip(credential) {
-        secrets::set_in(
-            &transaction,
-            key,
-            &scope(&allowed.service, &allowed.authority),
-            CREDENTIALS,
-            &allowed.origin,
-            credential,
-            None,
-        )
-        .await?;
+    let scope = scope(&allowed.service, &allowed.authority);
+    let place = Place {
+        scope: &scope,
+        name: CREDENTIALS,
+    };
+    if let Some((placing, value)) = &placing {
+        placing
+            .write(&transaction, place, &allowed.origin, value)
+            .await?;
     }
     transaction.commit().await?;
-    drop(lock);
+    if let Some((placing, value)) = &placing {
+        placing.committed(place, &allowed.origin, value);
+    }
     Ok(())
 }

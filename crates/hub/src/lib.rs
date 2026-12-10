@@ -24,6 +24,7 @@ pub mod user;
 
 use config::{Config, SourceConfig};
 use fronde_db::DatabaseConnection;
+use fronde_db::secret_store::SecretStore;
 use fronde_requests::Requests;
 use integrations::Integrations;
 use memory::MemoryStore;
@@ -45,6 +46,10 @@ pub struct Hub {
     /// The threads the `threads_*` tools drive, when the chat runs.
     pub threads: Option<Arc<dyn ThreadControl>>,
     pub requests: Option<Arc<Requests>>,
+    /// The secret store that the cards use, or one of the hub's own without them: the gateway
+    /// and the service tools keep services' credentials in it. `None` only for a configuration
+    /// that names no master key.
+    pub secrets: Option<Arc<SecretStore>>,
 }
 
 impl Hub {
@@ -112,10 +117,18 @@ impl Hub {
             requests: requests.clone(),
             threads: threads.clone(),
         });
+        let secrets = requests
+            .as_ref()
+            .and_then(|requests| requests.secrets())
+            .map(|cards| cards.store().clone())
+            .or_else(|| {
+                let backends = config.master_key_backends().ok()?;
+                Some(Arc::new(SecretStore::new(db.clone(), backends)))
+            });
         own.extend(services::service_tools(
             &db,
             asking.clone(),
-            config.master_key_backends().ok(),
+            secrets.clone(),
         ));
         let review = asking.map(|asking| (asking, dir.join("skills")));
         own.extend(memory::tools::with_proposals(
@@ -196,6 +209,7 @@ impl Hub {
             db,
             threads,
             requests,
+            secrets,
         })
     }
 }

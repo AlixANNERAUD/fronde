@@ -1,8 +1,10 @@
 use super::{Browser, Connection, Failure, Setup, cookies, package::Package};
-use fronde_db::services::{self, AllowedOrigin};
+use fronde_db::secret_store::{Placed, SecretStore, parse_expiry};
+use fronde_db::services::{self, AllowedOrigin, browser_cookies};
 use fronde_hub::Hub;
 use fronde_hub::config::is_valid_name;
 use fronde_hub::origin::{Origin, is_never_allowed};
+use fronde_hub::services::{A_MONTH, LifetimeChoice};
 use fronde_hub::source::Native;
 use fronde_hub::threads::ThreadControl;
 use fronde_hub::tools::{CallContext, ToolOutput, typed_tool_with_context};
@@ -112,6 +114,46 @@ impl Cards {
     }
 }
 
+/// The card on which the owner chooses how long the node keeps the exported cookies; the
+/// extension then asks for its own approval.
+async fn ask_lifetime(
+    context: &CallContext,
+    cards: &Cards,
+    service: &str,
+    choice: &LifetimeChoice,
+) -> Result<Option<Duration>, ToolOutput> {
+    let mut card = confirmation(
+        format!(
+            "Copier les cookies de {service} vers ton nœud, pour travailler quand le navigateur est fermé. L'extension demande ensuite ton accord."
+        ),
+        "Continuer",
+    );
+    if let Card::Form { fields, .. } = &mut card {
+        fields.push(choice.field());
+    }
+    let waiter = cards.open(context, card).await?;
+    let id = waiter.id();
+    let resolution = tokio::select! {
+        biased;
+        () = context.cancelled.cancelled() => {
+            cards.close(id).await;
+            Resolution::Cancelled
+        }
+        resolution = waiter.wait() => resolution,
+    };
+    match resolution {
+        Resolution::Answered(Response::Form { values }) => choice
+            .picked(&values)
+            .ok_or_else(|| ToolOutput::error("Run the export again to open a new card.")),
+        Resolution::Declined => Err(ToolOutput::error(
+            "The user declined. Continue without offline access.",
+        )),
+        _ => Err(ToolOutput::error(
+            "The card closed. Ask again if the user needs offline access.",
+        )),
+    }
+}
+
 fn confirmation(message: String, submit: &str) -> Card {
     Card::Form {
         message,
@@ -150,6 +192,8 @@ struct Export {
     service: String,
     /// Paired device identifier, required if several devices are connected.
     device: Option<String>,
+    /// Lifetime that the card offers first, such as 12h or 30d. The owner makes the choice.
+    expires: Option<String>,
 }
 
 macro_rules! arguments {
@@ -196,7 +240,7 @@ impl Browser {
             package: Package::new(hub.config.browser.firefox_package.clone()),
         });
         let cards = Cards::new(hub);
-        let backends = hub.config.master_key_backends().ok();
+        let secrets = hub.secrets.clone();
         macro_rules! action {
             ($name:literal, $description:literal, $arguments:ty, $action:literal) => {{
                 let browser = self.clone();
@@ -285,17 +329,19 @@ impl Browser {
                 "requests"
             ),
         ];
-        if let Some(backends) = backends {
+        if let Some(secrets) = secrets {
             let browser = self.clone();
-            let export_backends = backends.clone();
+            let export_secrets = secrets.clone();
+            let export_cards = cards.clone();
             tools.push(typed_tool_with_context(
                 "services_export_cookies",
-                "Ask to import browser cookies for offline service requests.",
+                "Ask to import browser cookies for offline service requests. The owner chooses how long Fronde keeps them.",
                 true,
                 move |context, args| {
                     let browser = browser.clone();
-                    let backends = export_backends.clone();
-                    async move { browser.export(&context, &backends, args).await }
+                    let secrets = export_secrets.clone();
+                    let cards = export_cards.clone();
+                    async move { browser.export(&context, &cards, &secrets, args).await }
                 },
             ));
             let browser = self.clone();
@@ -306,8 +352,8 @@ impl Browser {
                 move |context, args| {
                     let browser = browser.clone();
                     let cards = cards.clone();
-                    let backends = backends.clone();
-                    async move { browser.connect(&context, &cards, &backends, args).await }
+                    let secrets = secrets.clone();
+                    async move { browser.connect(&context, &cards, &secrets, args).await }
                 },
             ));
         }
@@ -387,7 +433,7 @@ impl Browser {
         &self,
         context: &CallContext,
         cards: &Cards,
-        backends: &fronde_db::master_key::Backends,
+        secrets: &SecretStore,
         args: Connect,
     ) -> ToolOutput {
         if !is_valid_name(&args.service) {
@@ -474,16 +520,7 @@ impl Browser {
             Err(error) => return ToolOutput::error(error),
         };
         let policy = args.bank.then_some("read_only");
-        match services::save(
-            &self.database,
-            backends,
-            allowed,
-            policy,
-            Some("browser"),
-            None,
-        )
-        .await
-        {
+        match services::save(secrets, allowed, policy, Some("browser"), None).await {
             Ok(()) => ToolOutput::ok(json!({
                 "service": args.service, "via": "browser", "origin": origin.to_string(), "tab": tab
             })),
@@ -497,9 +534,14 @@ impl Browser {
     async fn export(
         &self,
         context: &CallContext,
-        backends: &fronde_db::master_key::Backends,
+        cards: &Cards,
+        secrets: &SecretStore,
         args: Export,
     ) -> ToolOutput {
+        let expires = match args.expires.as_deref().map(parse_expiry).transpose() {
+            Ok(expires) => expires,
+            Err(error) => return ToolOutput::error(error.to_string()),
+        };
         let origins = match services::list(&self.database).await {
             Ok(services) => services
                 .into_iter()
@@ -510,16 +552,30 @@ impl Browser {
         let Some(origins) = origins.filter(|origins| !origins.is_empty()) else {
             return ToolOutput::error("Choose a browser service from fronde services ls.");
         };
+        // Only an origin that may receive credentials gets cookies, and has an expiry to report.
+        let carries = |origin: &&AllowedOrigin| {
+            Origin::parse(&origin.origin).is_ok_and(|origin| origin.carries_credentials())
+        };
+        let first = origins.iter().find(carries).cloned();
         let requested: Vec<_> = origins
             .iter()
-            .filter(|origin| {
-                Origin::parse(&origin.origin).is_ok_and(|origin| origin.carries_credentials())
-            })
+            .filter(carries)
             .map(|origin| &origin.origin)
             .collect();
+        // A browser's session is not to be kept for ever unless the owner says so.
+        let mut lifetime = Some(expires.unwrap_or(A_MONTH));
         let value = if requested.is_empty() {
             json!({"cookies": []})
         } else {
+            if let Err(error) = self.connection(args.device.as_deref()).await {
+                return self.unavailable(&context.topic, error).await;
+            }
+            let choice = LifetimeChoice::new(lifetime);
+            lifetime = match ask_lifetime(context, cards, &args.service, &choice).await {
+                Ok(lifetime) => lifetime,
+                Err(error) => return error,
+            };
+            // The browser may have reconnected while the card waited.
             let connection = match self.connection(args.device.as_deref()).await {
                 Ok(connection) => connection,
                 Err(error) => return self.unavailable(&context.topic, error).await,
@@ -537,13 +593,22 @@ impl Browser {
                 Err(error) => return ToolOutput::error(error.hint()),
             }
         };
-        match cookies::save(&self.database, backends, &args.service, origins, value).await {
-            Ok(summary) => ToolOutput::ok(json!({
-                "service": args.service,
-                "cookies": summary.cookies,
-                "dropped": summary.dropped,
-                "skipped_origins": summary.skipped_origins,
-            })),
+        match cookies::save(secrets, &args.service, origins, value, lifetime).await {
+            Ok(summary) => {
+                let mut result = json!({
+                    "service": args.service,
+                    "cookies": summary.cookies,
+                    "dropped": summary.dropped,
+                    "skipped_origins": summary.skipped_origins,
+                });
+                if let Some(first) = first
+                    && let Ok(Placed::Kept(retention)) =
+                        browser_cookies::retention(&self.database, Some(secrets), &first).await
+                {
+                    result["expires_at"] = json!(retention.expires_at);
+                }
+                ToolOutput::ok(result)
+            }
             Err(_) => ToolOutput::error(
                 "Check the service origins and the node secret store, then export again.",
             ),

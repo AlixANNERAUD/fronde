@@ -31,6 +31,30 @@ describe("connections", () => {
     expect(load).toHaveBeenCalledWith("/auth/services", { signal: expect.any(AbortSignal) });
   });
 
+  it("says how long each credential lasts", async () => {
+    const origin = "https://shop.example.test";
+    const credentials = [
+      { origin, kind: "headers", status: "kept", in_memory: false },
+      { origin, kind: "browser_cookies", status: "kept", expires_at: "2027-01-09T12:00:00Z", in_memory: false },
+      { origin: "https://api.example.test", kind: "headers", status: "gone", in_memory: false },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) =>
+        Response.json(
+          path === "/auth/services"
+            ? [{ name: "shop", origins: [origin, "https://api.example.test"], credentials }]
+            : { peers: [], links: [], can_open: true },
+        ),
+      ),
+    );
+    history.pushState(null, "", "/connections");
+    render(<App />);
+    expect(await screen.findByText("Identifiant : sans expiration")).toBeTruthy();
+    expect(screen.getByText(/^Cookies du navigateur : expire le .*2027/)).toBeTruthy();
+    expect(screen.getByText("Identifiant : perdu au redémarrage, à ressaisir")).toBeTruthy();
+  });
+
   it("says when no services are configured", async () => {
     vi.stubGlobal(
       "fetch",

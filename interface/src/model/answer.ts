@@ -41,6 +41,9 @@ export function draftOf(field: Field): Draft {
     draft.text = showNumber(field.default);
   } else if (field.type === "toggle") {
     draft.on = field.default;
+  } else if (field.type === "choice" && field.default !== undefined) {
+    if (field.multi) draft.ticked = [field.default];
+    else draft.radio = field.default;
   }
   return draft;
 }

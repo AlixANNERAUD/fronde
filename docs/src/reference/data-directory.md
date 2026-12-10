@@ -101,8 +101,11 @@ data.
 ## Services
 
 `fronde.db` stores service names, write policies and connection methods in `services`.
-`service_origins` stores the allowed origins and their API operation catalogues. The `secrets` table holds their credentials in
-separate service scopes, sealed with the same master key as source credentials.
+`service_origins` stores the allowed origins and their API operation catalogues. The `secrets`
+table holds the credentials kept for more than 24 hours, in separate service scopes, sealed with
+the same master key as source credentials. A credential kept for 24 hours or less is in memory
+only: the database has its expiry time, not its value, and a backup does not have it. See
+[Credential lifetime](../explanation/services.md#credential-lifetime).
 
 `service_leases` stores each thread's remaining writes and expiry for a service.
 `service_journal` stores write records and capped body text. The journal is part of the node's

@@ -758,6 +758,7 @@ fn check(args: &AskArgs) -> Result<(Card, Duration), String> {
             other: true,
             required: true,
             note: true,
+            default: None,
         });
     }
     let card = Card::Form {

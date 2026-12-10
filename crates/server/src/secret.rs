@@ -3,7 +3,8 @@
 
 use anyhow::{Context as _, bail};
 use fronde_db::master_key::Backend;
-use fronde_db::secret_store::{MAX_LIFETIME, SecretStore};
+use fronde_db::secret_store::SecretStore;
+pub use fronde_db::secret_store::parse_expiry;
 use fronde_db::secrets;
 use fronde_hub::config::Config;
 use fronde_hub::origin::Origin;
@@ -43,43 +44,6 @@ pub fn read_value(input: impl Read, is_terminal: bool) -> anyhow::Result<SecretS
     let mut owned = String::with_capacity(text.len());
     owned.push_str(text);
     Ok(SecretString::from(owned))
-}
-
-/// The lifetime `--expires` gives: a whole number of hours (`12h`) or days (`30d`), more than 0
-/// and at most [`MAX_LIFETIME`]. A refusal never quotes the text, which may be a secret passed in
-/// the wrong place.
-pub fn parse_expiry(text: &str) -> anyhow::Result<Duration> {
-    const HOUR: u64 = 60 * 60;
-    let max_days = MAX_LIFETIME.as_secs() / (24 * HOUR);
-    let parsed = text
-        .strip_suffix('h')
-        .map(|number| (number, HOUR))
-        .or_else(|| text.strip_suffix('d').map(|number| (number, 24 * HOUR)))
-        // Digits only: `parse` also takes a leading `+`.
-        .filter(|(number, _)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
-    let Some((number, unit)) = parsed else {
-        bail!(
-            "--expires takes a whole number of hours or days, such as 12h or 30d; leave it out \
-             to keep the secret until it is removed"
-        );
-    };
-    let lifetime = number
-        .parse::<u64>()
-        .ok()
-        .and_then(|number| number.checked_mul(unit))
-        .map(Duration::from_secs)
-        .filter(|lifetime| *lifetime <= MAX_LIFETIME);
-    match lifetime {
-        Some(lifetime) if !lifetime.is_zero() => Ok(lifetime),
-        Some(_) => bail!(
-            "--expires cannot be 0: give at least 1h, or leave it out to keep the secret until it \
-             is removed"
-        ),
-        None => bail!(
-            "--expires is too long: give at most {max_days}d, or leave it out to keep the secret \
-             until it is removed"
-        ),
-    }
 }
 
 /// The database, after moving a master key an earlier version kept in the data directory to
@@ -186,7 +150,8 @@ pub async fn remove_service(config: &Config, name: &str) -> anyhow::Result<()> {
     fronde_hub::private::prepare_data_dir(&config.data.dir)?;
     let _running = fronde_db::running::claim(&config.data.dir, "fronde services remove")?;
     let db = open(config).await?;
-    let removed = fronde_db::services::remove(&db, name).await;
+    // The node is stopped: nothing is held in memory.
+    let removed = fronde_db::services::remove(&db, None, name).await;
     db.close().await?;
     if !removed? {
         bail!("No service is named {name}. Check the service name before retrying.");

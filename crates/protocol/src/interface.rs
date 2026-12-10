@@ -218,6 +218,7 @@ fn choice(multi: bool, other: bool, required: bool, note: bool) -> Field {
         other,
         required,
         note,
+        default: None,
     }
 }
 

@@ -9,6 +9,10 @@
 //!
 //! Every refusal is the same [`RefError`], so a probe learns nothing about which references
 //! exist.
+//!
+//! The memory also holds the secrets of a place rather than of a conversation, a service's
+//! credential, under the scope and name that its sealed row would have. No reference leads to
+//! one: only code that knows the place reads it.
 
 use anyhow::bail;
 use base64::Engine as _;
@@ -81,10 +85,18 @@ struct Held {
     once: bool,
 }
 
+struct AtPlace {
+    origin: String,
+    value: SecretString,
+    expires_at: DateTime<Utc>,
+}
+
 /// The ephemeral secrets of this Fronde process.
 #[derive(Default)]
 pub struct EphemeralSecrets {
     held: Mutex<HashMap<String, Held>>,
+    /// By scope and name. Never both this lock and `held` at once.
+    placed: Mutex<HashMap<(String, String), AtPlace>>,
 }
 
 impl fmt::Debug for EphemeralSecrets {
@@ -176,29 +188,80 @@ impl EphemeralSecrets {
         self.held().remove(reference).is_some()
     }
 
+    /// Holds `value` for `origin` at `scope` and `name` until `expires_at`, in place of what was
+    /// there.
+    pub(crate) fn place(
+        &self,
+        scope: &str,
+        name: &str,
+        origin: &str,
+        value: SecretString,
+        expires_at: DateTime<Utc>,
+    ) {
+        self.placed().insert(
+            (scope.to_owned(), name.to_owned()),
+            AtPlace {
+                origin: origin.to_owned(),
+                value,
+                expires_at,
+            },
+        );
+    }
+
+    /// The origin, value and expiry of what is held at `scope` and `name` and has not expired.
+    pub(crate) fn placed_at(
+        &self,
+        scope: &str,
+        name: &str,
+    ) -> Option<(String, SecretString, DateTime<Utc>)> {
+        let mut placed = self.placed();
+        sweep_placed(&mut placed, Utc::now());
+        placed
+            .get(&(scope.to_owned(), name.to_owned()))
+            .map(|held| (held.origin.clone(), held.value.clone(), held.expires_at))
+    }
+
+    /// Forgets what is held at `scope` and `name`.
+    pub(crate) fn unplace(&self, scope: &str, name: &str) {
+        self.placed().remove(&(scope.to_owned(), name.to_owned()));
+    }
+
     /// Forgets the expired secrets; returns how many. Every put and take does it too.
     pub fn sweep(&self) -> usize {
-        sweep(&mut self.held(), Utc::now())
+        let now = Utc::now();
+        sweep(&mut self.held(), now) + sweep_placed(&mut self.placed(), now)
     }
 
     /// Forgets every secret: at shutdown.
     pub fn clear(&self) {
         self.held().clear();
+        self.placed().clear();
     }
 
     /// How many secrets are held.
     pub fn len(&self) -> usize {
-        self.held().len()
+        let held = self.held().len();
+        held + self.placed().len()
     }
 
     #[cfg(test)]
     fn is_empty(&self) -> bool {
-        self.held().is_empty()
+        self.len() == 0
+    }
+
+    fn placed(&self) -> MutexGuard<'_, HashMap<(String, String), AtPlace>> {
+        self.placed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn held(&self) -> MutexGuard<'_, HashMap<String, Held>> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn sweep_placed(placed: &mut HashMap<(String, String), AtPlace>, now: DateTime<Utc>) -> usize {
+    let before = placed.len();
+    placed.retain(|_, held| held.expires_at > now);
+    before - placed.len()
 }
 
 fn sweep(held: &mut HashMap<String, Held>, now: DateTime<Utc>) -> usize {

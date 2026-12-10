@@ -1,4 +1,4 @@
-use super::{credentials, list, operations};
+use super::{A_MONTH, LifetimeChoice, credentials, list, operations};
 use crate::config::is_valid_name;
 use crate::origin::{Locality, Origin, is_never_allowed};
 use crate::source::Tool;
@@ -6,7 +6,7 @@ use crate::tools::{CallContext, ToolOutput, typed_tool, typed_tool_with_context}
 use crate::user::{Asking, DEFAULT_TIMEOUT_MS, NotShown};
 use chrono::{DateTime, Utc};
 use fronde_db::DatabaseConnection;
-use fronde_db::master_key::Backends;
+use fronde_db::secret_store::{Placed, SecretStore, parse_expiry};
 use fronde_db::services::{self, AllowedOrigin, journal};
 use fronde_protocol::request::{PermissionChoice, PermissionKind};
 use fronde_protocol::{Card, Field, FieldValue, Response};
@@ -15,6 +15,7 @@ use schemars::JsonSchema;
 use secrecy::SecretString;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Deserialize, JsonSchema)]
@@ -36,6 +37,8 @@ struct Add {
     credential: Credential,
     /// Header for a token. The default is Authorization with the Bearer scheme.
     header: Option<String>,
+    /// Lifetime that the card offers first, such as 12h or 30d. The owner makes the choice.
+    expires: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -120,19 +123,21 @@ struct Describe {
 pub(crate) fn service_tools(
     db: &DatabaseConnection,
     asking: Option<Asking>,
-    backends: Option<Backends>,
+    secrets: Option<Arc<SecretStore>>,
 ) -> Vec<Tool> {
     let mut tools = vec![
         typed_tool(
             "services_list",
-            "List services and their gateway route.",
+            "List services, their gateway route and when their credentials expire.",
             false,
             {
                 let db = db.clone();
+                let secrets = secrets.clone();
                 move |_: List| {
                     let db = db.clone();
+                    let secrets = secrets.clone();
                     async move {
-                        match list(&db).await {
+                        match list(&db, secrets.as_deref()).await {
                             Ok(services) => ToolOutput::ok(services),
                             Err(error) => failed(error),
                         }
@@ -207,24 +212,26 @@ pub(crate) fn service_tools(
             {
                 let db = db.clone();
                 let asking = asking.clone();
+                let secrets = secrets.clone();
                 move |context, args| {
                     let db = db.clone();
                     let asking = asking.clone();
-                    async move { remove(&db, &asking, context, args).await }
+                    let secrets = secrets.clone();
+                    async move { remove(&db, secrets.as_deref(), &asking, context, args).await }
                 }
             },
         ));
-        if let Some(backends) = backends {
+        if let Some(secrets) = secrets {
             let db = db.clone();
             tools.push(typed_tool_with_context(
                 "services_add",
-                "Ask to configure a service and its origin credentials.",
+                "Ask to configure a service and its origin credentials. The owner chooses how long the credentials last.",
                 false,
                 move |context, args| {
                     let db = db.clone();
                     let asking = asking.clone();
-                    let backends = backends.clone();
-                    async move { add(&db, &backends, &asking, context, args).await }
+                    let secrets = secrets.clone();
+                    async move { add(&db, &secrets, &asking, context, args).await }
                 },
             ));
         }
@@ -424,6 +431,7 @@ fn permission(title: String, body: String) -> Card {
 
 async fn remove(
     db: &DatabaseConnection,
+    secrets: Option<&SecretStore>,
     asking: &Asking,
     context: CallContext,
     args: Remove,
@@ -458,7 +466,7 @@ async fn remove(
         Ok(_) => return ToolOutput::error("The user declined. Keep the service."),
         Err(error) => return error,
     }
-    match services::remove(db, &args.name).await {
+    match services::remove(db, secrets, &args.name).await {
         Ok(true) => ToolOutput::ok(json!({"removed": args.name})),
         Ok(false) => ToolOutput::error(MISSING),
         Err(error) => failed(error),
@@ -467,7 +475,7 @@ async fn remove(
 
 async fn add(
     db: &DatabaseConnection,
-    backends: &Backends,
+    secrets: &SecretStore,
     asking: &Asking,
     context: CallContext,
     args: Add,
@@ -501,6 +509,19 @@ async fn add(
     if let Err(error) = credentials::check_token_header(header) {
         return ToolOutput::error(error.to_string());
     }
+    if args.expires.is_some() && matches!(args.credential, Credential::None) {
+        return ToolOutput::error("Set expires only when asking for a credential.");
+    }
+    let expires = match args.expires.as_deref().map(parse_expiry).transpose() {
+        Ok(expires) => expires,
+        Err(error) => return ToolOutput::error(error.to_string()),
+    };
+    // An API token ends when the service says; a copied request is a browser session, which
+    // is not to be kept for ever unless the owner says so.
+    let lifetime = LifetimeChoice::new(expires.or(match args.credential {
+        Credential::Curl => Some(A_MONTH),
+        Credential::Token | Credential::None => None,
+    }));
     let policy = args.policy.or(args.bank.then_some(Policy::ReadOnly));
     let label = policy.map_or("réglage actuel, ou autorisation par lot", Policy::label);
     let message = format!("Service {} pour {origin}.\nÉcritures : {label}.", args.name);
@@ -517,17 +538,21 @@ async fn add(
         Credential::None => None,
     };
     let secret_fields = field.is_some();
+    let mut fields: Vec<_> = field
+        .into_iter()
+        .map(|(title, description)| Field::Secret {
+            key: "credential".to_owned(),
+            title: title.to_owned(),
+            description: Some(description),
+            required: true,
+        })
+        .collect();
+    if secret_fields {
+        fields.push(lifetime.field());
+    }
     let card = Card::Form {
         message,
-        fields: field
-            .into_iter()
-            .map(|(title, description)| Field::Secret {
-                key: "credential".to_owned(),
-                title: title.to_owned(),
-                description: Some(description),
-                required: true,
-            })
-            .collect(),
+        fields,
         submit: Some("Enregistrer".to_owned()),
         url: None,
         truncated: false,
@@ -541,7 +566,10 @@ async fn add(
     let credential = match answer(asking, &context, card, true, secret_fields).await {
         Ok(Response::Form { .. }) if !secret_fields => None,
         Ok(Response::Form { mut values }) if secret_fields => {
-            let Some(FieldValue::Secret(value)) = values.remove("credential") else {
+            let picked = lifetime.picked(&values);
+            let (Some(FieldValue::Secret(value)), Some(picked)) =
+                (values.remove("credential"), picked)
+            else {
                 return ToolOutput::error("Open a new setup card and enter the credential.");
             };
             let value = SecretString::from(value.secret.into_inner());
@@ -551,7 +579,7 @@ async fn add(
                 Credential::None => unreachable!(),
             };
             match encoded {
-                Ok(encoded) => Some(encoded),
+                Ok(encoded) => Some((encoded, picked)),
                 Err(error) => return ToolOutput::error(error.to_string()),
             }
         }
@@ -569,16 +597,27 @@ async fn add(
         operations: None,
     };
     if let Err(error) = services::save(
-        db,
-        backends,
-        allowed,
+        secrets,
+        allowed.clone(),
         policy.map(Policy::name),
         None,
-        credential.as_ref(),
+        credential
+            .as_ref()
+            .map(|(value, lifetime)| (value, *lifetime)),
     )
     .await
     {
         return failed(error);
     }
-    ToolOutput::ok(json!({"name": args.name, "origin": origin.to_string()}))
+    let mut result = json!({"name": args.name, "origin": origin.to_string()});
+    if credential.is_some() {
+        match services::credential_retention(db, Some(secrets), &allowed).await {
+            Ok(Placed::Kept(retention)) => {
+                result["expires_at"] = json!(retention.expires_at);
+            }
+            Ok(_) => {}
+            Err(error) => return failed(error),
+        }
+    }
+    ToolOutput::ok(result)
 }

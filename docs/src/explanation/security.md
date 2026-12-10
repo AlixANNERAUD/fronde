@@ -38,7 +38,13 @@ There is one secret store, and the lifetime of a secret decides where it lives. 
 stored by name, is sealed in the database. A secret stored by name is sealed even when it expires
 within 24 hours, because another process reads it.
 
-A sealed secret may expire (`fronde secret set --expires`, or the card's 30-day choice). Fronde
+A [service credential](services.md#credential-lifetime) follows the same rule, because only the
+running node reads it: 24 hours or less, in memory only; longer, or no end, sealed under a
+scope of its service and origin. For one that is in memory, the database holds the expiry time
+and no value. A new credential removes the earlier one from both places. Removing the service
+does the same.
+
+A sealed secret may expire (`fronde secret set --expires`, a card's 30-day choice). Fronde
 never opens an expired secret, and does not list it: every lookup refuses it. It deletes the row
 when it starts, once an hour, and when the store lists or loads its secrets. It keeps only the name and the expiry time, so that the
 error can say that the secret expired. Deletion is a normal SQLite delete: the encrypted value may

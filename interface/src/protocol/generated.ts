@@ -209,7 +209,12 @@ other: boolean, required: boolean,
  * A precision may be added to the answer: false where the asker has nowhere to put
  * it, such as a plain choice of an elicitation.
  */
-note?: boolean, }
+note?: boolean, 
+/**
+ * The label of the option picked when the card opens; none by default. Only the hub's
+ * own cards set it, never a card that asks the user's opinion.
+ */
+default?: string, }
   | { "type": "text", key: string, title: string, description?: string, placeholder?: string, 
 /**
  * What the text must be, checked by [`check`].

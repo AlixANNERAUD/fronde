@@ -26,6 +26,8 @@ response bodies with their original encoding.
 `403`. Writes under `lease` require a thread token and an approved lease with capacity.
 A missing service returns `404`. An unlisted host returns `403`. A browser service returns
 `503` when the extension is offline and the node has no matching exported cookies.
+A credential or cookie export that expired, or that a restart lost, returns `502` with the
+command that asks the owner for it again.
 If the origin returns `401` or `403`, follow the `Fronde-Service-Hint` header to renew access.
 
 For URL examples and journal details, see [Service gateway and writes](../explanation/services.md).

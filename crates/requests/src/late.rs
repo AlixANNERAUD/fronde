@@ -191,6 +191,7 @@ mod tests {
             other: true,
             required: true,
             note: true,
+            default: None,
         }
     }
 

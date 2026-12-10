@@ -585,6 +585,7 @@ fn field(
                 other: folded,
                 required,
                 note: folded,
+                default: None,
             },
             Slot::Choice {
                 key: name.to_owned(),
@@ -1217,6 +1218,7 @@ mod tests {
             other,
             required,
             note,
+            default: _,
         } = &fields[0]
         else {
             panic!("{:?}", fields[0]);

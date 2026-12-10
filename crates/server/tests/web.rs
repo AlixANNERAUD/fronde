@@ -1087,8 +1087,7 @@ async fn connections_list_configured_services_for_the_signed_in_client() {
     let db = database(dir.path()).await;
     let backends = fronde_db::master_key::Backends::file(dir.path().join("master.key"));
     fronde_db::services::save(
-        &db,
-        &backends,
+        &fronde_db::secret_store::SecretStore::new(db.clone(), backends),
         fronde_db::services::AllowedOrigin {
             service: "calendar".into(),
             authority: "calendar.example.test".into(),

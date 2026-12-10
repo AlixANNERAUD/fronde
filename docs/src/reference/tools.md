@@ -45,8 +45,8 @@ API operation matches have `operation` and `description` fields. Pass the operat
 
 | Tool | Arguments | Does |
 | --- | --- | --- |
-| `services_list` | None | List names, origins, policies and connection methods. |
-| `services_add` | `name`, `origin`, optional `credential` (`token`, `curl`, or `none`), `header`, `policy` (`read_only`, `lease`, or `allow`), and `bank` (boolean) | Open a setup card. The default credential method is `token`. If policy is absent, `bank: true` selects `read_only`. Otherwise the policy stays the same or defaults to `lease` for a new service. |
+| `services_list` | None | List names, origins, policies, connection methods and, in `credentials`, each stored credential's `origin`, `kind` (`headers` or `browser_cookies`), `status` (`kept`, `expired` or `gone`), `expires_at` and `in_memory`. |
+| `services_add` | `name`, `origin`, optional `credential` (`token`, `curl`, or `none`), `header`, `policy` (`read_only`, `lease`, or `allow`), `bank` (boolean) and `expires` (`<n>h` or `<n>d`) | Open a setup card, on which the owner also chooses the lifetime of the credential. The default credential method is `token`. If policy is absent, `bank: true` selects `read_only`. Otherwise the policy stays the same or defaults to `lease` for a new service. |
 | `services_remove` | `name` | Ask the owner to remove a service, its origins, leases and credentials. Keep the write journal. |
 | `services_lease` | `service`, `plan` (text), `max` (positive integer) | Ask for a 30-minute lease for the calling thread. Approval replaces that thread's previous lease for the service. |
 | `services_journal` | `service`, optional `since` (RFC 3339), optional `after` (entry number) | Return up to 25 `entries` in entry order and an `after` cursor. Continue while `after` is a number. |
@@ -54,7 +54,7 @@ API operation matches have `operation` and `description` fields. Pass the operat
 | `services_describe` | `name` (operation name) | Return the gateway path, HTTP method and operation details. |
 
 Setup, removal and lease cards require the chat. Setup credentials stay on the node. Results include
-only the service and origin after setup. See [Service gateway and writes](../explanation/services.md).
+only the service, the origin and, with a credential, `expires_at` (`null` for no end) after setup. See [Service gateway and writes](../explanation/services.md).
 
 ## Memory
 
@@ -535,7 +535,8 @@ Use `browser_snapshot`, `browser_click`, `browser_type` and `browser_wait` to ac
 Run `fronde run browser_screenshot` or `fronde run browser_download` to save a file and print
 its path. The file tools require the command-line client. Use `browser_requests` to read
 the network record. Use `services_connect` to show a sign-in card and `services_export_cookies`
-to request an offline cookie export.
+(`service`, optional `device` and `expires`) to request an offline cookie export. The export
+first shows a card on which the owner chooses how long the node keeps the cookies.
 
 The user can pause a tab in the browser. Each tool that names a paused tab then fails, and the
 error says to ask the user to resume it. `browser_tabs` lists a paused tab without its address.

@@ -4,15 +4,20 @@
 //! never touches the disk. One that lives longer, or does not end, is sealed in `fronde.db`
 //! ([`crate::secrets`]) under a name, for one origin. A secret stored by name is always sealed,
 //! however short its life: another process reads it.
+//!
+//! A service's credential is kept at a [`Place`] instead, which only this process reads, so the
+//! same rule applies to it: 24 hours or less, in memory only; longer, or no end, sealed. For one
+//! held in memory the database keeps a note of its end, never its value, so that a lookup can
+//! tell a credential that is gone from one that never was.
 
 pub use crate::ephemeral::{EphemeralScope, RefError, SecretRef};
 
 use crate::ephemeral::{self, EphemeralSecrets};
-use crate::master_key::{Backend, Backends, MasterKey};
+use crate::master_key::{Backend, Backends, KeyLock, MasterKey};
 use crate::secrets::{self, Listed, SOURCES};
-use anyhow::{Context as _, bail};
+use anyhow::{Context as _, bail, ensure};
 use chrono::{DateTime, SubsecRound as _, Utc};
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use secrecy::SecretString;
 use std::sync::Arc;
 use std::time::Duration;
@@ -63,12 +68,215 @@ pub struct Seal {
     pub key_created: bool,
 }
 
+/// The `kv` scope of the notes of the secrets held in memory at a place, before their scope.
+const HELD_SCOPE: &str = "secrets.memory:";
+
+/// Where a secret of a service is kept: the scope and name that its sealed row has, or would
+/// have.
+#[derive(Clone, Copy, Debug)]
+pub struct Place<'a> {
+    pub scope: &'a str,
+    pub name: &'a str,
+}
+
+/// What is at a [`Place`].
+#[derive(Clone, Debug)]
+pub enum Placed<T> {
+    /// Nothing was ever put there, or it was removed.
+    Absent,
+    Kept(T),
+    /// It ended at this time.
+    Expired(DateTime<Utc>),
+    /// It was held in memory only, and Fronde restarted before its end.
+    Lost,
+}
+
+/// How long what is at a place stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Retention {
+    /// When it ends; `None`: it is kept until removed.
+    pub expires_at: Option<DateTime<Utc>>,
+    /// Held in memory only: a restart loses it.
+    pub in_memory: bool,
+}
+
+/// A write to one or more places, all with the same lifetime: the database part goes in the
+/// caller's transaction ([`Placing::write`]), the memory part follows its commit
+/// ([`Placing::committed`]). No other such write runs meanwhile.
+pub(crate) struct Placing<'a> {
+    store: &'a SecretStore,
+    expires_at: Option<DateTime<Utc>>,
+    /// The master key for a sealed secret; `None`: the secret is held in memory.
+    sealing: Option<(KeyLock, Arc<MasterKey>)>,
+    _order: tokio::sync::MutexGuard<'a, ()>,
+}
+
+impl Placing<'_> {
+    pub(crate) async fn write(
+        &self,
+        transaction: &DatabaseTransaction,
+        place: Place<'_>,
+        origin: &str,
+        value: &SecretString,
+    ) -> anyhow::Result<()> {
+        let notes = format!("{HELD_SCOPE}{}", place.scope);
+        if let Some((_, key)) = &self.sealing {
+            secrets::set_in(
+                transaction,
+                key,
+                place.scope,
+                place.name,
+                origin,
+                value,
+                self.expires_at,
+            )
+            .await?;
+            crate::kv::delete(transaction, &notes, place.name)
+                .await
+                .context("cannot forget the credential held in memory")?;
+            return Ok(());
+        }
+        let end = self
+            .expires_at
+            .context("a secret held in memory has an end")?;
+        // An older sealed value would be used again after a restart.
+        secrets::delete_in(transaction, place.scope, place.name).await?;
+        crate::kv::set(
+            transaction,
+            &notes,
+            place.name,
+            end.to_rfc3339().into_bytes(),
+            None,
+        )
+        .await
+        .context("cannot note that the credential is held in memory")
+    }
+
+    pub(crate) fn committed(&self, place: Place<'_>, origin: &str, value: &SecretString) {
+        match self.expires_at {
+            Some(end) if self.sealing.is_none() => {
+                self.store
+                    .memory
+                    .place(place.scope, place.name, origin, value.clone(), end);
+            }
+            _ => self.store.memory.unplace(place.scope, place.name),
+        }
+    }
+}
+
+/// Deletes what is at `place` from the database; [`SecretStore::unplace`] forgets the memory.
+pub(crate) async fn delete_place(
+    transaction: &DatabaseTransaction,
+    place: Place<'_>,
+) -> anyhow::Result<()> {
+    secrets::delete_in(transaction, place.scope, place.name).await?;
+    crate::kv::delete(
+        transaction,
+        &format!("{HELD_SCOPE}{}", place.scope),
+        place.name,
+    )
+    .await
+    .context("cannot forget the credential held in memory")?;
+    Ok(())
+}
+
+/// What is at `place` besides a value: its end, or why there is none. Opens nothing and needs no
+/// master key. Without `store`, this process holds nothing in memory.
+pub async fn retention(
+    db: &DatabaseConnection,
+    store: Option<&SecretStore>,
+    place: Place<'_>,
+) -> anyhow::Result<Placed<Retention>> {
+    if let Some((_, _, end)) =
+        store.and_then(|store| store.memory.placed_at(place.scope, place.name))
+    {
+        return Ok(Placed::Kept(Retention {
+            expires_at: Some(end),
+            in_memory: true,
+        }));
+    }
+    let sealed = secrets::load_sealed(db, place.scope)
+        .await?
+        .into_iter()
+        .find(|sealed| sealed.name == place.name);
+    if let Some(sealed) = sealed {
+        return Ok(match sealed.expired() {
+            Some(expired) => Placed::Expired(expired.expired_at),
+            None => Placed::Kept(Retention {
+                expires_at: sealed.expires_at,
+                in_memory: false,
+            }),
+        });
+    }
+    gone(db, place).await
+}
+
+/// The value at `place` for `origin`. An error if it is kept for another origin, or if it is
+/// sealed and the master key does not open it.
+pub async fn placed(
+    db: &DatabaseConnection,
+    store: Option<&SecretStore>,
+    place: Place<'_>,
+    origin: &str,
+) -> anyhow::Result<Placed<SecretString>> {
+    const OTHER_ORIGIN: &str = "The credentials are for another origin.";
+    if let Some((kept_for, value, _)) =
+        store.and_then(|store| store.memory.placed_at(place.scope, place.name))
+    {
+        ensure!(kept_for == origin, OTHER_ORIGIN);
+        return Ok(Placed::Kept(value));
+    }
+    let sealed = secrets::load_sealed(db, place.scope)
+        .await?
+        .into_iter()
+        .find(|sealed| sealed.name == place.name);
+    let Some(sealed) = sealed else {
+        return gone(db, place).await;
+    };
+    if let Some(expired) = sealed.expired() {
+        return Ok(Placed::Expired(expired.expired_at));
+    }
+    ensure!(sealed.origin == origin, OTHER_ORIGIN);
+    let key = store
+        .context("The master key is not configured.")?
+        .backends
+        .load(db)
+        .await?
+        .context("The master key is missing.")?;
+    Ok(Placed::Kept(sealed.open(&key)?))
+}
+
+/// Why `place`, with no row and nothing in memory, has no value.
+async fn gone<T>(db: &DatabaseConnection, place: Place<'_>) -> anyhow::Result<Placed<T>> {
+    if let Some(expired) = secrets::expired(db, place.scope, place.name).await? {
+        return Ok(Placed::Expired(expired.expired_at));
+    }
+    let note = crate::kv::get(db, &format!("{HELD_SCOPE}{}", place.scope), place.name)
+        .await
+        .context("cannot read the credential's note")?;
+    let Some(note) = note else {
+        return Ok(Placed::Absent);
+    };
+    let end = String::from_utf8(note)
+        .ok()
+        .and_then(|note| DateTime::parse_from_rfc3339(&note).ok())
+        .context("the credential's note has no time")?
+        .to_utc();
+    Ok(if end <= Utc::now() {
+        Placed::Expired(end)
+    } else {
+        Placed::Lost
+    })
+}
+
 /// The secrets of this Fronde process: those it holds in memory, and those sealed in its
 /// database.
 pub struct SecretStore {
     db: DatabaseConnection,
     backends: Backends,
     memory: EphemeralSecrets,
+    /// Held by one [`Placing`] at a time, so that the database and the memory agree.
+    placing: tokio::sync::Mutex<()>,
 }
 
 impl SecretStore {
@@ -77,7 +285,37 @@ impl SecretStore {
             db,
             backends,
             memory: EphemeralSecrets::new(),
+            placing: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// Prepares a write of secrets that live `lifetime` from now, or until removed: more than
+    /// [`MAX_IN_MEMORY`], or no end, needs the master key, made now if this is the first.
+    pub(crate) async fn placing(&self, lifetime: Option<Duration>) -> anyhow::Result<Placing<'_>> {
+        let expires_at = lifetime.map(expiry).transpose()?;
+        let order = self.placing.lock().await;
+        let sealing = if lifetime.is_some_and(|lifetime| lifetime <= MAX_IN_MEMORY) {
+            None
+        } else {
+            let lock = self.backends.lock().await?;
+            let (key, _) = self.backends.load_or_create_locked(&self.db, &lock).await?;
+            Some((lock, key))
+        };
+        Ok(Placing {
+            store: self,
+            expires_at,
+            sealing,
+            _order: order,
+        })
+    }
+
+    pub(crate) fn database(&self) -> &DatabaseConnection {
+        &self.db
+    }
+
+    /// Forgets what is held in memory at `place`.
+    pub(crate) fn unplace(&self, place: Place<'_>) {
+        self.memory.unplace(place.scope, place.name);
     }
 
     /// Keeps `value` for `lifetime`: in memory for `scope` when it ends within
@@ -205,6 +443,43 @@ impl SecretStore {
     pub async fn remove(&self, name: &str) -> anyhow::Result<bool> {
         secrets::purge_expired(&self.db).await?;
         secrets::remove(&self.db, SOURCES, name).await
+    }
+}
+
+/// The lifetime that `--expires` and the tools' `expires` give: a whole number of hours (`12h`)
+/// or days (`30d`), more than 0 and at most [`MAX_LIFETIME`]. A refusal never quotes the text,
+/// which may be a secret passed in the wrong place.
+pub fn parse_expiry(text: &str) -> anyhow::Result<Duration> {
+    const HOUR: u64 = 60 * 60;
+    let max_days = MAX_LIFETIME.as_secs() / (24 * HOUR);
+    let parsed = text
+        .strip_suffix('h')
+        .map(|number| (number, HOUR))
+        .or_else(|| text.strip_suffix('d').map(|number| (number, 24 * HOUR)))
+        // Digits only: `parse` also takes a leading `+`.
+        .filter(|(number, _)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
+    let Some((number, unit)) = parsed else {
+        bail!(
+            "--expires takes a whole number of hours or days, such as 12h or 30d; leave it out \
+             to keep the secret until it is removed"
+        );
+    };
+    let lifetime = number
+        .parse::<u64>()
+        .ok()
+        .and_then(|number| number.checked_mul(unit))
+        .map(Duration::from_secs)
+        .filter(|lifetime| *lifetime <= MAX_LIFETIME);
+    match lifetime {
+        Some(lifetime) if !lifetime.is_zero() => Ok(lifetime),
+        Some(_) => bail!(
+            "--expires cannot be 0: give at least 1h, or leave it out to keep the secret until it \
+             is removed"
+        ),
+        None => bail!(
+            "--expires is too long: give at most {max_days}d, or leave it out to keep the secret \
+             until it is removed"
+        ),
     }
 }
 

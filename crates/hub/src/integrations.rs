@@ -434,6 +434,7 @@ fn setup_card(
                 other: false,
                 required: setting.required,
                 note: false,
+                default: None,
             },
             kind => Field::Text {
                 key: setting.key.clone(),

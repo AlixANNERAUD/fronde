@@ -598,6 +598,24 @@ pub(crate) async fn set_in(
     forget_expired(transaction, scope, name).await
 }
 
+/// Deletes the secret under `scope` and `name`, and what is noted of its expiry, in the
+/// caller's transaction; true if there was one.
+pub(crate) async fn delete_in(
+    transaction: &sea_orm::DatabaseTransaction,
+    scope: &str,
+    name: &str,
+) -> anyhow::Result<bool> {
+    let removed = secrets::Entity::delete_by_id((scope.to_owned(), name.to_owned()))
+        .exec(transaction)
+        .await
+        .context("cannot remove the secret")?
+        .rows_affected
+        > 0;
+    forget_expired(transaction, scope, name).await?;
+    clear_key_check_if_empty(transaction).await?;
+    Ok(removed)
+}
+
 /// Forgets that a secret under `scope` and `name` expired.
 async fn forget_expired<C: ConnectionTrait>(db: &C, scope: &str, name: &str) -> anyhow::Result<()> {
     crate::kv::delete(db, &format!("{EXPIRED_SCOPE}{scope}"), name)
@@ -709,14 +727,7 @@ pub async fn remove(db: &DatabaseConnection, scope: &str, name: &str) -> anyhow:
     let transaction = crate::begin_write(db)
         .await
         .context("cannot write to the database")?;
-    let removed = secrets::Entity::delete_by_id((scope.to_owned(), name.to_owned()))
-        .exec(&transaction)
-        .await
-        .context("cannot remove the secret")?
-        .rows_affected
-        > 0;
-    forget_expired(&transaction, scope, name).await?;
-    clear_key_check_if_empty(&transaction).await?;
+    let removed = delete_in(&transaction, scope, name).await?;
     transaction
         .commit()
         .await

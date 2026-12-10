@@ -189,6 +189,9 @@ pub enum ServiceCommand {
         /// Use the read-only policy for a bank unless an explicit policy is supplied.
         #[arg(long)]
         bank: bool,
+        /// Lifetime that the card offers first: hours or days, such as 12h or 30d.
+        #[arg(long, value_name = "<n>h|<n>d")]
+        expires: Option<String>,
     },
     /// Remove a service and its credentials.
     Remove {
@@ -209,6 +212,9 @@ pub enum ServiceCommand {
         /// Paired device identifier, required if several devices are connected.
         #[arg(long)]
         device: Option<String>,
+        /// Lifetime that the card offers first: hours or days, such as 12h or 30d.
+        #[arg(long, value_name = "<n>h|<n>d")]
+        expires: Option<String>,
     },
     /// Index a published API schema for a service origin.
     Schema {
@@ -464,14 +470,16 @@ impl Command {
                 header,
                 policy,
                 bank,
+                expires,
                 ..
             }) => {
                 let credential = credential.unwrap_or(Credential::Token);
+                check_expires(expires.as_deref())?;
                 Some((
                     "services_add",
                     object(json!({
                         "name": name, "origin": origin, "credential": credential,
-                        "header": header, "policy": policy, "bank": bank
+                        "header": header, "policy": policy, "bank": bank, "expires": expires
                     }))?,
                 ))
             }
@@ -491,11 +499,17 @@ impl Command {
                 )?,
             )),
             Self::Service(ServiceCommand::ExportCookies {
-                service, device, ..
-            }) => Some((
-                "services_export_cookies",
-                object(json!({"service": service, "device": device}))?,
-            )),
+                service,
+                device,
+                expires,
+                ..
+            }) => {
+                check_expires(expires.as_deref())?;
+                Some((
+                    "services_export_cookies",
+                    object(json!({"service": service, "device": device, "expires": expires}))?,
+                ))
+            }
             Self::Browser {
                 action:
                     BrowserCommand::Requests {
@@ -771,6 +785,14 @@ impl Command {
         };
         Ok(next)
     }
+}
+
+/// Refuses a bad `--expires` before the call, in the same words as `fronde secret set`.
+fn check_expires(expires: Option<&str>) -> Result<()> {
+    if let Some(expires) = expires {
+        fronde_db::secret_store::parse_expiry(expires)?;
+    }
+    Ok(())
 }
 
 fn service_entries(value: Value) -> Result<Vec<Value>> {

@@ -125,6 +125,7 @@ fn question() -> Card {
             other: false,
             required: true,
             note: false,
+            default: None,
         }],
         submit: None,
         truncated: false,

@@ -1,6 +1,9 @@
 use super::*;
+use fronde_db::secret_store::Placed;
 use fronde_hub::tools::CallContext;
-use fronde_protocol::{Card, Outcome, RequestId, Response as CardResponse};
+use fronde_protocol::{
+    Card, ChoiceAnswer, Field, FieldValue, Outcome, RequestId, Response as CardResponse,
+};
 use fronde_requests::{Caller, Journal, Requests};
 use futures::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -229,7 +232,6 @@ master_key = { file = "master.key" }
     fronde_hub::private::prepare_data_dir(&configuration.data.dir).unwrap();
     let database = fronde_db::open(&configuration.data.dir).await.unwrap();
     let origin = "https://shop.example";
-    let backends = configuration.master_key_backends().unwrap();
     let (send, mut cards) = mpsc::unbounded_channel();
     let requests = Requests::open(database.clone(), Arc::new(TestJournal(send)))
         .await
@@ -246,6 +248,7 @@ master_key = { file = "master.key" }
         .await
         .unwrap(),
     );
+    let store = hub.secrets.clone().unwrap();
     let browser = Arc::new(Browser::new(database.clone()));
     let code = browser.pairing_code().await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -279,8 +282,7 @@ master_key = { file = "master.key" }
         tokio::spawn(async move { hub.registry.call_as(&context, tool, arguments).await })
     };
     services::save(
-        &database,
-        &backends,
+        &store,
         AllowedOrigin {
             service: "shop".into(),
             authority: "shop.example".into(),
@@ -379,8 +381,7 @@ master_key = { file = "master.key" }
 
     let insecure = "http://insecure.example";
     services::save(
-        &database,
-        &backends,
+        &store,
         AllowedOrigin {
             service: "shop".into(),
             authority: "insecure.example".into(),
@@ -394,6 +395,23 @@ master_key = { file = "master.key" }
     .await
     .unwrap();
     let export = call("services_export_cookies", json!({"service":"shop"}));
+    // The owner first chooses how long the node keeps the cookies.
+    let (card, shown) = timeout(Duration::from_secs(5), cards.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let Card::Form { fields, .. } = shown else {
+        panic!("{shown:?}");
+    };
+    assert!(matches!(
+        &fields[..],
+        [Field::Choice { default: Some(default), options, .. }]
+            if default == "30 jours" && options.len() == 3
+    ));
+    requests
+        .answer(card, lifetime("30 jours"), "owner")
+        .await
+        .unwrap();
     let export_cookies = read_frame(&mut socket).await;
     assert_eq!(export_cookies["type"], "export_cookies");
     assert_eq!(export_cookies["origins"], json!([origin]));
@@ -412,15 +430,20 @@ master_key = { file = "master.key" }
     .await;
     let export = export.await.unwrap();
     assert!(!export.is_error);
+    assert!(export.value["expires_at"].is_string(), "{:?}", export.value);
+    let mut summary = export.value.clone();
+    summary.as_object_mut().unwrap().remove("expires_at");
     assert_eq!(
-        export.value,
+        summary,
         json!({"service":"shop", "cookies":1, "dropped":1, "skipped_origins":[insecure]})
     );
     let address_url = reqwest::Url::parse("https://shop.example/orders").unwrap();
-    let cookie = imported_header(&database, Some(&backends), &allowed, &address_url)
+    let Placed::Kept(cookie) = imported_header(&database, Some(&store), &allowed, &address_url)
         .await
         .unwrap()
-        .unwrap();
+    else {
+        panic!("the cookies are not kept");
+    };
     assert_eq!(cookie, "session=test-cookie");
 
     let denied = reqwest::Client::builder()
@@ -435,16 +458,9 @@ master_key = { file = "master.key" }
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
     assert!(denied.text().await.unwrap().contains("fronde lease"));
 
-    services::save(
-        &database,
-        &backends,
-        allowed.clone(),
-        Some("allow"),
-        None,
-        None,
-    )
-    .await
-    .unwrap();
+    services::save(&store, allowed.clone(), Some("allow"), None, None)
+        .await
+        .unwrap();
     let write = tokio::spawn(async move {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
@@ -517,8 +533,7 @@ master_key = { file = "master.key" }
 
     let redirect = "https://account.example";
     services::save(
-        &database,
-        &backends,
+        &store,
         AllowedOrigin {
             service: "shop".into(),
             authority: "account.example".into(),
@@ -694,13 +709,17 @@ master_key = { file = "master.key" }
         3
     );
 
-    assert!(services::remove(&database, "shop").await.unwrap());
     assert!(
-        imported_header(&database, Some(&backends), &allowed, &address_url)
+        services::remove(&database, Some(&store), "shop")
             .await
             .unwrap()
-            .is_none()
     );
+    assert!(matches!(
+        imported_header(&database, Some(&store), &allowed, &address_url)
+            .await
+            .unwrap(),
+        Placed::Absent
+    ));
     assert_eq!(
         journal::page(&database, "shop", None, 0)
             .await
@@ -728,25 +747,18 @@ master_key = { file = "master.key" }
         origin: service_origin.to_string(),
         operations: None,
     };
-    services::save(
-        &database,
-        &backends,
-        stored.clone(),
-        Some("allow"),
-        Some("browser"),
-        None,
-    )
-    .await
-    .unwrap();
+    services::save(&store, stored.clone(), Some("allow"), Some("browser"), None)
+        .await
+        .unwrap();
     cookies::save(
-        &database,
-        &backends,
+        &store,
         "offline",
         vec![stored],
         json!({
             "cookies": [{"name": "session", "value": "offline", "domain": "127.0.0.1",
                          "path": "/", "secure": false, "host_only": true}]
         }),
+        None,
     )
     .await
     .unwrap();
@@ -833,6 +845,20 @@ impl Journal for TestJournal {
 
 type FakeBrowser =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// The answer to the card that asks how long to keep a credential.
+fn lifetime(label: &str) -> CardResponse {
+    CardResponse::Form {
+        values: [(
+            "lifetime".to_owned(),
+            FieldValue::Choice(ChoiceAnswer {
+                selected: vec![label.to_owned()],
+                ..Default::default()
+            }),
+        )]
+        .into(),
+    }
+}
 
 async fn read_frame(socket: &mut FakeBrowser) -> Value {
     let message = timeout(Duration::from_secs(5), socket.next())

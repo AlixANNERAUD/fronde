@@ -3,13 +3,14 @@
 use anyhow::Context as _;
 use axum::http::HeaderValue;
 use fronde_db::DatabaseConnection;
-use fronde_db::master_key::Backends;
+use fronde_db::secret_store::{Placed, SecretStore};
 use fronde_db::services::{AllowedOrigin, browser_cookies};
 use fronde_hub::origin::Origin;
 use reqwest::Url;
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::Duration;
 
 #[derive(Deserialize)]
 struct Export {
@@ -79,11 +80,11 @@ pub(super) struct ExportSummary {
 }
 
 pub(super) async fn save(
-    database: &DatabaseConnection,
-    backends: &Backends,
+    store: &SecretStore,
     service: &str,
     origins: Vec<AllowedOrigin>,
     value: Value,
+    lifetime: Option<Duration>,
 ) -> anyhow::Result<ExportSummary> {
     let mut exported: Export = serde_json::from_value(value)
         .map_err(|_| anyhow::anyhow!("Export the cookies again with an up-to-date extension."))?;
@@ -122,7 +123,7 @@ pub(super) async fn save(
         entries.push((allowed, sealed));
     }
     if !entries.is_empty() {
-        browser_cookies::save(database, backends, service, &entries).await?;
+        browser_cookies::save(store, service, &entries, lifetime).await?;
     }
     let cookies = saved.into_iter().filter(|saved| *saved).count();
     Ok(ExportSummary {
@@ -132,23 +133,28 @@ pub(super) async fn save(
     })
 }
 
+/// The `Cookie` header that the exported cookies give `url`; [`Placed::Absent`] if none was
+/// exported for it, or none of them goes with this request.
 pub(crate) async fn imported_header(
     database: &DatabaseConnection,
-    backends: Option<&Backends>,
+    store: Option<&SecretStore>,
     allowed: &AllowedOrigin,
     url: &Url,
-) -> anyhow::Result<Option<HeaderValue>> {
+) -> anyhow::Result<Placed<HeaderValue>> {
     let origin = Origin::of_url(url)?;
     if !origin.carries_credentials() || origin.to_string() != allowed.origin {
-        return Ok(None);
+        return Ok(Placed::Absent);
     }
-    let Some(secret) = browser_cookies::load(database, backends, allowed).await? else {
-        return Ok(None);
+    let secret = match browser_cookies::load(database, store, allowed).await? {
+        Placed::Kept(secret) => secret,
+        Placed::Absent => return Ok(Placed::Absent),
+        Placed::Expired(at) => return Ok(Placed::Expired(at)),
+        Placed::Lost => return Ok(Placed::Lost),
     };
     let cookies: Vec<Cookie> = serde_json::from_str(secret.expose_secret()).map_err(|_| {
         anyhow::anyhow!("Export the cookies again. The stored cookies are invalid.")
     })?;
-    cookie_header(cookies, &origin, url.path())
+    Ok(cookie_header(cookies, &origin, url.path())?.map_or(Placed::Absent, Placed::Kept))
 }
 
 fn cookie_header(

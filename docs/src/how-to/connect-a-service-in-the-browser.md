@@ -52,9 +52,16 @@ the popup.
 
 ## Give the node access when the browser is closed
 
-Run `fronde services export-cookies inventory` and approve the export in the extension.
+1. Open the paired browser. Run `fronde services export-cookies inventory`.
+2. On the card in the chat, select how long Fronde keeps the cookies: `24 h`, `30 jours` or
+   `Toujours`. `30 jours` is selected first. Select **Continuer**.
+3. Approve the export in the extension.
+
 Fronde uses the exported cookies when no browser is connected. A site can reject the
 cookies when they come from the node's address. Export the cookies again when they expire.
+Cookies kept for `24 h` are in memory only, so export them again after a restart of the node.
+A session cookie stops working 24 hours after the export, whatever you chose. See
+[Credential lifetime](../explanation/services.md#credential-lifetime).
 
 ## Revoke a device
 

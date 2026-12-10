@@ -222,6 +222,34 @@ describe("form card", () => {
     expect(answered()).toMatchObject({ response: { values: { app: { selected: ["Mealie", "Seerr"] } } } });
   });
 
+  it("picks the card's default, and sends the lifetime chosen instead", async () => {
+    const form: Card = {
+      kind: "form",
+      fields: [
+        { type: "secret", key: "credential", title: "Jeton", required: true },
+        {
+          type: "choice",
+          key: "lifetime",
+          question: "Durée de conservation",
+          options: [{ label: "24 h" }, { label: "30 jours" }, { label: "Toujours" }],
+          multi: false,
+          other: false,
+          required: true,
+          note: false,
+          default: "30 jours",
+        },
+      ],
+    };
+    const chosen = (label: string) => screen.getByRole<HTMLInputElement>("radio", { name: label }).checked;
+    const { answered } = show(form);
+    expect(chosen("30 jours")).toBe(true);
+    expect(chosen("Toujours")).toBe(false);
+    await userEvent.type(screen.getByLabelText("Jeton"), "token");
+    await userEvent.click(screen.getByRole("radio", { name: "24 h" }));
+    await userEvent.click(button("Envoyer"));
+    expect(answered()).toMatchObject({ response: { values: { lifetime: { selected: ["24 h"] } } } });
+  });
+
   it("waits for the socket", () => {
     render(<RequestCard item={item(FORM)} open={false} send={() => false} />);
     expect(button("Envoyer").hasAttribute("disabled")).toBe(true);

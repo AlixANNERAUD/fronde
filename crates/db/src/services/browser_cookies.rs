@@ -1,30 +1,45 @@
 use super::{AllowedOrigin, scope};
-use crate::master_key::Backends;
-use crate::{DatabaseConnection, begin_write, secrets};
+use crate::secret_store::{self, Place, Placed, Retention, SecretStore};
+use crate::{DatabaseConnection, begin_write};
 use anyhow::ensure;
 use fronde_entity::{service_origins, services};
 use sea_orm::EntityTrait as _;
 use secrecy::SecretString;
+use std::time::Duration;
 
-const NAME: &str = "browser-cookies";
+pub(super) const NAME: &str = "browser-cookies";
 
 pub async fn load(
     database: &DatabaseConnection,
-    backends: Option<&Backends>,
+    store: Option<&SecretStore>,
     origin: &AllowedOrigin,
-) -> anyhow::Result<Option<SecretString>> {
-    super::load_credential(database, backends, origin, NAME).await
+) -> anyhow::Result<Placed<SecretString>> {
+    super::load_credential(database, store, origin, NAME).await
 }
 
-pub async fn save(
+/// How long the cookies of `origin` stay, without opening them.
+pub async fn retention(
     database: &DatabaseConnection,
-    backends: &Backends,
+    store: Option<&SecretStore>,
+    origin: &AllowedOrigin,
+) -> anyhow::Result<Placed<Retention>> {
+    let scope = scope(&origin.service, &origin.authority);
+    let place = Place {
+        scope: &scope,
+        name: NAME,
+    };
+    secret_store::retention(database, store, place).await
+}
+
+/// Keeps the cookies of each origin for `lifetime`, or until removed.
+pub async fn save(
+    store: &SecretStore,
     service: &str,
     origins: &[(AllowedOrigin, SecretString)],
+    lifetime: Option<Duration>,
 ) -> anyhow::Result<()> {
-    let lock = backends.lock().await?;
-    let (key, _) = backends.load_or_create_locked(database, &lock).await?;
-    let transaction = begin_write(database).await?;
+    let placing = store.placing(lifetime).await?;
+    let transaction = begin_write(store.database()).await?;
     ensure!(
         services::Entity::find_by_id(service)
             .one(&transaction)
@@ -32,7 +47,11 @@ pub async fn save(
             .is_some_and(|service| service.via == "browser"),
         "Connect the service again before exporting its cookies."
     );
-    for (origin, cookies) in origins {
+    let scopes: Vec<_> = origins
+        .iter()
+        .map(|(origin, _)| scope(service, &origin.authority))
+        .collect();
+    for ((origin, cookies), scope) in origins.iter().zip(&scopes) {
         let current =
             service_origins::Entity::find_by_id((service.to_owned(), origin.authority.clone()))
                 .one(&transaction)
@@ -41,18 +60,14 @@ pub async fn save(
             current.is_some_and(|current| current.origin == origin.origin),
             "The service origins changed. Export the cookies again."
         );
-        secrets::set_in(
-            &transaction,
-            &key,
-            &scope(service, &origin.authority),
-            NAME,
-            &origin.origin,
-            cookies,
-            None,
-        )
-        .await?;
+        let place = Place { scope, name: NAME };
+        placing
+            .write(&transaction, place, &origin.origin, cookies)
+            .await?;
     }
     transaction.commit().await?;
-    drop(lock);
+    for ((origin, cookies), scope) in origins.iter().zip(&scopes) {
+        placing.committed(Place { scope, name: NAME }, &origin.origin, cookies);
+    }
     Ok(())
 }
