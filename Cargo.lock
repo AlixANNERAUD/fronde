@@ -1832,20 +1832,19 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "argon2",
+ "async-trait",
  "axum",
- "bytes",
  "chrono",
  "clap",
  "fronde-db",
  "fronde-entity",
  "fronde-fs",
+ "fronde-link",
  "fronde-migration",
  "fronde-protocol",
  "futures",
  "getrandom 0.4.3",
  "hmac",
- "hyper",
- "hyper-util",
  "percent-encoding",
  "reqwest",
  "sea-orm",
@@ -1856,7 +1855,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
- "tokio-util",
  "toml",
  "tracing",
  "tracing-subscriber",
@@ -1946,6 +1944,28 @@ dependencies = [
  "tracing",
  "url",
  "wiremock",
+]
+
+[[package]]
+name = "fronde-link"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "bytes",
+ "fronde-protocol",
+ "futures",
+ "getrandom 0.4.3",
+ "hyper",
+ "hyper-util",
+ "sha2 0.11.1",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]

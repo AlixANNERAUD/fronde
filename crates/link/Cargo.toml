@@ -1,0 +1,30 @@
+[package]
+name = "fronde-link"
+description = "What a central and a node share to accept the links of other nodes: codes, tokens, the connected nodes and the relay."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+axum = { workspace = true, features = ["ws"] }
+bytes.workspace = true
+fronde-protocol = { path = "../protocol" }
+futures.workspace = true
+getrandom.workspace = true
+# The side that accepts a link is the HTTP/2 client of the connection (ADR 0023).
+hyper = { workspace = true, features = ["client", "http1", "http2"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+sha2.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tokio-util = { workspace = true, features = ["io"] }
+tracing.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

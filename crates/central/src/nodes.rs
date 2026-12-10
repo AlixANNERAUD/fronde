@@ -1,23 +1,17 @@
 //! The nodes people paired, and the one-time codes that pair them (ADR 0023). The central keeps
 //! only the SHA-256 digests of codes and node tokens.
 
+use async_trait::async_trait;
 use chrono::Utc;
 use fronde_entity::central::{nodes, pairing_codes};
+use fronde_link::pairing;
+use fronde_link::registry::{Node, Store};
 use fronde_protocol::node::{PairRequest, PairResponse};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
 };
-use sha2::{Digest, Sha256};
-use std::time::Duration;
 
-/// How long a pairing code stays valid.
-pub const CODE_LIFETIME: Duration = Duration::from_secs(10 * 60);
-
-/// The longest node name, in characters.
-pub const MAX_NODE_NAME: usize = 64;
-
-/// The longest platform name, in characters.
-pub const MAX_PLATFORM: usize = 32;
+pub use fronde_link::pairing::{CODE_LIFETIME, MAX_NODE_NAME, MAX_PLATFORM};
 
 /// Why a pairing was refused. The text says what to do.
 #[derive(Debug, PartialEq, Eq)]
@@ -50,14 +44,14 @@ impl std::fmt::Display for Refusal {
 /// (60 bits). Expired codes are removed at the same time.
 pub async fn new_code(db: &DatabaseConnection, owner: &str) -> anyhow::Result<String> {
     remove_expired_codes(db).await?;
-    let text = crate::random_text(12)?;
+    let (code, digest) = pairing::new_code()?;
     let row = pairing_codes::ActiveModel {
-        digest: Set(digest(&text)),
+        digest: Set(digest),
         owner: Set(owner.to_owned()),
         expires_at: Set(Utc::now() + CODE_LIFETIME),
     };
     row.insert(db).await?;
-    Ok(format!("{}-{}-{}", &text[..4], &text[4..8], &text[8..]))
+    Ok(code)
 }
 
 /// Pairs the node of `request`: uses its code, and returns the node's new token. A node that
@@ -66,12 +60,12 @@ pub async fn pair(
     db: &DatabaseConnection,
     request: &PairRequest,
 ) -> anyhow::Result<Result<PairResponse, Refusal>> {
-    if let Err(refusal) = check(request) {
-        return Ok(Err(refusal));
+    if let Err(why) = pairing::check(request) {
+        return Ok(Err(Refusal::Invalid(why)));
     }
-    let token = crate::random_hex(32)?;
+    let (token, token_digest) = pairing::new_token()?;
     let transaction = fronde_db::begin_write(db).await?;
-    let code = pairing_codes::Entity::find_by_id(digest(&normalize_code(&request.code)))
+    let code = pairing_codes::Entity::find_by_id(pairing::code_digest(&request.code))
         .one(&transaction)
         .await?;
     let Some(code) = code.filter(|code| code.expires_at > Utc::now()) else {
@@ -93,7 +87,7 @@ pub async fn pair(
             let mut node: nodes::ActiveModel = node.into();
             node.name = Set(request.name.trim().to_owned());
             node.platform = Set(request.platform.clone());
-            node.token_digest = Set(digest(&token));
+            node.token_digest = Set(token_digest);
             node.paired_at = Set(Utc::now());
             node.update(&transaction).await?;
         }
@@ -103,7 +97,7 @@ pub async fn pair(
                 owner: Set(code.owner),
                 name: Set(request.name.trim().to_owned()),
                 platform: Set(request.platform.clone()),
-                token_digest: Set(digest(&token)),
+                token_digest: Set(token_digest),
                 paired_at: Set(Utc::now()),
                 last_seen: Set(None),
             };
@@ -119,10 +113,10 @@ pub async fn by_token(
     db: &DatabaseConnection,
     token: &str,
 ) -> anyhow::Result<Option<nodes::Model>> {
-    by_digest(db, &digest(token)).await
+    by_digest(db, &pairing::digest(token)).await
 }
 
-pub(crate) async fn by_digest(
+async fn by_digest(
     db: &DatabaseConnection,
     token_digest: &str,
 ) -> anyhow::Result<Option<nodes::Model>> {
@@ -152,14 +146,14 @@ pub async fn remove(db: &DatabaseConnection, owner: &str, id: &str) -> anyhow::R
     Ok(removed.rows_affected > 0)
 }
 
-/// Records that the node is connected. False when its token is no longer valid.
-pub(crate) async fn seen(db: &DatabaseConnection, node: &nodes::Model) -> anyhow::Result<bool> {
+/// Records that the node of this token is connected. False when the token is no longer valid.
+async fn seen(db: &DatabaseConnection, token_digest: &str) -> anyhow::Result<bool> {
     let updated = nodes::Entity::update_many()
         .col_expr(
             nodes::Column::LastSeen,
             sea_orm::sea_query::Expr::value(Utc::now()),
         )
-        .filter(nodes::Column::TokenDigest.eq(&node.token_digest))
+        .filter(nodes::Column::TokenDigest.eq(token_digest))
         .exec(db)
         .await?;
     Ok(updated.rows_affected > 0)
@@ -173,90 +167,28 @@ async fn remove_expired_codes(db: &DatabaseConnection) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Refuses a request whose node identifier, name or platform is not valid.
-fn check(request: &PairRequest) -> Result<(), Refusal> {
-    if uuid::Uuid::parse_str(&request.node_id).is_err() {
-        return Err(Refusal::Invalid(
-            "node_id must be a UUID; the node makes it once".into(),
-        ));
+/// The node of a row, as the registry of connected nodes knows it.
+pub(crate) fn registered(node: &nodes::Model) -> Node {
+    Node {
+        id: node.id.clone(),
+        name: node.name.clone(),
+        token_digest: node.token_digest.clone(),
     }
-    let name = request.name.trim();
-    if name.is_empty() || name.chars().count() > MAX_NODE_NAME || name.chars().any(char::is_control)
-    {
-        return Err(Refusal::Invalid(format!(
-            "the node name must have 1 to {MAX_NODE_NAME} characters and no control character"
-        )));
-    }
-    let platform = &request.platform;
-    if platform.is_empty()
-        || platform.len() > MAX_PLATFORM
-        || !platform
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_')
-    {
-        return Err(Refusal::Invalid(format!(
-            "the platform must have 1 to {MAX_PLATFORM} ASCII letters, digits or '_'"
-        )));
-    }
-    Ok(())
 }
 
-/// The code as the central made it: capitals, no dashes or spaces, and the letters that people
-/// read as digits (O, I, L) as those digits.
-fn normalize_code(code: &str) -> String {
-    code.chars()
-        .filter(|c| *c != '-' && !c.is_whitespace())
-        .map(|c| match c.to_ascii_uppercase() {
-            'O' => '0',
-            'I' | 'L' => '1',
-            c => c,
-        })
-        .collect()
-}
+/// The paired nodes of `central.db`, for the registry of connected nodes.
+pub(crate) struct NodeStore(pub(crate) DatabaseConnection);
 
-/// The SHA-256 digest of `text`, in hexadecimal.
-fn digest(text: &str) -> String {
-    crate::hex(&Sha256::digest(text.as_bytes()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_code_reads_as_typed() {
-        assert_eq!(normalize_code("k7q2-abcd-ef12"), "K7Q2ABCDEF12");
-        assert_eq!(normalize_code(" O1L I-0000 "), "01110000");
+#[async_trait]
+impl Store for NodeStore {
+    async fn by_digest(&self, token_digest: &str) -> anyhow::Result<Option<Node>> {
+        Ok(by_digest(&self.0, token_digest)
+            .await?
+            .as_ref()
+            .map(registered))
     }
 
-    #[test]
-    fn a_request_names_a_node() {
-        let valid = PairRequest {
-            code: "K7Q2-ABCD-EF12".into(),
-            node_id: uuid::Uuid::new_v4().to_string(),
-            name: "laptop".into(),
-            platform: "linux".into(),
-        };
-        assert_eq!(check(&valid), Ok(()));
-        for request in [
-            PairRequest {
-                node_id: "1".into(),
-                ..valid.clone()
-            },
-            PairRequest {
-                name: " ".into(),
-                ..valid.clone()
-            },
-            PairRequest {
-                name: "a\nb".into(),
-                ..valid.clone()
-            },
-            PairRequest {
-                platform: "linux x".into(),
-                ..valid.clone()
-            },
-        ] {
-            assert!(check(&request).is_err());
-        }
+    async fn seen(&self, token_digest: &str) -> anyhow::Result<bool> {
+        seen(&self.0, token_digest).await
     }
 }

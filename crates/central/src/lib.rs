@@ -6,7 +6,6 @@ pub mod config;
 pub mod nodes;
 pub mod people;
 
-mod links;
 mod pages;
 mod relay;
 mod web;
@@ -15,6 +14,7 @@ pub use sea_orm::DatabaseConnection;
 pub use web::{Central, router};
 
 use anyhow::Context;
+pub(crate) use fronde_link::pairing::{hex, random_text};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -67,30 +67,4 @@ pub async fn start(
         }
     });
     Ok((address, handle))
-}
-
-/// The letters of the codes and passwords the central makes: Crockford's base 32, without the
-/// letters people mistake for digits.
-const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-/// `length` random characters of [`ALPHABET`], 5 bits each.
-pub(crate) fn random_text(length: usize) -> anyhow::Result<String> {
-    let mut bytes = zeroize::Zeroizing::new(vec![0u8; length]);
-    getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("no randomness: {error}"))?;
-    // 256 is a multiple of 32: each character is uniform.
-    Ok(bytes
-        .iter()
-        .map(|byte| char::from(ALPHABET[usize::from(byte % 32)]))
-        .collect())
-}
-
-/// `length` random bytes in hexadecimal.
-pub(crate) fn random_hex(length: usize) -> anyhow::Result<String> {
-    let mut bytes = zeroize::Zeroizing::new(vec![0u8; length]);
-    getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("no randomness: {error}"))?;
-    Ok(hex(&bytes))
-}
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

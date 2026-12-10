@@ -1,9 +1,9 @@
 //! The central's own pages under `/central/`, the node endpoints under `/node/`, and the
 //! sign-in cookie. Every other path goes to the person's node ([`crate::relay`]).
 
-use crate::links::{self, Links};
 use crate::pages::{self, NodeRow};
 use crate::{nodes, people, relay};
+use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Json, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware;
@@ -11,6 +11,9 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
 use fronde_entity::central::people::Model as Person;
+use fronde_link::registry::Registry;
+pub(crate) use fronde_link::relay::cookies;
+use fronde_link::relay::is_service_worker;
 use fronde_protocol::node::{CONNECT_PATH, PAIR_PATH, PairRequest};
 use hmac::{Hmac, KeyInit, Mac};
 use percent_encoding::percent_decode_str;
@@ -37,7 +40,7 @@ const FAILURE_DELAY: Duration = Duration::from_secs(1);
 /// The central's state, shared by every request.
 pub struct Central {
     pub(crate) db: DatabaseConnection,
-    pub(crate) links: Links,
+    pub(crate) links: Arc<Registry>,
     /// Served behind https: the cookies are `Secure`, and only https pages are the central's.
     pub(crate) secure_cookie: bool,
     pub(crate) signed_out: broadcast::Sender<String>,
@@ -49,7 +52,10 @@ pub struct Central {
 impl Central {
     pub fn new(db: DatabaseConnection, secure_cookie: bool) -> Self {
         Self {
-            links: Links::new(db.clone()),
+            links: Arc::new(Registry::new(
+                Arc::new(nodes::NodeStore(db.clone())),
+                "central",
+            )),
             db,
             secure_cookie,
             signed_out: broadcast::channel(16).0,
@@ -147,18 +153,6 @@ pub(crate) fn cookie_value(person: &Person) -> String {
     )
 }
 
-/// The values of the cookies named `name` in `headers`.
-pub(crate) fn cookies<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'a str> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .filter(move |(cookie, _)| *cookie == name)
-        .map(|(_, value)| value)
-}
-
 /// True when `Origin` names the host the request was sent to, over https when `https`.
 /// Browsers send `Origin` with every form they post, so a form without one is not from a page
 /// of the central.
@@ -189,7 +183,7 @@ pub fn router(central: Arc<Central>) -> Router {
         .route("/central/pair", post(pairing_code))
         .route("/central/password", post(change_password))
         .route(PAIR_PATH, post(pair))
-        .route(CONNECT_PATH, get(links::connect))
+        .route(CONNECT_PATH, get(connect))
         .fallback(relay::relay)
         .with_state(central)
         // The node's service worker answers `/` and `/sign-in` from its cache, which hides the
@@ -204,15 +198,19 @@ async fn refuse_service_worker(
     next: middleware::Next,
 ) -> Response {
     let path = percent_decode_str(request.uri().path()).decode_utf8_lossy();
-    // The node's file server ignores empty and `.` segments, so `//sw.js` names `sw.js` too.
-    let file: Vec<&str> = path
-        .split('/')
-        .filter(|segment| !segment.is_empty() && *segment != ".")
-        .collect();
-    if file.join("/").eq_ignore_ascii_case("sw.js") {
+    if is_service_worker(&path) {
         return StatusCode::NOT_FOUND.into_response();
     }
     next.run(request).await
+}
+
+/// `GET /node/ws`: a node with a known token and this protocol version connects.
+async fn connect(
+    State(central): State<Arc<Central>>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    central.links.clone().accept(&headers, upgrade).await
 }
 
 /// No page may be framed by another site, sniffed into another type, or leak its address.
@@ -268,7 +266,11 @@ async fn home_with(
     let mut rows = Vec::with_capacity(nodes.len());
     for node in &nodes {
         rows.push(NodeRow {
-            connected: central.links.sender(node).await.is_some(),
+            connected: central
+                .links
+                .connection(&nodes::registered(node))
+                .await
+                .is_some(),
             shown: chosen.as_deref() == Some(node.id.as_str()),
             node,
         });
