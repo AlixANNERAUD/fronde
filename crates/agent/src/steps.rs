@@ -1,8 +1,8 @@
 //! What the log keeps of the agent's turn besides its messages: its tool calls and its thinking.
 //!
 //! All of it comes from the agent, which may have read it anywhere, and is kept on disk. So each
-//! text loses the secrets that Fronde gave the agent, shows its hidden characters and is cut to
-//! a cap before it leaves this module.
+//! text loses the secrets that Fronde holds ([`crate::redact`]), shows its hidden characters and
+//! is cut to a cap before it leaves this module.
 //!
 //! An adapter describes a tool call over several updates: this keeps what they said until the
 //! call ends. Command output comes in `_meta`, as the adapters send it to a client that
@@ -10,6 +10,7 @@
 
 use crate::acp::AgentEvent;
 use crate::permission::tool_kind;
+use crate::redact::{Held, Needles};
 use agent_client_protocol::v1::schema::{
     ContentBlock, ContentChunk, Meta, SessionUpdate, ToolCallContent, ToolCallStatus,
     ToolCallUpdate, ToolCallUpdateFields,
@@ -19,17 +20,18 @@ use fronde_protocol::{
     MAX_TOOL_COMMAND, MAX_TOOL_COMMAND_LINE, MAX_TOOL_FILES, MAX_TOOL_OUTPUT, MAX_TOOL_OUTPUT_LINE,
     MAX_TOOL_PATH, MAX_TOOL_TITLE, MAX_TURN_THOUGHT, ToolDetail, ToolFile, ToolKind,
 };
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The bytes of a command's output kept from its start, and as many from its end, while it runs.
 const OUTPUT_KEPT: usize = 64 * 1024;
 
 pub(crate) struct Steps {
-    /// The secrets given to the agent, each with what replaces it.
-    hidden: Vec<(SecretString, &'static str)>,
+    /// The tokens given to the agent, each with what replaces it.
+    given: Vec<(SecretString, &'static str)>,
+    held: Held,
     turn: Mutex<Turn>,
 }
 
@@ -37,8 +39,14 @@ pub(crate) struct Steps {
 struct Turn {
     /// The tool calls not finished yet, by id.
     calls: HashMap<String, Call>,
-    /// Characters of thinking logged. Over [`MAX_TURN_THOUGHT`] once the cap cut it.
+    /// Characters of thinking logged.
     thought: usize,
+    /// The cap cut the thinking: no more follows.
+    thought_cut: bool,
+    /// The end of the thinking not logged yet: it may be the start of a secret.
+    pending: String,
+    /// The values met this turn that nothing may show.
+    needles: Needles,
 }
 
 #[derive(Default)]
@@ -84,35 +92,69 @@ impl Output {
 }
 
 impl Steps {
-    /// `hub_token` and `sign_in_token` are what the agent got: nothing it says about a tool or
-    /// thinks may put them in the log.
-    pub(crate) fn new(hub_token: SecretString, sign_in_token: Option<SecretString>) -> Self {
+    /// `hub_token` and `sign_in_token` are what the agent got, `held` what Fronde holds besides:
+    /// nothing the agent says about a tool or thinks may put them in the log.
+    pub(crate) fn new(
+        hub_token: SecretString,
+        sign_in_token: Option<SecretString>,
+        held: Held,
+    ) -> Self {
         let sign_in = sign_in_token.map(|token| (token, "<sign-in token>"));
         Self {
-            hidden: std::iter::once((hub_token, "<hub token>"))
+            given: std::iter::once((hub_token, "<hub token>"))
                 .chain(sign_in)
                 .collect(),
+            held,
             turn: Mutex::default(),
         }
     }
 
-    /// Forgets the last turn.
-    pub(crate) fn start_turn(&self) {
-        *self.turn.lock().unwrap_or_else(PoisonError::into_inner) = Turn::default();
+    fn turn(&self) -> MutexGuard<'_, Turn> {
+        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Forgets the last turn, and reads the stored secrets again.
+    pub(crate) async fn start_turn(&self) {
+        self.held.reload().await;
+        *self.turn() = Turn::default();
+    }
+
+    /// What is left of the turn's thinking.
+    pub(crate) fn end_turn(&self) -> Option<AgentEvent> {
+        let mut turn = self.turn();
+        turn.needles.collect(&self.given, &self.held);
+        let text = std::mem::take(&mut turn.pending);
+        let text = turn.needles.redact(&text);
+        thought_event(&mut turn, &text)
     }
 
     /// What an update of the session adds to the turn.
     pub(crate) fn events(&self, update: SessionUpdate) -> Vec<AgentEvent> {
-        let mut turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
-        match update {
+        let mut turn = self.turn();
+        // Read at each update: a secret may have been typed since the last one.
+        turn.needles.collect(&self.given, &self.held);
+        if let SessionUpdate::AgentThoughtChunk(ContentChunk {
+            content: ContentBlock::Text(text),
+            ..
+        }) = &update
+        {
+            return thought(&mut turn, &text.text).into_iter().collect();
+        }
+        // Anything else ends the run of thinking: what was held back goes first.
+        let held_back = match &update {
+            SessionUpdate::AgentMessageChunk(_)
+            | SessionUpdate::ToolCall(_)
+            | SessionUpdate::ToolCallUpdate(_) => {
+                let text = std::mem::take(&mut turn.pending);
+                thought_event(&mut turn, &text)
+            }
+            _ => None,
+        };
+        let mut events = match update {
             SessionUpdate::AgentMessageChunk(ContentChunk {
                 content: ContentBlock::Text(text),
                 ..
             }) => vec![AgentEvent::Text(text.text)],
-            SessionUpdate::AgentThoughtChunk(ContentChunk {
-                content: ContentBlock::Text(text),
-                ..
-            }) => self.thought(&mut turn, &text.text).into_iter().collect(),
             SessionUpdate::ToolCall(call) => {
                 let meta = call.meta.clone();
                 let update = ToolCallUpdate::from(call);
@@ -132,17 +174,11 @@ impl Steps {
                 false,
             ),
             _ => Vec::new(),
+        };
+        if let Some(held_back) = held_back {
+            events.insert(0, held_back);
         }
-    }
-
-    fn thought(&self, turn: &mut Turn, text: &str) -> Option<AgentEvent> {
-        if turn.thought > MAX_TURN_THOUGHT || text.is_empty() {
-            return None;
-        }
-        let text = self.scrub(&text.replace("\r\n", "\n"));
-        let (text, truncated) = readable(&text, MAX_TURN_THOUGHT - turn.thought);
-        turn.thought += text.chars().count() + usize::from(truncated);
-        Some(AgentEvent::Thought { text, truncated })
+        events
     }
 
     /// `created`: the update is the call itself, which reports it.
@@ -155,7 +191,8 @@ impl Steps {
         created: bool,
     ) -> Vec<AgentEvent> {
         let finished = finished(fields.status);
-        let call = turn.calls.entry(id.clone()).or_default();
+        let Turn { calls, needles, .. } = turn;
+        let call = calls.entry(id.clone()).or_default();
         if (!created || finished.is_some()) && fields.content.is_some() {
             call.result.clone_from(&fields.content);
         }
@@ -173,7 +210,7 @@ impl Steps {
         }
 
         let mut events = Vec::new();
-        let (title, mut detail) = self.describe(call);
+        let (title, mut detail) = describe(needles, call);
         let now = Some((title.clone(), detail.clone()));
         if call.shown.is_none() {
             // An update of a call never announced reports nothing until it ends.
@@ -195,13 +232,13 @@ impl Steps {
         }
         if let Some(ok) = finished {
             if detail.kind == Some(ToolKind::Execute) {
-                detail.output = self.output(call);
+                detail.output = output(needles, call);
                 detail.exit = call.exit.or_else(|| {
                     let code = call.fields.raw_output.as_ref()?.get("exit_code")?;
                     i32::try_from(code.as_i64()?).ok()
                 });
             }
-            turn.calls.remove(&id);
+            calls.remove(&id);
             events.push(AgentEvent::ToolFinished {
                 id,
                 ok,
@@ -211,122 +248,138 @@ impl Steps {
         }
         events
     }
+}
 
-    /// The call's title and what it does; its output and exit status come once it ended.
-    fn describe(&self, call: &Call) -> (String, ToolDetail) {
-        let fields = &call.fields;
-        let mut notes = Notes::default();
-        let title = fields.title.as_deref().unwrap_or_default();
-        let title = line(&self.scrub(title), MAX_TOOL_TITLE, &mut notes);
-        // `other` is what a call without a kind has: nothing to say.
-        let kind = fields
-            .kind
-            .map(tool_kind)
-            .filter(|kind| *kind != ToolKind::Other);
-        let command = (kind == Some(ToolKind::Execute))
-            .then(|| command_line(fields.raw_input.as_ref()?))
-            .flatten()
-            .map(|command| {
-                block(
-                    &self.scrub(&command),
-                    MAX_TOOL_COMMAND_LINE,
-                    MAX_TOOL_COMMAND,
-                    &mut notes,
-                )
-            })
-            .filter(|command| !command.is_empty());
-        let located = fields.locations.iter().flatten().map(|location| {
-            let path = location.path.display().to_string();
-            (path, location.line)
+/// One chunk of thinking: all of it that cannot be the start of a secret.
+fn thought(turn: &mut Turn, text: &str) -> Option<AgentEvent> {
+    if turn.thought_cut {
+        return None;
+    }
+    turn.pending.push_str(&text.replace("\r\n", "\n"));
+    let mut ready = turn.needles.redact(&turn.pending);
+    turn.pending = ready.split_off(ready.len() - turn.needles.unfinished(&ready));
+    thought_event(turn, &ready)
+}
+
+/// `text`, without secrets, as the turn's cap lets it through. The cap's last character is kept
+/// for the mark that says the thinking was cut.
+fn thought_event(turn: &mut Turn, text: &str) -> Option<AgentEvent> {
+    if turn.thought_cut || text.is_empty() {
+        return None;
+    }
+    let room = (MAX_TURN_THOUGHT - 1).saturating_sub(turn.thought);
+    let (mut text, truncated) = readable(text, room);
+    if truncated {
+        text.push('…');
+        turn.thought_cut = true;
+    }
+    turn.thought += text.chars().count();
+    Some(AgentEvent::Thought { text, truncated })
+}
+
+/// The call's title and what it does; its output and exit status come once it ended.
+fn describe(needles: &Needles, call: &Call) -> (String, ToolDetail) {
+    let fields = &call.fields;
+    let mut notes = Notes::default();
+    let title = fields.title.as_deref().unwrap_or_default();
+    let title = line(&needles.redact(title), MAX_TOOL_TITLE, &mut notes);
+    // `other` is what a call without a kind has: nothing to say.
+    let kind = fields
+        .kind
+        .map(tool_kind)
+        .filter(|kind| *kind != ToolKind::Other);
+    let command = (kind == Some(ToolKind::Execute))
+        .then(|| command_line(fields.raw_input.as_ref()?))
+        .flatten()
+        .map(|command| {
+            block(
+                &needles.redact(&command),
+                MAX_TOOL_COMMAND_LINE,
+                MAX_TOOL_COMMAND,
+                &mut notes,
+            )
+        })
+        .filter(|command| !command.is_empty());
+    let located = fields.locations.iter().flatten().map(|location| {
+        let path = location.path.display().to_string();
+        (path, location.line)
+    });
+    let changed = fields
+        .content
+        .iter()
+        .flatten()
+        .filter_map(|content| match content {
+            ToolCallContent::Diff(diff) => Some((diff.path.display().to_string(), None)),
+            _ => None,
         });
-        let changed = fields
-            .content
+    let mut files: Vec<ToolFile> = Vec::new();
+    for (path, at) in located.chain(changed) {
+        let path = line(&needles.redact(&path), MAX_TOOL_PATH, &mut notes);
+        if !path.is_empty()
+            && files.len() < MAX_TOOL_FILES
+            && !files.iter().any(|file| file.path == path)
+        {
+            files.push(ToolFile { path, line: at });
+        }
+    }
+    let detail = ToolDetail {
+        kind,
+        command,
+        files,
+        output: None,
+        exit: None,
+    };
+    (title, detail)
+}
+
+/// The excerpt of what a command printed: its terminal output, else the text or the raw
+/// output of its result, as an adapter without terminals sends it.
+fn output(needles: &Needles, call: &Call) -> Option<String> {
+    let mut other = Output::default();
+    let output = if call.output.is_empty() {
+        let texts: Vec<&str> = call
+            .result
             .iter()
             .flatten()
             .filter_map(|content| match content {
-                ToolCallContent::Diff(diff) => Some((diff.path.display().to_string(), None)),
-                _ => None,
-            });
-        let mut files: Vec<ToolFile> = Vec::new();
-        for (path, at) in located.chain(changed) {
-            let path = line(&self.scrub(&path), MAX_TOOL_PATH, &mut notes);
-            if !path.is_empty()
-                && files.len() < MAX_TOOL_FILES
-                && !files.iter().any(|file| file.path == path)
-            {
-                files.push(ToolFile { path, line: at });
-            }
-        }
-        let detail = ToolDetail {
-            kind,
-            command,
-            files,
-            output: None,
-            exit: None,
-        };
-        (title, detail)
-    }
-
-    /// The excerpt of what a command printed: its terminal output, else the text or the raw
-    /// output of its result, as an adapter without terminals sends it.
-    fn output(&self, call: &Call) -> Option<String> {
-        let mut other = Output::default();
-        let output = if call.output.is_empty() {
-            let texts: Vec<&str> = call
-                .result
-                .iter()
-                .flatten()
-                .filter_map(|content| match content {
-                    ToolCallContent::Content(content) => match &content.content {
-                        ContentBlock::Text(text) => Some(text.text.as_str()),
-                        _ => None,
-                    },
+                ToolCallContent::Content(content) => match &content.content {
+                    ContentBlock::Text(text) => Some(text.text.as_str()),
                     _ => None,
-                })
-                .collect();
-            if texts.is_empty() {
-                if let Some(raw) = call.fields.raw_output.as_ref() {
-                    raw_text(raw, &mut other);
-                }
-            } else {
-                other.push(&texts.join("\n"));
+                },
+                _ => None,
+            })
+            .collect();
+        if texts.is_empty() {
+            if let Some(raw) = call.fields.raw_output.as_ref() {
+                raw_text(raw, &mut other);
             }
-            &other
         } else {
-            &call.output
-        };
-        let clean = |text: &str| {
-            let text = anstream::adapter::strip_str(text).to_string();
-            // A progress bar redraws its line with a carriage return.
-            self.scrub(&text.replace("\r\n", "\n").replace('\r', "\n"))
-        };
-        let mut notes = Notes::default();
-        let excerpt = if output.missing == 0 {
-            let whole = clean(&format!("{}{}", output.head, output.tail));
-            block(&whole, MAX_TOOL_OUTPUT_LINE, MAX_TOOL_OUTPUT, &mut notes)
-        } else {
-            block_around(
-                &clean(&output.head),
-                &clean(&output.tail),
-                output.missing,
-                MAX_TOOL_OUTPUT_LINE,
-                MAX_TOOL_OUTPUT,
-                &mut notes,
-            )
-        };
-        (!excerpt.is_empty()).then_some(excerpt)
-    }
-
-    fn scrub(&self, text: &str) -> String {
-        let mut text = text.to_owned();
-        for (secret, placeholder) in &self.hidden {
-            let secret = secret.expose_secret();
-            if !secret.is_empty() && text.contains(secret) {
-                text = text.replace(secret, placeholder);
-            }
+            other.push(&texts.join("\n"));
         }
-        text
-    }
+        &other
+    } else {
+        &call.output
+    };
+    let clean = |text: &str| {
+        let text = anstream::adapter::strip_str(text).to_string();
+        // A progress bar redraws its line with a carriage return.
+        needles.redact(&text.replace("\r\n", "\n").replace('\r', "\n"))
+    };
+    let mut notes = Notes::default();
+    let excerpt = if output.missing == 0 {
+        let whole = clean(&format!("{}{}", output.head, output.tail));
+        block(&whole, MAX_TOOL_OUTPUT_LINE, MAX_TOOL_OUTPUT, &mut notes)
+    } else {
+        block_around(
+            &clean(&output.head),
+            &clean(&output.tail),
+            output.missing,
+            MAX_TOOL_OUTPUT_LINE,
+            MAX_TOOL_OUTPUT,
+            &mut notes,
+        )
+    };
+    (!excerpt.is_empty()).then_some(excerpt)
 }
 
 /// The command of a tool call's input: Claude and Codex give a `command` string; a list of words
@@ -402,7 +455,8 @@ mod tests {
     use serde_json::json;
 
     fn steps() -> Steps {
-        Steps::new("hub-canary".into(), Some("sign-in-canary".into()))
+        let held = Held::default();
+        Steps::new("hub-canary".into(), Some("sign-in-canary".into()), held)
     }
 
     fn thought(text: &str) -> SessionUpdate {
@@ -598,8 +652,46 @@ mod tests {
         assert_eq!(detail.output, None);
     }
 
+    /// No empty thought: a chunk that fills the cap leaves room for the mark of the cut.
     #[test]
-    fn a_turn_keeps_a_capped_amount_of_thinking() {
+    fn thinking_that_just_fits_is_marked_cut_only_if_more_comes() {
+        let steps = steps();
+        let chunk = "x".repeat(MAX_TURN_THOUGHT - 1);
+        assert!(matches!(
+            &steps.events(thought(&chunk))[..],
+            [AgentEvent::Thought {
+                truncated: false,
+                ..
+            }]
+        ));
+        assert_eq!(
+            steps.events(thought("y")),
+            [AgentEvent::Thought {
+                text: "…".into(),
+                truncated: true
+            }]
+        );
+    }
+
+    #[test]
+    fn a_secret_split_between_two_chunks_of_thinking_never_shows() {
+        let steps = steps();
+        let mut events = steps.events(thought("Le jeton est hub-"));
+        events.extend(steps.events(thought("canary, voilà ; hub")));
+        events.extend(steps.events(update("t", ToolCallUpdateFields::new())));
+        let texts: Vec<&str> = events
+            .iter()
+            .map(|event| match event {
+                AgentEvent::Thought { text, .. } => text.as_str(),
+                other => panic!("not a thought: {other:?}"),
+            })
+            .collect();
+        // What could have been the start of the token comes once it cannot be.
+        assert_eq!(texts, ["Le jeton est ", "<hub token>, voilà ; ", "hub"]);
+    }
+
+    #[tokio::test]
+    async fn a_turn_keeps_a_capped_amount_of_thinking() {
         let steps = steps();
         let chunk = "x".repeat(MAX_TURN_THOUGHT - 10);
         assert!(matches!(
@@ -611,10 +703,11 @@ mod tests {
         ));
         assert!(matches!(
             &steps.events(thought(&chunk))[..],
-            [AgentEvent::Thought { text, truncated: true }] if text.len() == 10
+            [AgentEvent::Thought { text, truncated: true }]
+                if text.chars().count() == 9 + 1 && text.ends_with('…')
         ));
         assert_eq!(steps.events(thought("encore")), []);
-        steps.start_turn();
+        steps.start_turn().await;
         assert_eq!(
             steps.events(thought("encore")),
             [AgentEvent::Thought {

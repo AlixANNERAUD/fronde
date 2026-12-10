@@ -445,6 +445,7 @@ mod tests {
             usage: None,
             account: Some("personal".into()),
             read_only_workspace: false,
+            held: Default::default(),
         };
 
         prepare_agent(&mut specification, data.path(), "personal").unwrap();

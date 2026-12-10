@@ -2,6 +2,7 @@
 
 use crate::confine::Confine;
 use crate::provider::{ANTIGRAVITY_COMMAND, HubHeader, Provider, SessionMeta};
+use crate::redact::Held;
 use crate::scope::ScopeStop;
 use crate::steps::{Steps, finished, merge};
 use crate::usage::{Capture, UsageBook};
@@ -177,6 +178,9 @@ pub struct AgentSpec {
     /// ([`Threads::account`](crate::threads::Threads::account)); `None` when its thread has
     /// none (no agent starts): its readings, if any, are dropped.
     pub account: Option<String>,
+    /// The secrets that Fronde holds, kept out of what the log shows of the agent's tool calls
+    /// and thinking, beside the tokens given to this agent.
+    pub held: Held,
 }
 
 impl fmt::Debug for AgentSpec {
@@ -208,6 +212,7 @@ impl fmt::Debug for AgentSpec {
             .field("system_prompt", &self.system_prompt)
             .field("usage", &self.usage)
             .field("account", &self.account)
+            .field("held", &self.held)
             .finish()
     }
 }
@@ -464,6 +469,8 @@ pub struct AgentClient {
     redact: Option<String>,
     /// What the turn's tool calls and thinking add to the log.
     steps: Arc<Steps>,
+    /// Weak: the channel closes when the connection ends, whoever still holds the client.
+    events: mpsc::WeakUnboundedSender<AgentEvent>,
     /// The agent takes images in a prompt, as its `initialize` answer says.
     images: bool,
     // The connection task runs until this sender is dropped.
@@ -563,7 +570,7 @@ impl AgentClient {
                     .envs(helper.env)
             }
         };
-        let steps = Steps::new(spec.hub_token.clone(), sign_in_token);
+        let steps = Steps::new(spec.hub_token.clone(), sign_in_token, spec.held.clone());
         let connection =
             Connection::start(AcpAgent::new(config), events, steps, usage, redact.clone())
                 .await
@@ -592,7 +599,7 @@ impl AgentClient {
         let token = spec.hub_token.expose_secret();
         let header = header_kind.value(HUB_TOKEN_VAR, token);
         let redact = (header_kind == HubHeader::Literal).then(|| token.to_owned());
-        let steps = Steps::new(spec.hub_token.clone(), None);
+        let steps = Steps::new(spec.hub_token.clone(), None, spec.held.clone());
         Connection::start(transport, events, steps, Capture::of(spec), redact.clone())
             .await
             .map_err(|error| redact_anyhow(error, redact.as_deref()))?
@@ -664,7 +671,7 @@ impl AgentClient {
         let request = PromptRequest::new(self.session_id.clone(), blocks);
         // A cancel that came after the previous turn ended is not about this one.
         self.permissions.end_turn();
-        self.steps.start_turn();
+        self.steps.start_turn().await;
         let response = self
             .connection
             .send_request(request)
@@ -672,6 +679,10 @@ impl AgentClient {
             .await
             .map_err(|error| redact_acp_error(error, self.redact.as_deref()));
         self.permissions.end_turn();
+        // The end of the thinking, held back while it could still grow into a secret.
+        if let (Some(events), Some(event)) = (self.events.upgrade(), self.steps.end_turn()) {
+            let _ = events.send(event);
+        }
         self.usage.prompt_finished();
         let response = match response {
             Ok(response) => response,
@@ -842,6 +853,7 @@ struct Connection {
     usage: Capture,
     redact: Option<String>,
     steps: Arc<Steps>,
+    events: mpsc::WeakUnboundedSender<AgentEvent>,
     stop: oneshot::Sender<()>,
 }
 
@@ -854,6 +866,7 @@ impl Connection {
         redact: Option<String>,
     ) -> anyhow::Result<Self> {
         let steps = Arc::new(steps);
+        let sender = events.downgrade();
         let permissions = Arc::new(Permissions::new());
         let config = Arc::new(Mutex::new(Vec::new()));
         let builder = Client
@@ -1003,6 +1016,7 @@ impl Connection {
             usage,
             redact,
             steps,
+            events: sender,
             stop,
         })
     }
@@ -1024,6 +1038,7 @@ impl Connection {
             usage,
             redact,
             steps,
+            events,
             stop,
         } = self;
         let hub: Vec<McpServer> = authorization
@@ -1103,6 +1118,7 @@ impl Connection {
             usage,
             redact,
             steps,
+            events,
             images,
             _stop: stop,
             _scope: None,

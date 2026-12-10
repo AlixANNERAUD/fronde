@@ -578,6 +578,7 @@ async fn every_threads_token_never_appears() {
         account: Some("claude".into()),
         write: Vec::new(),
         read: Vec::new(),
+        held: Default::default(),
     };
     let threads = Threads::open(db.clone(), &data, spec, connector)
         .await

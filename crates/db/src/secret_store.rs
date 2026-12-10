@@ -19,8 +19,8 @@ use anyhow::{Context as _, bail, ensure};
 use chrono::{DateTime, SubsecRound as _, Utc};
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use secrecy::SecretString;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// How long a single-use secret waits to be used.
@@ -160,7 +160,10 @@ impl Placing<'_> {
                     .memory
                     .place(place.scope, place.name, origin, value.clone(), end);
             }
-            _ => self.store.memory.unplace(place.scope, place.name),
+            _ => {
+                self.store.memory.unplace(place.scope, place.name);
+                self.store.sealed().push(value.clone());
+            }
         }
     }
 }
@@ -278,6 +281,9 @@ pub struct SecretStore {
     memory: EphemeralSecrets,
     /// Held by one [`Placing`] at a time, so that the database and the memory agree.
     placing: tokio::sync::Mutex<()>,
+    /// The values of the sealed secrets, as last read or since written here, for
+    /// [`SecretStore::values`].
+    sealed: Mutex<Vec<SecretString>>,
 }
 
 impl SecretStore {
@@ -287,7 +293,38 @@ impl SecretStore {
             backends,
             memory: EphemeralSecrets::new(),
             placing: tokio::sync::Mutex::new(()),
+            sealed: Mutex::default(),
         }
+    }
+
+    fn sealed(&self) -> MutexGuard<'_, Vec<SecretString>> {
+        self.sealed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Every value this process holds or knows sealed, of every scope: for what must keep them
+    /// out of a log. A sealed secret that another process stored shows after
+    /// [`SecretStore::reload_sealed`].
+    pub fn values(&self) -> Vec<SecretString> {
+        let mut values = self.memory.values();
+        values.extend(self.sealed().iter().cloned());
+        values
+    }
+
+    /// Opens every sealed secret again. One that expired or does not open is left out.
+    pub async fn reload_sealed(&self) -> anyhow::Result<()> {
+        let rows = secrets::load_all(&self.db).await?;
+        let values = if rows.is_empty() {
+            Vec::new()
+        } else {
+            let key = self
+                .backends
+                .load(&self.db)
+                .await?
+                .context("The master key is missing.")?;
+            rows.iter().filter_map(|row| row.open(&key).ok()).collect()
+        };
+        *self.sealed() = values;
+        Ok(())
     }
 
     /// Prepares a write of secrets that live `lifetime` from now, or until removed: more than
@@ -374,6 +411,7 @@ impl SecretStore {
             expires_at,
         )
         .await?;
+        self.sealed().push(value.clone());
         Ok(Seal {
             expires_at,
             key,

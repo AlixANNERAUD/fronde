@@ -40,6 +40,7 @@ fn spec() -> AgentSpec {
         account: Some("claude".into()),
         write: Vec::new(),
         read: Vec::new(),
+        held: Default::default(),
     }
 }
 

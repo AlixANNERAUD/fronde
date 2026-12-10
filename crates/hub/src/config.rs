@@ -124,6 +124,15 @@ impl Config {
             .chain(sources)
     }
 
+    /// The values of the secrets the configuration names in a file or a variable, those that
+    /// read now: to keep them out of a log.
+    pub fn configured_secrets(&self) -> Vec<SecretString> {
+        self.secrets()
+            .filter(|secret| !matches!(secret, Secret::Stored { .. }))
+            .filter_map(|secret| secret.resolve().ok())
+            .collect()
+    }
+
     /// Every link of this node: each `[links.<name>]`, and `[central]` as the link
     /// [`CENTRAL_LINK`], by name.
     pub fn links(&self) -> Vec<Link> {

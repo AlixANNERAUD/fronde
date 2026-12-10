@@ -245,6 +245,22 @@ impl EphemeralSecrets {
         sweep(&mut held, Utc::now());
     }
 
+    /// Every value held now, behind a reference or at a place: to keep them out of a log.
+    pub fn values(&self) -> Vec<SecretString> {
+        let mut held = self.held();
+        sweep(&mut held, Utc::now());
+        let mut values: Vec<_> = held.values().map(|held| held.value.clone()).collect();
+        drop(held);
+        let now = Utc::now();
+        values.extend(
+            self.placed()
+                .values()
+                .filter(|placed| placed.expires_at > now)
+                .map(|placed| placed.value.clone()),
+        );
+        values
+    }
+
     /// Forgets every secret of `topic`, for when its conversation starts over (nothing starts a
     /// new conversation yet); returns how many.
     pub fn forget_topic(&self, topic: &str) -> usize {

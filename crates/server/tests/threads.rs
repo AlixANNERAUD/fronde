@@ -160,6 +160,7 @@ async fn bench_with(script: FakeScript, child: Option<FakeScript>, budget: Budge
         account: Some("claude".into()),
         write: Vec::new(),
         read: Vec::new(),
+        held: Default::default(),
     };
     // The default account keeps the legacy name, which the usage readings stored before
     // accounts have.

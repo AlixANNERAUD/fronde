@@ -39,6 +39,7 @@ fn spec(provider: &'static Provider) -> AgentSpec {
         system_prompt: "You are Fronde.".into(),
         usage: None,
         account: None,
+        held: Default::default(),
     }
 }
 

@@ -146,6 +146,7 @@ mod tests {
                 system_prompt: String::new(),
                 usage: Some(usage.clone()),
                 account: Some("subscription".into()),
+                held: Default::default(),
             };
             let mut accounts = Accounts::default();
             for name in ["subscription", "work"] {

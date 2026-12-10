@@ -478,17 +478,38 @@ command, the command line, the exit status and an excerpt of the output. It also
 thinking when the agent sends it. The [chat shows them](../how-to/see-what-the-agent-did.md), and
 they are on disk in `fronde.db` like the messages.
 
-All of it comes from the agent. Before Fronde stores it:
+All of it comes from the agent. Before Fronde stores a tool call's title, command, file paths or
+output, or the thinking, it replaces each secret that Fronde holds:
 
-- It replaces the two secrets that the agent got in its environment, its hub token and its
-  account's sign-in token, with `<hub token>` and `<sign-in token>`.
-- It shows hidden characters as `�`, removes the terminal's colour codes from output, and cuts
-  each text to its cap.
+| Secret | Replaced by | When Fronde reads it |
+| --- | --- | --- |
+| The hub token of the agent and the sign-in token of its account | `<hub token>`, `<sign-in token>` | When the agent starts |
+| Secrets that the configuration names with `{ file = "…" }` or `{ env = "…" }`, the master key's included | `<secret>` | When Fronde starts |
+| Values of `[agent] env` | `<agent env>` | When Fronde starts |
+| Secrets held in memory: typed in a card, or a service's credential kept for 24 hours or less | `<secret>` | At each update from the agent |
+| Secrets sealed in `fronde.db`: `fronde secret set`, cards, service credentials and browser cookies, provider and link tokens | `<secret>` | At the start of each turn, and when this Fronde stores one |
 
-Fronde cannot recognise any other secret. If a command line or its output holds a password or a
-key that the agent read from a file, the log keeps it. The agent reads only what its sandbox
-allows (see below). Keep secrets out of the files the agent can read. Fronde never sends the
-thinking or a tool call's detail to another agent.
+- A value shorter than 6 characters stays: replacing it would wipe ordinary words.
+- Every occurrence of a value is replaced, also where it is not used as a secret. For example,
+  a path in `[agent] env` is replaced in every command that names it.
+- Inside a service's credential, Fronde also recognises each header value, the token after
+  `Bearer`, `Basic` or `token`, and each cookie value. It leaves the `Host`, `Origin`,
+  `Referer` and `X-Requested-With` headers.
+- A single-use secret that a command consumed stays replaced until the end of its turn.
+
+Fronde recognises exact copies only. The log keeps in clear:
+
+- a secret that Fronde never held, such as a password that the agent read from a file, or the
+  sign-in files that Codex and Antigravity keep for themselves;
+- an encoded, cut or reworded copy of a secret, such as its Base64 or URL-encoded form;
+- a secret that another process stored (`fronde secret set`) during the running turn;
+- the agent's answers, your messages and the request cards: this replacement does not apply to
+  them. A permission card shows the command as the agent gave it.
+
+Then Fronde shows hidden characters as `�`, removes the terminal's colour codes from output, and
+cuts each text to its cap. The agent reads only what its sandbox allows (see below). Keep
+secrets that Fronde does not hold out of the files that the agent can read. Fronde never sends
+the thinking or a tool call's detail to another agent.
 
 ## The agent
 

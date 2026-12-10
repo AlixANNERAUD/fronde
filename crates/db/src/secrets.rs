@@ -772,6 +772,17 @@ async fn rows_of<C: ConnectionTrait>(db: &C, scope: &str) -> anyhow::Result<Vec<
         .context("cannot read the stored secrets")
 }
 
+/// Every row of every scope, expired ones included.
+pub async fn load_all<C: ConnectionTrait>(db: &C) -> anyhow::Result<Vec<Sealed>> {
+    Ok(secrets::Entity::find()
+        .all(db)
+        .await
+        .context("cannot read the stored secrets")?
+        .into_iter()
+        .map(Sealed::from)
+        .collect())
+}
+
 /// The secrets under `scope`, still sealed. An expired one that is not purged yet is among them,
 /// and does not open.
 pub async fn load_sealed<C: ConnectionTrait>(db: &C, scope: &str) -> anyhow::Result<Vec<Sealed>> {

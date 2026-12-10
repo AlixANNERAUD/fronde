@@ -7,7 +7,10 @@ use fronde_agent::acp::{AgentClient, AgentEvent, AgentSpec, PermissionAsk, Reply
 use fronde_agent::assistant::{Assistant, Connector, TOPIC, process_connector};
 use fronde_agent::fake::{FAKE_SESSION_ID, FakeHandle, FakeScript, fake_agent, text_chunk};
 use fronde_agent::log::{Event, ToolState, TurnOutcome};
+use fronde_agent::redact::Held;
 use fronde_agent::threads::{ThreadId, Threads};
+use fronde_db::master_key::Backends;
+use fronde_db::secret_store::{EphemeralScope, Lifetime, SecretStore};
 use fronde_protocol::{
     Card, Outcome, PermissionChoice, PermissionKind, RequestId, Response, ToolDetail, ToolKind,
 };
@@ -48,6 +51,7 @@ fn spec() -> AgentSpec {
         account: Some("claude".into()),
         write: Vec::new(),
         read: Vec::new(),
+        held: Default::default(),
     }
 }
 
@@ -280,6 +284,85 @@ fn asking() -> FakeScript {
         ask_permission: true,
         ..FakeScript::default()
     }
+}
+
+/// A command and its output keep none of what Fronde holds: a secret that another process
+/// stored, one typed after the agent started, a value of `[agent] env`.
+#[tokio::test]
+async fn secrets_fronde_holds_never_reach_the_log() {
+    const STORED: &str = "stored-canary-value";
+    const TYPED: &str = "typed-canary-value";
+    const ENV: &str = "env-canary-value";
+    let dir = tempfile::tempdir().unwrap();
+    let db = fronde_db::open(dir.path()).await.unwrap();
+    let key_file = dir.path().join("master.key");
+    let store = |db| Arc::new(SecretStore::new(db, Backends::file(key_file.clone())));
+    let (own, other) = (store(db.clone()), store(db));
+    let shown = format!("{STORED} {TYPED} {ENV}");
+    let script = FakeScript {
+        updates: vec![
+            SessionUpdate::ToolCall(
+                ToolCall::new("t1", format!("echo {shown}"))
+                    .kind(AcpToolKind::Execute)
+                    .raw_input(serde_json::json!({"command": format!("echo {shown}")})),
+            ),
+            SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                "t1",
+                ToolCallUpdateFields::new()
+                    .status(ToolCallStatus::Completed)
+                    .raw_output(serde_json::json!(shown.clone())),
+            )),
+        ],
+        ..FakeScript::default()
+    };
+    let (connector, _fakes) = fake_connector(script, None);
+    let spec = AgentSpec {
+        held: Held {
+            env: vec![ENV.to_owned()].into(),
+            store: Some(own.clone()),
+            ..Held::default()
+        },
+        ..spec()
+    };
+    let assistant = open_with(dir.path(), spec, connector).await;
+    assistant.send("Salut".into()).await;
+    let first = wait_for_turns(&assistant, 1).await.len();
+
+    other
+        .seal("api", "https://api.example", &STORED.into(), None)
+        .await
+        .unwrap();
+    let scope = EphemeralScope {
+        topic: TOPIC.into(),
+        asker: "assistant".into(),
+    };
+    own.put(scope, None, TYPED.into(), Lifetime::Once)
+        .await
+        .unwrap();
+    assistant.send("Encore".into()).await;
+    let logged = wait_for_turns(&assistant, 2).await;
+
+    let finished = logged[first..]
+        .iter()
+        .find_map(|event| match event {
+            Event::Tool {
+                state: ToolState::Done,
+                title,
+                detail,
+                ..
+            } => Some((title, detail)),
+            _ => None,
+        })
+        .expect("a finished call");
+    let redacted = "<secret> <secret> <agent env>";
+    assert_eq!(finished.0, &format!("echo {redacted}"));
+    assert_eq!(
+        finished.1.command.as_deref(),
+        Some(format!("echo {redacted}").as_str())
+    );
+    assert_eq!(finished.1.output.as_deref(), Some(redacted));
+    let log = format!("{:?}", &logged[first..]);
+    assert!(!log.contains("canary"), "{log}");
 }
 
 #[tokio::test]

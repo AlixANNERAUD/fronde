@@ -45,6 +45,7 @@ use fronde_agent::confine::{
     canonical_paths, grants, url_port, write_grant,
 };
 use fronde_agent::provider::Provider;
+use fronde_agent::redact::Held;
 use fronde_agent::scope::{Limits, SLICE, Scope, Slice, bytes_text};
 use fronde_agent::threads::{Budget, ThreadId, Threads, thread_dirs};
 use fronde_db::secret_store::SecretStore;
@@ -1506,7 +1507,14 @@ async fn start_with_stdio(
                 .first()
                 .cloned()
                 .context("no provider has an account")?;
+            // What the log of an agent's turn must not show, beside the tokens it gets.
+            let held = Held {
+                configured: config.configured_secrets().into(),
+                env: agent.env.values().cloned().collect(),
+                store: Some(secrets.clone()),
+            };
             let spec = AgentSpec {
+                held,
                 thread: ThreadId::MAIN,
                 provider: home_provider,
                 command: home_command,

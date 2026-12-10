@@ -146,8 +146,9 @@ const ALLOWED: &[(&str, usize)] = &[
     // The hub token for the session's header and the environment, Claude's sign-in token and an
     // OpenCode account's API keys, in the agent's environment.
     ("crates/agent/src/acp.rs", 4),
-    // The tokens the agent got are replaced in what the log keeps of its tools and thinking.
-    ("crates/agent/src/steps.rs", 1),
+    // What the log keeps of an agent's tools and thinking must not show a secret: the tokens
+    // the agent got and the secrets Fronde holds are read to be replaced, and compared.
+    ("crates/agent/src/redact.rs", 5),
     // Send the authorization code from the secret card to the login program's input.
     ("crates/agent/src/sign_in.rs", 1),
     // The master key: its bytes given to the cipher, and its one line written to the new key
@@ -356,6 +357,7 @@ fn no_secret_in_debug() {
         account: Some("claude".into()),
         write: Vec::new(),
         read: Vec::new(),
+        held: Default::default(),
     };
 
     let all_canaries = [

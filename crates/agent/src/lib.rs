@@ -14,6 +14,7 @@ pub mod fake;
 pub mod log;
 pub mod permission;
 pub mod provider;
+pub mod redact;
 pub mod scope;
 pub mod sign_in;
 mod steps;

@@ -48,6 +48,27 @@ fn loads_example() {
     );
 }
 
+/// What the log of an agent's turn must not show: every secret named in a file or a variable.
+#[test]
+fn configured_secrets_are_those_of_files_and_variables() {
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    file.write_all(b"token-from-a-file\n").unwrap();
+    let config = load_str(&format!(
+        "[server]\ntoken = {{ file = \"{}\" }}\n[web]\npassword = {{ env = \"FRONDE_UNSET_VARIABLE\" }}\n\
+         [data]\ndir = \"/tmp/x\"\ntimezone = \"Europe/Paris\"\n\
+         [accounts.a]\nprovider = \"claude\"\noauth_token = {{ stored = \"claude\" }}\n",
+        file.path().display()
+    ))
+    .unwrap();
+    // A variable that is not set and a stored secret give nothing here.
+    let values: Vec<String> = config
+        .configured_secrets()
+        .iter()
+        .map(|value| value.expose_secret().to_owned())
+        .collect();
+    assert_eq!(values, ["token-from-a-file"]);
+}
+
 #[test]
 fn attachment_size_is_a_size_and_20m_by_default() {
     let web = |line: &str| {
