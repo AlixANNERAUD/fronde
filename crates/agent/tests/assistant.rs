@@ -1,14 +1,16 @@
 use agent_client_protocol::v1::schema::{
-    CreateElicitationResponse, ElicitationAction, ElicitationContentValue,
-    RequestPermissionOutcome, SelectedPermissionOutcome, SessionUpdate, ToolCall, ToolCallStatus,
-    ToolCallUpdate, ToolCallUpdateFields,
+    ContentBlock, ContentChunk, CreateElicitationResponse, ElicitationAction,
+    ElicitationContentValue, RequestPermissionOutcome, SelectedPermissionOutcome, SessionUpdate,
+    ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind as AcpToolKind,
 };
 use fronde_agent::acp::{AgentClient, AgentEvent, AgentSpec, PermissionAsk, Reply};
 use fronde_agent::assistant::{Assistant, Connector, TOPIC, process_connector};
 use fronde_agent::fake::{FAKE_SESSION_ID, FakeHandle, FakeScript, fake_agent, text_chunk};
 use fronde_agent::log::{Event, ToolState, TurnOutcome};
 use fronde_agent::threads::{ThreadId, Threads};
-use fronde_protocol::{Card, Outcome, PermissionChoice, PermissionKind, RequestId, Response};
+use fronde_protocol::{
+    Card, Outcome, PermissionChoice, PermissionKind, RequestId, Response, ToolDetail, ToolKind,
+};
 use fronde_requests::{Refusal, Requests};
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use std::path::Path;
@@ -281,6 +283,67 @@ fn asking() -> FakeScript {
 }
 
 #[tokio::test]
+async fn thinking_and_commands_are_logged() {
+    let dir = tempfile::tempdir().unwrap();
+    let thought =
+        |text: &str| SessionUpdate::AgentThoughtChunk(ContentChunk::new(ContentBlock::from(text)));
+    let script = FakeScript {
+        updates: vec![
+            thought("Je dois "),
+            thought("lister."),
+            SessionUpdate::ToolCall(
+                ToolCall::new("t1", "ls")
+                    .kind(AcpToolKind::Execute)
+                    .raw_input(serde_json::json!({"command": "ls"})),
+            ),
+            SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                "t1",
+                ToolCallUpdateFields::new()
+                    .status(ToolCallStatus::Completed)
+                    .raw_output(serde_json::json!("Cargo.toml")),
+            )),
+        ],
+        ..FakeScript::default()
+    };
+    let (assistant, _fakes) = open(dir.path(), script).await;
+    assistant.send("Salut".into()).await;
+    let logged = wait_for_turns(&assistant, 1).await;
+
+    let detail = ToolDetail {
+        kind: Some(ToolKind::Execute),
+        command: Some("ls".into()),
+        ..ToolDetail::default()
+    };
+    let chunk = |text: &str| Event::Thought {
+        text: text.into(),
+        truncated: false,
+    };
+    assert_eq!(
+        logged[1..],
+        [
+            chunk("Je dois "),
+            chunk("lister."),
+            Event::Tool {
+                id: "t1".into(),
+                title: "ls".into(),
+                state: ToolState::Running,
+                detail: detail.clone(),
+            },
+            Event::Tool {
+                id: "t1".into(),
+                title: "ls".into(),
+                state: ToolState::Done,
+                detail: ToolDetail {
+                    output: Some("Cargo.toml".into()),
+                    ..detail
+                },
+            },
+            ended(TurnOutcome::Done),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn turn_is_logged_in_order() {
     let dir = tempfile::tempdir().unwrap();
     let script = FakeScript {
@@ -312,16 +375,19 @@ async fn turn_is_logged_in_order() {
                 id: "t1".into(),
                 title: "Chercher dans la mémoire".into(),
                 state: ToolState::Running,
+                detail: Default::default(),
             },
             Event::Tool {
                 id: "t1".into(),
                 title: "Chercher dans la mémoire".into(),
                 state: ToolState::Done,
+                detail: Default::default(),
             },
             Event::Tool {
                 id: "t2".into(),
                 title: String::new(),
                 state: ToolState::Failed,
+                detail: Default::default(),
             },
             Event::Assistant {
                 text: "jour".into()

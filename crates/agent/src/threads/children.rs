@@ -2020,6 +2020,7 @@ mod tests {
                     id: "t".into(),
                     title: "Lire".into(),
                     state: crate::log::ToolState::Done,
+                    detail: Default::default(),
                 },
             ),
             entry(7, text("la réponse.")),

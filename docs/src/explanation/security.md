@@ -471,6 +471,25 @@ that folder, so the node trusts nothing in it:
   and runs nothing.
 - The page shows a file of at most 10 MiB. A larger one is a download.
 
+## What the log keeps of a turn
+
+The conversation log keeps each tool call: its title, its kind, the files it names, and, for a
+command, the command line, the exit status and an excerpt of the output. It also keeps the model's
+thinking when the agent sends it. The [chat shows them](../how-to/see-what-the-agent-did.md), and
+they are on disk in `fronde.db` like the messages.
+
+All of it comes from the agent. Before Fronde stores it:
+
+- It replaces the two secrets that the agent got in its environment, its hub token and its
+  account's sign-in token, with `<hub token>` and `<sign-in token>`.
+- It shows hidden characters as `�`, removes the terminal's colour codes from output, and cuts
+  each text to its cap.
+
+Fronde cannot recognise any other secret. If a command line or its output holds a password or a
+key that the agent read from a file, the log keeps it. The agent reads only what its sandbox
+allows (see below). Keep secrets out of the files the agent can read. Fronde never sends the
+thinking or a tool call's detail to another agent.
+
 ## The agent
 
 Fronde allows Claude Code's shell, file, search, web, task list and skill tools, and the hub's

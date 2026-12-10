@@ -66,7 +66,7 @@ describe("the interface", () => {
     );
     const chat = screen.getByRole("list", { name: "Conversation" });
     expect(within(chat).getByText("Écrit par Vacances")).toBeTruthy();
-    expect(within(chat).getByText("Consulte l'agenda…")).toBeTruthy();
+    expect(within(chat).getByText("Consulte l'agenda").closest("p")?.textContent).toBe("Consulte l'agenda… (en cours)");
     expect(within(chat).getByText("Rien demain.")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(sent().at(-1)).toEqual({ type: "cancel", thread: 1 });

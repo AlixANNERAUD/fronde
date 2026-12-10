@@ -14,14 +14,16 @@ import { Button, cn, Spinner } from "../components/primitives";
 import { Refusal } from "../components/Refusal";
 import { RowView, UserBubble } from "../components/Rows";
 import { SidePanel } from "../components/SidePanel";
+import { Work } from "../components/Steps";
 import { Renamer, ThreadMenu } from "../components/ThreadList";
 import { UsageMeter } from "../components/UsageMeter";
-import type { Chat } from "../model/chat";
+import type { Chat, Row } from "../model/chat";
 import { DraftFiles } from "../model/files";
 import { DraftQuotes } from "../model/quote";
 import { Folder } from "../model/folder";
 import { agentLabel, chosen, type Choice } from "../model/choice";
 import { markRead } from "../model/organize";
+import { blocks } from "../model/steps";
 import { trayCount, trayHeading, type Tray } from "../model/tray";
 import type { Usage } from "../model/usage";
 import type { Send } from "../page";
@@ -116,9 +118,10 @@ export function ChatView(props: Props) {
   const developer = props.simple === false;
   // A thread the simple mode opens for its cards only.
   const aside = simple && id !== MAIN_THREAD;
-  const rows = simple
-    ? chat.rows.filter(({ item }) => item.kind !== "tool" && item.kind !== "child_ended")
-    : chat.rows;
+  const technical = ["tool", "thought", "child_ended"];
+  const rows = simple ? chat.rows.filter(({ item }) => !technical.includes(item.kind)) : chat.rows;
+  const running = chat.running ? chat.turns.length - 1 : undefined;
+  const draw = ({ item }: Row) => <RowView item={item} open={open} send={send} simple={simple} />;
   // The simple mode shows no tool line: one line says that the turn runs, unless it just asked
   // something. A card left open by an earlier turn does not hide it.
   const last = chat.rows.at(-1)?.item;
@@ -274,18 +277,24 @@ export function ChatView(props: Props) {
           }}
         >
           <ol aria-label="Conversation" className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4">
-            {rows.map(({ key, seq, item }) => (
-              // The id is where the tray scrolls to.
-              <li
-                key={key}
-                id={item.kind === "request" ? `request-${item.id}` : undefined}
-                // A quote of this row keeps its event number.
-                data-seq={seq}
-                className="relative scroll-mt-4"
-              >
-                <RowView item={item} open={open} send={send} simple={simple} />
-              </li>
-            ))}
+            {blocks(rows, chat.turns, running).map((block) =>
+              block.type === "work" ? (
+                <li key={block.key} className="min-w-0">
+                  <Work block={block} render={draw} />
+                </li>
+              ) : (
+                // The id is where the tray scrolls to.
+                <li
+                  key={block.row.key}
+                  id={block.row.item.kind === "request" ? `request-${block.row.item.id}` : undefined}
+                  // A quote of this row keeps its event number.
+                  data-seq={block.row.seq}
+                  className="relative scroll-mt-4"
+                >
+                  {draw(block.row)}
+                </li>
+              ),
+            )}
             {working && (
               <li key="working">
                 <p role="status" className="flex items-center gap-2 px-1 text-sm text-muted-foreground">

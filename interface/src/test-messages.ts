@@ -4,8 +4,8 @@ import type { Event, ServerMsg, ThreadSummary } from "./protocol/generated";
 
 export const AT = "2026-11-17T10:00:00Z";
 
-export function entry(seq: number, event: Event): ServerMsg {
-  return { type: "entry", seq, at: AT, event };
+export function entry(seq: number, event: Event, at = AT): ServerMsg {
+  return { type: "entry", seq, at, event };
 }
 
 export function user(seq: number, text: string, by?: string): ServerMsg {

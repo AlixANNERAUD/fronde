@@ -29,7 +29,6 @@ use fronde_protocol::{
 };
 use fronde_requests::{Ask, Caller, LateAnswer, Requests, Resolution, Saved, Waiter};
 use futures::future::BoxFuture;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
@@ -2285,7 +2284,6 @@ impl Assistant {
         let recorder = record_events(
             Arc::downgrade(self),
             Arc::downgrade(&client),
-            Recorder::default(),
             agent_events,
             flush_requests,
         );
@@ -2468,26 +2466,39 @@ impl Assistant {
         threads::set_session_id(&self.db, self.thread, id).await
     }
 
-    async fn record(&self, event: AgentEvent, recorder: &mut Recorder) {
+    async fn record(&self, event: AgentEvent) {
         let event = match event {
             AgentEvent::Text(text) => Event::Assistant { text },
-            AgentEvent::ToolStarted { id, title } => {
+            AgentEvent::Thought { text, truncated } => Event::Thought { text, truncated },
+            AgentEvent::ToolStarted { id, title, detail } => {
                 self.tool_calls.fetch_add(1, Ordering::Relaxed);
-                recorder.tool_titles.insert(id.clone(), title.clone());
                 Event::Tool {
                     id,
                     title,
                     state: ToolState::Running,
+                    detail,
                 }
             }
-            AgentEvent::ToolFinished { id, ok } => Event::Tool {
-                title: recorder.tool_titles.remove(&id).unwrap_or_default(),
+            AgentEvent::ToolUpdated { id, title, detail } => Event::Tool {
                 id,
+                title,
+                state: ToolState::Running,
+                detail,
+            },
+            AgentEvent::ToolFinished {
+                id,
+                ok,
+                title,
+                detail,
+            } => Event::Tool {
+                id,
+                title,
                 state: if ok {
                     ToolState::Done
                 } else {
                     ToolState::Failed
                 },
+                detail,
             },
             AgentEvent::Permission(ask) => {
                 self.ask_permission(*ask).await;
@@ -2577,18 +2588,11 @@ fn held_entry(count: usize, returned: bool, reason: HoldReason) -> Event {
     }
 }
 
-/// What recording one connection's events remembers.
-#[derive(Default)]
-struct Recorder {
-    tool_titles: HashMap<String, String>,
-}
-
 /// Logs the agent's events for the lifetime of its connection and answers flush requests. When
 /// the connection ends, the session of `client` goes.
 async fn record_events(
     assistant: Weak<Assistant>,
     client: Weak<AgentClient>,
-    mut recorder: Recorder,
     mut events: UnboundedReceiver<AgentEvent>,
     mut flush_requests: UnboundedReceiver<oneshot::Sender<()>>,
 ) {
@@ -2605,7 +2609,7 @@ async fn record_events(
                     owner.connection_ended(&client);
                     break;
                 };
-                owner.record(event, &mut recorder).await;
+                owner.record(event).await;
             }
             Some(done) = flush_requests.recv() => {
                 let _ = done.send(());

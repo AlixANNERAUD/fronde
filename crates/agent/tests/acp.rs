@@ -171,19 +171,25 @@ async fn prompt_streams_text_then_done() {
             AgentEvent::Text("Bon".into()),
             AgentEvent::ToolStarted {
                 id: "t1".into(),
-                title: "Chercher dans la mémoire".into()
+                title: "Chercher dans la mémoire".into(),
+                detail: Default::default(),
             },
             AgentEvent::ToolFinished {
                 id: "t1".into(),
-                ok: true
+                ok: true,
+                title: "Chercher dans la mémoire".into(),
+                detail: Default::default(),
             },
             AgentEvent::ToolStarted {
                 id: "t2".into(),
-                title: "Lire l'agenda".into()
+                title: "Lire l'agenda".into(),
+                detail: Default::default(),
             },
             AgentEvent::ToolFinished {
                 id: "t2".into(),
-                ok: false
+                ok: false,
+                title: "Lire l'agenda".into(),
+                detail: Default::default(),
             },
             AgentEvent::Text("jour".into()),
         ]
@@ -569,19 +575,25 @@ async fn terminal_tool_call_emits_finished() {
         vec![
             AgentEvent::ToolStarted {
                 id: "t1".into(),
-                title: "Chercher".into()
+                title: "Chercher".into(),
+                detail: Default::default(),
             },
             AgentEvent::ToolFinished {
                 id: "t1".into(),
-                ok: true
+                ok: true,
+                title: "Chercher".into(),
+                detail: Default::default(),
             },
             AgentEvent::ToolStarted {
                 id: "t2".into(),
-                title: "Lire".into()
+                title: "Lire".into(),
+                detail: Default::default(),
             },
             AgentEvent::ToolFinished {
                 id: "t2".into(),
-                ok: false
+                ok: false,
+                title: "Lire".into(),
+                detail: Default::default(),
             },
         ]
     );
@@ -623,6 +635,18 @@ async fn initialize_advertises_forms_only() {
         .expect("no elicitation capability");
     assert!(elicitation.supports_form());
     assert!(!elicitation.supports_url());
+}
+
+/// The adapters give a command's output and exit status only to a client that asks for them.
+#[tokio::test]
+async fn initialize_asks_for_terminal_output() {
+    let (_client, handle, _rx) = connect(FakeScript::default(), None).await;
+    let record = handle.record();
+    let meta = record.initializes[0].client_capabilities.meta.as_ref();
+    assert_eq!(
+        meta.and_then(|meta| meta.get("terminal_output")),
+        Some(&json!(true))
+    );
 }
 
 /// The Claude adapter's form for one question with its free-text field.

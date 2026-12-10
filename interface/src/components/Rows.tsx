@@ -1,16 +1,16 @@
 // One line or bubble of the chat.
 
 import { memo, type ReactNode } from "react";
-import { carriesLine, type Item, type PermissionStatus, type ToolStatus } from "../model/chat";
+import { carriesLine, type Item, type PermissionStatus } from "../model/chat";
 import { readQuotes } from "../model/quote";
 import type { Send } from "../page";
 import type { Attachment, ThreadId, TurnOutcome } from "../protocol/generated";
 import { SentFiles } from "./Files";
-import { Check, Wrench, X } from "./icons";
 import { Markdown } from "./Markdown";
 import { PlaceLink } from "./PlaceLink";
-import { Badge, Card, CardContent, CardFooter, CardHeader, cn, Spinner } from "./primitives";
+import { Badge, Card, CardContent, CardFooter, CardHeader, cn } from "./primitives";
 import { RequestCard } from "./requests/RequestCard";
+import { Thought, ToolStep } from "./Steps";
 
 type Props = {
   item: Item;
@@ -27,7 +27,9 @@ export const RowView = memo(function RowView({ item, open, send, simple = false 
     case "assistant":
       return <AssistantBubble text={item.text} />;
     case "tool":
-      return <ToolLine title={item.title} status={item.status} />;
+      return <ToolStep item={item} />;
+    case "thought":
+      return <Thought text={item.text} truncated={item.truncated} />;
     case "permission":
       return <OldPermissionCard title={item.title} status={item.status} />;
     case "notice":
@@ -121,25 +123,6 @@ function Bubble({ className, quotable, children }: { className: string; quotable
     <div data-quotable={quotable || undefined} className={cn("w-fit max-w-[80%] rounded-xl px-3 py-2 text-sm leading-relaxed wrap-break-word", className)}>
       {children}
     </div>
-  );
-}
-
-const TOOL_ENDS: Record<ToolStatus, string> = {
-  running: "…",
-  done: "",
-  failed: " (échec)",
-  interrupted: " (interrompu)",
-};
-
-function ToolLine({ title, status }: { title: string; status: ToolStatus }) {
-  return (
-    <p className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
-      {status === "running" && <Spinner />}
-      {status === "done" && <Check className="size-4 shrink-0" />}
-      {status === "failed" && <X className="size-4 shrink-0" />}
-      {status === "interrupted" && <Wrench className="size-4 shrink-0" />}
-      <span className="min-w-0 truncate">{(title || "Outil") + TOOL_ENDS[status]}</span>
-    </p>
   );
 }
 

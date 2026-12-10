@@ -89,10 +89,22 @@ pub enum Event {
     Assistant {
         text: String,
     },
+    /// One entry per chunk of the model's thinking, for providers that send it. It is for the
+    /// owner to read: no agent ever gets it back. A turn keeps at most [`MAX_TURN_THOUGHT`]
+    /// characters; `truncated` marks the chunk where that cap cut it, and no more follow.
+    Thought {
+        text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        truncated: bool,
+    },
+    /// A tool call. An entry with the state `running` and the id of a call still running says
+    /// what is now known of it. `detail` is what is known at this entry, in full.
     Tool {
         id: String,
         title: String,
         state: ToolState,
+        #[serde(default, skip_serializing_if = "ToolDetail::is_empty")]
+        detail: ToolDetail,
     },
     /// A permission request from before permissions were requests: kept so that old logs
     /// replay, never written any more. `id` is the seq of this entry.
@@ -216,6 +228,60 @@ pub enum Event {
         count: u32,
     },
 }
+
+/// What a tool call does and gave, as the agent said it: hidden characters made visible, long
+/// texts cut, and the secrets that Fronde gave the agent replaced.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ToolDetail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ToolKind>,
+    /// The command line of an `execute` call, at most [`MAX_TOOL_COMMAND`] characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// The files the call reads or changes, at most [`MAX_TOOL_FILES`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ToolFile>,
+    /// What a finished `execute` call printed, at most [`MAX_TOOL_OUTPUT`] characters: its
+    /// first and last lines around a marker when it printed more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    /// The exit status of a finished command, when the agent gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit: Option<i32>,
+}
+
+impl ToolDetail {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// A file a tool call names.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ToolFile {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+/// The longest title of a tool call, in characters.
+pub const MAX_TOOL_TITLE: usize = 300;
+/// The longest command the log keeps, in characters.
+pub const MAX_TOOL_COMMAND: usize = 4_000;
+/// The longest line of a command the log keeps, in characters.
+pub const MAX_TOOL_COMMAND_LINE: usize = 1_900;
+/// The longest output excerpt of a command the log keeps, in characters.
+pub const MAX_TOOL_OUTPUT: usize = 4_000;
+/// The longest line of an output excerpt, in characters.
+pub const MAX_TOOL_OUTPUT_LINE: usize = 500;
+/// The most files the log keeps of one tool call.
+pub const MAX_TOOL_FILES: usize = 20;
+/// The longest path of a [`ToolFile`], in characters.
+pub const MAX_TOOL_PATH: usize = 500;
+/// The most characters of thinking the log keeps of one turn.
+pub const MAX_TURN_THOUGHT: usize = 16_000;
 
 fn is_zero(count: &u32) -> bool {
     *count == 0
@@ -629,6 +695,31 @@ mod tests {
             r#"{"seq":1,"at":"2026-11-16T10:00:00Z","event":{"type":"assistant","text":"hi"}}"#
         );
         assert_eq!(serde_json::from_str::<Entry>(&json).unwrap(), entry);
+    }
+
+    /// Entries written before tool calls had a detail, and the new ones.
+    #[test]
+    fn tool_and_thought_entries_load() {
+        let old = r#"{"type":"tool","id":"t","title":"Lire","state":"done"}"#;
+        let event: Event = serde_json::from_str(old).unwrap();
+        assert_eq!(
+            event,
+            Event::Tool {
+                id: "t".into(),
+                title: "Lire".into(),
+                state: ToolState::Done,
+                detail: ToolDetail::default(),
+            }
+        );
+        assert_eq!(serde_json::to_string(&event).unwrap(), old);
+        for json in [
+            r#"{"type":"thought","text":"hm"}"#,
+            r#"{"type":"thought","text":"","truncated":true}"#,
+            r#"{"type":"tool","id":"t","title":"ls","state":"done","detail":{"kind":"execute","command":"ls","files":[{"path":"a","line":2}],"output":"a","exit":0}}"#,
+        ] {
+            let event: Event = serde_json::from_str(json).unwrap();
+            assert_eq!(serde_json::to_string(&event).unwrap(), json);
+        }
     }
 
     #[test]

@@ -93,17 +93,20 @@ describe("the simple mode", () => {
       hello(1),
       user(1, "Mon budget"),
       entry(2, { type: "tool", id: "t", title: "mcp__fronde__search", state: "running" }),
+      entry(3, { type: "thought", text: "Je consulte les comptes." }),
     );
     const chat = screen.getByRole("list", { name: "Conversation" });
     expect(within(chat).getByRole("status").textContent).toBe("Fronde travaille…");
     expect(chat.textContent).not.toContain("mcp__fronde__search");
+    expect(chat.textContent).not.toContain("Réflexion");
     await receive(
-      entry(3, { type: "child_ended", thread: 2, title: "Lire la banque", outcome: "done", summary: "x" }),
-      assistant(4, "Voici."),
-      ended(5),
-      entry(6, { type: "wakes_held", count: 1 }),
+      entry(4, { type: "child_ended", thread: 2, title: "Lire la banque", outcome: "done", summary: "x" }),
+      assistant(5, "Voici."),
+      ended(6),
+      entry(7, { type: "wakes_held", count: 1 }),
     );
     expect(within(chat).queryByRole("status")).toBeNull();
+    expect(chat.textContent).not.toContain("A travaillé");
     expect(chat.textContent).not.toContain("Lire la banque");
     expect(chat.textContent).not.toContain("sous-agent");
     expect(within(chat).getByText("Écris à Fronde pour recevoir la suite.")).toBeTruthy();

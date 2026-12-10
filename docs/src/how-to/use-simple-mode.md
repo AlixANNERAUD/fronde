@@ -20,7 +20,7 @@ The person configures nothing. Set `mode = "developer"`, the default, to go back
 | Shows | Does not show |
 | --- | --- |
 | The home thread, as one conversation | The thread list and the button for a new conversation |
-| Messages and answers, with the same formatting as in the developer mode | Tool lines. "Fronde travaille…" shows while a turn runs |
+| Messages and answers, with the same formatting as in the developer mode | [What the agent did](see-what-the-agent-did.md): commands, other tool calls and thinking. "Fronde travaille…" shows while a turn runs |
 | Request cards, the tray and the count in the tab title | Lines about sub-agents |
 | **Fichiers**, the [files of the conversation](browse-thread-files.md), and the paths in messages that open them | Developer controls for the thread |
 | **Mes connexions**, a read-only list of configured services and their origins, with a link to the paired browsers | Service setup controls |

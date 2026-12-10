@@ -1095,6 +1095,7 @@ mod tests {
                     id: "t".into(),
                     title: "Lire".into(),
                     state: fronde_protocol::ToolState::Running,
+                    detail: Default::default(),
                 },
             ),
             chunk(4, "cherche."),
@@ -1114,6 +1115,21 @@ mod tests {
             ),
             chunk(7, "Voilà\u{202e}."),
         ]
+    }
+
+    /// The thinking of a thread is for the owner: no agent reads it.
+    #[test]
+    fn a_page_leaves_the_thinking_out() {
+        let thought = Event::Thought {
+            text: "Je pense.".into(),
+            truncated: false,
+        };
+        let (items, next) = page(&[entry(1, thought), chunk(2, "Voilà.")], 20, 100);
+        assert_eq!(
+            items,
+            vec![json!({"seq": 2, "kind": "assistant", "text": "Voilà."})]
+        );
+        assert_eq!(next, None);
     }
 
     #[test]

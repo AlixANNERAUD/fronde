@@ -16,6 +16,7 @@ pub mod permission;
 pub mod provider;
 pub mod scope;
 pub mod sign_in;
+mod steps;
 pub mod threads;
 pub mod tokens;
 pub mod usage;

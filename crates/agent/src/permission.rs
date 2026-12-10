@@ -177,7 +177,7 @@ fn kind(kind: PermissionOptionKind) -> Option<PermissionKind> {
     })
 }
 
-fn tool_kind(kind: AcpToolKind) -> ToolKind {
+pub(crate) fn tool_kind(kind: AcpToolKind) -> ToolKind {
     match kind {
         AcpToolKind::Read => ToolKind::Read,
         AcpToolKind::Edit => ToolKind::Edit,
@@ -209,6 +209,11 @@ fn body(tool: &ToolCallUpdateFields, notes: &mut Notes) -> String {
         let mut known = false;
         if let Some(command) = text("command") {
             add(&mut lines, format!("$ {command}"));
+            // What the agent says the command is for. The adapters that show a command in a
+            // terminal give it only here.
+            if let Some(description) = text("description") {
+                add(&mut lines, description.to_owned());
+            }
             known = true;
         }
         for key in ["file_path", "notebook_path", "path", "url"] {

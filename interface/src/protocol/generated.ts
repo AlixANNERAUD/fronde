@@ -49,7 +49,8 @@ export type Event = { "type": "user", text: string, by?: string,
  */
 attachments?: Array<Attachment>, }
   | { "type": "assistant", text: string, }
-  | { "type": "tool", id: string, title: string, state: ToolState, }
+  | { "type": "thought", text: string, truncated?: boolean, }
+  | { "type": "tool", id: string, title: string, state: ToolState, detail?: ToolDetail, }
   | { "type": "permission", id: number, title: string, }
   | { "type": "permission_answered", id: number, allowed: boolean, }
   | { "type": "turn_ended", outcome: TurnOutcome, }
@@ -102,6 +103,27 @@ note?: string, }
 export type WokenBy = { thread: ThreadId, title: string, };
 
 export type ToolState = "running" | "done" | "failed";
+
+export type ToolDetail = { kind?: ToolKind, 
+/**
+ * The command line of an `execute` call, at most [`MAX_TOOL_COMMAND`] characters.
+ */
+command?: string, 
+/**
+ * The files the call reads or changes, at most [`MAX_TOOL_FILES`].
+ */
+files?: Array<ToolFile>, 
+/**
+ * What a finished `execute` call printed, at most [`MAX_TOOL_OUTPUT`] characters: its
+ * first and last lines around a marker when it printed more.
+ */
+output?: string, 
+/**
+ * The exit status of a finished command, when the agent gives one.
+ */
+exit?: number, };
+
+export type ToolFile = { path: string, line?: number, };
 
 export type TurnOutcome = "done" | "cancelled" | "refused" | "limit" | "error" | "archived";
 
@@ -433,6 +455,7 @@ export const CLOSE_SIGNED_OUT = 4401;
 export const MAX_TITLE = 80;
 export const MAX_SNOOZE_DAYS = 365;
 export const MAX_ATTACHMENTS = 10;
+export const MAX_TURN_THOUGHT = 16000;
 export const INLINE_IMAGE_TYPES = ["image/png","image/jpeg","image/gif","image/webp"];
 export const MAX_VIEWED_SIZE = 10485760;
 export const MAX_TEXT = 2000;

@@ -146,6 +146,8 @@ const ALLOWED: &[(&str, usize)] = &[
     // The hub token for the session's header and the environment, Claude's sign-in token and an
     // OpenCode account's API keys, in the agent's environment.
     ("crates/agent/src/acp.rs", 4),
+    // The tokens the agent got are replaced in what the log keeps of its tools and thinking.
+    ("crates/agent/src/steps.rs", 1),
     // Send the authorization code from the secret card to the login program's input.
     ("crates/agent/src/sign_in.rs", 1),
     // The master key: its bytes given to the cipher, and its one line written to the new key

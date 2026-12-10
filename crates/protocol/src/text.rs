@@ -140,6 +140,26 @@ pub fn line(text: &str, max: usize, notes: &mut Notes) -> String {
 /// of blank lines a marker, each line at most `max_line` characters and the whole at most `max`,
 /// their heads and tails kept.
 pub fn block(text: &str, max_line: usize, max: usize, notes: &mut Notes) -> String {
+    elide_lines(clean_lines(text, max_line, notes), max, 0, notes)
+}
+
+/// [`block`] of a text too long to have been kept whole: `head` is its start, `tail` its end,
+/// and `missing` characters between them are lost. The marker counts those too.
+pub fn block_around(
+    head: &str,
+    tail: &str,
+    missing: usize,
+    max_line: usize,
+    max: usize,
+    notes: &mut Notes,
+) -> String {
+    let mut lines = clean_lines(head, max_line, notes);
+    lines.extend(clean_lines(tail, max_line, notes));
+    elide_lines(lines, max, missing, notes)
+}
+
+/// The lines of `text` as [`block`] shows them, before its whole length is cut.
+fn clean_lines(text: &str, max_line: usize, notes: &mut Notes) -> Vec<String> {
     let clean: String = text
         .trim()
         .replace("\r\n", "\n")
@@ -161,7 +181,7 @@ pub fn block(text: &str, max_line: usize, max: usize, notes: &mut Notes) -> Stri
         blank = 0;
         lines.push(elide(spaces(line).trim_end(), max_line, notes));
     }
-    elide_lines(lines, max, notes)
+    lines
 }
 
 /// `blank` empty lines, or one marker for more than [`MAX_BLANK_LINES`].
@@ -190,12 +210,12 @@ pub fn elide(text: &str, max: usize, notes: &mut Notes) -> String {
     format!("{head}[… {omitted} caractères omis …]{tail}")
 }
 
-/// `lines` joined, if that has at most `max` characters; else the first and the last lines
-/// that fit around a marker counting what was left out.
-fn elide_lines(lines: Vec<String>, max: usize, notes: &mut Notes) -> String {
+/// `lines` joined, if that has at most `max` characters and nothing is `missing` from them;
+/// else the first and the last lines that fit around a marker counting what was left out.
+fn elide_lines(lines: Vec<String>, max: usize, missing: usize, notes: &mut Notes) -> String {
     let joined = lines.join("\n");
     let total = joined.chars().count();
-    if total <= max {
+    if total <= max && missing == 0 {
         return joined;
     }
     notes.truncated = true;
@@ -211,7 +231,7 @@ fn elide_lines(lines: Vec<String>, max: usize, notes: &mut Notes) -> String {
         tail_used += size(&lines[tail - 1]);
         tail -= 1;
     }
-    let omitted: usize = lines[head..tail].iter().map(size).sum();
+    let omitted: usize = missing + lines[head..tail].iter().map(size).sum::<usize>();
     let mut kept: Vec<String> = lines[..head].to_vec();
     kept.push(format!("[… {omitted} caractères omis …]"));
     kept.extend(lines[tail..].iter().cloned());

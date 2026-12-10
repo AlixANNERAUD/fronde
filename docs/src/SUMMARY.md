@@ -14,6 +14,7 @@
 - [Use the simple mode](how-to/use-simple-mode.md)
 - [Browse a thread's files](how-to/browse-thread-files.md)
 - [Use several conversations](how-to/use-threads.md)
+- [See what the agent did](how-to/see-what-the-agent-did.md)
 - [Send images and files](how-to/send-files.md)
 - [Quote a reply](how-to/quote-a-reply.md)
 - [Set up a recurring task](how-to/set-up-a-recurring-task.md)

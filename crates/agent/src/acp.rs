@@ -3,11 +3,12 @@
 use crate::confine::Confine;
 use crate::provider::{ANTIGRAVITY_COMMAND, HubHeader, Provider, SessionMeta};
 use crate::scope::ScopeStop;
+use crate::steps::{Steps, finished, merge};
 use crate::usage::{Capture, UsageBook};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    CancelNotification, ClientCapabilities, ContentBlock, ContentChunk, CreateElicitationRequest,
+    CancelNotification, ClientCapabilities, ContentBlock, CreateElicitationRequest,
     CreateElicitationResponse, ElicitationAction, ElicitationCapabilities,
     ElicitationFormCapabilities, ElicitationMode, ElicitationScope, HttpHeader, Implementation,
     InitializeRequest, McpServer, McpServerHttp, NewSessionRequest, PermissionOption,
@@ -15,11 +16,11 @@ use agent_client_protocol::v1::schema::{
     ResumeSessionRequest, SessionCapabilities, SessionConfigKind, SessionConfigOption,
     SessionConfigOptionCategory, SessionConfigSelectOptions, SessionId, SessionNotification,
     SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason, SystemPrompt,
-    SystemPromptMode, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    SystemPromptMode, ToolCallUpdate, ToolCallUpdateFields,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, ConnectTo, ErrorCode};
 use anyhow::{Context, anyhow, bail};
-use fronde_protocol::ThreadId;
+use fronde_protocol::{ThreadId, ToolDetail};
 use secrecy::{ExposeSecret, SecretString};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -215,13 +216,27 @@ impl fmt::Debug for AgentSpec {
 #[derive(Debug, PartialEq, Eq)]
 pub enum AgentEvent {
     Text(String),
+    /// A chunk of the model's thinking; `truncated` when the turn's cap cut it.
+    Thought {
+        text: String,
+        truncated: bool,
+    },
     ToolStarted {
         id: String,
         title: String,
+        detail: ToolDetail,
+    },
+    /// More is known of a running call.
+    ToolUpdated {
+        id: String,
+        title: String,
+        detail: ToolDetail,
     },
     ToolFinished {
         id: String,
         ok: bool,
+        title: String,
+        detail: ToolDetail,
     },
     /// The agent asks to use a tool and waits for [`PermissionAsk::reply`].
     Permission(Box<PermissionAsk>),
@@ -447,6 +462,8 @@ pub struct AgentClient {
     usage: Capture,
     /// Set when the session's hub header is literal, so agent errors never surface the token.
     redact: Option<String>,
+    /// What the turn's tool calls and thinking add to the log.
+    steps: Arc<Steps>,
     /// The agent takes images in a prompt, as its `initialize` answer says.
     images: bool,
     // The connection task runs until this sender is dropped.
@@ -498,6 +515,7 @@ impl AgentClient {
         let header = spec.provider.hub_header.value(HUB_TOKEN_VAR, token);
         let redact = (spec.provider.hub_header == HubHeader::Literal).then(|| token.to_owned());
         let mut secrets = vec![(HUB_TOKEN_VAR.to_owned(), token.to_owned())];
+        let mut sign_in_token = None;
         if let Some(read) = &spec.oauth_token {
             let var = spec.provider.sign_in_env.with_context(|| {
                 format!(
@@ -507,6 +525,7 @@ impl AgentClient {
             })?;
             let token = read().await.context("[agent] oauth_token")?;
             secrets.push((var.to_owned(), token.expose_secret().to_owned()));
+            sign_in_token = Some(token);
         }
         for (var, read) in &spec.secret_env {
             let value = read()
@@ -544,10 +563,12 @@ impl AgentClient {
                     .envs(helper.env)
             }
         };
-        let connection = Connection::start(AcpAgent::new(config), events, usage, redact.clone())
-            .await
-            .map_err(|error| redact_anyhow(error, redact.as_deref()))
-            .with_context(|| format!("cannot start the agent ({command})"))?;
+        let steps = Steps::new(spec.hub_token.clone(), sign_in_token);
+        let connection =
+            Connection::start(AcpAgent::new(config), events, steps, usage, redact.clone())
+                .await
+                .map_err(|error| redact_anyhow(error, redact.as_deref()))
+                .with_context(|| format!("cannot start the agent ({command})"))?;
         let mut client = connection
             .open_session(spec, header, resume)
             .await
@@ -571,7 +592,8 @@ impl AgentClient {
         let token = spec.hub_token.expose_secret();
         let header = header_kind.value(HUB_TOKEN_VAR, token);
         let redact = (header_kind == HubHeader::Literal).then(|| token.to_owned());
-        Connection::start(transport, events, Capture::of(spec), redact.clone())
+        let steps = Steps::new(spec.hub_token.clone(), None);
+        Connection::start(transport, events, steps, Capture::of(spec), redact.clone())
             .await
             .map_err(|error| redact_anyhow(error, redact.as_deref()))?
             .open_session(spec, header, resume)
@@ -642,6 +664,7 @@ impl AgentClient {
         let request = PromptRequest::new(self.session_id.clone(), blocks);
         // A cancel that came after the previous turn ended is not about this one.
         self.permissions.end_turn();
+        self.steps.start_turn();
         let response = self
             .connection
             .send_request(request)
@@ -805,29 +828,6 @@ fn close_open(state: &mut PermissionState) {
     }
 }
 
-/// Applies the fields an update sets over those known: ACP updates replace what they name.
-fn merge(known: &mut ToolCallUpdateFields, update: ToolCallUpdateFields) {
-    let ToolCallUpdateFields {
-        kind,
-        status,
-        title,
-        name,
-        content,
-        locations,
-        raw_input,
-        raw_output,
-        ..
-    } = update;
-    known.kind = kind.or(known.kind);
-    known.status = status.or(known.status);
-    known.title = title.or(known.title.take());
-    known.name = name.or(known.name.take());
-    known.content = content.or(known.content.take());
-    known.locations = locations.or(known.locations.take());
-    known.raw_input = raw_input.or(known.raw_input.take());
-    known.raw_output = raw_output.or(known.raw_output.take());
-}
-
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -841,6 +841,7 @@ struct Connection {
     config: Arc<Mutex<Vec<SessionConfigOption>>>,
     usage: Capture,
     redact: Option<String>,
+    steps: Arc<Steps>,
     stop: oneshot::Sender<()>,
 }
 
@@ -848,9 +849,11 @@ impl Connection {
     async fn start(
         transport: impl ConnectTo<Client> + 'static,
         events: mpsc::UnboundedSender<AgentEvent>,
+        steps: Steps,
         usage: Capture,
         redact: Option<String>,
     ) -> anyhow::Result<Self> {
+        let steps = Arc::new(steps);
         let permissions = Arc::new(Permissions::new());
         let config = Arc::new(Mutex::new(Vec::new()));
         let builder = Client
@@ -859,6 +862,7 @@ impl Connection {
                 {
                     let (permissions, events) = (permissions.clone(), events.clone());
                     let (config, usage) = (config.clone(), usage.clone());
+                    let steps = steps.clone();
                     async move |notification: SessionNotification, _cx| {
                         permissions.track(&notification.update);
                         match &notification.update {
@@ -870,7 +874,7 @@ impl Connection {
                             SessionUpdate::UsageUpdate(update) => usage.update(update),
                             _ => {}
                         }
-                        for event in events_from(notification.update) {
+                        for event in steps.events(notification.update) {
                             // A closed receiver only means nobody is listening any more.
                             let _ = events.send(event);
                         }
@@ -998,6 +1002,7 @@ impl Connection {
             config,
             usage,
             redact,
+            steps,
             stop,
         })
     }
@@ -1018,6 +1023,7 @@ impl Connection {
             config,
             usage,
             redact,
+            steps,
             stop,
         } = self;
         let hub: Vec<McpServer> = authorization
@@ -1096,6 +1102,7 @@ impl Connection {
             config,
             usage,
             redact,
+            steps,
             images,
             _stop: stop,
             _scope: None,
@@ -1116,9 +1123,15 @@ impl fmt::Display for RequiredMode {
 /// the Claude adapter turn `AskUserQuestion` into a form instead of disallowing it. Not URLs:
 /// nothing needs one yet (an MCP server's sign-in), and the adapter forwards those only to a
 /// client that advertises them.
+///
+/// `terminal_output` is the adapters' convention for a client that shows a command's output and
+/// exit status: both then send them in a tool call's `_meta`.
 fn client_capabilities() -> ClientCapabilities {
+    let mut meta = serde_json::Map::new();
+    meta.insert("terminal_output".into(), true.into());
     ClientCapabilities::new()
         .elicitation(ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()))
+        .meta(meta)
 }
 
 /// A model an agent offers, as its config option of category `model` lists it.
@@ -1221,40 +1234,4 @@ fn redact_anyhow(error: anyhow::Error, token: Option<&str>) -> anyhow::Error {
         return error;
     }
     anyhow!("{}", redact_token_text(&text, token))
-}
-
-fn events_from(update: SessionUpdate) -> Vec<AgentEvent> {
-    match update {
-        SessionUpdate::AgentMessageChunk(ContentChunk {
-            content: ContentBlock::Text(text),
-            ..
-        }) => vec![AgentEvent::Text(text.text)],
-        SessionUpdate::ToolCall(call) => {
-            let id = call.tool_call_id.0.to_string();
-            let finished = finished(Some(call.status))
-                .map(|ok| AgentEvent::ToolFinished { id: id.clone(), ok });
-            let started = AgentEvent::ToolStarted {
-                id,
-                title: call.title,
-            };
-            std::iter::once(started).chain(finished).collect()
-        }
-        SessionUpdate::ToolCallUpdate(update) => finished(update.fields.status)
-            .map(|ok| AgentEvent::ToolFinished {
-                id: update.tool_call_id.0.to_string(),
-                ok,
-            })
-            .into_iter()
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Whether a tool call succeeded, once it is over.
-fn finished(status: Option<ToolCallStatus>) -> Option<bool> {
-    match status? {
-        ToolCallStatus::Completed => Some(true),
-        ToolCallStatus::Failed => Some(false),
-        _ => None,
-    }
 }
