@@ -976,3 +976,9 @@ firefox_package = "absent.xpi"
     assert!(open_cards().await.is_empty());
     server.abort();
 }
+
+#[test]
+fn a_paused_tab_tells_the_agent_to_ask_the_user() {
+    let hint = Failure::rejected("paused").hint();
+    assert!(hint.contains("Ask them to resume") && hint.contains("Reprendre"));
+}

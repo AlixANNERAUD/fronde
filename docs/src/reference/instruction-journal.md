@@ -608,14 +608,14 @@ the history gives no reason, the entry says so.
   Scope: general (no agent has read it yet). Evaluation:
   `browser_tools_show_the_install_card_until_a_browser_connects`.
 
-- 2026-12-10, commit `feat: show and pause what the extension does in its tabs`. Surface:
-  `extension/src/tabs.ts` `PAUSED` and `pages.ts` `screenshot`. Change: a command on a paused tab
-  fails with "The owner paused this tab. Ask them to resume it with "Reprendre" on the page or in
-  the extension popup, then try again." A screenshot can fail with "Another tab came to the front:
-  take the screenshot again." Rationale: the owner stops the agent on one tab, and the agent must
-  not retry or work around it. Expected: the agent asks the user to resume the tab and waits.
-  Observed: to observe. Scope: general (no agent has read it yet). Evaluation:
-  `extension/test/indicator.test.ts`.
+- 2026-12-10, commit `feat: show and pause what the extension does in its tabs`. Surfaces:
+  `extension/src/tabs.ts` `PAUSED` and the `paused` hint of `crates/server/src/browser.rs`. Change:
+  a command on a paused tab fails with "The owner paused this tab. Ask them to resume it with
+  "Reprendre" on the page or in the extension popup, then try again." The extension also says "Another
+  tab came to the front: take the screenshot again." Rationale: the owner stops the agent on one
+  tab, and the agent must not retry or work around it. Expected: the agent asks the user to resume
+  the tab and waits. Observed: to observe. Scope: general (no agent has read it yet). Evaluation:
+  `extension/test/indicator.test.ts` and `a_paused_tab_tells_the_agent_to_ask_the_user`.
 
 ## Agent saves a skill or memory without review
 
