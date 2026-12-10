@@ -86,9 +86,11 @@ fronde-central person password maman --config central.toml
    fronde link https://fronde.example.org --code K7Q2-ABCD-EF12 --config fronde.toml
    ```
 
-   The command stores the node token as the stored secret `central`, and writes `[central]`
-   into `fronde.toml`. `--name laptop` sets the name that the central shows. The default is
-   the machine's host name.
+   The command stores the node token as a stored secret, and writes `[links.<name>]` into
+   `fronde.toml`. `--name laptop` sets the name that the central shows. The default is the
+   machine's host name. Give other addresses of the central with `--route` (see
+   [Configuration](../reference/configuration.md#linksname)). A node linked by an earlier
+   version keeps its `[central]` table.
 4. They start `fronde serve`. The node connects to the central and stays connected. If the
    connection fails, the node tries again after 1 second, then after longer waits, up to 30
    seconds.
@@ -110,6 +112,11 @@ When the chosen node is not connected, the central answers at once with the page
 On *Mes machines*, *Retirer* removes the node. The central closes its connection, closes the
 chats that are open in browsers, and forgets its token. The node logs that the central refused it and stops trying. To link it again, make a new
 code and run `fronde link` again.
+
+## Without a central
+
+Two nodes of the same owner can also work together directly. See
+[Pair two machines](pair-two-machines.md).
 
 ## Limits
 

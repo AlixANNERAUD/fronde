@@ -319,28 +319,40 @@ password = { file = "fronde.password" }
 One Fronde serves one person. A `[users]` table, which an earlier version used for several people,
 is refused: remove it and set `[web] password`.
 
-## `[central]`
+## `[links.<name>]`
 
-Optional. With it, the node connects to a `fronde-central` and serves its chat to its owner
-through it (see [Set up a central](../how-to/set-up-a-central.md)). `fronde link` writes this
-section. It needs `[web]`.
+Optional. Each table is a link to one target: a `fronde-central` (see
+[Set up a central](../how-to/set-up-a-central.md)) or another node (see
+[Pair two machines](../how-to/pair-two-machines.md)). The node connects to each target and
+serves its chat to its owner through it. `fronde link` writes these tables, and
+`fronde route` changes their routes. A link needs `[web]`. The name has 1 to 64 letters,
+digits, `-`, `_` or `.`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `url` | URL | required | The central's address, with no path, such as `https://central.example`. Use HTTPS for a central outside loopback. |
-| `token` | secret | required | The node token. `fronde link` stores it as `{ stored = "central" }`, for the central's origin. An operator can supply the token from a file or environment variable. |
+| `routes` | list of URLs | required | The addresses of the target, in order of preference, each with no path, such as `https://central.example`. An address uses https, or http when its host is on loopback or in a local network (a private, link-local or shared address, a name without a dot, or a name ending in `.local` or `.lan`). |
+| `token` | secret | required | The node token. `fronde link` stores it as `{ stored = "<name>" }`. An operator can supply the token from a file or environment variable. |
 
 ```toml
-[central]
-url = "https://fronde.example.org"
-token = { stored = "central" }
+[links.maison]
+routes = ["http://192.168.1.10:8484", "https://desktop.example.org"]
+token = { stored = "maison" }
 ```
 
-The node reads the token once, at start. A token that the central does not know (the node was
-removed) makes the node log the refusal and stop connecting; the rest of the node keeps
-running. Requests that come through the central skip `[web] password`: the central signed the
-owner in. The node trusts a request in this way only on its connection to the central: its own
-listener does not accept relayed requests and keeps its usual sign-in.
+At each connection the node tries the routes in order and takes the first that answers. It
+returns to an earlier route at its next connection after that route answers again. The node
+reads the tokens once, at start. It stops a link when every route refuses the token (the target
+removed the node); the rest of the node keeps running. Requests that come through a link skip
+`[web] password`: the target signed the owner in. The node trusts a request in this way only on
+its connections to its targets: its own listener does not accept relayed requests and keeps its
+usual sign-in.
+
+### `[central]`
+
+An earlier version wrote one `[central]` table, with `url` and `token`. The node still reads it,
+as the link `central` with one route. A stored token of `[central]` must be stored for the
+central's address. `fronde route add` and `fronde link` replace the table with
+`[links.central]`.
 
 ## `[accounts.<name>]`
 

@@ -188,6 +188,12 @@ its usual chat routes. The central runs no agent and stores no conversation. See
 [Set up a central](../how-to/set-up-a-central.md) and
 [ADR 0023](decisions/0023-fronde-central.md).
 
+A node can also accept the links of other nodes of its owner, without a central, with the same
+protocol. The crate `crates/link` holds what the central and such a node share. A node keeps
+several links at once, and each link can have several addresses. See
+[Pair two machines](../how-to/pair-two-machines.md) and
+[ADR 0025](decisions/0025-node-pairing.md).
+
 ## Wasm components
 
 `crates/wasm` runs WebAssembly components that bring tools, sandboxed and with a deny-by-default

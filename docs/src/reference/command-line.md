@@ -217,17 +217,43 @@ sign-in at their next start.
 ## `fronde link`
 
 ```text
-fronde link <central address> --code <code> [--name <name>] --config <file>
+fronde link <address> [--route <address>]... --code <code> [--name <name>] [--link-name <name>] --config <file>
 ```
 
-Pairs this node with a `fronde-central` (see
-[Set up a central](../how-to/set-up-a-central.md)). The code comes from the central's page,
-*Ajouter une machine*, and works once within 10 minutes. The command sends the code, the node's
-identifier, its name (`--name`, the machine's host name by default) and its operating system to
-the central. It stores the token that the central returns as the stored secret `central`, for
-the central's origin, and writes `[central]` into the configuration file. It keeps the rest of
-the file as written. The configuration must have `[web]`. Stop the node before pairing. Start
+Pairs this node with a `fronde-central` (see [Set up a central](../how-to/set-up-a-central.md))
+or with another node (see [Pair two machines](../how-to/pair-two-machines.md)). The code comes
+from the target and works once within 10 minutes. `--route` gives another address of the same
+target, and can be repeated. The command sends the code, the node's identifier, its name
+(`--name`, the machine's host name by default) and its operating system through the first
+address that answers. It stores the token that the target returns as the stored secret of the
+link, and writes `[links.<name>]` into the configuration file. It keeps the rest of the file as
+written.
+
+`--link-name` names the link. Without it, the command reuses the name of a link that has one of
+the addresses, so that linking again replaces that link. Else it makes a name from the host of
+the first address. The configuration must have `[web]`. Stop the node before pairing. Start
 `fronde serve` after the command succeeds.
+
+## `fronde route`
+
+```text
+fronde route add <link> <address> --config <file>
+fronde route remove <link> <address> --config <file>
+```
+
+Changes the addresses of a link in the configuration file. `add` puts the address after the
+others. `remove` refuses to remove the last address: remove the `[links.<name>]` table to end a
+link. Restart `fronde serve` after a change.
+
+## `fronde pair code`
+
+```text
+fronde pair code --config <file>
+```
+
+Makes a one-time code that pairs another node with this one, valid 10 minutes, and writes it with
+the `fronde link` command that uses it. `fronde serve` can run meanwhile. The configuration must
+have `[web]`. The page *Mes connexions* of the node does the same.
 
 ## `fronde healthcheck`
 

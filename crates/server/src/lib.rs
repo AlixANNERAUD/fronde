@@ -3,7 +3,6 @@
 mod agent_home;
 mod antigravity;
 mod browser;
-pub mod central;
 pub mod check;
 pub mod codex;
 pub mod config_edit;
@@ -11,6 +10,8 @@ mod gateway;
 pub use fronde_db::hardening;
 pub mod init;
 pub mod integrations;
+pub mod link;
+pub mod peers;
 pub mod reports;
 mod scheduler;
 pub mod secret;
@@ -1270,7 +1271,11 @@ async fn start_with_stdio(
         fronde_db::secrets::upgrade_key_check(&db, key).await?;
     }
     // Read once, here: a new token comes with `fronde link`, which asks for a restart.
-    let central = central::token(&config, &db, key.as_deref()).await?;
+    let targets: Vec<Arc<link::Target>> = link::targets(&config, &db, key.as_deref())
+        .await?
+        .into_iter()
+        .map(Arc::new)
+        .collect();
     let components = wasm_sources(&config, &db).await?;
     // Secrets given in a card "for this conversation": in memory only.
     let ephemeral = Arc::new(EphemeralSecrets::new());
@@ -1452,13 +1457,15 @@ async fn start_with_stdio(
     let api = router_with_browser(hub, token, threads, reports.clone(), browser.clone());
     let agent_router = agent_listener.map(|listener| (listener, api.clone()));
     let mut app = api.merge(browser.clone().router());
-    let mut central_link = None;
+    let mut links = Vec::new();
     if let Some((threads, requests, sign_in, secure_cookie, simple)) = chat {
         let reports = reports.expect("the chat has a report catalogue");
         let settings = settings.expect("the chat has settings");
-        // The chat as the central relays it: the central signed the owner in, and checks the
-        // scheme of its own pages.
-        if let Some((url, token)) = central {
+        let status = link::Status::new(&targets);
+        let machines = Arc::new(peers::Machines::new(db.clone(), status.clone()));
+        // The chat as a central or another node relays it: they signed the owner in, and check
+        // the scheme of their own pages.
+        if !targets.is_empty() {
             let relayed = web::router(
                 web::Web {
                     threads: threads.clone(),
@@ -1475,14 +1482,16 @@ async fn start_with_stdio(
                 },
                 site_root,
                 browser.clone(),
+                machines.clone(),
             );
-            let token = Arc::new(token);
-            central_link = Some(restart_on_panic(
-                "the central link",
-                RESTART_AFTER,
-                move || central::run(url.clone(), token.clone(), relayed.clone()),
-            ));
+            for target in targets {
+                let (status, relayed) = (status.clone(), relayed.clone());
+                links.push(restart_on_panic("a link", RESTART_AFTER, move || {
+                    link::run(target.clone(), relayed.clone(), status.clone())
+                }));
+            }
         }
+        app = app.merge(peers::node_routes(machines.clone()));
         app = app.merge(web::router(
             web::Web {
                 threads,
@@ -1499,6 +1508,7 @@ async fn start_with_stdio(
             },
             site_root,
             browser,
+            machines,
         ));
     }
     let handle = tokio::spawn(async move {
@@ -1511,7 +1521,7 @@ async fn start_with_stdio(
         if let Some(scheduler) = scheduler {
             background.spawn(scheduler);
         }
-        if let Some(link) = central_link {
+        for link in links {
             background.spawn(link);
         }
         if let Some((listener, router)) = agent_router {

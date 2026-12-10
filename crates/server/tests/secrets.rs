@@ -160,8 +160,9 @@ const ALLOWED: &[(&str, usize)] = &[
     ("crates/server/src/browser.rs", 3),
     // Open the sealed cookie export to select cookies for the request.
     ("crates/server/src/browser/cookies.rs", 1),
-    // The node token in the `Authorization` header of the node's WebSocket to the central.
-    ("crates/server/src/central.rs", 1),
+    // The node token in the `Authorization` header of the node's WebSocket to a central or
+    // another node.
+    ("crates/server/src/link.rs", 1),
     // The command-line client gives the hub token to the MCP transport.
     ("crates/server/src/client.rs", 2),
     // `check_token`'s length, `check_password`'s length and compare with the token,

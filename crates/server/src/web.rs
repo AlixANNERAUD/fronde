@@ -26,7 +26,7 @@ use tokio::sync::{Mutex, watch};
 use tower_http::services::ServeDir;
 
 /// The cookie of a signed-in browser.
-const COOKIE: &str = "fronde_session";
+pub(crate) const COOKIE: &str = "fronde_session";
 /// How long the cookie lasts without a signed-in page; each one starts it again.
 const COOKIE_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// How long a wrong password waits before its answer.
@@ -58,8 +58,8 @@ pub struct Web {
     pub settings: Arc<crate::settings::Settings>,
     /// Signalled at each sign-out: every socket closes, and reconnects only with the cookie.
     pub signed_out: watch::Sender<()>,
-    /// Served to the central, which signed the owner in (ADR 0023): no sign-in here, and the
-    /// pages' host is the central's.
+    /// Served to a central or another node, which signed the owner in (ADR 0023, ADR 0025): no
+    /// sign-in here, and the pages' host is theirs.
     pub relayed: bool,
 }
 
@@ -206,7 +206,12 @@ impl Web {
 
 /// `site_root` holds a built interface: `index.html`, its single page, `assets/`, and beside
 /// them the files a progressive web app needs (service worker, manifest, icons).
-pub(crate) fn router(web: Web, site_root: &Path, browser: Arc<crate::browser::Browser>) -> Router {
+pub(crate) fn router(
+    web: Web,
+    site_root: &Path,
+    browser: Arc<crate::browser::Browser>,
+    machines: Arc<crate::peers::Machines>,
+) -> Router {
     let site = Arc::new(site_root.to_path_buf());
     let index = site.join("index.html");
     if !index.is_file() {
@@ -236,7 +241,10 @@ pub(crate) fn router(web: Web, site_root: &Path, browser: Arc<crate::browser::Br
             web.clone(),
             require_same_origin,
         ));
-    crate::browser::admin_routes(browser)
+    // Only this node's own listener relays to a paired machine: no chain of relays.
+    let relay_to = (!web.relayed).then(|| (web.clone(), machines.clone()));
+    let router = crate::browser::admin_routes(browser)
+        .merge(crate::peers::routes(machines))
         .route("/", signed_in.clone())
         .route("/settings", signed_in.clone())
         .route("/t/{id}", signed_in.clone())
@@ -256,7 +264,12 @@ pub(crate) fn router(web: Web, site_root: &Path, browser: Arc<crate::browser::Br
         .with_state(web.clone())
         .merge(reads.route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in)))
         .merge(assets)
-        .fallback_service(static_files(site_root))
+        .fallback_service(static_files(site_root));
+    let router = match relay_to {
+        Some(state) => router.layer(middleware::from_fn_with_state(state, crate::peers::relay)),
+        None => router,
+    };
+    router
         .layer(middleware::from_fn_with_state(web, require_loopback_host))
         .layer(middleware::map_response(security_headers))
 }
@@ -359,7 +372,7 @@ async fn require_sign_in(State(web): State<Arc<Web>>, request: Request, next: Ne
 
 /// With `auth = "none"` no cookie tells the user's browser from a page of another site that
 /// resolves its own name to this machine (DNS rebinding): only requests for a loopback name are
-/// answered. Requests relayed by the central come from it alone.
+/// answered. Requests relayed by a central or a node come from it alone.
 async fn require_loopback_host(
     State(web): State<Arc<Web>>,
     request: Request,

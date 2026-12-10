@@ -36,6 +36,7 @@
 - [Install the Fronde browser extension](how-to/install-the-browser-extension.md)
 - [Publish the browser extension](how-to/publish-the-browser-extension.md)
 - [Set up a central and link your machines](how-to/set-up-a-central.md)
+- [Pair two machines](how-to/pair-two-machines.md)
 - [Develop and contribute](how-to/develop.md)
 
 # Reference

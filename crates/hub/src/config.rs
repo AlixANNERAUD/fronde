@@ -42,8 +42,12 @@ pub struct Config {
     /// one account: see [`Config::accounts`].
     #[serde(default)]
     pub accounts: BTreeMap<String, AccountConfig>,
-    /// The central this node connects to; `fronde link` writes it.
+    /// The central this node connects to, as an earlier `fronde link` wrote it. [`Config::links`]
+    /// reads it as a link.
     pub central: Option<CentralConfig>,
+    /// The centrals and the nodes this node links to, by name; `fronde link` writes them.
+    #[serde(default)]
+    pub links: BTreeMap<String, LinkConfig>,
     /// The file this configuration was read from, absolute; [`load`] sets it.
     #[serde(skip)]
     path: Option<PathBuf>,
@@ -113,8 +117,33 @@ impl Config {
             .chain(self.secrets.master_key.as_ref())
             .chain(self.agent.oauth_token.as_ref())
             .chain(self.central.as_ref().map(|central| &central.token))
+            .chain(self.links.values().map(|link| &link.token))
             .chain(accounts)
             .chain(sources)
+    }
+
+    /// Every link of this node: each `[links.<name>]`, and `[central]` as the link
+    /// [`CENTRAL_LINK`], by name.
+    pub fn links(&self) -> Vec<Link> {
+        let central = self.central.as_ref().map(|central| Link {
+            name: CENTRAL_LINK.to_owned(),
+            routes: vec![central.url.clone()],
+            token: central.token.clone(),
+            central_table: true,
+        });
+        let mut links: Vec<Link> = self
+            .links
+            .iter()
+            .map(|(name, link)| Link {
+                name: name.clone(),
+                routes: link.routes.clone(),
+                token: link.token.clone(),
+                central_table: false,
+            })
+            .chain(central)
+            .collect();
+        links.sort_by(|a, b| a.name.cmp(&b.name));
+        links
     }
 
     /// `[web]` asks for a password of its own, or turns signing in off on a loopback address
@@ -543,8 +572,41 @@ pub struct CentralConfig {
     pub token: Secret,
 }
 
-/// The stored name `fronde link` gives the node's token.
-pub const CENTRAL_TOKEN: &str = "central";
+/// The link that `[central]` stands for, and the stored name of its token.
+pub const CENTRAL_LINK: &str = "central";
+
+/// `[links.<name>]`: a central or a node that this node links to (ADR 0025). The node opens a
+/// WebSocket to it and serves its chat to its owner through it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkConfig {
+    /// The addresses of the target, in the owner's order: the node uses the first that answers.
+    pub routes: Vec<Url>,
+    /// The node's token for the target. `fronde link` stores it under the name of the link.
+    pub token: Secret,
+}
+
+/// One link of the node: [`Config::links`].
+#[derive(Debug, Clone)]
+pub struct Link {
+    pub name: String,
+    pub routes: Vec<Url>,
+    pub token: Secret,
+    /// Written as `[central]`: its stored token is bound to the central's origin.
+    pub central_table: bool,
+}
+
+/// The origin of the route `address`: `https`, or plain `http` to a host of this machine or of
+/// its networks (loopback, a private, link-local or shared address, a `.local` or `.lan` name or
+/// a name without a dot), with no path.
+pub fn route_origin(address: &str) -> anyhow::Result<Origin> {
+    let origin = Origin::parse(address)
+        .context("give an address with no path, such as https://fronde.example.org")?;
+    if !origin.is_https() && origin.locality() == Locality::Public {
+        bail!("{origin} is a public address: use https");
+    }
+    Ok(origin)
+}
 
 /// The coding agent Fronde talks to over ACP.
 #[derive(Debug, Clone, Deserialize)]
@@ -1435,23 +1497,7 @@ fn parse(text: &str, base: &Path, name: &str) -> anyhow::Result<Config> {
             token.anchor(base);
         }
     }
-    if let Some(central) = &mut config.central {
-        // The central's paths are absolute: it serves from the root of its host.
-        let origin = Origin::parse(central.url.as_str()).context(
-            "[central] url: use the central's address with no path, such as \
-             https://central.example",
-        )?;
-        if !origin.carries_credentials() {
-            bail!("[central] url: use HTTPS unless the central is on loopback");
-        }
-        if config.web.is_none() {
-            bail!("[central] needs [web]: the central shows this node's chat");
-        }
-        central.token.anchor(base);
-        if let Secret::Stored { stored } = &central.token {
-            fronde_db::secrets::check_name(stored).context("[central] token")?;
-        }
-    }
+    check_links(&mut config, base)?;
     check_shared_secrets(&config)?;
     check_accounts(&config)?;
     if !config.agent.sandbox {
@@ -1555,10 +1601,15 @@ fn check_shared_secrets(config: &Config) -> anyhow::Result<()> {
     if let Some(token) = &config.agent.oauth_token {
         named.push(("[agent] oauth_token".to_owned(), token.clone(), true));
     }
-    if let Some(central) = &config.central
-        && !matches!(central.token, Secret::Stored { .. })
-    {
-        named.push(("[central] token".to_owned(), central.token.clone(), true));
+    for link in config.links() {
+        if !matches!(link.token, Secret::Stored { .. }) {
+            let key = if link.central_table {
+                "[central] token".to_owned()
+            } else {
+                format!("[links.{}] token", link.name)
+            };
+            named.push((key, link.token, true));
+        }
     }
     for (name, account) in &config.accounts {
         if let Some(token) = &account.oauth_token {
@@ -1626,6 +1677,47 @@ fn check_shared_secrets(config: &Config) -> anyhow::Result<()> {
                  value under a secret's name; remove {name} from env"
             );
         }
+    }
+    Ok(())
+}
+
+/// The rules of `[central]` and `[links]`, and their token paths made absolute.
+fn check_links(config: &mut Config, base: &Path) -> anyhow::Result<()> {
+    if config.central.is_some() && config.links.contains_key(CENTRAL_LINK) {
+        bail!(
+            "[central] and [links.{CENTRAL_LINK}] name the same link: remove [central], which \
+             [links.{CENTRAL_LINK}] replaces"
+        );
+    }
+    if let Some(central) = &mut config.central {
+        route_origin(central.url.as_str()).context("[central] url")?;
+        central.token.anchor(base);
+        if let Secret::Stored { stored } = &central.token {
+            fronde_db::secrets::check_name(stored).context("[central] token")?;
+        }
+    }
+    for (name, link) in &mut config.links {
+        fronde_db::secrets::check_name(name).with_context(|| format!("[links.{name}]"))?;
+        if link.routes.is_empty() {
+            bail!("[links.{name}] routes: give at least one address");
+        }
+        let mut origins = Vec::new();
+        for route in &link.routes {
+            let origin =
+                route_origin(route.as_str()).with_context(|| format!("[links.{name}] routes"))?;
+            if origins.contains(&origin) {
+                bail!("[links.{name}] routes: {origin} is listed twice");
+            }
+            origins.push(origin);
+        }
+        link.token.anchor(base);
+        if let Secret::Stored { stored } = &link.token {
+            fronde_db::secrets::check_name(stored)
+                .with_context(|| format!("[links.{name}] token"))?;
+        }
+    }
+    if config.web.is_none() && !config.links().is_empty() {
+        bail!("a link needs [web]: the target shows this node's chat");
     }
     Ok(())
 }

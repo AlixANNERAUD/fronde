@@ -44,9 +44,9 @@ addresses have no certificate. On such a route, the traffic is private only if t
 
 **Open a machine.** The page *Mes connexions* lists the paired machines. *Ouvrir* sets the
 cookie `fronde_peer`, as the central sets `fronde_node`. With this cookie, the node relays the
-requests of its signed-in browser to that machine, WebSockets included. It keeps these paths:
-`/node/pair`, `/node/ws` and `/auth/machines/local`. The last one removes the cookie, and the
-relayed interface shows a link to it. A node never relays without the cookie, unlike a central
+requests of its web interface from its signed-in browser to that machine, WebSockets included.
+`/mcp`, the service gateway, `/node/pair`, `/node/ws` and `/auth/machines/local` stay its own.
+The last one removes the cookie, and the relayed interface shows a link to it. A node never relays without the cookie, unlike a central
 with one node. While a machine is open, `/sw.js` gets `404`, and the page unregisters the
 service worker of the local node before it opens a machine: a service worker would answer with
 the files of one node in front of the other.
@@ -57,8 +57,8 @@ relayed browser sockets. A node refuses a machine with another protocol version.
 **What a paired machine can do.** The node that accepts the link is the HTTP/2 client. The
 paired machine cannot send a request on this connection, and its token opens nothing else. The
 node that accepts does not call the tools of the paired machine: it relays only the web
-interface, not `/mcp`. Delegation between nodes is outside this decision. The two directions of
-trust are however not equal to nothing:
+interface, not `/mcp`. Delegation between nodes is outside this decision. However, the web
+interface carries trust in both directions:
 
 - The node that accepts acts as the owner of the paired machine, as a central does.
 - The browser runs the interface of the paired machine on the origin of the node that accepts.

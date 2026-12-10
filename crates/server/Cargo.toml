@@ -19,6 +19,7 @@ fronde-agent = { path = "../agent" }
 fronde-db = { path = "../db" }
 fronde-fs = { path = "../fs" }
 fronde-hub = { path = "../hub" }
+fronde-link = { path = "../link" }
 fronde-protocol = { path = "../protocol" }
 fronde-requests = { path = "../requests" }
 fronde-wasm = { path = "../wasm" }
@@ -26,10 +27,11 @@ futures.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
 http-body.workspace = true
-# The node is the HTTP/2 server of its connection to the central (ADR 0023).
+# The node is the HTTP/2 server of its links to others (ADR 0023, ADR 0025).
 hyper = { workspace = true, features = ["server", "http2"] }
 hyper-util = { workspace = true, features = ["tokio", "service", "http2"] }
 iana-time-zone.workspace = true
+percent-encoding = "2"
 reqwest = { workspace = true, features = ["stream"] }
 rmcp.workspace = true
 schemars.workspace = true
@@ -40,7 +42,7 @@ sha2.workspace = true
 subtle.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
-# The node's WebSocket to the central; the TLS configuration is the node's own.
+# The node's WebSocket to the targets of its links; the TLS configuration is the node's own.
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 tokio-util = { workspace = true, features = ["io"] }
 tower-http.workspace = true

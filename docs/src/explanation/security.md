@@ -957,6 +957,19 @@ A copy of `central.db` alone lets an attacker forge a sign-in cookie for any per
 whose password hash is still current. The central signs the cookie with the password hash
 (ADR 0023). Like the node's cookie in ADR 0003, the cookie is stateless.
 
+## Paired machines
+
+A node can accept the links of other nodes of its owner ([ADR 0025](decisions/0025-node-pairing.md)).
+It keeps only the SHA-256 digests of the pairing codes and of the node tokens. A paired node
+treats relayed requests as requests from its signed-in owner, as it does for a central. So the
+node that accepts can act as the owner on each paired node. The paired node cannot send requests
+to the node that accepts over the link. However, the browser runs the pages of an open machine on
+the origin of the node that accepts, so those pages can act as the owner there. Pair only
+machines that you trust as much as the node that accepts them.
+
+A route can use plain HTTP on a local network. The node token and all relayed traffic then cross
+that network in clear text. Use https, or a VPN that encrypts, when the network is not yours.
+
 ## What is out of scope
 
 - Several people on one Fronde: one Fronde serves one person. Run one per person.

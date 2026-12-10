@@ -1,90 +1,20 @@
 //! A node linked to an in-process central: `fronde link`, the connection, and the owner's chat
 //! relayed through the central (ADR 0023).
 
-use fronde_agent::acp::{AgentClient, AgentSpec};
-use fronde_agent::assistant::Connector;
-use fronde_agent::fake::{FakeScript, fake_agent, text_chunk};
+#[path = "support/links.rs"]
+mod links;
+
 use fronde_protocol::{CLOSE_SIGNED_OUT, ClientMsg, Event, ServerMsg};
-use futures::{SinkExt, StreamExt};
+use futures::StreamExt;
+use links::*;
 use reqwest::StatusCode;
-use reqwest::header::{CONTENT_TYPE, COOKIE, LOCATION, ORIGIN, SET_COOKIE};
+use reqwest::header::{LOCATION, SET_COOKIE};
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-const TOKEN: &str = "0123456789abcdef0123456789abcdef";
-const WAIT: Duration = Duration::from_secs(20);
 const INDEX: &str = "<!doctype html><title>Fronde</title>";
-
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
-
-/// A node configuration with a password of its own, in `dir/fronde.toml`.
-fn write_config(dir: &Path) -> PathBuf {
-    fronde_hub::private::write(dir.join("token"), TOKEN).unwrap();
-    fronde_hub::private::write(dir.join("password"), "the node's own password").unwrap();
-    let toml = "[server]\nlisten = \"127.0.0.1:0\"\ntoken = { file = \"token\" }\n[data]\ndir = \"data\"\ntimezone = \"Europe/Paris\"\nuser = \"Alix\"\n[memory]\ngit = false\n[secrets]\nmaster_key = { file = \"master.key\" }\n[agent]\nenv = { FRONDE_TEST = \"1\" }\n[web]\npassword = { file = \"password\" }\n";
-    let path = dir.join("fronde.toml");
-    fronde_hub::private::write(&path, toml).unwrap();
-    path
-}
-
-fn fake_connector() -> Connector {
-    let script = FakeScript {
-        updates: vec![text_chunk("Bonjour "), text_chunk("maman !")],
-        ..FakeScript::default()
-    };
-    Arc::new(move |spec: &AgentSpec, resume, events| {
-        let (spec, script) = (spec.clone(), script.clone());
-        Box::pin(async move {
-            let (transport, _handle) = fake_agent(script);
-            AgentClient::connect(transport, &spec, resume, events).await
-        })
-    })
-}
-
-fn site(dir: &Path) -> PathBuf {
-    let site = dir.join("site");
-    std::fs::create_dir_all(site.join("assets")).unwrap();
-    std::fs::write(site.join("index.html"), INDEX).unwrap();
-    site
-}
-
-fn client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap()
-}
-
-async fn get(address: SocketAddr, path: &str, cookie: Option<&str>) -> reqwest::Response {
-    let mut request = client().get(format!("http://{address}{path}"));
-    if let Some(cookie) = cookie {
-        request = request.header(COOKIE, cookie);
-    }
-    timeout(WAIT, request.send()).await.unwrap().unwrap()
-}
-
-async fn post(address: SocketAddr, path: &str, body: &str, cookie: &str) -> reqwest::Response {
-    timeout(
-        WAIT,
-        client()
-            .post(format!("http://{address}{path}"))
-            .header(ORIGIN, format!("http://{address}"))
-            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .header(COOKIE, cookie)
-            .body(body.to_owned())
-            .send(),
-    )
-    .await
-    .unwrap()
-    .unwrap()
-}
 
 async fn sign_in(address: SocketAddr, password: &str) -> String {
     let response = post(
@@ -102,44 +32,6 @@ async fn sign_in(address: SocketAddr, password: &str) -> String {
         .next()
         .unwrap()
         .to_owned()
-}
-
-async fn open_chat(address: SocketAddr, cookie: Option<&str>) -> Socket {
-    let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
-    if let Some(cookie) = cookie {
-        request
-            .headers_mut()
-            .insert("cookie", cookie.parse().unwrap());
-    }
-    request
-        .headers_mut()
-        .insert("origin", format!("http://{address}").parse().unwrap());
-    timeout(WAIT, tokio_tungstenite::connect_async(request))
-        .await
-        .unwrap()
-        .unwrap()
-        .0
-}
-
-async fn say(socket: &mut Socket, message: ClientMsg) {
-    let json = serde_json::to_string(&message).unwrap();
-    timeout(WAIT, socket.send(Message::text(json)))
-        .await
-        .unwrap()
-        .unwrap();
-}
-
-async fn next_message(socket: &mut Socket) -> ServerMsg {
-    loop {
-        let message = timeout(WAIT, socket.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        if let Message::Text(text) = message {
-            return serde_json::from_str(&text).unwrap();
-        }
-    }
 }
 
 /// The page, once the node is connected: the central answers 503 until then.
@@ -175,22 +67,20 @@ async fn the_owner_chats_with_their_node_through_the_central() {
     // `fronde link` stores the token and writes [central].
     let node_directory = directory.path().join("node");
     std::fs::create_dir_all(&node_directory).unwrap();
-    let path = write_config(&node_directory);
+    let path = write_config(&node_directory, "Alix");
     let mut out = Vec::new();
-    fronde::central::link(
-        &path,
-        &format!("http://{central}"),
-        &code,
-        Some("laptop".into()),
-        &mut out,
-    )
-    .await
-    .unwrap();
+    let pairing = fronde::link::Pairing {
+        addresses: vec![format!("http://{central}")],
+        code: code.clone(),
+        name: Some("laptop".into()),
+        link_name: Some("maison".into()),
+    };
+    fronde::link::link(&path, pairing, &mut out).await.unwrap();
     let out = String::from_utf8(out).unwrap();
     assert!(out.contains("linked laptop"), "{out}");
     let written = std::fs::read_to_string(&path).unwrap();
     assert!(
-        written.contains("token = { stored = \"central\" }"),
+        written.contains("[links.maison]") && written.contains("token = { stored = \"maison\" }"),
         "{written}"
     );
     assert!(!written.contains(&code));
@@ -199,7 +89,7 @@ async fn the_owner_chats_with_their_node_through_the_central() {
     let cookie = sign_in(central, &password).await;
     let (node_address, _server) = timeout(
         WAIT,
-        fronde::start_with(config, fake_connector(), &site(&node_directory)),
+        fronde::start_with(config, fake_connector(), &site(&node_directory, INDEX)),
     )
     .await
     .unwrap()
@@ -296,14 +186,73 @@ async fn the_owner_chats_with_their_node_through_the_central() {
     assert_eq!(response.headers()[LOCATION], "/central/");
 }
 
-async fn chat_closes(socket: &mut Socket, wait: Duration) {
-    timeout(wait, async {
-        while let Some(Ok(message)) = socket.next().await {
-            if matches!(message, Message::Close(_)) {
-                break;
-            }
-        }
-    })
+/// A node that an earlier version linked has `[central]` and a token stored for the central's
+/// address.
+#[tokio::test]
+async fn a_central_table_that_was_written_before_keeps_working() {
+    let directory = tempfile::tempdir().unwrap();
+    let central_config: fronde_central::config::Config = toml::from_str(&format!(
+        "[server]\nlisten = \"127.0.0.1:0\"\n[data]\ndir = {:?}\n",
+        directory.path().join("central").display().to_string()
+    ))
+    .unwrap();
+    let (central, _) = fronde_central::start(central_config.clone()).await.unwrap();
+    let db = fronde_central::open(&central_config.data.dir)
+        .await
+        .unwrap();
+    let password = fronde_central::people::add(&db, "maman").await.unwrap();
+    let code = fronde_central::nodes::new_code(&db, "maman").await.unwrap();
+    let request = serde_json::json!({
+        "code": code,
+        "node_id": uuid::Uuid::new_v4().to_string(),
+        "name": "laptop",
+        "platform": "linux",
+    });
+    let paired: fronde_protocol::node::PairResponse = serde_json::from_slice(
+        &client()
+            .post(format!("http://{central}/node/pair"))
+            .header("content-type", "application/json")
+            .body(request.to_string())
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+
+    let node_directory = directory.path().join("node");
+    std::fs::create_dir_all(&node_directory).unwrap();
+    let path = write_config(&node_directory, "Alix");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(&format!(
+        "[central]\nurl = \"http://{central}\"\ntoken = {{ stored = \"central\" }}\n"
+    ));
+    fronde_hub::private::write(&path, &text).unwrap();
+    let config = fronde_hub::config::load(&path).unwrap();
+    fronde_hub::private::prepare_data_dir(&config.data.dir).unwrap();
+    let node_db = fronde_db::open(&config.data.dir).await.unwrap();
+    fronde_db::secrets::store(
+        &node_db,
+        &config.master_key_backends().unwrap(),
+        "central",
+        "central",
+        &format!("http://{central}"),
+        &paired.token.into(),
+    )
     .await
-    .expect("the central closes the browser socket");
+    .unwrap();
+    node_db.close().await.unwrap();
+
+    let cookie = sign_in(central, &password).await;
+    let (_, _server) = timeout(
+        WAIT,
+        fronde::start_with(config, fake_connector(), &site(&node_directory, INDEX)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let page = page_when_connected(central, &cookie).await;
+    assert_eq!(page.text().await.unwrap(), INDEX);
 }

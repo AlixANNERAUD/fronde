@@ -44,19 +44,35 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
-    /// Pair a stopped node with a central, store its token and write [central] into the
-    /// configuration.
+    /// Pair a stopped node with a central or another node, store its token and write
+    /// [links.<name>] into the configuration.
     Link {
-        /// The central's address, such as https://central.example.
-        url: String,
-        /// The one-time code the central shows under "Ajouter une machine".
+        /// The address of the central or the node, such as https://fronde.example.org.
+        address: String,
+        /// Another address of the same target, tried after those before it. Can be repeated.
+        #[arg(long = "route")]
+        routes: Vec<String>,
+        /// The one-time code that the target shows.
         #[arg(long)]
         code: String,
-        /// The name the central shows for this node; the machine's name by default.
+        /// The name the target shows for this node; the machine's name by default.
         #[arg(long)]
         name: Option<String>,
+        /// The name of the link in the configuration.
+        #[arg(long)]
+        link_name: Option<String>,
         #[arg(long)]
         config: PathBuf,
+    },
+    /// Change the addresses of a link. Restart `fronde serve` after.
+    Route {
+        #[command(subcommand)]
+        action: RouteCommand,
+    },
+    /// Accept the links of other nodes.
+    Pair {
+        #[command(subcommand)]
+        action: PairCommand,
     },
     /// Manage the systemd user service.
     Service {
@@ -88,6 +104,35 @@ enum Command {
         /// The agent's program and arguments, after `--`.
         #[arg(last = true, required = true)]
         command: Vec<std::ffi::OsString>,
+    },
+}
+
+#[derive(Subcommand)]
+enum RouteCommand {
+    /// Add an address after the other addresses of the link.
+    Add {
+        /// The link's name, as in [links.<name>].
+        link: String,
+        address: String,
+        #[arg(long)]
+        config: PathBuf,
+    },
+    /// Remove an address of the link.
+    Remove {
+        /// The link's name, as in [links.<name>].
+        link: String,
+        address: String,
+        #[arg(long)]
+        config: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum PairCommand {
+    /// Make a one-time code that pairs another node with this one.
+    Code {
+        #[arg(long)]
+        config: PathBuf,
     },
 }
 
@@ -404,13 +449,46 @@ async fn run(command: &Command) -> anyhow::Result<ExitCode> {
                 .map(|()| ExitCode::SUCCESS)
         }
         Command::Link {
-            url,
+            address,
+            routes,
             code,
             name,
+            link_name,
             config,
         } => {
             fronde::hardening::harden()?;
-            fronde::central::link(config, url, code, name.clone(), &mut std::io::stdout())
+            let pairing = fronde::link::Pairing {
+                addresses: std::iter::once(address).chain(routes).cloned().collect(),
+                code: code.clone(),
+                name: name.clone(),
+                link_name: link_name.clone(),
+            };
+            fronde::link::link(config, pairing, &mut std::io::stdout())
+                .await
+                .map(|()| ExitCode::SUCCESS)
+        }
+        Command::Route { action } => {
+            let out = &mut std::io::stdout();
+            match action {
+                RouteCommand::Add {
+                    link,
+                    address,
+                    config,
+                } => fronde::link::add_route(config, link, address, out),
+                RouteCommand::Remove {
+                    link,
+                    address,
+                    config,
+                } => fronde::link::remove_route(config, link, address, out),
+            }
+            .map(|()| ExitCode::SUCCESS)
+        }
+        Command::Pair {
+            action: PairCommand::Code { config },
+        } => {
+            fronde::hardening::harden()?;
+            let config = fronde_hub::config::load(config)?;
+            fronde::peers::pairing_code(&config, &mut std::io::stdout())
                 .await
                 .map(|()| ExitCode::SUCCESS)
         }

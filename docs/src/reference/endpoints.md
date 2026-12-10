@@ -49,6 +49,13 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `POST /auth/settings/accounts/<name>/token` | JSON `token`: the Claude token, stored sealed in `fronde.db`. |
 | `DELETE /auth/settings/schedules/<id>` | Deletes the schedule, or `404`. |
 | `POST /auth/settings/password` | JSON `current`, `new`, `again`: writes the new password, signs every other browser out and sets a new cookie. `429` while another check runs. |
+| `GET /auth/machines` | JSON with `peers` (`id`, `name`, `platform`, `connected`, `route`, `last_seen`), `links` (`name`, `routes`, `active`, `problem`) and `can_open`. Requires the same sign-in as the chat. |
+| `POST /auth/machines/code` | Makes a pairing code: JSON `{ "code" }`. Requires web sign-in and the same origin. |
+| `POST /auth/machines/<id>/open` | Sets the cookies `fronde_peer` and `fronde_peer_name` (30 days): this node then relays the browser's requests to that machine. `403` on a relayed page. Requires web sign-in and the same origin. |
+| `POST /auth/machines/<id>/remove` | Removes the machine: its token stops working, its connection and the relayed sockets close. Requires web sign-in and the same origin. |
+| `GET /auth/machines/local` | Clears the two cookies and redirects to `/`. This path is never relayed. |
+| `POST /node/pair` | Another node pairs: JSON `{ "code", "node_id", "name", "platform" }`. Answers `{ "token" }`, or `403` with the reason as text. |
+| `GET /node/ws` | A paired node's WebSocket, with `Authorization: Bearer <token>` and `Fronde-Node-Protocol: 1`. A wrong version gets `400` with both versions in the text, and an unknown token gets `401`. |
 | `GET /auth/services` | The configured services in name order. Each JSON entry has `name` and `origins`. Requires the same sign-in as the chat. |
 | `GET /auth/reports` | The report catalogue, newest first. Each JSON entry has `id`, `title` and `at`. Requires the same sign-in as the chat. |
 | `GET /auth/reports/<id>` | One JSON document with `report` metadata and `markdown` text, or `404` for an unknown identifier. Requires the same sign-in as the chat. |
@@ -68,6 +75,11 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 Every `/auth/settings` change requires the sign-in and an `Origin` that names the same host as
 `Host`, as `/auth/sign-out` does: else `303` to `/sign-in`, or `403`. A refusal is `400` (`404`
 for an unknown schedule) with a JSON `error`, a French sentence that says what to fix.
+
+With the cookie `fronde_peer` of a paired machine and the sign-in cookie, this node sends every
+request of the web interface to that machine, WebSockets included, except the `/node/` paths and
+`/auth/machines/local`. It does not send them its sign-in cookie. `/sw.js` then gets `404`. A
+machine that is not connected gets `503`, on a page that links back to this node.
 
 The chat pages, document pages, `/connections`, `/settings` and `/sign-in` serve the same web
 interface.

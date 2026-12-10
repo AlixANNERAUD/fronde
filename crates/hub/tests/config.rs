@@ -1825,3 +1825,64 @@ fn antigravity_accounts_sign_in_without_a_configuration_token() {
         assert!(error.contains(name), "{error}");
     }
 }
+
+const WEB: &str = "[web]\npassword = { env = \"P\" }\n";
+
+#[test]
+fn a_central_table_is_still_read_as_a_link() {
+    let c = load_str(&format!(
+        "{MIN}{WEB}[central]\nurl = \"https://central.example\"\ntoken = {{ stored = \"central\" }}\n\
+         [links.desktop]\nroutes = [\"http://192.168.1.10:8484\", \"https://desktop.example\"]\n\
+         token = {{ stored = \"desktop\" }}\n"
+    ))
+    .unwrap();
+    let links = c.links();
+    let read: Vec<_> = links
+        .iter()
+        .map(|link| (link.name.as_str(), link.routes.len(), link.central_table))
+        .collect();
+    assert_eq!(read, [("central", 1, true), ("desktop", 2, false)]);
+}
+
+#[test]
+fn a_route_is_https_or_on_a_network_of_this_machine() {
+    let link = |routes: &str| {
+        load_str(&format!(
+            "{MIN}{WEB}[links.a]\nroutes = [{routes}]\ntoken = {{ env = \"L\" }}\n"
+        ))
+    };
+    for route in [
+        "\"https://fronde.example.org\"",
+        "\"http://127.0.0.1:8484\"",
+        "\"http://192.168.1.10:8484\"",
+        "\"http://100.101.102.103:8484\"",
+        "\"http://nas.local\"",
+        "\"http://desktop\"",
+    ] {
+        link(route).unwrap_or_else(|error| panic!("{route}: {error:#}"));
+    }
+    for routes in [
+        "\"http://fronde.example.org\"",
+        "\"http://93.184.216.34\"",
+        "\"https://fronde.example.org/fronde\"",
+        "",
+        "\"https://a.example\", \"https://a.example:443\"",
+    ] {
+        assert!(link(routes).is_err(), "{routes}");
+    }
+}
+
+#[test]
+fn links_need_the_chat_and_one_name_each() {
+    let error = load_str(&format!(
+        "{MIN}[links.a]\nroutes = [\"https://a.example\"]\ntoken = {{ env = \"L\" }}\n"
+    ))
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("[web]"), "{error:#}");
+    let error = load_str(&format!(
+        "{MIN}{WEB}[central]\nurl = \"https://central.example\"\ntoken = {{ env = \"C\" }}\n\
+         [links.central]\nroutes = [\"https://a.example\"]\ntoken = {{ env = \"L\" }}\n"
+    ))
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("[central]"), "{error:#}");
+}
