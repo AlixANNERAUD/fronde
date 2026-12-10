@@ -5,12 +5,14 @@ import { checkTitle } from "../protocol/check";
 import {
   MAIN_THREAD,
   type ClientMsg,
+  type ProviderChoice,
   type ServerMsg,
   type ThreadId,
   type ThreadStatus,
   type ThreadSummary,
 } from "../protocol/generated";
 import { Chat } from "./chat";
+import type { Choice } from "./choice";
 import type { Usage } from "./usage";
 
 /** A thread as the list shows it: under its parent, one level further in per ancestor. */
@@ -29,6 +31,8 @@ export type ThreadRefusal = { thread?: ThreadId; clientId?: string; reason: stri
 export class Threads {
   /** The threads as the server last listed them, oldest first. */
   list: ThreadSummary[] = [];
+  /** What a new thread may run on, as the server last said: the default provider first. */
+  providers: ProviderChoice[] = [];
   /** The thread the page shows. */
   current: ThreadId;
   /** The last thread message the server refused, until dismissed. */
@@ -46,7 +50,7 @@ export class Threads {
   private streamed: ThreadId | undefined;
   private readonly chats = new Map<ThreadId, Chat>();
   /** The thread being made, until the server says which it is. */
-  private creating: { clientId: string; text: string } | undefined;
+  private creating: ({ clientId: string; text: string } & Choice) | undefined;
 
   constructor(current: ThreadId = MAIN_THREAD) {
     this.current = current;
@@ -77,13 +81,9 @@ export class Threads {
    * made: the same `client_id`, so that it is not made twice.
    */
   pendingCreate(): ClientMsg | undefined {
-    return (
-      this.creating && {
-        type: "create",
-        client_id: this.creating.clientId,
-        text: this.creating.text,
-      }
-    );
+    if (!this.creating) return undefined;
+    const { clientId, ...rest } = this.creating;
+    return { type: "create", client_id: clientId, ...rest };
   }
 
   dismissRefusal(): void {
@@ -131,12 +131,12 @@ export class Threads {
   }
 
   /**
-   * Starts a thread with its first message; `clientId` is the page's own, random, and the same
-   * if the page sends it again.
+   * Starts a thread with its first message, on `choice`; `clientId` is the page's own, random,
+   * and the same if the page sends it again.
    */
-  create(clientId: string, text: string): ClientMsg {
-    this.creating = { clientId, text };
-    return { type: "create", client_id: clientId, text };
+  create(clientId: string, text: string, choice: Choice = {}): ClientMsg {
+    this.creating = { clientId, text, ...choice };
+    return { type: "create", client_id: clientId, text, ...choice };
   }
 
   /**
@@ -160,6 +160,7 @@ export class Threads {
         break;
       case "threads":
         this.list = message.threads;
+        this.providers = message.providers ?? [];
         break;
       case "usage":
         this.usage = {

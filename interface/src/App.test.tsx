@@ -164,6 +164,29 @@ describe("the interface", () => {
     expect(sent().at(-1)).toEqual({ type: "hello", last_seq: 0, thread: 9 });
   });
 
+  it("makes a thread on the provider and model picked, and names them in its header", async () => {
+    const providers = [
+      { id: "claude", name: "Claude", models: [] },
+      { id: "codex", name: "Codex", models: [{ id: "sol", name: "Sol" }] },
+    ];
+    const threads: ServerMsg = { type: "threads", threads: [summary(1, "Fronde")], providers };
+    await open("/new");
+    await receive(hello(1, "main", 0), threads);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Fournisseur" }), "Codex");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Modèle" }), "Sol");
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Range le garage{Enter}");
+    const create = sent().at(-1);
+    if (create?.type !== "create") throw new Error("no create");
+    expect([create.provider, create.model]).toEqual(["codex", "sol"]);
+    await receive(
+      { type: "created", client_id: create.client_id, thread: 9 },
+      hello(9, "neuf", 0),
+      { ...threads, threads: [summary(9, "Range le garage", "10:00", { provider: "codex", model: "sol" })] },
+    );
+    expect(screen.getByText("Codex · Sol")).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Fournisseur" })).toBeNull();
+  });
+
   it("links a sub-agent's result to its thread, and shows a refused message", async () => {
     await open();
     await receive(

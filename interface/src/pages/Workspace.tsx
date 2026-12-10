@@ -101,6 +101,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
         send={send}
         create={session.create}
         creatingText={threads.creatingText()}
+        providers={threads.providers}
         summary={id === undefined ? undefined : threads.summary(id)}
         kept={kept}
         sidebar={sidebar}

@@ -25,6 +25,20 @@ message and send it: that message creates the thread and becomes its title (its 
 characters). If the connection drops before Fronde answers, the page asks again with the same
 attempt, so a thread is never made twice.
 
+## Choose the provider and the model
+
+Above the message box of a new conversation, choose the provider in the first list
+(*Fournisseur*) and the model in the second (*Modèle*). The default provider and *Modèle par
+défaut*, the agent's own choice, are preselected. Choose before you send the first message: you
+cannot change the model of a conversation after that.
+
+The first list shows the providers that have an account. The models of a provider appear after
+its agent started once. Until then, only *Modèle par défaut* is offered.
+
+Under the title of an open conversation, the header shows its provider and model, such as
+*Claude · modèle par défaut*. Antigravity works only in conversations you write in yourself:
+its answers to sub-agents' results wait for your next message.
+
 ## Switch between threads
 
 Tap a row. Each thread keeps the message you were typing and where you had scrolled, so you can

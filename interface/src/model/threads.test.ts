@@ -42,6 +42,22 @@ describe("threads", () => {
     expect(threads.open(1)).toEqual({ type: "hello", last_seq: 2, log_id: "main", thread: 1 });
   });
 
+  it("keeps what the node offers, and sends a create again with the same choice", () => {
+    const threads = new Threads();
+    const providers = [{ id: "claude", name: "Claude", models: [{ id: "opus", name: "Opus" }] }];
+    threads.apply({ type: "threads", threads: [summary(1, "Fronde")], providers });
+    expect(threads.providers).toEqual(providers);
+    const create = {
+      type: "create",
+      client_id: "c1",
+      text: "Range",
+      provider: "claude",
+      model: "opus",
+    } as const;
+    expect(threads.create("c1", "Range", { provider: "claude", model: "opus" })).toEqual(create);
+    expect(threads.pendingCreate()).toEqual(create);
+  });
+
   it("shows a created thread once the server names it", () => {
     const threads = new Threads();
     expect(threads.create("c1", "Range")).toEqual({ type: "create", client_id: "c1", text: "Range" });

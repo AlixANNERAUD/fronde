@@ -3,6 +3,7 @@
 // sends while the socket is open, retries after 1 s then up to every 30 s (at once when the page
 // comes back to the foreground), and goes to sign in when the server closes with 4401.
 
+import type { Choice } from "./model/choice";
 import { Connection } from "./model/connection";
 import { hello, Threads } from "./model/threads";
 import type { ClientMsg, ServerMsg, ThreadId } from "./protocol/generated";
@@ -83,9 +84,9 @@ export class Session {
     this.draw();
   }
 
-  /** Starts a thread with its first message; false when it did not go out. */
-  readonly create = (text: string): boolean => {
-    const message = this.threads.create(clientId(), text);
+  /** Starts a thread with its first message, on `choice`; false when it did not go out. */
+  readonly create = (text: string, choice?: Choice): boolean => {
+    const message = this.threads.create(clientId(), text, choice);
     const sent = this.send(message);
     this.draw();
     return sent;

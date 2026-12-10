@@ -5,6 +5,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, FileText, KeyRound, LogOut, Menu, Plus } from "../components/icons";
 import { Composer } from "../components/Composer";
+import { ModelPicker } from "../components/ModelPicker";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Button, cn, Spinner } from "../components/primitives";
 import { Refusal } from "../components/Refusal";
@@ -12,10 +13,11 @@ import { RowView, UserBubble } from "../components/Rows";
 import { Renamer, ThreadMenu } from "../components/ThreadList";
 import { UsageMeter } from "../components/UsageMeter";
 import type { Chat } from "../model/chat";
+import { agentLabel, chosen, type Choice } from "../model/choice";
 import { trayCount, trayHeading, type Tray } from "../model/tray";
 import type { Usage } from "../model/usage";
 import type { Send } from "../page";
-import { MAIN_THREAD, type ThreadId, type ThreadSummary } from "../protocol/generated";
+import { MAIN_THREAD, type ProviderChoice, type ThreadId, type ThreadSummary } from "../protocol/generated";
 import type { Status } from "../session";
 
 const HOME = { view: "thread", id: MAIN_THREAD } as const;
@@ -24,6 +26,8 @@ const HOME = { view: "thread", id: MAIN_THREAD } as const;
 export type Kept = {
   drafts: Map<ThreadId | undefined, string>;
   scrolls: Map<ThreadId, number>;
+  /** What the new thread being written is to run on. */
+  choice?: Choice;
 };
 
 type Props = {
@@ -33,9 +37,11 @@ type Props = {
   status: Status;
   send: Send;
   /** Starts a thread with its first message. */
-  create: (text: string) => boolean;
+  create: (text: string, choice: Choice) => boolean;
   /** The first message of the thread being made. */
   creatingText: string | undefined;
+  /** What a new thread may run on. */
+  providers: ProviderChoice[];
   /** The thread as the list has it: its title and menu; read-only if archived. */
   summary: ThreadSummary | undefined;
   kept: Kept;
@@ -54,6 +60,17 @@ type Props = {
 export function ChatView(props: Props) {
   const { id, chat, status, send, summary, kept, tray } = props;
   const [renaming, setRenaming] = useState(false);
+  const [choice, setChoice] = useState<Choice>(kept.choice ?? {});
+  const pick = (next: Choice) => {
+    kept.choice = next;
+    setChoice(next);
+  };
+  // A message that went out leaves the next new thread on the default.
+  const start = (text: string) => {
+    const sent = props.create(text, chosen(props.providers, choice));
+    if (sent) kept.choice = undefined;
+    return sent;
+  };
   const open = status === "open";
   const fresh = id === undefined;
   const archived = summary?.archived ?? false;
@@ -112,7 +129,10 @@ export function ChatView(props: Props) {
             />
           ) : (
             <>
-              <h1 className="min-w-0 truncate font-semibold">{summary.title}</h1>
+              <div className="min-w-0">
+                <h1 className="truncate font-semibold">{summary.title}</h1>
+                <p className="truncate text-xs text-muted-foreground">{agentLabel(props.providers, summary)}</p>
+              </div>
               <ThreadMenu
                 prefix={`th-${summary.id}`}
                 id={summary.id}
@@ -206,18 +226,21 @@ export function ChatView(props: Props) {
             Conversation archivée : désarchive-la pour lui écrire.
           </p>
         ) : (
-          <Composer
-            running={chat.running}
-            status={status}
-            creating={pending !== undefined}
-            placeholder={fresh ? "Écris le premier message…" : "Écris à Fronde…"}
-            draft={kept.drafts.get(id) ?? ""}
-            onDraft={(text) => kept.drafts.set(id, text)}
-            onSubmit={(text) =>
-              fresh ? props.create(text) : send({ type: "send", text, thread: id })
-            }
-            onStop={() => send({ type: "cancel", thread: id })}
-          />
+          <>
+            {fresh && props.providers.length > 0 && (
+              <ModelPicker providers={props.providers} choice={choice} disabled={pending !== undefined} onChange={pick} />
+            )}
+            <Composer
+              running={chat.running}
+              status={status}
+              creating={pending !== undefined}
+              placeholder={fresh ? "Écris le premier message…" : "Écris à Fronde…"}
+              draft={kept.drafts.get(id) ?? ""}
+              onDraft={(text) => kept.drafts.set(id, text)}
+              onSubmit={(text) => (fresh ? start(text) : send({ type: "send", text, thread: id }))}
+              onStop={() => send({ type: "cancel", thread: id })}
+            />
+          </>
         )}
       </div>
     </div>

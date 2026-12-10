@@ -36,9 +36,10 @@ executable available inside the container.
 ## Set up the account
 
 Add the account below to your Fronde configuration. The main conversation and new
-threads prefer Claude, then Codex, then Antigravity. To try Antigravity on its own, use
-a separate Fronde configuration and data directory with this as the only account.
-See [Configuration](../reference/configuration.md#accountsname).
+threads prefer Claude, then Codex, then Antigravity. You can choose Antigravity for a
+[new conversation](use-threads.md#choose-the-provider-and-the-model). To try Antigravity
+on its own, use a separate Fronde configuration and data directory with this as the only
+account. See [Configuration](../reference/configuration.md#accountsname).
 
 ```toml
 [accounts.google]
