@@ -1,10 +1,11 @@
+use agent_client_protocol::v1::schema::ContentBlock;
 use fronde_agent::acp::{AgentClient, AgentSpec};
 use fronde_agent::assistant::Connector;
-use fronde_agent::fake::{FakeScript, fake_agent, text_chunk};
+use fronde_agent::fake::{FakeHandle, FakeScript, fake_agent, text_chunk};
 use fronde_hub::config::WebMode;
 use fronde_protocol::{
-    ClientMsg, Entry, Event, Response, ServerMsg, ThreadId, ThreadStatus, ThreadSummary,
-    TurnOutcome,
+    Attachment, ClientMsg, Entry, Event, Response, ServerMsg, ThreadId, ThreadStatus,
+    ThreadSummary, TurnOutcome,
 };
 use futures::{SinkExt, StreamExt};
 use reqwest::header::{
@@ -480,6 +481,7 @@ async fn ws_send_runs_a_turn() {
         ClientMsg::Send {
             text: "Salut".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -494,6 +496,7 @@ async fn ws_send_runs_a_turn() {
             Event::User {
                 text: "Salut".into(),
                 by: None,
+                attachments: Vec::new(),
             },
             Event::Assistant {
                 text: "Bonjour ".into()
@@ -614,6 +617,7 @@ async fn thread_home_refreshes_at_agent_start() {
         ClientMsg::Send {
             text: "Bonjour".into(),
             thread: Some(ThreadId::MAIN),
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -690,6 +694,7 @@ async fn thread_home_refreshes_at_agent_start() {
         ClientMsg::Send {
             text: "Encore".into(),
             thread: Some(ThreadId::MAIN),
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -763,6 +768,7 @@ async fn a_codex_thread_signs_in_on_a_card() {
         ClientMsg::Send {
             text: "Bonjour".into(),
             thread: Some(ThreadId::MAIN),
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -883,6 +889,7 @@ async fn ws_hello_replays_then_streams() {
         ClientMsg::Send {
             text: "Un".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -908,6 +915,7 @@ async fn ws_hello_replays_then_streams() {
         ClientMsg::Send {
             text: "Deux".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -919,6 +927,7 @@ async fn ws_hello_replays_then_streams() {
         Event::User {
             text: "Deux".into(),
             by: None,
+            attachments: Vec::new(),
         }
     );
 
@@ -950,6 +959,7 @@ async fn hub_url_follows_the_listen_address() {
         ClientMsg::Send {
             text: "Un".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -1313,6 +1323,7 @@ async fn hello_names_the_log_before_the_replay() {
         ClientMsg::Send {
             text: "Un".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -1357,6 +1368,7 @@ async fn reconnect_in_the_middle_of_an_answer_gets_the_rest_once() {
         ClientMsg::Send {
             text: "Compte".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -1365,6 +1377,7 @@ async fn reconnect_in_the_middle_of_an_answer_gets_the_rest_once() {
         Event::User {
             text: "Compte".into(),
             by: None,
+            attachments: Vec::new(),
         }
     );
     let seen = next_entry(&mut first).await;
@@ -1445,6 +1458,7 @@ async fn hello_after_a_log_reset_replays_everything() {
         ClientMsg::Send {
             text: "Un".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -1494,6 +1508,7 @@ async fn relative_data_dir_gives_an_absolute_agent_cwd() {
         ClientMsg::Send {
             text: "Salut".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -1635,6 +1650,7 @@ async fn oversized_message_closes_the_socket() {
         ClientMsg::Send {
             text: "x".repeat(60 * 1024),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -1646,6 +1662,7 @@ async fn oversized_message_closes_the_socket() {
     let huge = serde_json::to_string(&ClientMsg::Send {
         text: "x".repeat(100 * 1024),
         thread: None,
+        attachments: Vec::new(),
     })
     .unwrap();
     let _ = timeout(WAIT, socket.send(Message::text(huge)))
@@ -2000,6 +2017,7 @@ async fn answer_over_websocket_reaches_the_waiter() {
         ClientMsg::Send {
             text: "Salut".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -2009,6 +2027,7 @@ async fn answer_over_websocket_reaches_the_waiter() {
         Event::User {
             text: "Salut".into(),
             by: None,
+            attachments: Vec::new(),
         }
     );
     let assistant_token = loop {
@@ -2138,6 +2157,7 @@ async fn permission_card_over_websocket() {
         ClientMsg::Send {
             text: "Mon agenda ?".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -2267,6 +2287,7 @@ async fn turn_end_closes_a_permission_card() {
         ClientMsg::Send {
             text: "Mon agenda ?".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -2385,6 +2406,7 @@ async fn create(socket: &mut Socket, client_id: &str, text: &str) -> ThreadId {
             text: text.into(),
             provider: None,
             model: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -2451,6 +2473,7 @@ async fn create_streams_the_new_thread() {
             Event::User {
                 text: "Range\nle garage".into(),
                 by: None,
+                attachments: Vec::new(),
             },
             Event::Assistant {
                 text: "Bonjour ".into()
@@ -2485,6 +2508,7 @@ async fn create_streams_the_new_thread() {
                 text: text.into(),
                 provider: None,
                 model: None,
+                attachments: Vec::new(),
             },
         )
         .await;
@@ -2498,6 +2522,7 @@ async fn create_streams_the_new_thread() {
             text: "Salut".into(),
             provider: None,
             model: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -2569,6 +2594,7 @@ async fn create_runs_on_the_chosen_provider_and_model() {
         text: "Salut".into(),
         provider: Some(provider.into()),
         model: model.map(str::to_owned),
+        attachments: Vec::new(),
     };
     for (provider, model, reason) in [
         (
@@ -2626,6 +2652,7 @@ async fn switching_threads_replays_the_other_log() {
         ClientMsg::Send {
             text: "Un".into(),
             thread: Some(ThreadId::MAIN),
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -2641,6 +2668,7 @@ async fn switching_threads_replays_the_other_log() {
         Event::User {
             text: "Deux".into(),
             by: None,
+            attachments: Vec::new(),
         }
     );
 
@@ -2650,6 +2678,7 @@ async fn switching_threads_replays_the_other_log() {
         ClientMsg::Send {
             text: "Trois".into(),
             thread: Some(ThreadId::MAIN),
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -2669,6 +2698,7 @@ async fn switching_threads_replays_the_other_log() {
         Event::User {
             text: "Trois".into(),
             by: None,
+            attachments: Vec::new(),
         }
     );
     assert_eq!(replayed.len(), 4);
@@ -2748,6 +2778,7 @@ async fn send_and_stop_on_thread_two() {
         ClientMsg::Send {
             text: "Encore".into(),
             thread: Some(second),
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -2756,6 +2787,7 @@ async fn send_and_stop_on_thread_two() {
         Event::User {
             text: "Encore".into(),
             by: None,
+            attachments: Vec::new(),
         }
     );
     list_until(&mut socket, |threads| {
@@ -2947,6 +2979,7 @@ async fn archived_thread_refuses_send() {
         ClientMsg::Send {
             text: "Encore".into(),
             thread: Some(second),
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -2993,6 +3026,7 @@ async fn unknown_thread_is_refused() {
         ClientMsg::Send {
             text: "Salut".into(),
             thread: Some(unknown),
+            attachments: Vec::new(),
         },
         ClientMsg::Cancel {
             thread: Some(unknown),
@@ -3018,6 +3052,7 @@ async fn unknown_thread_is_refused() {
         ClientMsg::Send {
             text: "Salut".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -3027,6 +3062,7 @@ async fn unknown_thread_is_refused() {
         Event::User {
             text: "Salut".into(),
             by: None,
+            attachments: Vec::new(),
         }
     );
 }
@@ -3079,6 +3115,7 @@ async fn old_page_still_talks_to_the_main_thread() {
             Event::User {
                 text: "salut".into(),
                 by: None,
+                attachments: Vec::new(),
             },
             Event::Assistant {
                 text: "Bonjour ".into()
@@ -3156,6 +3193,7 @@ async fn usage_pushed_on_change() {
         ClientMsg::Send {
             text: "Salut".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -3519,6 +3557,7 @@ async fn a_refused_hello_stops_the_previous_stream() {
         ClientMsg::Send {
             text: "Salut".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -3648,6 +3687,7 @@ async fn report_publishes_to_the_thread_and_requires_sign_in_to_read() {
         ClientMsg::Send {
             text: "Mon budget".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -3660,7 +3700,8 @@ async fn report_publishes_to_the_thread_and_requires_sign_in_to_read() {
         next_entry(&mut socket).await.event,
         Event::User {
             text: "Mon budget".into(),
-            by: None
+            by: None,
+            attachments: Vec::new(),
         }
     );
     assert!(matches!(
@@ -3959,6 +4000,7 @@ async fn proposals_require_approval_and_reach_the_next_home() {
         ClientMsg::Send {
             text: "Hello".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -4028,6 +4070,7 @@ async fn an_agy_thread_signs_in_with_a_secret_card() {
             ClientMsg::Send {
                 text: "Bonjour".into(),
                 thread: Some(ThreadId::MAIN),
+                attachments: Vec::new(),
             },
         )
         .await;
@@ -4083,4 +4126,260 @@ async fn an_agy_thread_signs_in_with_a_secret_card() {
         fs::read_to_string(credential).unwrap().trim(),
         "fake-credential"
     );
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+const SVG: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>x()</script></svg>";
+
+async fn upload(
+    addr: SocketAddr,
+    cookie: Option<&str>,
+    origin: Option<&str>,
+    name: &str,
+    bytes: &[u8],
+) -> reqwest::Response {
+    let mut request = client()
+        .post(format!("http://{addr}/ws/attachments?name={name}"))
+        .body(bytes.to_vec());
+    if let Some(cookie) = cookie {
+        request = request.header(COOKIE, cookie);
+    }
+    if let Some(origin) = origin {
+        request = request.header(ORIGIN, origin);
+    }
+    timeout(WAIT, request.send()).await.unwrap().unwrap()
+}
+
+/// Uploads `bytes` as the page does: the file the server kept.
+async fn attach(addr: SocketAddr, cookie: &str, name: &str, bytes: &[u8]) -> Attachment {
+    let origin = format!("http://{addr}");
+    let response = upload(addr, Some(cookie), Some(&origin), name, bytes).await;
+    assert_eq!(response.status(), 201);
+    serde_json::from_slice(&response.bytes().await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn uploads_are_the_signed_in_owners_and_capped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(dir.path(), true);
+    config.web.as_mut().unwrap().attachment_size = 100;
+    let (connector, _) = fake_connector();
+    let addr = start_with(config, connector, &site(dir.path())).await;
+    let cookie = sign_in(addr).await;
+    let origin = format!("http://{addr}");
+    for (cookie, origin, status) in [
+        (None, Some(origin.as_str()), 401),
+        (Some(FORGED), Some(origin.as_str()), 401),
+        (Some(cookie.as_str()), None, 403),
+        (Some(cookie.as_str()), Some("http://evil.example"), 403),
+    ] {
+        let response = upload(addr, cookie, origin, "a", b"x").await;
+        assert_eq!(response.status(), status, "{cookie:?} {origin:?}");
+    }
+    let large = upload(addr, Some(&cookie), Some(&origin), "a", &[0; 101]).await;
+    assert_eq!(large.status(), 413);
+    // A body of unknown length is cut as it comes.
+    let chunks = futures::stream::iter([0, 1].map(|_| Ok::<_, std::io::Error>(vec![0; 80])));
+    let request = client()
+        .post(format!("http://{addr}/ws/attachments?name=a"))
+        .header(COOKIE, &cookie)
+        .header(ORIGIN, &origin)
+        .body(reqwest::Body::wrap_stream(chunks))
+        .send();
+    let streamed = timeout(WAIT, request).await.unwrap().unwrap();
+    assert_eq!(streamed.status(), 413);
+    let kept = attach(addr, &cookie, "..%2F..%2Fphoto%20%C3%A9t%C3%A9.txt", PNG).await;
+    assert_eq!(kept.name, "photo été.txt");
+    assert_eq!(kept.media_type, "image/png");
+    assert_eq!(kept.size, PNG.len() as u64);
+    let stored = std::fs::read_dir(dir.path().join("data/attachments")).unwrap();
+    assert_eq!(stored.count(), 1);
+}
+
+#[tokio::test]
+async fn only_images_open_in_the_page_and_nothing_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (addr, _) = start(dir.path()).await;
+    let cookie = sign_in(addr).await;
+    let image = attach(addr, &cookie, "shot.png", PNG).await;
+    let svg = attach(addr, &cookie, "drawing.png", SVG).await;
+    for (file, media_type, shown, bytes) in [
+        (
+            &image,
+            "image/png",
+            "inline; filename*=UTF-8''shot%2Epng",
+            PNG,
+        ),
+        (
+            &svg,
+            "application/octet-stream",
+            "attachment; filename*=UTF-8''drawing%2Epng",
+            SVG,
+        ),
+    ] {
+        let path = format!("/ws/attachments/{}", file.id);
+        assert_eq!(get(addr, &path, None).await.status(), 401);
+        assert_eq!(get(addr, &path, Some(FORGED)).await.status(), 401);
+        let response = get(addr, &path, Some(&cookie)).await;
+        assert_eq!(response.status(), 200);
+        let header = |name: &str| response.headers()[name].to_str().unwrap().to_owned();
+        assert_eq!(header("content-type"), media_type);
+        assert_eq!(header("content-disposition"), shown);
+        assert_eq!(header("x-content-type-options"), "nosniff");
+        assert_eq!(
+            header("content-security-policy"),
+            "default-src 'none'; frame-ancestors 'none'"
+        );
+        assert_eq!(response.bytes().await.unwrap(), bytes);
+    }
+    for unknown in ["0".repeat(32), "..%2Ffronde.db".to_owned()] {
+        let path = format!("/ws/attachments/{unknown}");
+        assert_eq!(get(addr, &path, Some(&cookie)).await.status(), 404);
+    }
+}
+
+/// A connector whose agents take images when `images`, with the handle of each agent started.
+fn recording_connector(images: bool) -> (Connector, Arc<Mutex<Vec<FakeHandle>>>) {
+    let handles = Arc::new(Mutex::new(Vec::new()));
+    let connector: Connector = Arc::new({
+        let handles = handles.clone();
+        move |spec: &AgentSpec, resume, events| {
+            let (spec, handles) = (spec.clone(), handles.clone());
+            Box::pin(async move {
+                let (transport, handle) = fake_agent(FakeScript {
+                    images,
+                    ..FakeScript::default()
+                });
+                handles.lock().unwrap().push(handle);
+                AgentClient::connect(transport, &spec, resume, events).await
+            })
+        }
+    });
+    (connector, handles)
+}
+
+#[tokio::test]
+async fn a_message_carries_its_files_to_the_log_and_the_agent() {
+    for images in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, handles) = recording_connector(images);
+        let addr = start_with(config(dir.path(), true), connector, &site(dir.path())).await;
+        let cookie = sign_in(addr).await;
+        let image = attach(addr, &cookie, "shot.png", PNG).await;
+        let drawing = attach(addr, &cookie, "drawing.svg", SVG).await;
+        let mut socket = open_chat(addr, &cookie).await;
+        hello(&mut socket, 0, None).await;
+        let send = ClientMsg::Send {
+            text: "Regarde".into(),
+            thread: None,
+            attachments: vec![image.id.clone(), drawing.id.clone()],
+        };
+        say(&mut socket, send.clone()).await;
+        let events = events_of(until_turn_ended(&mut socket).await);
+        assert_eq!(
+            events[0],
+            Event::User {
+                text: "Regarde".into(),
+                by: None,
+                attachments: vec![image.clone(), drawing.clone()],
+            }
+        );
+
+        let record = handles.lock().unwrap()[0].record();
+        let blocks = &record.blocks[0];
+        let inline = blocks
+            .iter()
+            .filter(|block| matches!(block, ContentBlock::Image(_)))
+            .count();
+        let linked: Vec<&str> = blocks
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::ResourceLink(link) => Some(link.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(matches!(&blocks[0], ContentBlock::Text(text) if text.text == "Regarde"));
+        let directory = dir.path().join("data/agent-attachments");
+        let svg = directory.join(format!("{}.svg", drawing.id));
+        assert!(record.prompts[0].contains(&svg.display().to_string()));
+        assert_eq!(std::fs::read(&svg).unwrap(), SVG);
+        if images {
+            assert_eq!(inline, 1, "{blocks:?}");
+            assert_eq!(linked, ["drawing.svg"]);
+        } else {
+            assert_eq!(inline, 0, "{blocks:?}");
+            assert_eq!(linked, ["shot.png", "drawing.svg"]);
+        }
+
+        // Sent already: refused, nothing logged, nothing told to the agent.
+        say(&mut socket, send).await;
+        let (_, _, reason) = next_thread_refusal(&mut socket).await;
+        assert!(reason.contains("pièce jointe"), "{reason}");
+        assert_eq!(handles.lock().unwrap()[0].record().prompts.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn files_alone_start_a_thread_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (connector, handles) = recording_connector(false);
+    let addr = start_with(config(dir.path(), true), connector, &site(dir.path())).await;
+    let cookie = sign_in(addr).await;
+    let file = attach(addr, &cookie, "Devis.pdf", b"%PDF-1.7\n").await;
+    let mut socket = open_chat(addr, &cookie).await;
+    hello_thread(&mut socket, ThreadId::MAIN, 0, None).await;
+    let message = |client_id: &str, id: &str| ClientMsg::Create {
+        client_id: client_id.into(),
+        text: String::new(),
+        provider: None,
+        model: None,
+        attachments: vec![id.to_owned()],
+    };
+    // An unknown file makes no thread.
+    say(&mut socket, message("c0", &"0".repeat(32))).await;
+    let (_, client_id, _) = next_thread_refusal(&mut socket).await;
+    assert_eq!(client_id.as_deref(), Some("c0"));
+
+    say(&mut socket, message("c1", &file.id)).await;
+    // The new thread and the lists come in either order.
+    let (mut made, mut titled) = (None, false);
+    let thread = loop {
+        match next_message(&mut socket).await {
+            ServerMsg::Created { thread, .. } => made = Some(thread),
+            ServerMsg::Threads { threads, .. } => {
+                titled |= threads.iter().any(|t| t.title == "Devis.pdf");
+            }
+            ServerMsg::Entry(_) => {}
+            other => panic!("expected the new thread, got {other:?}"),
+        }
+        if let Some(thread) = made
+            && titled
+        {
+            break thread;
+        }
+    };
+    // A retry after a lost reply gets the thread made, and sends nothing again.
+    say(&mut socket, message("c1", &file.id)).await;
+    loop {
+        match next_message(&mut socket).await {
+            ServerMsg::Created { thread: again, .. } => {
+                assert_eq!(again, thread);
+                break;
+            }
+            ServerMsg::Threads { .. } | ServerMsg::Entry(_) => {}
+            other => panic!("expected the same thread, got {other:?}"),
+        }
+    }
+    hello_thread(&mut socket, thread, 0, None).await;
+    let events = events_of(until_turn_ended(&mut socket).await);
+    let sent = events
+        .iter()
+        .filter(|event| matches!(event, Event::User { .. }))
+        .count();
+    assert_eq!(sent, 1);
+    let prompt = handles.lock().unwrap()[0].record().prompts[0].clone();
+    let linked = dir
+        .path()
+        .join(format!("data/threads/{thread}/attachments/{}.pdf", file.id));
+    assert!(prompt.contains(&linked.display().to_string()), "{prompt}");
 }

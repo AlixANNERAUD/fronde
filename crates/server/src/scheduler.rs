@@ -135,6 +135,7 @@ mod tests {
                 read_only_workspace: false,
                 home: main.home,
                 write: Vec::new(),
+                read: Vec::new(),
                 hub_url: "http://127.0.0.1:1/mcp".into(),
                 hub_token: SecretString::from(String::new()),
                 oauth_token: None,

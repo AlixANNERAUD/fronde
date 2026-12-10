@@ -263,6 +263,7 @@ mod tests {
         Event::User {
             text: text.into(),
             by: None,
+            attachments: Vec::new(),
         }
     }
 

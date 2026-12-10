@@ -426,6 +426,7 @@ async fn assistant_token_never_appears() {
         ClientMsg::Send {
             text: "Salut".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     ] {
         send_text(&mut socket, serde_json::to_string(&message).unwrap()).await;
@@ -574,6 +575,7 @@ async fn every_threads_token_never_appears() {
         usage: None,
         account: Some("claude".into()),
         write: Vec::new(),
+        read: Vec::new(),
     };
     let threads = Threads::open(db.clone(), &data, spec, connector)
         .await
@@ -770,6 +772,7 @@ async fn secret_answer_never_appears() {
         ClientMsg::Send {
             text: "Salut".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     ] {
         send_text(&mut socket, serde_json::to_string(&message).unwrap()).await;

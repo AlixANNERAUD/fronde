@@ -7,6 +7,7 @@
 //! [`Delegation::NoSuchThread`], so that an agent learns nothing of the threads it did not
 //! start. The caller is always the thread whose token the hub's gate saw, never an argument.
 
+use crate::attachments::Picked;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1256,12 +1257,21 @@ impl Threads {
         };
         let sent = match self.opened(row.id).await {
             Ok(assistant) => assistant
-                .try_send_with(child.task, Some(parent_row.title.clone()), origin, work)
+                .try_send_with(
+                    child.task,
+                    Some(parent_row.title.clone()),
+                    origin,
+                    work,
+                    Picked::default(),
+                )
                 .await
                 .map_err(|refused| match refused {
                     Refused::Busy => anyhow::Error::new(Delegation::Busy),
                     Refused::Archived => anyhow::Error::new(Delegation::Archived),
                     Refused::TeamFollowUp => anyhow::Error::new(Delegation::TeamFollowUp),
+                    Refused::Files | Refused::FilesFailed => {
+                        anyhow::anyhow!("a sub-agent's task carries no file")
+                    }
                 }),
             Err(error) => Err(error),
         };
@@ -1374,6 +1384,9 @@ impl Threads {
             Err(Refused::Busy) => bail!(Delegation::Busy),
             Err(Refused::Archived) => bail!(Delegation::Archived),
             Err(Refused::TeamFollowUp) => bail!(Delegation::TeamFollowUp),
+            Err(Refused::Files | Refused::FilesFailed) => {
+                bail!("a message to a sub-agent carries no file")
+            }
         }
     }
 
@@ -1979,6 +1992,7 @@ mod tests {
         let user = |text: &str| Event::User {
             text: text.into(),
             by: None,
+            attachments: Vec::new(),
         };
         let entries = vec![
             entry(1, user("Tâche")),

@@ -395,6 +395,7 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
         ClientMsg::Send {
             text: "Bonjour".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -409,6 +410,26 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
         }
     }
     assert_eq!(said, "Bonjour maman !");
+
+    // A file goes to the machine and comes back, larger than one HTTP/2 window.
+    let bytes = vec![7u8; 3 << 20];
+    let uploaded = client()
+        .post(format!("http://{address}/ws/attachments?name=big.bin"))
+        .header(HOST, &host)
+        .header("origin", format!("http://{host}"))
+        .header(COOKIE, &cookies)
+        .body(bytes.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(uploaded.status(), StatusCode::CREATED);
+    let kept: Value = serde_json::from_slice(&uploaded.bytes().await.unwrap()).unwrap();
+    let path = format!("/ws/attachments/{}", kept["id"].as_str().unwrap());
+    let back = machine.get(&path, Some(&cookies)).await;
+    assert_eq!(back.bytes().await.unwrap(), bytes);
+    // It is the machine's file, not this node's.
+    let local = get(address, &path, Some(&session)).await;
+    assert_eq!(local.status(), StatusCode::NOT_FOUND);
 
     // The page of one origin opens no socket on the other.
     let local = format!("http://{address}");

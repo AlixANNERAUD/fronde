@@ -312,6 +312,7 @@ only the hub: `/health` and `/mcp`.
 | `auth` | `"none"` | none | Turns signing in off. Accepted only while `[server] listen` is a loopback address, and refused beside `password`. Fronde then answers only requests for `localhost` or a loopback address, and warns at each start: every user and every process of this machine can use the chat and answer its cards. |
 | `secure_cookie` | boolean | `false` | Mark the sign-in cookie `Secure`. Set it to `true` when the page is served over https. |
 | `mode` | `"developer"` or `"simple"` | `"developer"` | What the web interface shows. `"simple"` shows one conversation and its cards, see [Use the simple mode](../how-to/use-simple-mode.md). It changes nothing in what Fronde or its agents do. |
+| `attachment_size` | size | `"20M"` | The most bytes one [file sent with a message](../how-to/send-files.md) may have: a number with an optional `K`, `M`, `G` or `T` (powers of 1024). `"none"` is refused. |
 
 ```toml
 [web]

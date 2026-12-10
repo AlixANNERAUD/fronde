@@ -14,6 +14,7 @@
 - [Use the simple mode](how-to/use-simple-mode.md)
 - [Read reports](how-to/read-reports.md)
 - [Use several conversations](how-to/use-threads.md)
+- [Send images and files](how-to/send-files.md)
 - [Set up a recurring task](how-to/set-up-a-recurring-task.md)
 - [Run in Docker](how-to/run-in-docker.md)
 - [Run as a systemd service](how-to/run-as-a-service.md)

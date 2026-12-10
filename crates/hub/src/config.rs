@@ -549,6 +549,25 @@ pub struct WebConfig {
     /// What the web interface shows the user.
     #[serde(default)]
     pub mode: WebMode,
+    /// The most bytes one file sent with a chat message may have.
+    #[serde(
+        default = "default_attachment_size",
+        deserialize_with = "attachment_size"
+    )]
+    pub attachment_size: u64,
+}
+
+/// `[web] attachment_size` when it is not set.
+const DEFAULT_ATTACHMENT_SIZE: u64 = 20 << 20;
+
+fn default_attachment_size() -> u64 {
+    DEFAULT_ATTACHMENT_SIZE
+}
+
+fn attachment_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    size_limit(d, "attachment_size")?.ok_or_else(|| {
+        serde::de::Error::custom("attachment_size: give a size such as \"20M\": it cannot be none")
+    })
 }
 
 /// `[web] mode`: which parts of the web interface show. It changes nothing in what Fronde does.

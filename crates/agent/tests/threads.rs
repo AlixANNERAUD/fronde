@@ -45,6 +45,7 @@ fn spec() -> AgentSpec {
         usage: None,
         account: Some("claude".into()),
         write: Vec::new(),
+        read: Vec::new(),
     }
 }
 
@@ -104,6 +105,7 @@ fn user(text: &str) -> Event {
     Event::User {
         text: text.into(),
         by: None,
+        attachments: Vec::new(),
     }
 }
 
@@ -1143,7 +1145,13 @@ async fn create_from_chat_titles_and_retries() {
     let threads = open(dir.path(), connector).await;
     let mut changes = threads.changes();
     let (row, fresh) = threads
-        .create_from_chat("c1", "Range\nle garage\u{202E} demain", None, None)
+        .create_from_chat(
+            "c1",
+            "Range\nle garage\u{202E} demain",
+            None,
+            None,
+            &Default::default(),
+        )
         .await
         .unwrap();
     assert!(fresh);
@@ -1153,7 +1161,7 @@ async fn create_from_chat_titles_and_retries() {
     changes.mark_unchanged();
 
     let (again, fresh) = threads
-        .create_from_chat("c1", "Range le garage", None, None)
+        .create_from_chat("c1", "Range le garage", None, None, &Default::default())
         .await
         .unwrap();
     assert!(!fresh);
@@ -1162,7 +1170,7 @@ async fn create_from_chat_titles_and_retries() {
     // Once archived, the id may start a new thread.
     threads.set_archived(row.id, true).await.unwrap();
     let (other, fresh) = threads
-        .create_from_chat("c1", "Encore", None, None)
+        .create_from_chat("c1", "Encore", None, None, &Default::default())
         .await
         .unwrap();
     assert!(fresh);
@@ -1211,7 +1219,7 @@ async fn create_from_chat_takes_a_provider_and_model() {
 
     let refused = async |provider, model| {
         threads
-            .create_from_chat("c1", "Salut", provider, model)
+            .create_from_chat("c1", "Salut", provider, model, &Default::default())
             .await
             .unwrap_err()
             .to_string()
@@ -1233,13 +1241,13 @@ async fn create_from_chat_takes_a_provider_and_model() {
     assert_eq!(threads.list(true).await.unwrap().len(), 1);
 
     let (row, _) = threads
-        .create_from_chat("c1", "Salut", Some("agy"), None)
+        .create_from_chat("c1", "Salut", Some("agy"), None, &Default::default())
         .await
         .unwrap();
     assert_eq!((row.provider.as_str(), row.model), ("agy", None));
     // A retry gets the thread made, whatever it asks.
     let (again, fresh) = threads
-        .create_from_chat("c1", "Salut", Some("gemini"), None)
+        .create_from_chat("c1", "Salut", Some("gemini"), None, &Default::default())
         .await
         .unwrap();
     assert_eq!((again.id, fresh), (row.id, false));
@@ -1252,14 +1260,26 @@ async fn create_from_chat_takes_a_provider_and_model() {
     assert_eq!(choices[0].models.len(), FAKE_MODELS.len());
     assert!(
         threads
-            .create_from_chat("c2", "Salut", Some("claude"), Some("fake-huge"))
+            .create_from_chat(
+                "c2",
+                "Salut",
+                Some("claude"),
+                Some("fake-huge"),
+                &Default::default()
+            )
             .await
             .unwrap_err()
             .to_string()
             .starts_with("Claude ne propose pas ce modèle")
     );
     let (row, fresh) = threads
-        .create_from_chat("c2", "Salut", Some("claude"), Some(FAKE_MODELS[1]))
+        .create_from_chat(
+            "c2",
+            "Salut",
+            Some("claude"),
+            Some(FAKE_MODELS[1]),
+            &Default::default(),
+        )
         .await
         .unwrap();
     assert!(fresh);
@@ -2317,6 +2337,7 @@ async fn an_interrupted_sub_agent_tells_its_parent_once() {
         log.append(Event::User {
             text: "Mesure la porte".into(),
             by: Some("Fronde".into()),
+            attachments: Vec::new(),
         })
         .await
         .unwrap();

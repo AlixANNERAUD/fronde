@@ -236,6 +236,10 @@ impl Confine {
             for dir in [&spec.home].into_iter().chain(&spec.write) {
                 push(&mut sandbox.write, write_grant(dir, &self.protected)?);
             }
+            // Checked as a write grant is: neither may hold what the agent must not reach.
+            for dir in &spec.read {
+                push(&mut sandbox.read, write_grant(dir, &self.protected)?);
+            }
             // Landlock rules add up: a write grant on the workspace, inside it or around it
             // would make a read-only workspace writable.
             if spec.read_only_workspace
@@ -1075,6 +1079,7 @@ mod tests {
             usage: None,
             account: Some("claude".into()),
             write: Vec::new(),
+            read: Vec::new(),
         }
     }
 
@@ -1232,6 +1237,27 @@ mod tests {
         assert!(sandbox.read.contains(&workspace));
         assert!(!sandbox.write.contains(&workspace));
         assert!(sandbox.write.contains(&spec.home.canonicalize().unwrap()));
+    }
+
+    /// The files sent to a thread: its agent reads them and cannot change them.
+    #[test]
+    fn the_files_sent_to_a_thread_are_read_only() {
+        let data = data();
+        let files = data.path().join("agent-attachments");
+        std::fs::create_dir_all(&files).unwrap();
+        let spec = AgentSpec {
+            read: vec![files.clone()],
+            ..spec(&data, Vec::new())
+        };
+        let sandbox = confine(true)
+            .command(&spec)
+            .unwrap()
+            .policy
+            .sandbox
+            .unwrap();
+        let files = files.canonicalize().unwrap();
+        assert!(sandbox.read.contains(&files));
+        assert!(!sandbox.write.contains(&files));
     }
 
     #[test]

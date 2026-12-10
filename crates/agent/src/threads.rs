@@ -40,6 +40,7 @@ pub use fronde_protocol::ThreadId;
 
 use crate::acp::{AgentSpec, Model, OauthToken};
 use crate::assistant::{self, Assistant, Connector, Shared, TOPIC};
+use crate::attachments::{Attachments, Picked};
 use crate::log::{Event, TurnOutcome, new_log_id, new_stream};
 use crate::provider::Provider;
 use crate::sign_in::SignIn;
@@ -168,26 +169,33 @@ pub fn topic_of(id: ThreadId) -> String {
 }
 
 /// A thread's agent's directories: its working directory and its home (with its `TMPDIR`,
-/// `tmp`). The only ones of the data directory its sandbox lets it read and write.
+/// `tmp`), the only ones of the data directory its sandbox lets it write, and the directory of
+/// the files sent to it, which it only reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadDirs {
     pub work: PathBuf,
     pub home: PathBuf,
+    /// The files the owner sent to the thread that its agent reads by path
+    /// ([`attachments`](crate::attachments)). The agent may read it, not write it.
+    pub attachments: PathBuf,
 }
 
 /// Thread `id`'s directories in `data_dir`: `agent` and `home` for the main thread, as before
-/// threads; `threads/<id>/work` and `threads/<id>/home` for the others.
+/// threads, and `agent-attachments`; `threads/<id>/work`, `home` and `attachments` for the
+/// others.
 pub fn thread_dirs(data_dir: &Path, id: ThreadId) -> ThreadDirs {
     if id == ThreadId::MAIN {
         return ThreadDirs {
             work: data_dir.join("agent"),
             home: data_dir.join("home"),
+            attachments: data_dir.join("agent-attachments"),
         };
     }
     let thread = data_dir.join("threads").join(id.to_string());
     ThreadDirs {
         work: thread.join("work"),
         home: thread.join("home"),
+        attachments: thread.join("attachments"),
     }
 }
 
@@ -372,27 +380,30 @@ struct Tail {
     at: Option<DateTime<Utc>>,
 }
 
-/// `base` bound for one thread: its directories (the base's when `dirs` is none, the main
-/// thread's) and its system prompt, a sub-agent's own or the base's. It holds no token and no
+/// `base` bound for one thread: its working directory and home (the base's when `dirs` is none,
+/// the main thread's), the directory of the files sent to it in `data_dir`, and its system
+/// prompt, a sub-agent's own or the base's. It holds no token and no
 /// account: its [`Signer`] resolves them at each start.
 fn bound_spec(
     base: &AgentSpec,
     id: ThreadId,
     sub_agent: bool,
     dirs: Option<ThreadDirs>,
+    data_dir: &Path,
 ) -> AgentSpec {
     let system_prompt = match sub_agent {
         true => children::SYSTEM_PROMPT.to_owned(),
         false => base.system_prompt.clone(),
     };
     let (cwd, home) = match dirs {
-        Some(ThreadDirs { work, home }) => (work, home),
+        Some(ThreadDirs { work, home, .. }) => (work, home),
         None => (base.cwd.clone(), base.home.clone()),
     };
     AgentSpec {
         thread: id,
         cwd,
         home,
+        read: vec![thread_dirs(data_dir, id).attachments],
         system_prompt,
         oauth_token: None,
         account: None,
@@ -714,6 +725,8 @@ pub(crate) type Registry = Arc<OnceLock<Weak<Threads>>>;
 pub struct Threads {
     db: DatabaseConnection,
     data_dir: PathBuf,
+    /// The files owners send with messages.
+    attachments: Attachments,
     /// The main thread's agent spec; another thread's differs by its directories.
     spec: AgentSpec,
     connector: Connector,
@@ -840,13 +853,14 @@ impl Threads {
         }
         let main_base =
             provider_spec(&spec, &accounts, &main_row.provider).unwrap_or_else(|| spec.clone());
-        let main_spec = bound_spec(&main_base, ThreadId::MAIN, false, None);
+        let main_spec = bound_spec(&main_base, ThreadId::MAIN, false, None, data_dir);
         let main_signer = Signer {
             accounts: accounts.clone(),
             provider: main_row.provider,
             chosen: Mutex::new(main_row.account),
         };
         let tokens = Tokens::new();
+        let attachments = Attachments::new(db.clone(), data_dir);
         let pool = Pool::new(budget);
         let changes = Changes::new();
         let handoff = Arc::new(Handoff::default());
@@ -861,6 +875,7 @@ impl Threads {
             registry: registry.clone(),
             limits: budget.limits,
             team_follow_up: false,
+            attachments: attachments.clone(),
         };
         let (main, _) = Assistant::open(
             ThreadId::MAIN,
@@ -879,6 +894,7 @@ impl Threads {
         let threads = Arc::new(Self {
             db,
             data_dir: data_dir.to_path_buf(),
+            attachments,
             spec,
             connector,
             tokens,
@@ -932,6 +948,11 @@ impl Threads {
             .all(&self.db)
             .await?;
         Ok(parents.into_iter().flatten().map(ThreadId).collect())
+    }
+
+    /// The files owners send with messages.
+    pub fn attachments(&self) -> &Attachments {
+        &self.attachments
     }
 
     /// The main thread's assistant.
@@ -1004,6 +1025,7 @@ impl Threads {
             registry: self.registry.clone(),
             limits: self.limits(),
             team_follow_up: row.team_workspace.is_some(),
+            attachments: self.attachments.clone(),
         };
         // Only a thread's sub-agent wakes its parent.
         let parent = match row.started_by {
@@ -1079,7 +1101,13 @@ impl Threads {
             }
             dirs
         });
-        Some(bound_spec(&base, row.id, row.parent.is_some(), dirs))
+        Some(bound_spec(
+            &base,
+            row.id,
+            row.parent.is_some(),
+            dirs,
+            &self.data_dir,
+        ))
     }
 
     /// The providers a thread may run on: the base spec's first, then the others added.
@@ -1168,13 +1196,17 @@ impl Threads {
     /// [`ClientMsg::Create`](fronde_protocol::ClientMsg::Create) `client_id` asks for, on
     /// `provider` and `model` ([`Threads::choices`]). When that `client_id` already made a
     /// thread not archived (a retry after a lost reply), that thread, and `false`: its first
-    /// message was sent already. A provider or model it cannot run on is a [`Refusal`].
+    /// message was sent already. A provider or model it cannot run on is a [`Refusal`], and a
+    /// file of `files` that cannot go with the message an
+    /// [`Unavailable`](crate::attachments::Unavailable). A message with no text titles the
+    /// thread after its first file.
     pub async fn create_from_chat(
         &self,
         client_id: &str,
         text: &str,
         provider: Option<&str>,
         model: Option<&str>,
+        files: &Picked,
     ) -> anyhow::Result<(ThreadRow, bool)> {
         // Read before the transaction, which holds the write lock; a retry ignores it.
         let checked = self.check_choice(provider, model).await;
@@ -1189,7 +1221,12 @@ impl Threads {
             return Ok((ThreadRow::from_model(earlier)?, false));
         }
         checked?;
-        let title = fronde_protocol::first_title(text);
+        // Checked before the thread is made: refused files leave no empty thread.
+        let files = self.attachments.check(&transaction, files).await?;
+        let title = match files.first() {
+            Some(file) if text.trim().is_empty() => fronde_protocol::first_title(&file.name),
+            _ => fronde_protocol::first_title(text),
+        };
         let mut row = self
             .insert(
                 &transaction,
@@ -1738,7 +1775,7 @@ fn move_aside_leftover(data_dir: &Path, id: ThreadId) -> anyhow::Result<()> {
 }
 
 /// Creates the main thread's stream and row in one transaction when they are missing.
-async fn ensure_main(db: &DatabaseConnection, provider: &str) -> anyhow::Result<()> {
+pub(crate) async fn ensure_main(db: &DatabaseConnection, provider: &str) -> anyhow::Result<()> {
     let transaction = fronde_db::begin_write(db).await?;
     if streams::Entity::find_by_id(TOPIC)
         .one(&transaction)

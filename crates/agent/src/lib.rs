@@ -6,6 +6,7 @@ pub const TESTING: bool = cfg!(feature = "testing");
 
 pub mod acp;
 pub mod assistant;
+pub mod attachments;
 pub mod confine;
 pub mod elicitation;
 #[cfg(feature = "testing")]

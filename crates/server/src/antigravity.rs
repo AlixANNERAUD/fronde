@@ -582,6 +582,7 @@ mod tests {
             cwd: data.path().join("work"),
             home: data.path().join("thread-home"),
             write: Vec::new(),
+            read: Vec::new(),
             hub_url: "http://127.0.0.1:8484/mcp".into(),
             hub_token: "hub-token".into(),
             oauth_token: None,

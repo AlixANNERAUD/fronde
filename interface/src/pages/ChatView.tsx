@@ -13,18 +13,28 @@ import { RowView, UserBubble } from "../components/Rows";
 import { Renamer, ThreadMenu } from "../components/ThreadList";
 import { UsageMeter } from "../components/UsageMeter";
 import type { Chat } from "../model/chat";
+import { DraftFiles } from "../model/files";
 import { agentLabel, chosen, type Choice } from "../model/choice";
 import { trayCount, trayHeading, type Tray } from "../model/tray";
 import type { Usage } from "../model/usage";
 import type { Send } from "../page";
-import { MAIN_THREAD, type ProviderChoice, type ThreadId, type ThreadSummary } from "../protocol/generated";
+import {
+  MAIN_THREAD,
+  type Attachment,
+  type ProviderChoice,
+  type ThreadId,
+  type ThreadSummary,
+} from "../protocol/generated";
 import type { Status } from "../session";
+import { upload } from "../upload";
 
 const HOME = { view: "thread", id: MAIN_THREAD } as const;
 
 /** What the page keeps of each chat while it shows another; `undefined` is a new thread's. */
 export type Kept = {
   drafts: Map<ThreadId | undefined, string>;
+  /** The files of each chat's draft. */
+  files: Map<ThreadId | undefined, DraftFiles>;
   scrolls: Map<ThreadId, number>;
   /** What the new thread being written is to run on. */
   choice?: Choice;
@@ -37,7 +47,11 @@ type Props = {
   status: Status;
   send: Send;
   /** Starts a thread with its first message. */
-  create: (text: string, choice: Choice) => boolean;
+  create: (text: string, choice: Choice, files: Attachment[]) => boolean;
+  /** The most bytes one attached file may have, once the server said it. */
+  fileLimit: number | undefined;
+  /** The files of the first message of the thread being made. */
+  creatingFiles: Attachment[];
   /** The first message of the thread being made. */
   creatingText: string | undefined;
   /** What a new thread may run on. */
@@ -66,11 +80,16 @@ export function ChatView(props: Props) {
     setChoice(next);
   };
   // A message that went out leaves the next new thread on the default.
-  const start = (text: string) => {
-    const sent = props.create(text, chosen(props.providers, choice));
+  const start = (text: string, attached: Attachment[]) => {
+    const sent = props.create(text, chosen(props.providers, choice), attached);
     if (sent) kept.choice = undefined;
     return sent;
   };
+  let files = kept.files.get(id);
+  if (!files) {
+    files = new DraftFiles(upload);
+    kept.files.set(id, files);
+  }
   const open = status === "open";
   const fresh = id === undefined;
   const archived = summary?.archived ?? false;
@@ -201,7 +220,7 @@ export function ChatView(props: Props) {
           )}
           {pending !== undefined && (
             <li key="pending" className="flex flex-col gap-1">
-              <UserBubble text={pending} by={undefined} />
+              <UserBubble text={pending} by={undefined} attachments={props.creatingFiles} />
               <p role="status" className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
                 <Spinner className="size-3" />
                 Création de la conversation…
@@ -240,7 +259,18 @@ export function ChatView(props: Props) {
               placeholder={fresh ? "Écris le premier message…" : "Écris à Fronde…"}
               draft={kept.drafts.get(id) ?? ""}
               onDraft={(text) => kept.drafts.set(id, text)}
-              onSubmit={(text) => (fresh ? start(text) : send({ type: "send", text, thread: id }))}
+              files={files}
+              fileLimit={props.fileLimit}
+              onSubmit={(text, attached) =>
+                fresh
+                  ? start(text, attached)
+                  : send({
+                      type: "send",
+                      text,
+                      thread: id,
+                      ...(attached.length > 0 && { attachments: attached.map((file) => file.id) }),
+                    })
+              }
               onStop={() => send({ type: "cancel", thread: id })}
             />
           </>

@@ -4,6 +4,7 @@ use crate::acp::{
     AgentClient, AgentEvent, AgentSpec, ElicitationAsk, Failure, PermissionAsk, Reply, TurnEnd,
     Unanswered,
 };
+use crate::attachments::{self, Attachments, Picked};
 use crate::confine::Confine;
 use crate::elicitation;
 use crate::log::{ConversationLog, Event, ToolState, TurnOutcome};
@@ -23,7 +24,7 @@ use chrono::{DateTime, Utc};
 use fronde_db::DatabaseConnection;
 use fronde_protocol::usage::Background;
 use fronde_protocol::{
-    Card, HoldReason, Outcome, PermissionKind, RequestId, ThreadStatus, WokenBy,
+    Attachment, Card, HoldReason, Outcome, PermissionKind, RequestId, ThreadStatus, WokenBy,
 };
 use fronde_requests::{Ask, Caller, LateAnswer, Requests, Resolution, Saved, Waiter};
 use futures::future::BoxFuture;
@@ -112,6 +113,8 @@ pub(crate) struct Shared {
     /// What threads may do with sub-agents: the wake budget and the wake turns' time cap.
     pub(crate) limits: Limits,
     pub(crate) team_follow_up: bool,
+    /// The files owners send with messages.
+    pub(crate) attachments: Attachments,
 }
 
 pub struct Assistant {
@@ -132,6 +135,7 @@ pub struct Assistant {
     /// The thread's starter: a user's thread may take the pool's last slot.
     started_by: StartedBy,
     team_follow_up: bool,
+    attachments: Attachments,
     /// A scheduled run, or a sub-agent of one.
     scheduled: bool,
     log: ConversationLog,
@@ -219,6 +223,10 @@ pub enum Refused {
     Archived,
     /// The follow-up shares the original task's workspace and runs only once.
     TeamFollowUp,
+    /// A file of the message cannot go with it: see [`attachments::Unavailable`].
+    Files,
+    /// The files of the message could not be read or given to it.
+    FilesFailed,
 }
 
 struct Turn {
@@ -248,6 +256,8 @@ struct Start {
     after: u64,
     /// What the agent is told.
     prompt: String,
+    /// The files that go with it.
+    files: Vec<Attachment>,
     /// A wake's: its `Woken` is logged before the prompt goes out, and it is held if the
     /// prompt never goes out.
     wake: Option<Wake>,
@@ -324,6 +334,7 @@ impl Assistant {
             registry,
             limits,
             team_follow_up,
+            attachments,
         } = shared;
         let log = ConversationLog::open(&db, &topic).await?;
         let assistant = Arc::new(Self {
@@ -336,6 +347,7 @@ impl Assistant {
             pool,
             started_by,
             team_follow_up,
+            attachments,
             scheduled,
             log,
             db,
@@ -580,8 +592,20 @@ impl Assistant {
     /// Logs the message and runs the turn in the background; refused while a turn runs, and
     /// when the thread is archived.
     pub async fn send(self: &Arc<Self>, text: String) {
-        match self.try_send(text, None).await {
+        let _ = self.send_with_files(text, Picked::default()).await;
+    }
+
+    /// [`Assistant::send`], the message carrying the uploads `files` names, claimed for this
+    /// thread once the message is sure to be logged. Refused for them, nothing is logged or
+    /// claimed and the caller says why: [`Refused::Files`] or [`Refused::FilesFailed`].
+    pub async fn send_with_files(
+        self: &Arc<Self>,
+        text: String,
+        files: Picked,
+    ) -> Result<(), Refused> {
+        match self.try_send_with(text, None, None, None, files).await {
             Ok(_) => {}
+            Err(refused @ (Refused::Files | Refused::FilesFailed)) => return Err(refused),
             Err(Refused::Archived) => {
                 self.append(Event::Notice {
                     text: ARCHIVED.into(),
@@ -596,6 +620,7 @@ impl Assistant {
                 .await;
             }
         }
+        Ok(())
     }
 
     /// Logs the message, written by `by` when it is not the page's user (a parent thread for its
@@ -619,7 +644,8 @@ impl Assistant {
         by: Option<String>,
         origin: Option<WokenBy>,
     ) -> Result<Option<u64>, Refused> {
-        self.try_send_with(text, by, origin, None).await
+        self.try_send_with(text, by, origin, None, Picked::default())
+            .await
     }
 
     pub(crate) async fn try_send_with(
@@ -628,6 +654,7 @@ impl Assistant {
         by: Option<String>,
         origin: Option<WokenBy>,
         work: Option<TurnWork>,
+        picked: Picked,
     ) -> Result<Option<u64>, Refused> {
         if self.archived.load(Ordering::SeqCst) {
             return Err(Refused::Archived);
@@ -647,9 +674,18 @@ impl Assistant {
         // may write to threads (task TH10 of the threads plan), their messages must name their
         // writer, never be logged with `by: None`.
         let by_owner = by.is_none();
+        let files = match self.attachments.claim(&picked, self.thread).await {
+            Ok(files) => files,
+            Err(error) if error.is::<attachments::Unavailable>() => return Err(Refused::Files),
+            Err(error) => {
+                tracing::error!("cannot give a message its files: {error:#}");
+                return Err(Refused::FilesFailed);
+            }
+        };
         let message = Event::User {
             text: text.clone(),
             by,
+            attachments: files.clone(),
         };
         let seq = self.append_seq(message).await;
         // Logged, the message carries the results held: a restart would not hold them again.
@@ -670,6 +706,7 @@ impl Assistant {
                 seq,
                 after: seq.map_or(0, |seq| seq.saturating_sub(1)),
                 prompt: wakes::with_held(&held, &text),
+                files,
                 wake: None,
                 held,
                 origin,
@@ -806,7 +843,12 @@ impl Assistant {
             .map(|answer| answer.text.as_str())
             .collect::<Vec<_>>()
             .join("\n\n");
-        let seq = self.append_seq(Event::User { text, by: None }).await;
+        let message = Event::User {
+            text,
+            by: None,
+            attachments: Vec::new(),
+        };
+        let seq = self.append_seq(message).await;
         // Logged, the message carries the results held, as the owner's own does.
         let held = match seq {
             Some(_) => lock(&self.wakes).message(true),
@@ -824,6 +866,7 @@ impl Assistant {
                 seq,
                 after: seq.map_or(0, |seq| seq.saturating_sub(1)),
                 prompt: wakes::with_held(&held, &late_prompt(&answers)),
+                files: Vec::new(),
                 wake: None,
                 held,
                 origin: None,
@@ -1209,6 +1252,7 @@ impl Assistant {
                         seq: Some(seq),
                         after,
                         prompt: PROPOSAL_REVIEW.into(),
+                        files: Vec::new(),
                         wake: None,
                         held: Vec::new(),
                         origin: None,
@@ -1737,9 +1781,21 @@ impl Assistant {
         if proposal_review && (cancel.is_cancelled() || self.reserve_hold().is_some()) {
             return Ok(TurnOutcome::Done);
         }
+        let files = if start.files.is_empty() {
+            Vec::new()
+        } else {
+            let directory = self
+                .spec
+                .read
+                .first()
+                .context("the thread has no directory for its files")?;
+            self.attachments
+                .prompt_blocks(&start.files, session.client.accepts_images(), directory)
+                .await?
+        };
         self.tool_calls.store(0, Ordering::Relaxed);
         *delivered = true;
-        let prompt = session.client.prompt(&start.prompt);
+        let prompt = session.client.prompt_with(&start.prompt, files);
         tokio::pin!(prompt);
         // From here the agent has the turn: a sub-agent's may last this long, and so may a turn
         // its result woke, and each turn of a scheduled run.
@@ -2072,12 +2128,20 @@ impl Assistant {
         let binding = self.signer.binding()?;
         // The main thread's directories are the data directory's `agent` and `home`, which the
         // server makes; another thread's are made when its agent first starts.
-        if self.thread != ThreadId::MAIN {
-            for dir in [&self.spec.cwd, &self.spec.home, &self.spec.home.join("tmp")] {
-                fronde_fs::create_dir_all(dir).with_context(|| {
-                    format!("cannot create the agent's directory {}", dir.display())
-                })?;
-            }
+        let own = if self.thread == ThreadId::MAIN {
+            Vec::new()
+        } else {
+            vec![
+                self.spec.cwd.clone(),
+                self.spec.home.clone(),
+                self.spec.home.join("tmp"),
+            ]
+        };
+        // The directory of its files is made for the main thread too: the sandbox grants it.
+        for dir in own.iter().chain(&self.spec.read) {
+            fronde_fs::create_dir_all(dir).with_context(|| {
+                format!("cannot create the agent's directory {}", dir.display())
+            })?;
         }
         // Its token, read at each start and before anything starts: one not connected yet
         // starts nothing either.
@@ -2347,6 +2411,7 @@ impl Start {
             seq: Some(wake.seq),
             after,
             prompt: wake.prompt.clone(),
+            files: Vec::new(),
             wake: Some(wake),
             held: Vec::new(),
             origin: None,

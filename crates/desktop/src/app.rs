@@ -243,6 +243,8 @@ fn open_window(
             .inner_size(1200.0, 800.0)
             .min_inner_size(360.0, 480.0)
             .visible(!hidden)
+            // The page takes the files dropped on it: Tauri's own handler would keep them.
+            .disable_drag_drop_handler()
             .on_navigation(move |target| {
                 let stays = navigation::stays(&navigated, target);
                 if !stays {

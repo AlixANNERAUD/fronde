@@ -129,6 +129,8 @@ pub struct AgentSpec {
     /// Directories its sandbox lets it write besides its thread's two: its account's Codex
     /// home, where Codex keeps the sign-in it refreshes.
     pub write: Vec<PathBuf>,
+    /// Directories its sandbox lets it read besides: the files sent to its thread.
+    pub read: Vec<PathBuf>,
     pub hub_url: String,
     /// The agent process's own hub token: a [`Threads`](crate::threads::Threads) thread's agent
     /// gets a fresh one at each start, which dies with the process.
@@ -156,6 +158,7 @@ impl fmt::Debug for AgentSpec {
             .field("cwd", &self.cwd)
             .field("home", &self.home)
             .field("write", &self.write)
+            .field("read", &self.read)
             .field("hub_url", &self.hub_url)
             .field("hub_token", &"[REDACTED]")
             .field(
@@ -405,6 +408,8 @@ pub struct AgentClient {
     usage: Capture,
     /// Set when the session's hub header is literal, so agent errors never surface the token.
     redact: Option<String>,
+    /// The agent takes images in a prompt, as its `initialize` answer says.
+    images: bool,
     // The connection task runs until this sender is dropped.
     _stop: oneshot::Sender<()>,
     // Then the agent's scope, if it has one, is stopped.
@@ -564,11 +569,28 @@ impl AgentClient {
         Ok(())
     }
 
+    /// Whether a prompt may carry images.
+    pub fn accepts_images(&self) -> bool {
+        self.images
+    }
+
     /// Run one turn; events stream to the sender given at connection until it returns. A turn
     /// the agent refuses for a usage limit fails with [`RateLimited`](crate::usage::RateLimited),
     /// the reading it carries recorded.
     pub async fn prompt(&self, text: &str) -> anyhow::Result<TurnEnd> {
-        let request = PromptRequest::new(self.session_id.clone(), vec![ContentBlock::from(text)]);
+        self.prompt_with(text, Vec::new()).await
+    }
+
+    /// [`AgentClient::prompt`], with `more` blocks after the text, such as the files of a
+    /// message. An empty text with other blocks is left out: providers refuse an empty block.
+    pub async fn prompt_with(
+        &self,
+        text: &str,
+        more: Vec<ContentBlock>,
+    ) -> anyhow::Result<TurnEnd> {
+        let text = (!text.is_empty() || more.is_empty()).then(|| ContentBlock::from(text));
+        let blocks = text.into_iter().chain(more).collect();
+        let request = PromptRequest::new(self.session_id.clone(), blocks);
         // A cancel that came after the previous turn ended is not about this one.
         self.permissions.end_turn();
         let response = self
@@ -765,6 +787,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Connection {
     connection: ConnectionTo<Agent>,
     capabilities: SessionCapabilities,
+    images: bool,
     permissions: Arc<Permissions>,
     config: Arc<Mutex<Vec<SessionConfigOption>>>,
     usage: Capture,
@@ -921,6 +944,7 @@ impl Connection {
         Ok(Self {
             connection,
             capabilities: response.agent_capabilities.session_capabilities,
+            images: response.agent_capabilities.prompt_capabilities.image,
             permissions,
             config,
             usage,
@@ -940,6 +964,7 @@ impl Connection {
         let Self {
             connection,
             capabilities,
+            images,
             permissions,
             config,
             usage,
@@ -1022,6 +1047,7 @@ impl Connection {
             config,
             usage,
             redact,
+            images,
             _stop: stop,
             _scope: None,
         })

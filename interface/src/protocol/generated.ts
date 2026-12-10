@@ -2,9 +2,33 @@
 
 export type ThreadId = number;
 
+export type Attachment = { 
+/**
+ * 32 hexadecimal digits, made by the server.
+ */
+id: string, 
+/**
+ * The name the owner's file had, cleaned. It is text to show, never a path.
+ */
+name: string, 
+/**
+ * Sniffed from the bytes, never taken from the browser. The four types of
+ * [`INLINE_IMAGE_TYPES`] are images; any other is a file.
+ */
+media_type: string, 
+/**
+ * Bytes.
+ */
+size: number, };
+
 export type Entry = { seq: number, at: string, event: Event, };
 
-export type Event = { "type": "user", text: string, by?: string, }
+export type Event = { "type": "user", text: string, by?: string, 
+/**
+ * The files the owner sent with the message. The log keeps these references, never
+ * the bytes.
+ */
+attachments?: Array<Attachment>, }
   | { "type": "assistant", text: string, }
   | { "type": "tool", id: string, title: string, state: ToolState, }
   | { "type": "permission", id: number, title: string, }
@@ -102,14 +126,22 @@ models: Array<ModelChoice>, };
 export type ModelChoice = { id: string, name: string, };
 
 export type ClientMsg = { "type": "hello", last_seq: number, log_id?: string, thread?: ThreadId, }
-  | { "type": "send", text: string, thread?: ThreadId, }
+  | { "type": "send", text: string, thread?: ThreadId, attachments?: Array<string>, }
   | { "type": "cancel", thread?: ThreadId, }
   | { "type": "answer", id: number, response: Response, }
-  | { "type": "create", client_id: string, text: string, provider?: string, model?: string, }
+  | { "type": "create", client_id: string, text: string, provider?: string, model?: string, 
+/**
+ * As in [`ClientMsg::Send`].
+ */
+attachments?: Array<string>, }
   | { "type": "rename", thread: ThreadId, title: string, }
   | { "type": "archive", thread: ThreadId, archived: boolean, };
 
-export type ServerMsg = { "type": "hello", log_id: string, last_seq: number, user?: string, thread?: ThreadId, no_sign_in?: boolean, simple?: boolean, }
+export type ServerMsg = { "type": "hello", log_id: string, last_seq: number, user?: string, thread?: ThreadId, no_sign_in?: boolean, simple?: boolean, 
+/**
+ * The most bytes one file may have: `[web] attachment_size`.
+ */
+attachment_size?: number, }
   | { "type": "entry" } & Entry
   | { "type": "refused", id: number, reason: string, }
   | { "type": "threads", threads: Array<ThreadSummary>, providers?: Array<ProviderChoice>, }
@@ -348,6 +380,8 @@ export type LimitStatus = "allowed" | "warning" | "rejected";
 export const MAIN_THREAD = 1;
 export const CLOSE_SIGNED_OUT = 4401;
 export const MAX_TITLE = 80;
+export const MAX_ATTACHMENTS = 10;
+export const INLINE_IMAGE_TYPES = ["image/png","image/jpeg","image/gif","image/webp"];
 export const MAX_TEXT = 2000;
 export const MAX_SECRET = 16384;
 export const BROWSER_SETUP_PAGE = "/auth/browser/setup";

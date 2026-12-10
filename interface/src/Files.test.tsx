@@ -1,0 +1,158 @@
+// Files sent with a message, over a socket and uploads the test plays the server on.
+
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
+import type { ServerMsg } from "./protocol/generated";
+import { entry, hello } from "./test-messages";
+import { FakeSocket } from "./test-socket";
+import { FakeUpload } from "./test-upload";
+
+async function receive(...messages: ServerMsg[]) {
+  await act(async () => {
+    for (const message of messages) FakeSocket.last().receive(message);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+}
+
+/** Opens the chat with its socket open and the server's hello. */
+async function open(limit?: number) {
+  history.pushState(null, "", "/");
+  render(<App />);
+  await act(async () => FakeSocket.last().open());
+  await receive({ ...(hello(1, "main", 0) as ServerMsg & { type: "hello" }), attachment_size: limit });
+}
+
+const sent = () => FakeSocket.last().sent;
+const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+const sendButton = () => screen.getByRole("button", { name: "Envoyer" }) as HTMLButtonElement;
+const chips = () => screen.queryByRole("list", { name: "Fichiers à envoyer" });
+const png = (name = "image.png") => new File(["\x89PNG"], name, { type: "image/png" });
+const text = (name: string, content = "x") => new File([content], name, { type: "text/plain" });
+
+function paste(files: File[], data: Record<string, string> = {}) {
+  return fireEvent.paste(box(), { clipboardData: { files, getData: (type: string) => data[type] ?? "" } });
+}
+
+async function keep(index: number, id: string, media_type?: string) {
+  await act(async () => {
+    FakeUpload.all[index]!.keep(id, media_type);
+  });
+}
+
+describe("files in a message", () => {
+  beforeEach(() => {
+    FakeSocket.install();
+    FakeUpload.install();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("uploads a pasted image, waits for it, then sends it with the message", async () => {
+    await open();
+    expect(paste([png()])).toBe(false);
+    expect(FakeUpload.all[0]!.url).toBe("/ws/attachments?name=image.png");
+    expect(within(chips()!).getByText("image.png")).toBeTruthy();
+    await act(async () => FakeUpload.all[0]!.progress(1, 4));
+    expect((screen.getByRole("progressbar", { name: "Envoi de image.png" }) as HTMLProgressElement).value).toBe(0.25);
+    await userEvent.type(box(), "Regarde{Enter}");
+    expect(sendButton().disabled).toBe(true);
+    expect(sent().some((message) => message.type === "send")).toBe(false);
+    await keep(0, "a1", "image/png");
+    expect(sendButton().disabled).toBe(false);
+    await userEvent.click(sendButton());
+    expect(sent().at(-1)).toEqual({ type: "send", text: "Regarde", thread: 1, attachments: ["a1"] });
+    expect(box().value).toBe("");
+    expect(chips()).toBeNull();
+  });
+
+  it("leaves a text paste alone, even with a picture of it", async () => {
+    await open();
+    expect(paste([], { "text/plain": "salut" })).toBe(true);
+    expect(paste([png()], { "text/plain": "1 2", "text/html": "<table></table>" })).toBe(true);
+    expect(FakeUpload.all).toHaveLength(0);
+    // Files copied in a file manager may bring their names as text.
+    expect(paste([text("a.txt")], { "text/plain": "a.txt" })).toBe(false);
+    expect(FakeUpload.all).toHaveLength(1);
+  });
+
+  it("takes dropped files and files from the dialog, and sends files alone", async () => {
+    await open();
+    fireEvent.drop(box(), { dataTransfer: { types: ["Files"], files: [text("a.txt")] } });
+    await userEvent.upload(screen.getByTestId("files"), [text("b.txt")]);
+    expect(FakeUpload.all.map((upload) => upload.body!.name)).toEqual(["a.txt", "b.txt"]);
+    expect(screen.getByRole("button", { name: "Joindre des fichiers" })).toBeTruthy();
+    await keep(1, "b2");
+    await keep(0, "a1");
+    await userEvent.click(sendButton());
+    // In the order added, whatever order the uploads ended in.
+    expect(sent().at(-1)).toEqual({ type: "send", text: "", thread: 1, attachments: ["a1", "b2"] });
+  });
+
+  it("removes a file, stopping its upload", async () => {
+    await open();
+    paste([text("a.txt"), text("b.txt")]);
+    await userEvent.click(screen.getByRole("button", { name: "Retirer a.txt" }));
+    expect(FakeUpload.all[0]!.aborted).toBe(true);
+    expect(within(chips()!).queryByText("a.txt")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Retirer b.txt" }));
+    expect(chips()).toBeNull();
+    expect(sendButton().disabled).toBe(true);
+  });
+
+  it("says in French what was too large, too many or failed", async () => {
+    await open(1024);
+    paste([text("big.log", "x".repeat(1025))]);
+    expect(screen.getByRole("alert").textContent).toBe("« big.log » dépasse 1 Ko.");
+    expect(FakeUpload.all).toHaveLength(0);
+    paste(Array.from({ length: 11 }, (_, n) => text(`${n}.txt`)));
+    expect(screen.getByRole("alert").textContent).toBe("10 fichiers au plus par message.");
+    expect(FakeUpload.all).toHaveLength(10);
+    await act(async () => {
+      FakeUpload.all[0]!.refuse(500);
+      FakeUpload.all[1]!.refuse(413);
+    });
+    expect(screen.getByText(/L’envoi de « 0.txt » a échoué/)).toBeTruthy();
+    expect(screen.getByText("« 1.txt » est trop volumineux.")).toBeTruthy();
+    for (let index = 2; index < 10; index += 1) await keep(index, `f${index}`);
+    expect(sendButton().disabled).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Retirer 0.txt" }));
+    await userEvent.click(screen.getByRole("button", { name: "Retirer 1.txt" }));
+    expect(sendButton().disabled).toBe(false);
+  });
+
+  it("makes a new thread with its files", async () => {
+    await open();
+    await act(async () => {
+      history.pushState(null, "", "/new");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    paste([text("devis.txt")]);
+    await keep(0, "a1");
+    await userEvent.click(sendButton());
+    expect(sent().at(-1)).toMatchObject({ type: "create", text: "", attachments: ["a1"] });
+    expect(screen.getByRole("link", { name: /devis.txt/ })).toBeTruthy();
+  });
+
+  it("shows a message's images as pictures and its other files as downloads", async () => {
+    await open();
+    await receive(
+      entry(1, {
+        type: "user",
+        text: "",
+        attachments: [
+          { id: "a1", name: "plan.png", media_type: "image/png", size: 10 },
+          { id: "b2", name: "devis.pdf", media_type: "application/pdf", size: 2_500_000 },
+        ],
+      }),
+    );
+    const files = screen.getByRole("list", { name: "Pièces jointes" });
+    expect((within(files).getByRole("img", { name: "plan.png" }) as HTMLImageElement).getAttribute("src")).toBe(
+      "/ws/attachments/a1",
+    );
+    const link = within(files).getByRole("link", { name: /devis.pdf/ });
+    expect(link.getAttribute("href")).toBe("/ws/attachments/b2");
+    expect(link.getAttribute("download")).toBe("devis.pdf");
+    expect(link.textContent).toContain("2,4 Mo");
+  });
+});

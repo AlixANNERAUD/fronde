@@ -10,6 +10,8 @@ To use Fronde from a phone or from outside your home, serve it over https behind
   that rewrites `Host` to `127.0.0.1:8484`, or drops a port other than 443, gets
   `403 Forbidden` on `/ws` and on signing in.
 - **Pass WebSocket upgrades through** on `/ws` and `/ws/browser`. Keep the connections open.
+- **Accept request bodies up to `[web] attachment_size`** (20 MiB by default) on
+  `/ws/attachments`, or [sending a file](send-files.md) fails.
 - **Serve https**, then set `secure_cookie = true` under `[web]` so the sign-in cookie is only
   sent over https.
 
@@ -42,6 +44,8 @@ map $http_upgrade $connection_upgrade {
 
 server {
     # listen, server_name and certificates as usual
+    # Files sent with a message: nginx refuses more than 1 MiB by default.
+    client_max_body_size 20m;
     location / {
         proxy_pass http://127.0.0.1:8484;
         proxy_http_version 1.1;

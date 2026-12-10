@@ -7,7 +7,8 @@ use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use fronde_agent::assistant::Assistant;
+use fronde_agent::assistant::{Assistant, Refused};
+use fronde_agent::attachments::{Picked, Unavailable};
 use fronde_agent::threads::{Refusal, ThreadRow, Threads};
 use fronde_protocol::{
     CLOSE_SIGNED_OUT, ClientMsg, Entry, MAX_CLIENT_ID, ServerMsg, ThreadId, check_title,
@@ -181,6 +182,18 @@ pub fn usage_message(threads: &Threads) -> Option<ServerMsg> {
     })
 }
 
+/// A message named a file that cannot go with it.
+const FILE_GONE: &str =
+    "Une pièce jointe n’est plus disponible : retire-la puis ajoute-la de nouveau.";
+
+/// Why a message with files was not sent, as [`refuse`] takes it.
+fn files_error(refused: Refused) -> anyhow::Error {
+    match refused {
+        Refused::Files => Invalid(FILE_GONE).into(),
+        refused => anyhow::anyhow!("cannot send a message with files: {refused:?}"),
+    }
+}
+
 /// Why a thread message failed, when it is not the page's fault.
 const UNAVAILABLE: &str = "Impossible pour le moment ; réessaie plus tard.";
 
@@ -194,12 +207,21 @@ impl Talk<'_> {
                 thread,
             } => self.hello(socket, last_seq, log_id, thread).await,
             // A refusal names the thread as the page did: none, for a page that named none.
-            ClientMsg::Send { text, thread } => {
+            ClientMsg::Send {
+                text,
+                thread,
+                attachments,
+            } => {
                 let id = thread.unwrap_or(ThreadId::MAIN);
                 match self.writable(id).await {
                     Ok(assistant) => {
-                        assistant.send(text).await;
-                        Ok(())
+                        let files = self.picked(attachments);
+                        match assistant.send_with_files(text, files).await {
+                            Ok(()) => Ok(()),
+                            Err(refused) => {
+                                refuse(socket, thread, None, &files_error(refused)).await
+                            }
+                        }
                     }
                     Err(error) => refuse(socket, thread, None, &error).await,
                 }
@@ -231,9 +253,11 @@ impl Talk<'_> {
                 text,
                 provider,
                 model,
+                attachments,
             } => {
                 let choice = (provider.as_deref(), model.as_deref());
-                self.create(socket, client_id, text, choice).await
+                let message = (text, self.picked(attachments));
+                self.create(socket, client_id, message, choice).await
             }
             ClientMsg::Rename { thread, title } => {
                 let renamed = async {
@@ -310,6 +334,7 @@ impl Talk<'_> {
             thread,
             no_sign_in: self.web.sign_in.is_none(),
             simple: self.web.simple,
+            attachment_size: self.web.attachment_size,
         };
         self.current = Some(assistant);
         send(socket, &hello).await?;
@@ -357,7 +382,7 @@ impl Talk<'_> {
         &mut self,
         socket: &mut WebSocket,
         client_id: String,
-        text: String,
+        (text, files): (String, Picked),
         (provider, model): (Option<&str>, Option<&str>),
     ) -> Result<(), ()> {
         let created = async {
@@ -369,14 +394,18 @@ impl Talk<'_> {
             {
                 bail!(Invalid("Identifiant de conversation invalide."));
             }
-            if text.trim().is_empty() {
+            if text.trim().is_empty() && files.ids.is_empty() {
                 bail!(Invalid("Le premier message est vide."));
             }
             let (row, fresh) = self
                 .web
                 .threads
-                .create_from_chat(&client_id, &text, provider, model)
-                .await?;
+                .create_from_chat(&client_id, &text, provider, model, &files)
+                .await
+                .map_err(|error| match error.downcast_ref::<Unavailable>() {
+                    Some(_) => Invalid(FILE_GONE).into(),
+                    None => error,
+                })?;
             let assistant = self
                 .web
                 .threads
@@ -389,12 +418,22 @@ impl Talk<'_> {
             Ok((thread, first)) => {
                 let created = ServerMsg::Created { client_id, thread };
                 send(socket, &created).await?;
-                if let Some(assistant) = first {
-                    assistant.send(text).await;
+                if let Some(assistant) = first
+                    && let Err(refused) = assistant.send_with_files(text, files).await
+                {
+                    return refuse(socket, Some(thread), None, &files_error(refused)).await;
                 }
                 Ok(())
             }
             Err(error) => refuse(socket, None, Some(client_id), &error).await,
+        }
+    }
+
+    /// The uploads a message of this page's user names.
+    fn picked(&self, ids: Vec<String>) -> Picked {
+        Picked {
+            owner: self.web.owner.clone(),
+            ids,
         }
     }
 

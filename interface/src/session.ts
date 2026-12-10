@@ -6,7 +6,7 @@
 import type { Choice } from "./model/choice";
 import { Connection } from "./model/connection";
 import { hello, Threads } from "./model/threads";
-import type { ClientMsg, ServerMsg, ThreadId } from "./protocol/generated";
+import type { Attachment, ClientMsg, ServerMsg, ThreadId } from "./protocol/generated";
 
 /** `connecting`: the first connection, before it opened. */
 export type Status = "connecting" | "open" | "reconnecting";
@@ -85,8 +85,8 @@ export class Session {
   }
 
   /** Starts a thread with its first message, on `choice`; false when it did not go out. */
-  readonly create = (text: string, choice?: Choice): boolean => {
-    const message = this.threads.create(clientId(), text, choice);
+  readonly create = (text: string, choice?: Choice, files?: Attachment[]): boolean => {
+    const message = this.threads.create(clientId(), text, choice, files);
     const sent = this.send(message);
     this.draw();
     return sent;

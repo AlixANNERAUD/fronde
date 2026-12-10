@@ -99,6 +99,7 @@ async fn turn(socket: &mut Socket, text: &str) -> Vec<Event> {
         ClientMsg::Send {
             text: text.into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -228,6 +229,7 @@ async fn live_ask_user_question_becomes_a_card() {
             text: "Avec ton outil AskUserQuestion (pas user_ask), demande-moi ma couleur préférée                    parmi Rouge et Bleu, puis répète ma réponse en un mot."
                 .into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;

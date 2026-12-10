@@ -349,6 +349,24 @@ encrypted: see above, and below.
   loopback address, so a web page that resolves its own name to your machine (DNS rebinding) gets
   nothing. A proxy or a port forward that rewrites `Host` removes that protection.
 
+## Files sent with a message
+
+Only the signed-in user can [send a file](../how-to/send-files.md) or read one back. An upload
+also needs an `Origin` that names the same host as `Host`, so another site cannot add files with
+your cookie. Fronde writes an upload to disk as it arrives and stops at
+`[web] attachment_size`. It does not limit the number of uploads that wait to be sent: each one is
+deleted after 24 hours.
+
+Fronde trusts neither the browser's name nor its type for a file. It decides the type from the
+bytes. It cleans the name, shows it as text and never uses it as a path. A file that you open from
+the chat runs nothing: only PNG, JPEG, GIF and WebP show in the page, every other file is a
+download, SVG included, and each answer has `X-Content-Type-Options: nosniff` and a
+`default-src 'none'` policy.
+
+An agent reads the files of its own thread only, and cannot change them. A file's content is
+[untrusted](#untrusted-content) as any other text from outside: the prompt says that names and
+contents are data, which an agent may still fail to respect. Files are not encrypted on disk.
+
 ## The browser
 
 The sign-in cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` behind https. Its value is the
@@ -657,6 +675,8 @@ The agent may:
   for a native program, its directory), and `[agent] read`;
 - read `/dev/zero`, `/dev/random` and `/dev/urandom`, and write `/dev/null` and `/dev/full`: no
   other device, so no terminal (`/dev/tty`, `/dev/pts`) and no shared memory (`/dev/shm`);
+- read the [files sent to its thread](#files-sent-with-a-message): `<data>/agent-attachments`
+  for the main thread, `<data>/threads/<id>/attachments` for another thread;
 - read, write, create and remove files in its assigned working directory and home:
   `<data>/agent` and `<data>/home` for the main thread, and `<data>/threads/<id>/work`
   and `<data>/threads/<id>/home` for another thread. A team follow-up uses the original

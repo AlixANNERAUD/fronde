@@ -80,6 +80,10 @@ pub enum Event {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
+        /// The files the owner sent with the message. The log keeps these references, never
+        /// the bytes.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
     },
     /// One entry per text chunk.
     Assistant {
@@ -215,6 +219,10 @@ fn is_zero(count: &u32) -> bool {
     *count == 0
 }
 
+fn is_unset(size: &u64) -> bool {
+    *size == 0
+}
+
 /// The sub-agent whose result woke a thread, as a card asked in that wake's turn names it.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -225,6 +233,27 @@ pub struct WokenBy {
 
 /// The longest final answer of a sub-agent its parent gets at once, in characters.
 pub const MAX_ANSWER: usize = 8_000;
+
+/// A file the owner sent with a message, as the log and the page know it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Attachment {
+    /// 32 hexadecimal digits, made by the server.
+    pub id: String,
+    /// The name the owner's file had, cleaned. It is text to show, never a path.
+    pub name: String,
+    /// Sniffed from the bytes, never taken from the browser. The four types of
+    /// [`INLINE_IMAGE_TYPES`] are images; any other is a file.
+    pub media_type: String,
+    /// Bytes.
+    pub size: u64,
+}
+
+/// The media types the page shows as pictures. Every other file is a download.
+pub const INLINE_IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/// The most files one message carries.
+pub const MAX_ATTACHMENTS: usize = 10;
 
 /// A numbered, timestamped event of the conversation log.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -277,11 +306,15 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<ThreadId>,
     },
-    /// A message to `thread`'s agent.
+    /// A message to `thread`'s agent. `attachments`: the ids that `POST /ws/attachments` gave
+    /// for the files it carries, at most [`MAX_ATTACHMENTS`]. A message with files may have no
+    /// text.
     Send {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<ThreadId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
     },
     /// Stops `thread`'s running turn.
     Cancel {
@@ -303,6 +336,9 @@ pub enum ClientMsg {
         provider: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        /// As in [`ClientMsg::Send`].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
     },
     /// Renames `thread`: at most [`MAX_TITLE`] characters, none of them hidden.
     Rename { thread: ThreadId, title: String },
@@ -445,6 +481,9 @@ pub enum ServerMsg {
         no_sign_in: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         simple: bool,
+        /// The most bytes one file may have: `[web] attachment_size`.
+        #[serde(default, skip_serializing_if = "is_unset")]
+        attachment_size: u64,
     },
     Entry(Entry),
     /// The answer to the request `id` was refused, for this page only: the request did not
@@ -523,6 +562,7 @@ mod tests {
                 ClientMsg::Send {
                     text: "salut".into(),
                     thread: None,
+                    attachments: Vec::new(),
                 },
             ),
             (r#"{"type":"cancel"}"#, ClientMsg::Cancel { thread: None }),
@@ -566,6 +606,7 @@ mod tests {
             event: Event::User {
                 text: "hi".into(),
                 by: None,
+                attachments: Vec::new(),
             },
         };
         let json = serde_json::to_string(&ServerMsg::Entry(entry.clone())).unwrap();
@@ -577,6 +618,40 @@ mod tests {
             serde_json::from_str::<ServerMsg>(&json).unwrap(),
             ServerMsg::Entry(entry)
         );
+    }
+
+    #[test]
+    fn attachments_travel_in_messages_and_entries() {
+        let send = ClientMsg::Send {
+            text: String::new(),
+            thread: Some(ThreadId(2)),
+            attachments: vec!["0f".repeat(16)],
+        };
+        let json = serde_json::to_string(&send).unwrap();
+        assert_eq!(
+            json,
+            format!(
+                r#"{{"type":"send","text":"","thread":2,"attachments":["{}"]}}"#,
+                "0f".repeat(16)
+            )
+        );
+        assert_eq!(serde_json::from_str::<ClientMsg>(&json).unwrap(), send);
+        let sent = Event::User {
+            text: "Voici".into(),
+            by: None,
+            attachments: vec![Attachment {
+                id: "a1".into(),
+                name: "plan.png".into(),
+                media_type: "image/png".into(),
+                size: 12,
+            }],
+        };
+        let json = serde_json::to_string(&sent).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"user","text":"Voici","attachments":[{"id":"a1","name":"plan.png","media_type":"image/png","size":12}]}"#
+        );
+        assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), sent);
     }
 
     #[test]
@@ -682,6 +757,7 @@ mod tests {
             thread: None,
             no_sign_in: false,
             simple: false,
+            attachment_size: 0,
         };
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(json, r#"{"type":"hello","log_id":"0f3c","last_seq":12}"#);
@@ -693,6 +769,7 @@ mod tests {
             thread: None,
             no_sign_in: false,
             simple: false,
+            attachment_size: 0,
         };
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(
@@ -750,6 +827,7 @@ mod tests {
                 ClientMsg::Send {
                     text: "salut".into(),
                     thread: Some(ThreadId(2)),
+                    attachments: Vec::new(),
                 },
             ),
             (
@@ -765,6 +843,7 @@ mod tests {
                     text: "Range le garage".into(),
                     provider: None,
                     model: None,
+                    attachments: Vec::new(),
                 },
             ),
             (
@@ -774,6 +853,7 @@ mod tests {
                     text: "Vols".into(),
                     provider: Some("codex".into()),
                     model: Some("m1".into()),
+                    attachments: Vec::new(),
                 },
             ),
             (
@@ -806,6 +886,7 @@ mod tests {
             thread: Some(ThreadId(2)),
             no_sign_in: false,
             simple: false,
+            attachment_size: 0,
         };
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(
@@ -886,6 +967,7 @@ mod tests {
         let mine = Event::User {
             text: "salut".into(),
             by: None,
+            attachments: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&mine).unwrap(),
@@ -894,6 +976,7 @@ mod tests {
         let task = Event::User {
             text: "Cherche".into(),
             by: Some("Vacances".into()),
+            attachments: Vec::new(),
         };
         let json = serde_json::to_string(&task).unwrap();
         assert_eq!(json, r#"{"type":"user","text":"Cherche","by":"Vacances"}"#);

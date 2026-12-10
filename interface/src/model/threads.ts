@@ -3,6 +3,7 @@
 
 import { checkTitle } from "../protocol/check";
 import {
+  type Attachment,
   MAIN_THREAD,
   type ClientMsg,
   type ProviderChoice,
@@ -60,7 +61,9 @@ export class Threads {
   /** The user's choices: `true` folds that thread's sub-agents. */
   private readonly folds = loadFolds();
   /** The thread being made, until the server says which it is. */
-  private creating: ({ clientId: string; text: string } & Choice) | undefined;
+  private creating: ({ clientId: string; text: string; files: Attachment[] } & Choice) | undefined;
+  /** The most bytes one attached file may have, once the server said it. */
+  fileLimit: number | undefined;
 
   constructor(current: ThreadId = MAIN_THREAD) {
     this.current = current;
@@ -86,14 +89,19 @@ export class Threads {
     return this.creating?.text;
   }
 
+  /** The files of the first message of the thread being made. */
+  creatingFiles(): Attachment[] {
+    return this.creating?.files ?? [];
+  }
+
   /**
    * The `create` to send again on a new socket while the server has not said which thread it
    * made: the same `client_id`, so that it is not made twice.
    */
   pendingCreate(): ClientMsg | undefined {
     if (!this.creating) return undefined;
-    const { clientId, ...rest } = this.creating;
-    return { type: "create", client_id: clientId, ...rest };
+    const { clientId, text, files, ...choice } = this.creating;
+    return createMessage(clientId, text, choice, files);
   }
 
   dismissRefusal(): void {
@@ -172,9 +180,9 @@ export class Threads {
    * Starts a thread with its first message, on `choice`; `clientId` is the page's own, random,
    * and the same if the page sends it again.
    */
-  create(clientId: string, text: string, choice: Choice = {}): ClientMsg {
-    this.creating = { clientId, text, ...choice };
-    return { type: "create", client_id: clientId, text, ...choice };
+  create(clientId: string, text: string, choice: Choice = {}, files: Attachment[] = []): ClientMsg {
+    this.creating = { clientId, text, files, ...choice };
+    return createMessage(clientId, text, choice, files);
   }
 
   /**
@@ -186,6 +194,7 @@ export class Threads {
       case "hello":
         this.noSignIn = message.no_sign_in ?? false;
         this.simple = message.simple ?? false;
+        this.fileLimit = message.attachment_size;
         this.streamed = message.thread ?? MAIN_THREAD;
         this.chatFor(this.streamed).apply(message);
         break;
@@ -235,6 +244,11 @@ export class Threads {
     }
     return chat;
   }
+}
+
+function createMessage(clientId: string, text: string, choice: Choice, files: Attachment[]): ClientMsg {
+  const attachments = files.length > 0 ? { attachments: files.map((file) => file.id) } : {};
+  return { type: "create", client_id: clientId, text, ...choice, ...attachments };
 }
 
 const FOLDS_KEY = "fronde-thread-folds";

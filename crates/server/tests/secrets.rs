@@ -349,6 +349,7 @@ fn no_secret_in_debug() {
         usage: None,
         account: Some("claude".into()),
         write: Vec::new(),
+        read: Vec::new(),
     };
 
     let all_canaries = [

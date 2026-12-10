@@ -36,6 +36,7 @@ fn spec(usage: Option<Arc<UsageBook>>) -> AgentSpec {
         usage,
         account: Some("claude".into()),
         write: Vec::new(),
+        read: Vec::new(),
     }
 }
 
@@ -407,7 +408,8 @@ async fn rate_limited_turn_says_when() {
         [
             Event::User {
                 text: "Salut".into(),
-                by: None
+                by: None,
+                attachments: Vec::new(),
             },
             Event::Notice {
                 text: format!("Limite d'usage atteinte, reprise vers {when}.")

@@ -1,10 +1,14 @@
-// The message box: Enter sends, Shift+Enter adds a line; Stop while a turn runs.
+// The message box: Enter sends, Shift+Enter adds a line; Stop while a turn runs. Files come by
+// paste, by drag and drop, or by the paperclip button.
 
-import { useState, type KeyboardEvent } from "react";
+import { useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import type { DraftFiles } from "../model/files";
 import { trim } from "../protocol/check";
+import type { Attachment } from "../protocol/generated";
 import type { Status } from "../session";
-import { ArrowUp, Square } from "./icons";
-import { Button, Spinner } from "./primitives";
+import { DraftChips } from "./Files";
+import { ArrowUp, Paperclip, Square } from "./icons";
+import { Button, cn, Spinner } from "./primitives";
 
 type Props = {
   running: boolean;
@@ -15,24 +19,35 @@ type Props = {
   /** The draft the page kept for this chat. */
   draft: string;
   onDraft: (text: string) => void;
+  files: DraftFiles;
+  /** The most bytes one file may have, once the server said it. */
+  fileLimit: number | undefined;
   /** False when the message did not go out: the draft stays. */
-  onSubmit: (text: string) => boolean;
+  onSubmit: (text: string, files: Attachment[]) => boolean;
   onStop: () => void;
 };
 
 export function Composer(props: Props) {
-  const { running, status, creating, onDraft } = props;
+  const { running, status, creating, onDraft, files } = props;
   const [draft, setDraft] = useState(props.draft);
+  const [dragging, setDragging] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  useSyncExternalStore(files.subscribe, files.snapshot);
   const open = status === "open";
+  const empty = trim(draft) === "" && files.items.length === 0;
+  // The message waits for its uploads, and a failed one has to be removed first.
+  const waiting = files.uploading || files.failed;
   const write = (text: string) => {
     setDraft(text);
     onDraft(text);
   };
   const submit = () => {
     // The server refuses a message while a turn runs: the draft stays for later.
-    if (running || !open || creating) return;
-    const text = trim(draft);
-    if (text !== "" && props.onSubmit(text)) write("");
+    if (running || !open || creating || waiting || empty) return;
+    if (props.onSubmit(trim(draft), files.attachments())) {
+      write("");
+      files.clear();
+    }
   };
   const keys = (event: KeyboardEvent) => {
     // Enter while an input method composes confirms the text; it does not send.
@@ -40,8 +55,46 @@ export function Composer(props: Props) {
     event.preventDefault();
     submit();
   };
+  const add = (added: ArrayLike<File>) => files.add(Array.from(added), props.fileLimit);
+  const paste = (event: ClipboardEvent) => {
+    const data = event.clipboardData;
+    if (data.files.length === 0) return;
+    // A copy from a document or a spreadsheet brings its text and a picture of it: the text wins.
+    if (data.getData("text/plain") !== "" && data.getData("text/html") !== "") return;
+    event.preventDefault();
+    add(data.files);
+  };
+  const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
+  const over = (event: DragEvent) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    setDragging(true);
+  };
+  const drop = (event: DragEvent) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    setDragging(false);
+    add(event.dataTransfer.files);
+  };
   return (
-    <div className="mx-auto flex max-w-3xl flex-col overflow-hidden rounded-md border border-input shadow-xs focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input/30">
+    <div
+      onDragEnter={over}
+      onDragOver={over}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={drop}
+      className={cn(
+        "mx-auto flex max-w-3xl flex-col overflow-hidden rounded-md border border-input shadow-xs focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input/30",
+        dragging && "border-ring ring-[3px] ring-ring/50",
+      )}
+    >
+      {files.items.length > 0 && <DraftChips files={files.items} onRemove={(key) => files.remove(key)} />}
+      {files.notice !== undefined && (
+        <p role="alert" className="px-3 pt-2 text-xs text-destructive">
+          {files.notice}
+        </p>
+      )}
       <textarea
         id="message"
         value={draft}
@@ -49,18 +102,41 @@ export function Composer(props: Props) {
         aria-label="Message"
         onChange={(event) => write(event.target.value)}
         onKeyDown={keys}
+        onPaste={paste}
         // 16 px at least on phones, or iOS zooms in on focus.
         className="field-sizing-content max-h-48 min-h-13 w-full resize-none bg-transparent p-3 text-base outline-none placeholder:text-muted-foreground md:text-sm"
       />
       <div className="flex items-center justify-between gap-1 border-t p-2">
-        {status === "reconnecting" ? (
-          <p role="status" className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
-            <Spinner className="size-3" />
-            Reconnexion…
-          </p>
-        ) : (
-          <span />
-        )}
+        <div className="flex min-w-0 items-center gap-2">
+          <Button variant="ghost" size="icon" aria-label="Joindre des fichiers" onClick={() => picker.current?.click()}>
+            <Paperclip />
+          </Button>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            data-testid="files"
+            onChange={(event) => {
+              if (event.target.files) add(event.target.files);
+              // The same file may be picked again.
+              event.target.value = "";
+            }}
+          />
+          {status === "reconnecting" ? (
+            <p role="status" className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
+              <Spinner className="size-3" />
+              Reconnexion…
+            </p>
+          ) : files.uploading ? (
+            <p role="status" className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
+              <Spinner className="size-3" />
+              Envoi des fichiers…
+            </p>
+          ) : files.failed ? (
+            <p className="px-1 text-xs text-muted-foreground">Retire les fichiers en échec pour envoyer.</p>
+          ) : null}
+        </div>
         {running ? (
           <Button variant="outline" size="small" disabled={!open} aria-label="Stop" onClick={props.onStop}>
             <Square className="size-3! fill-current" />
@@ -70,7 +146,7 @@ export function Composer(props: Props) {
           <Button
             size="icon"
             className="rounded-full"
-            disabled={!open || creating || trim(draft) === ""}
+            disabled={!open || creating || waiting || empty}
             aria-label="Envoyer"
             onClick={submit}
           >

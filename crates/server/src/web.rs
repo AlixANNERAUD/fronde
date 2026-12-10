@@ -52,6 +52,8 @@ pub struct Web {
     pub secure_cookie: bool,
     /// `[web] mode = "simple"`: the page shows one conversation and its cards.
     pub simple: bool,
+    /// `[web] attachment_size`: the most bytes one file sent with a message may have.
+    pub attachment_size: u64,
     pub reports: crate::reports::Reports,
     pub database: fronde_db::DatabaseConnection,
     /// The settings page's accounts, schedules and password.
@@ -267,6 +269,7 @@ pub(crate) fn router(
         .route("/auth/sign-out", sign_out)
         .route("/auth/services", services)
         .route("/ws", get(ws::upgrade).connect(ws::upgrade))
+        .merge(crate::attachments::routes())
         .merge(settings)
         .with_state(web.clone())
         .merge(reads.route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in)))
@@ -312,10 +315,10 @@ fn static_files(dir: &Path) -> ServeDir {
 /// No page may be framed by another site, sniffed into another type, or leak its address.
 async fn security_headers(mut response: Response) -> Response {
     let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("frame-ancestors 'none'"),
-    );
+    // A route with a stricter policy of its own keeps it.
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static("frame-ancestors 'none'"));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

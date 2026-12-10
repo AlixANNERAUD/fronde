@@ -396,6 +396,7 @@ mod tests {
             Event::User {
                 text: "Salut".into(),
                 by: None,
+                attachments: Vec::new(),
             },
         )
     }
@@ -496,6 +497,7 @@ mod tests {
             Event::User {
                 text: "Encore".into(),
                 by: Some("Parent".into()),
+                attachments: Vec::new(),
             },
         )
     }

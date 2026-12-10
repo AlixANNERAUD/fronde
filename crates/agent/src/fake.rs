@@ -3,13 +3,14 @@
 use agent_client_protocol::v1::schema::{
     AgentCapabilities, CancelNotification, ContentBlock, ContentChunk, CreateElicitationRequest,
     CreateElicitationResponse, ElicitationAction, InitializeRequest, InitializeResponse,
-    NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionKind, PromptRequest,
-    PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, ResumeSessionRequest,
-    ResumeSessionResponse, SessionCapabilities, SessionConfigOption, SessionConfigOptionCategory,
-    SessionConfigSelectOption, SessionNotification, SessionResumeCapabilities,
-    SessionSystemPromptCapabilities, SessionUpdate, SetSessionConfigOptionRequest,
-    SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, StopReason,
-    TextContent, ToolCallUpdate, ToolCallUpdateFields, UsageUpdate,
+    NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionKind,
+    PromptCapabilities, PromptRequest, PromptResponse, RequestPermissionOutcome,
+    RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse, SessionCapabilities,
+    SessionConfigOption, SessionConfigOptionCategory, SessionConfigSelectOption,
+    SessionNotification, SessionResumeCapabilities, SessionSystemPromptCapabilities, SessionUpdate,
+    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
+    SetSessionModeResponse, StopReason, TextContent, ToolCallUpdate, ToolCallUpdateFields,
+    UsageUpdate,
 };
 use agent_client_protocol::{Agent, Channel, Client, ConnectTo, Error};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,6 +36,8 @@ pub struct FakeScript {
     pub ask_permission: bool,
     /// Stop reason of each prompt, unless the permission request was cancelled.
     pub stop: StopReason,
+    /// Advertise image support in prompts, as the Claude adapter does.
+    pub images: bool,
     /// Advertise `session/resume`.
     pub resume: bool,
     /// Answer `session/resume` with an error.
@@ -82,6 +85,7 @@ impl Default for FakeScript {
             updates: Vec::new(),
             ask_permission: false,
             stop: StopReason::EndTurn,
+            images: false,
             resume: false,
             refuse_resume: false,
             refuse_mode: false,
@@ -137,6 +141,8 @@ pub struct FakeRecord {
     pub config_sets: Vec<(String, String)>,
     /// The text of each prompt, its text blocks joined.
     pub prompts: Vec<String>,
+    /// Every block of each prompt.
+    pub blocks: Vec<Vec<ContentBlock>>,
     pub permission_outcomes: Vec<RequestPermissionOutcome>,
     /// What each elicitation got: the response, or the error.
     pub elicitation_responses: Vec<Result<CreateElicitationResponse, String>>,
@@ -223,7 +229,11 @@ fn scripted(script: FakeScript, record: Arc<Mutex<FakeRecord>>) -> impl ConnectT
                     }
                     responder.respond(
                         InitializeResponse::new(request.protocol_version).agent_capabilities(
-                            AgentCapabilities::new().session_capabilities(sessions),
+                            AgentCapabilities::new()
+                                .session_capabilities(sessions)
+                                .prompt_capabilities(
+                                    PromptCapabilities::new().image(script.images),
+                                ),
                         ),
                     )
                 }
@@ -340,6 +350,7 @@ fn scripted(script: FakeScript, record: Arc<Mutex<FakeRecord>>) -> impl ConnectT
                         })
                         .collect();
                     lock(&record).prompts.push(text);
+                    lock(&record).blocks.push(request.prompt.clone());
                     // Waiting for the permission answer inside the handler would block the
                     // dispatch loop that delivers it.
                     cx.clone().spawn(async move {

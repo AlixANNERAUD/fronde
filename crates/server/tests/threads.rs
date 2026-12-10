@@ -158,6 +158,7 @@ async fn bench_with(script: FakeScript, child: Option<FakeScript>, budget: Budge
         usage: Some(usage.clone()),
         account: Some("claude".into()),
         write: Vec::new(),
+        read: Vec::new(),
     };
     // The default account keeps the legacy name, which the usage readings stored before
     // accounts have.
@@ -1208,6 +1209,7 @@ async fn child_starts_with_only_its_task() {
         Event::User {
             text: TASK.into(),
             by: Some("Fronde".into()),
+            attachments: Vec::new(),
         }
     );
     bench.gate.notify_waiters();
@@ -1267,6 +1269,7 @@ async fn wait_returns_the_final_answer() {
         Event::User {
             text: "Et une quatrième ?".into(),
             by: Some("Fronde".into()),
+            attachments: Vec::new(),
         }
     );
     bench.gate.notify_waiters();

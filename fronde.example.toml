@@ -100,6 +100,8 @@ password = { file = "/run/secrets/fronde_password" }
 secure_cookie = false
 # "simple" shows one conversation and its cards, for a person who does not develop software.
 # mode = "developer"
+# The most bytes one file sent with a chat message may have.
+# attachment_size = "20M"
 
 # The Claude subscriptions the agents sign in with, one section per account. Its token is the one
 # `claude setup-token` prints, run in your own home: a secret like the others, { file = "…" },

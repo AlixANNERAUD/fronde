@@ -44,6 +44,7 @@ fn spec() -> AgentSpec {
         usage: None,
         account: Some("claude".into()),
         write: Vec::new(),
+        read: Vec::new(),
     }
 }
 
@@ -203,6 +204,7 @@ fn user(text: &str) -> Event {
     Event::User {
         text: text.into(),
         by: None,
+        attachments: Vec::new(),
     }
 }
 

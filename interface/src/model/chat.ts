@@ -1,6 +1,7 @@
 // What the chat shows, built from the conversation log's entries.
 
 import type {
+  Attachment,
   Card,
   Entry,
   HoldReason,
@@ -38,7 +39,7 @@ export type RequestItem = {
 
 /** One line or bubble of the chat. */
 export type Item =
-  | { kind: "user"; text: string; by: string | undefined }
+  | { kind: "user"; text: string; by: string | undefined; attachments?: Attachment[] }
   | { kind: "assistant"; text: string }
   | { kind: "tool"; id: string; title: string; status: ToolStatus }
   | { kind: "permission"; id: number; title: string; status: PermissionStatus }
@@ -123,7 +124,7 @@ export class Chat {
       case "user":
         this.running = true;
         this.unwoken = false;
-        this.push(seq, { kind: "user", text: event.text, by: event.by });
+        this.push(seq, { kind: "user", text: event.text, by: event.by, attachments: event.attachments });
         break;
       case "assistant": {
         const last = this.rows.at(-1);

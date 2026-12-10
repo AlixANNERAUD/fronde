@@ -3,7 +3,8 @@
 import { memo, type ReactNode } from "react";
 import { carriesLine, type Item, type PermissionStatus, type ToolStatus } from "../model/chat";
 import type { Send } from "../page";
-import type { ThreadId, TurnOutcome } from "../protocol/generated";
+import type { Attachment, ThreadId, TurnOutcome } from "../protocol/generated";
+import { SentFiles } from "./Files";
 import { Check, FileText, Wrench, X } from "./icons";
 import { Markdown } from "./Markdown";
 import { PlaceLink } from "./PlaceLink";
@@ -21,7 +22,7 @@ type Props = {
 export const RowView = memo(function RowView({ item, open, send, simple = false }: Props) {
   switch (item.kind) {
     case "user":
-      return <UserBubble text={item.text} by={item.by} />;
+      return <UserBubble text={item.text} by={item.by} attachments={item.attachments} />;
     case "assistant":
       return <AssistantBubble text={item.text} />;
     case "tool":
@@ -67,15 +68,28 @@ export const RowView = memo(function RowView({ item, open, send, simple = false 
   }
 });
 
-export function UserBubble({ text, by }: { text: string; by: string | undefined }) {
+export function UserBubble({
+  text,
+  by,
+  attachments,
+}: {
+  text: string;
+  by: string | undefined;
+  attachments?: Attachment[];
+}) {
+  const files = attachments ?? [];
   return (
     <div className="flex flex-col items-end gap-1">
       {/* A sub-agent's task, written by its parent thread. */}
       {by !== undefined && <p className="text-xs text-muted-foreground">Écrit par {by}</p>}
-      <Bubble className="bg-primary text-primary-foreground">
-        {/* The owner's words show as typed; an agent wrote the others. */}
-        {by === undefined ? <span className="whitespace-pre-wrap">{text}</span> : <Markdown text={text} />}
-      </Bubble>
+      {files.length > 0 && <SentFiles files={files} />}
+      {/* A message of files alone has no bubble. */}
+      {(text !== "" || files.length === 0) && (
+        <Bubble className="bg-primary text-primary-foreground">
+          {/* The owner's words show as typed; an agent wrote the others. */}
+          {by === undefined ? <span className="whitespace-pre-wrap">{text}</span> : <Markdown text={text} />}
+        </Bubble>
+      )}
     </div>
   );
 }

@@ -18,6 +18,8 @@ and, separately, a key file.
 | `master-key.lock` | An empty file that two `fronde secret set` commands storing a first secret at once lock in turn, so that they make one master key. It holds nothing; deleting it while no command runs is harmless. |
 | `skills/` | Shared skills, one `SKILL.md` per skill directory. The first approval initializes a Git repository if needed. Each approved change makes a commit. At each agent start Fronde copies the directories and regular files to the provider's skills directory. It skips `.git` and symbolic links. |
 | `agent/` | The main thread's agent's working directory. It starts empty. |
+| `attachments/<id>` | The [files sent with messages](../how-to/send-files.md), private (0600) in a private directory (0700). `<id>` is random: the file's name is only in `fronde.db`. Fronde deletes an upload that no message sent after 24 hours. |
+| `agent-attachments/` and `threads/<id>/attachments/` | The files that the main thread's agent and thread `<id>`'s agent read by their path: `<file id>` with an extension, a second name of the file in `attachments/` (a hard link, or a copy where the file system has none). The agent can read them and cannot change them. |
 | `sources/<name>/home/` | The named MCP command source's working directory, default `HOME` and `TMPDIR`. Created when the source starts. |
 | `home/` | The main thread's agent's home (`HOME`): Claude's sign-in and settings (`.claude.json`, `.claude/`), its sessions' transcripts, and `tmp/`, its `TMPDIR`. Your own `~/.claude` is never used. See [Sign Fronde in to Claude](../how-to/sign-in-to-claude.md). |
 | `threads/<id>/work/` | Thread `<id>`'s agent's working directory, for each ordinary thread except the main one. Fronde creates it private (0700) at the first start. A team review or retry uses the original task's working directory. |
@@ -48,6 +50,12 @@ for the original task. The sandbox lets an agent read and write those two direct
 thread's, and on a Codex account that account's Codex home and no other account's. See
 [Security](../explanation/security.md#threads).
 
+The `attachments` table holds one row per file sent or waiting to be sent: its identifier, its
+owner, the thread that its message belongs to (empty until a message sends it), its cleaned name,
+media type, size, SHA-256 digest and upload time. The conversation's entries repeat the
+identifier, name, type and size, never the bytes. Fronde deletes the files and rows of a thread
+that is no longer in the database.
+
 The `schedules` table holds approved recurring tasks. Each row has an identifier, a
 title, a task, a cron rule, a provider, an optional named account, creation and run
 timestamps, and an enabled flag. Timestamps are stored in UTC. The last run time is
@@ -62,7 +70,9 @@ drops the list of published reports, the schedules and
 the stored secrets: set them again afterwards (the master key can stay). Deleting
 `fronde.db` leaves the `reports/<id>.md` files on disk as orphans; Fronde neither reads nor
 deletes them. To remove them, delete the `reports/` directory while Fronde is stopped
-(`rm -rf reports`). A command that starts a new conversation without touching the rest is planned.
+(`rm -rf reports`). Fronde deletes the files of `attachments/` that the new database does not
+name once they are 24 hours old. To remove the main thread's linked files, also delete
+`agent-attachments/`. A command that starts a new conversation without touching the rest is planned.
 
 To back up, stop Fronde, then copy the whole directory; the master key is not in it (see
 below). A copy taken while Fronde runs can be inconsistent: SQLite may move changes from the

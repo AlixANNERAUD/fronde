@@ -964,6 +964,7 @@ mod tests {
                 Event::User {
                     text: "Cherche".into(),
                     by: Some("Fronde".into()),
+                    attachments: Vec::new(),
                 },
             ),
             chunk(2, "Je "),
@@ -987,6 +988,7 @@ mod tests {
                 Event::User {
                     text: "Encore".into(),
                     by: None,
+                    attachments: Vec::new(),
                 },
             ),
             chunk(7, "Voilà\u{202e}."),
@@ -1058,6 +1060,7 @@ mod tests {
                         Event::User {
                             text: format!("Question {n}"),
                             by: None,
+                            attachments: Vec::new(),
                         },
                     ),
                     chunk(2 * n, &"a".repeat(8_000)),

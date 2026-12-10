@@ -40,7 +40,7 @@ export function SignedIn({ place }: { place: Place }) {
 
 export function Workspace({ place, session }: { place: Place; session: Session }) {
   useSyncExternalStore(session.subscribe, session.snapshot);
-  const [kept] = useState<Kept>(() => ({ drafts: new Map(), scrolls: new Map() }));
+  const [kept] = useState<Kept>(() => ({ drafts: new Map(), files: new Map(), scrolls: new Map() }));
   const { threads, status, send } = session;
   const developmentPage = place.view === "list" || place.view === "new";
   const redirected = threads.simple === true && developmentPage;
@@ -117,6 +117,8 @@ export function Workspace({ place, session }: { place: Place; session: Session }
         send={send}
         create={session.create}
         creatingText={threads.creatingText()}
+        creatingFiles={threads.creatingFiles()}
+        fileLimit={threads.fileLimit}
         providers={threads.providers}
         summary={id === undefined ? undefined : threads.summary(id)}
         kept={kept}

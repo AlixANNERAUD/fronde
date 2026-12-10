@@ -149,6 +149,7 @@ async fn the_owner_chats_with_their_node_through_the_central() {
         ClientMsg::Send {
             text: "Bonjour".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -163,6 +164,28 @@ async fn the_owner_chats_with_their_node_through_the_central() {
         }
     }
     assert_eq!(said, "Bonjour maman !");
+
+    // A file goes to the node and comes back, larger than one HTTP/2 window.
+    let bytes = vec![7u8; 3 << 20];
+    let upload = |cookie: Option<&str>| {
+        let mut request = client()
+            .post(format!("http://{central}/ws/attachments?name=big.bin"))
+            .header("origin", format!("http://{central}"))
+            .body(bytes.clone());
+        if let Some(cookie) = cookie {
+            request = request.header("cookie", cookie);
+        }
+        timeout(START, request.send())
+    };
+    let refused = upload(None).await.unwrap().unwrap();
+    assert_eq!(refused.headers()[LOCATION], "/central/sign-in");
+    let kept = upload(Some(&cookie)).await.unwrap().unwrap();
+    assert_eq!(kept.status(), StatusCode::CREATED);
+    let kept: serde_json::Value = serde_json::from_slice(&kept.bytes().await.unwrap()).unwrap();
+    let path = format!("/ws/attachments/{}", kept["id"].as_str().unwrap());
+    let back = get(central, &path, Some(&cookie)).await;
+    assert_eq!(back.status(), StatusCode::OK);
+    assert_eq!(back.bytes().await.unwrap(), bytes);
 
     // Without the central's cookie: no page, and the socket is told to sign in.
     let response = get(central, "/", None).await;

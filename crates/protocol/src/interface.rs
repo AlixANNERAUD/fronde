@@ -68,6 +68,7 @@ fn typescript_types_are_current() {
         &config,
         // The conversation.
         ThreadId,
+        Attachment,
         Entry,
         Event,
         WokenBy,
@@ -109,6 +110,8 @@ fn typescript_types_are_current() {
         ("MAIN_THREAD", ThreadId::MAIN.0.to_string()),
         ("CLOSE_SIGNED_OUT", CLOSE_SIGNED_OUT.to_string()),
         ("MAX_TITLE", MAX_TITLE.to_string()),
+        ("MAX_ATTACHMENTS", MAX_ATTACHMENTS.to_string()),
+        ("INLINE_IMAGE_TYPES", json!(INLINE_IMAGE_TYPES).to_string()),
         ("MAX_TEXT", request::MAX_TEXT.to_string()),
         ("MAX_SECRET", request::MAX_SECRET.to_string()),
         (

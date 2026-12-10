@@ -2,6 +2,7 @@
 
 mod agent_home;
 mod antigravity;
+mod attachments;
 mod browser;
 pub mod check;
 pub mod cli;
@@ -35,6 +36,7 @@ use axum::response::Response;
 use axum::routing::get;
 use fronde_agent::acp::AgentSpec;
 use fronde_agent::assistant::{Connector, confined_connector};
+use fronde_agent::attachments::Attachments;
 use fronde_agent::confine::{
     CONNECT_PORTS, Confine, GrantRequest, Grants, KEEP_ENV, Policy, SYSTEM_READ, Sandbox, Support,
     canonical_paths, grants, url_port, write_grant,
@@ -120,7 +122,7 @@ pub fn warn_if_keychain_off() {
     }
 }
 
-/// How often expired key-value entries and secrets are deleted.
+/// How often expired key-value entries, secrets and unsent attachments are deleted.
 const PURGE_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long a background task that panicked waits before it starts again.
 const RESTART_AFTER: Duration = Duration::from_secs(5);
@@ -426,10 +428,18 @@ async fn wasm_sources(
     Ok(sources)
 }
 
-/// Deletes expired key-value entries and secrets. Reads already refuse them
-/// (`fronde_db::kv::get` and the secret store check the expiry), so this only frees their rows
-/// and wipes the secrets: a failure is logged, never fatal.
-async fn purge_expired(db: &fronde_db::DatabaseConnection, secrets: &SecretStore) {
+/// Deletes expired key-value entries and secrets, uploads that no message sent, and the files of
+/// threads that are no more. Reads already refuse the expired ones (`fronde_db::kv::get` and the
+/// secret store check the expiry), so this only frees their rows and wipes the secrets: a failure
+/// is logged, never fatal.
+async fn purge_expired(
+    db: &fronde_db::DatabaseConnection,
+    secrets: &SecretStore,
+    attachments: &Attachments,
+) {
+    if let Err(error) = attachments.purge(chrono::Utc::now()).await {
+        tracing::error!("cannot delete old attachments: {error:#}");
+    }
     if let Err(error) = secrets.purge_expired().await {
         tracing::error!("cannot delete expired secrets: {error:#}");
     }
@@ -442,13 +452,14 @@ async fn purge_expired(db: &fronde_db::DatabaseConnection, secrets: &SecretStore
 async fn purge_every(
     db: fronde_db::DatabaseConnection,
     secrets: Arc<SecretStore>,
+    attachments: Attachments,
     period: Duration,
 ) {
     let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticks.tick().await;
-        purge_expired(&db, &secrets).await;
+        purge_expired(&db, &secrets, &attachments).await;
     }
 }
 
@@ -1255,7 +1266,12 @@ async fn start_with_stdio(
                     None
                 }
             };
-            Some((sign_in, web.secure_cookie, web.mode == WebMode::Simple))
+            Some((
+                sign_in,
+                web.secure_cookie,
+                web.mode == WebMode::Simple,
+                web.attachment_size,
+            ))
         }
         None => None,
     };
@@ -1292,7 +1308,8 @@ async fn start_with_stdio(
     fronde_db::master_key::finish(&db, &backends).await?;
     // The one secret store. Expired secrets go before anything looks one up.
     let secrets = Arc::new(SecretStore::new(db.clone(), backends.clone()));
-    purge_expired(&db, &secrets).await;
+    let attachments = Attachments::new(db.clone(), &data_dir);
+    purge_expired(&db, &secrets, &attachments).await;
     // A wrong master key, none while secrets are stored, or a backend holding them that cannot
     // be read (a locked keychain), stops Fronde here, whether or not a component needs a stored
     // secret.
@@ -1310,7 +1327,12 @@ async fn start_with_stdio(
     let purge = {
         let (db, secrets) = (db.clone(), secrets.clone());
         restart_on_panic("the purge of expired entries", RESTART_AFTER, move || {
-            purge_every(db.clone(), secrets.clone(), PURGE_EVERY)
+            purge_every(
+                db.clone(),
+                secrets.clone(),
+                attachments.clone(),
+                PURGE_EVERY,
+            )
         })
     };
     let listener = tokio::net::TcpListener::bind(listen)
@@ -1337,7 +1359,7 @@ async fn start_with_stdio(
     };
     // The chat's assistant and its requests come first: the hub's tools ask through them.
     let chat = match sign_in {
-        Some((sign_in, secure_cookie, simple)) => {
+        Some((sign_in, secure_cookie, simple, attachment_size)) => {
             // Every account and each provider's default, its token read at each start of an
             // agent on it. The configuration is read once per run: a reload would have to stop
             // the agents of every thread whose account changed.
@@ -1394,6 +1416,7 @@ async fn start_with_stdio(
                 usage: Some(fronde_agent::usage::UsageBook::load(db.clone(), &accounts).await),
                 account: None,
                 write: Vec::new(),
+                read: Vec::new(),
             };
             // One line per account, each its own subscription.
             if let Some(book) = &spec.usage {
@@ -1430,7 +1453,14 @@ async fn start_with_stdio(
                 .reserving(account_secrets(&config), [claude_origin()?]);
             let requests = Requests::open_with(db.clone(), threads.clone(), Some(cards)).await?;
             threads.set_requests(&requests).await;
-            Some((threads, requests, sign_in, secure_cookie, simple))
+            Some((
+                threads,
+                requests,
+                sign_in,
+                secure_cookie,
+                simple,
+                attachment_size,
+            ))
         }
         None => None,
     };
@@ -1490,7 +1520,7 @@ async fn start_with_stdio(
     let agent_router = agent_listener.map(|listener| (listener, api.clone()));
     let mut app = api.merge(browser.clone().router());
     let mut links = Vec::new();
-    if let Some((threads, requests, sign_in, secure_cookie, simple)) = chat {
+    if let Some((threads, requests, sign_in, secure_cookie, simple, attachment_size)) = chat {
         let reports = reports.expect("the chat has a report catalogue");
         let settings = settings.expect("the chat has settings");
         let status = link::Status::new(&targets);
@@ -1506,6 +1536,7 @@ async fn start_with_stdio(
                     sign_in: None,
                     secure_cookie: false,
                     simple,
+                    attachment_size,
                     reports: reports.clone(),
                     database: db.clone(),
                     settings: settings.clone(),
@@ -1532,6 +1563,7 @@ async fn start_with_stdio(
                 sign_in,
                 secure_cookie,
                 simple,
+                attachment_size,
                 reports,
                 database: db,
                 settings,
@@ -1751,6 +1783,7 @@ mod tests {
                 db.clone(),
                 fronde_db::master_key::Backends::file(dir.path().join("master.key")),
             )),
+            Attachments::new(db.clone(), dir.path()),
             Duration::from_millis(20),
         ));
         timeout_until(|| {

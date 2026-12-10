@@ -49,6 +49,22 @@ fn loads_example() {
 }
 
 #[test]
+fn attachment_size_is_a_size_and_20m_by_default() {
+    let web = |line: &str| {
+        load_str(&format!(
+            "{MIN}\n[web]\npassword = {{ env = \"P\" }}\n{line}\n"
+        ))
+        .map(|config| config.web.unwrap().attachment_size)
+    };
+    assert_eq!(web("").unwrap(), 20 << 20);
+    assert_eq!(web("attachment_size = \"1.5M\"").unwrap(), 3 << 19);
+    assert_eq!(web("attachment_size = 1000").unwrap(), 1000);
+    for bad in ["\"none\"", "0", "\"large\""] {
+        assert!(web(&format!("attachment_size = {bad}")).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn defaults_apply() {
     let c = load_str(MIN).unwrap();
     assert_eq!(c.server.listen.to_string(), "127.0.0.1:8484");
