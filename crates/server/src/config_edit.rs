@@ -1,17 +1,23 @@
-//! Adds a `[[sources]]` entry to `fronde.toml`, keeping everything the file holds: comments,
-//! order, formatting. Only Fronde's own process calls it, once an admin answered a setup card.
+//! Changes `fronde.toml`, keeping everything the file holds: comments, order, formatting. It adds
+//! a `[[sources]]` entry once an admin answered a setup card, and adds or removes an
+//! `[accounts]` entry from the settings page. Only Fronde's own process calls it.
 //!
 //! The file is replaced atomically (`fronde-fs`), keeps its mode (never wider), and is never
 //! written through a link; a hard link to it is detached by the rename. An entry never holds a
 //! secret: its credentials name stored ones.
 
 use anyhow::{Context, bail};
-use fronde_hub::config::{ComponentConfig, Secret, SourceConfig};
+use fronde_hub::config::{
+    Account, AccountForm, ComponentConfig, Config, INHERITED_SIGN_IN, LEGACY_ACCOUNT,
+    LEGACY_PROVIDER, PROVIDERS, Secret, SourceConfig,
+};
 use std::path::Path;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value, value};
 
 /// The line written above an entry Fronde adds.
 const ADDED: &str = "# Added by Fronde from a setup card in the chat.";
+/// The line written above an account the settings page adds.
+const ADDED_ACCOUNT: &str = "# Added by Fronde from the settings page.";
 
 /// A secret as an entry names it: `{ stored = "…" }`, or a file or variable, never a value.
 fn secret(secret: &Secret) -> InlineTable {
@@ -309,6 +315,203 @@ pub fn add_component(
     })
 }
 
+/// Why a change of `[accounts]` from the settings page was not made.
+#[derive(Debug)]
+pub enum AccountEdit {
+    /// The request does not fit the file. The message says how to fix it, in French for the
+    /// page.
+    Refused(String),
+    /// The file cannot be read or written.
+    Failed(anyhow::Error),
+}
+
+fn refused(message: impl Into<String>) -> AccountEdit {
+    AccountEdit::Refused(message.into())
+}
+
+/// Reads `path`, applies `change` to its text, checks that the result loads, and replaces the
+/// file as [`add_component`] does. The refusals never quote the file, which may hold a secret
+/// written in plain.
+fn edit_accounts<T>(
+    path: &Path,
+    base: &Path,
+    write: Write,
+    change: impl Fn(&mut DocumentMut, &Config) -> Result<T, AccountEdit>,
+) -> Result<T, AccountEdit> {
+    for _ in 0..2 {
+        let (before, mode) = stamp(path).map_err(AccountEdit::Failed)?;
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read {}", path.display()))
+            .map_err(AccountEdit::Failed)?;
+        let unloadable = || {
+            refused(
+                "fronde.toml ne se charge pas : lance `fronde check`, corrige-le, puis réessaie.",
+            )
+        };
+        let current = fronde_hub::config::load_str(&text, base).map_err(|_| unloadable())?;
+        let mut document: DocumentMut = text.parse().map_err(|_| unloadable())?;
+        let result = change(&mut document, &current)?;
+        let new = document.to_string();
+        let next = fronde_hub::config::load_str(&new, base).map_err(|_| {
+            refused(
+                "Avec ce changement, fronde.toml ne se chargerait plus : lance `fronde check` et \
+                 fais le changement à la main.",
+            )
+        })?;
+        next.check_inherited().map_err(|_| {
+            refused(format!(
+                "Fronde reçoit {INHERITED_SIGN_IN} dans son environnement : un compte Claude doit \
+                 nommer cette variable. Garde ce compte ou retire la variable."
+            ))
+        })?;
+        let (now, _) = stamp(path).map_err(AccountEdit::Failed)?;
+        if now != before {
+            continue;
+        }
+        write(path, &new, mode)
+            .with_context(|| format!("cannot write {}", path.display()))
+            .map_err(AccountEdit::Failed)?;
+        return Ok(result);
+    }
+    Err(refused(
+        "fronde.toml a changé pendant l'écriture : réessaie.",
+    ))
+}
+
+/// The `[accounts]` table of `document`, made when there is none.
+fn accounts_table(document: &mut DocumentMut) -> Result<&mut Table, AccountEdit> {
+    let accounts = document.entry("accounts").or_insert_with(|| {
+        let mut table = Table::new();
+        table.set_implicit(true);
+        Item::Table(table)
+    });
+    accounts.as_table_mut().ok_or_else(|| {
+        refused("Écris les comptes de fronde.toml en sections [accounts.<nom>], puis réessaie.")
+    })
+}
+
+/// Declares the account the legacy form stands for, so that adding another one keeps it. An
+/// account without a token never signed in, and is left out.
+fn declare_legacy(document: &mut DocumentMut, current: &Config) -> Result<(), AccountEdit> {
+    let Some(legacy) = current.accounts().into_iter().next() else {
+        return Ok(());
+    };
+    // The key goes with its comments.
+    let token = match legacy.form {
+        AccountForm::AgentToken => document
+            .get_mut("agent")
+            .and_then(Item::as_table_mut)
+            .and_then(|agent| agent.remove_entry("oauth_token")),
+        AccountForm::Inherited => {
+            let mut table = InlineTable::new();
+            table.insert("env", INHERITED_SIGN_IN.into());
+            Some(("oauth_token".into(), value(table)))
+        }
+        AccountForm::Declared | AccountForm::Unsigned => None,
+    };
+    let Some((key, token)) = token else {
+        return Ok(());
+    };
+    let mut entry = Table::new();
+    entry["provider"] = value(LEGACY_PROVIDER);
+    entry.insert_formatted(&key, token);
+    entry.decor_mut().set_prefix(format!("\n{ADDED_ACCOUNT}\n"));
+    accounts_table(document)?.insert(LEGACY_ACCOUNT, Item::Table(entry));
+    Ok(())
+}
+
+/// Adds `[accounts.<name>]` on `provider` to `path`. A Claude account reads the secret stored
+/// under its name. The provider's account that was its only one stays its default.
+pub fn add_account(
+    path: &Path,
+    base: &Path,
+    name: &str,
+    provider: &str,
+    write: Write,
+) -> Result<(), AccountEdit> {
+    if !fronde_hub::config::is_valid_name(name) {
+        return Err(refused(
+            "Le nom d'un compte commence par une lettre minuscule, puis a des lettres, des \
+             chiffres ou des _, 64 au plus.",
+        ));
+    }
+    if !PROVIDERS.contains(&provider) {
+        return Err(refused("Choisis un fournisseur : claude, codex ou agy."));
+    }
+    edit_accounts(path, base, write, |document, current| {
+        let legacy = current.accounts.is_empty();
+        let existing = current.accounts();
+        if existing
+            .iter()
+            .any(|a| a.name == name && !(legacy && a.form == AccountForm::Unsigned))
+        {
+            return Err(refused(format!(
+                "Le compte « {name} » existe déjà : choisis un autre nom."
+            )));
+        }
+        if legacy {
+            declare_legacy(document, current)?;
+        }
+        let accounts = accounts_table(document)?;
+        let same: Vec<String> = existing
+            .iter()
+            .filter(|a| a.provider == provider && accounts.contains_key(&a.name))
+            .map(|a| a.name.clone())
+            .collect();
+        // With two accounts on a provider, the file must say which one is the default.
+        if let [only] = same.as_slice()
+            && let Some(table) = accounts.get_mut(only).and_then(Item::as_table_like_mut)
+        {
+            table.insert("default", value(true));
+        }
+        let mut entry = Table::new();
+        entry["provider"] = value(provider);
+        if provider == LEGACY_PROVIDER {
+            let mut token = InlineTable::new();
+            token.insert("stored", name.into());
+            entry["oauth_token"] = value(token);
+        }
+        entry.decor_mut().set_prefix(format!("\n{ADDED_ACCOUNT}\n"));
+        accounts.insert(name, Item::Table(entry));
+        Ok(())
+    })
+}
+
+/// Removes the account `name` from `path`, and returns it.
+pub fn remove_account(
+    path: &Path,
+    base: &Path,
+    name: &str,
+    write: Write,
+) -> Result<Account, AccountEdit> {
+    edit_accounts(path, base, write, |document, current| {
+        let existing = current.accounts();
+        let Some(account) = existing.iter().find(|a| a.name == name) else {
+            return Err(refused(format!(
+                "Aucun compte « {name} » dans fronde.toml."
+            )));
+        };
+        if existing.len() == 1 {
+            return Err(refused(
+                "C'est le seul compte : ajoute-en un autre avant de le retirer.",
+            ));
+        }
+        let others = existing
+            .iter()
+            .filter(|a| a.provider == account.provider && a.name != name)
+            .count();
+        if account.default && others > 1 {
+            return Err(refused(format!(
+                "« {name} » est le compte par défaut de {} : mets d'abord `default = true` sur un \
+                 autre compte dans fronde.toml.",
+                account.provider
+            )));
+        }
+        accounts_table(document)?.remove(name);
+        Ok(account.clone())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,5 +657,59 @@ mod tests {
         let text = "sources = []\n";
         let error = with_entry(text, &entry()).unwrap_err();
         assert!(format!("{error:#}").contains("[[sources]]"), "{error:#}");
+    }
+
+    fn loaded(path: &Path, dir: &Path) -> fronde_hub::config::Config {
+        let text = std::fs::read_to_string(path).unwrap();
+        fronde_hub::config::load_str(&text, dir).unwrap()
+    }
+
+    /// Adding an account to the legacy form declares the account it had, so that it stays.
+    #[test]
+    fn the_legacy_account_is_declared_before_another_is_added() {
+        let text = format!("{CONFIG}[agent]\n# The token.\noauth_token = {{ env = \"TOKEN\" }}\n");
+        let (dir, path) = file(&text);
+        add_account(&path, dir.path(), "work", "codex", write_atomic).unwrap();
+        let new = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            new.contains("# Mine.") && new.contains("# The token."),
+            "{new}"
+        );
+        let config = loaded(&path, dir.path());
+        assert!(config.agent.oauth_token.is_none(), "{new}");
+        assert_eq!(config.accounts.len(), 2, "{new}");
+        assert!(
+            matches!(&config.accounts["claude"].oauth_token, Some(Secret::Env { env }) if env == "TOKEN"),
+            "{new}"
+        );
+    }
+
+    /// An account without a token never signed in: a Claude account may take its name.
+    #[test]
+    fn an_unsigned_legacy_account_is_replaced() {
+        let (dir, path) = file(CONFIG);
+        add_account(&path, dir.path(), "claude", "claude", write_atomic).unwrap();
+        let config = loaded(&path, dir.path());
+        assert_eq!(config.accounts.len(), 1);
+        assert!(
+            matches!(&config.accounts["claude"].oauth_token, Some(Secret::Stored { stored }) if stored == "claude")
+        );
+    }
+
+    /// Fronde never picks which subscription pays: a default with two other accounts stays.
+    #[test]
+    fn the_default_of_several_accounts_is_not_removed() {
+        let text = format!(
+            "{CONFIG}[accounts.a]\nprovider = \"codex\"\ndefault = true\n\
+             [accounts.b]\nprovider = \"codex\"\n[accounts.c]\nprovider = \"codex\"\n"
+        );
+        let (dir, path) = file(&text);
+        let Err(AccountEdit::Refused(reason)) = remove_account(&path, dir.path(), "a", never)
+        else {
+            panic!("not refused");
+        };
+        assert!(reason.contains("default = true"), "{reason}");
+        remove_account(&path, dir.path(), "b", write_atomic).unwrap();
+        assert_eq!(loaded(&path, dir.path()).accounts.len(), 2);
     }
 }
