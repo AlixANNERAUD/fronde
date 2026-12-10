@@ -1,7 +1,7 @@
 # Decisions
 
 An architecture decision record (ADR) is a short file that records one significant decision, the
-context that led to it, and its consequences. Each record here was accepted by the owner on
+context that led to it, and its consequences. The owner accepted the records 0001 to 0024 on
 2026-12-08. A new decision gets the next number; a decision that is reversed changes status in
 its own file instead of being rewritten.
 
@@ -29,3 +29,4 @@ its own file instead of being rewritten.
 - [0022](0022-skill-and-memory-proposals.md): Skill and memory proposals, Accepted (2026-12-08)
 - [0023](0023-fronde-central.md): fronde-central, Accepted (2026-12-08)
 - [0024](0024-team-policy.md): Team policy for delegated tasks, Accepted (2026-12-08)
+- [0025](0025-node-pairing.md): Pairing between two nodes, Proposed (2026-12-10)

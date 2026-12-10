@@ -88,3 +88,4 @@
   - [0022. Skill and memory proposals](explanation/decisions/0022-skill-and-memory-proposals.md)
   - [0023. fronde-central](explanation/decisions/0023-fronde-central.md)
   - [0024. Team policy for delegated tasks](explanation/decisions/0024-team-policy.md)
+  - [0025. Pairing between two nodes](explanation/decisions/0025-node-pairing.md)
