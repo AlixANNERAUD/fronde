@@ -1,0 +1,208 @@
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../App";
+import type { Account, Settings } from "../model/settings";
+import { FakeSocket } from "../test-socket";
+
+const account = (name: string, extra: Partial<Account> = {}): Account => ({
+  name,
+  provider: "codex",
+  default: false,
+  signed_in: false,
+  method: "device",
+  windows: [],
+  ...extra,
+});
+
+const view = (extra: Partial<Settings> = {}): Settings => ({
+  accounts: [
+    account("claude", { provider: "claude", default: true, signed_in: true, method: "token" }),
+    account("work"),
+  ],
+  restart_needed: false,
+  schedules: [
+    {
+      id: 3,
+      title: "Résumé du matin",
+      rule: "chaque jour à 8 h 00",
+      provider: "claude",
+      account: null,
+      next_run: "2026-12-11T07:00:00Z",
+      last_run: null,
+    },
+  ],
+  password: { change: true },
+  ...extra,
+});
+
+type Sent = { method: string; path: string; body: unknown };
+
+/** A node whose settings are `state()`, which answers each change with `answer`. */
+function node(state: () => Settings, answer: (sent: Sent) => Response = () => new Response(null, { status: 204 })) {
+  const sent: Sent[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (method === "GET") {
+        expect(path).toBe("/auth/settings");
+        return Response.json(state());
+      }
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
+      sent.push({ method, path, body });
+      return answer({ method, path, body });
+    }),
+  );
+  return sent;
+}
+
+async function open() {
+  history.pushState(null, "", "/settings");
+  render(<App />);
+  await screen.findByRole("heading", { name: "Réglages" });
+}
+
+const row = (name: string) => within(screen.getByRole("listitem", { name }));
+
+describe("the settings page", () => {
+  beforeEach(() => FakeSocket.install());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("opens from the gear of the conversation", async () => {
+    node(view);
+    history.pushState(null, "", "/");
+    render(<App />);
+    await act(async () => {
+      const socket = FakeSocket.last();
+      socket.open();
+      socket.receive({ type: "hello", log_id: "main", last_seq: 0, thread: 1 });
+    });
+    await userEvent.click(await screen.findByRole("link", { name: "Réglages" }));
+    expect(location.pathname).toBe("/settings");
+    expect(await screen.findByRole("heading", { name: "Comptes des abonnements" })).toBeTruthy();
+  });
+
+  it("shows the accounts, and signs one in by its code", async () => {
+    let signIn: Account["sign_in"];
+    const sent = node(() => {
+      const state = view();
+      if (signIn) state.accounts[1] = account("work", { sign_in: signIn });
+      return state;
+    }, () => {
+      signIn = { state: "waiting", paste: false, url: "https://auth.example.com/device", code: "WXYZ-1234" };
+      return new Response(null, { status: 204 });
+    });
+    await open();
+    expect(row("claude").getByText("connecté")).toBeTruthy();
+    expect(row("claude").getByText("par défaut")).toBeTruthy();
+    expect(row("work").getByText("non connecté")).toBeTruthy();
+
+    await userEvent.click(row("work").getByRole("button", { name: "Se connecter" }));
+    expect(sent).toEqual([{ method: "POST", path: "/auth/settings/accounts/work/sign-in", body: undefined }]);
+    expect(await row("work").findByText("WXYZ-1234")).toBeTruthy();
+    expect(row("work").getByRole("link", { name: "Ouvrir la page de connexion" }).getAttribute("href")).toBe(
+      "https://auth.example.com/device",
+    );
+  });
+
+  it("asks again while a sign-in goes on, then says it succeeded", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let state: "waiting" | "done" = "waiting";
+    node(() => {
+      const data = view();
+      data.accounts[1] = account("work", { signed_in: state === "done", sign_in: { state, paste: false } });
+      return data;
+    });
+    await open();
+    expect(await row("work").findByRole("button", { name: "Annuler la connexion" })).toBeTruthy();
+    state = "done";
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    expect(await row("work").findByText("Connexion réussie.")).toBeTruthy();
+  });
+
+  it("sends the token of a Claude account, and never reads it back", async () => {
+    const sent = node(view);
+    await open();
+    await userEvent.click(row("claude").getByRole("button", { name: "Se connecter" }));
+    const field = row("claude").getByLabelText(/Jeton affiché/);
+    expect(field.getAttribute("type")).toBe("password");
+    await userEvent.type(field, "fake-token");
+    await userEvent.click(row("claude").getByRole("button", { name: "Enregistrer" }));
+    expect(sent).toEqual([
+      { method: "POST", path: "/auth/settings/accounts/claude/token", body: { token: "fake-token" } },
+    ]);
+  });
+
+  it("removes an account only after a confirmation", async () => {
+    const sent = node(view, () => Response.json({ error: "C'est le seul compte." }, { status: 400 }));
+    await open();
+    await userEvent.click(row("work").getByRole("button", { name: "Retirer" }));
+    expect(sent).toEqual([]);
+    await userEvent.click(row("work").getByRole("button", { name: "Retirer le compte" }));
+    expect(sent).toEqual([{ method: "DELETE", path: "/auth/settings/accounts/work", body: undefined }]);
+    expect((await row("work").findByRole("alert")).textContent).toBe("C'est le seul compte.");
+  });
+
+  it("adds an account, after checking its name", async () => {
+    const sent = node(view);
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Ajouter un compte" }));
+    await userEvent.selectOptions(screen.getByLabelText("Fournisseur"), "codex");
+    await userEvent.type(screen.getByLabelText("Nom du compte"), "Bad name");
+    await userEvent.click(screen.getByRole("button", { name: "Ajouter" }));
+    expect(screen.getByRole("alert").textContent).toContain("lettre minuscule");
+    expect(sent).toEqual([]);
+    await userEvent.clear(screen.getByLabelText("Nom du compte"));
+    await userEvent.type(screen.getByLabelText("Nom du compte"), "home");
+    await userEvent.click(screen.getByRole("button", { name: "Ajouter" }));
+    expect(sent).toEqual([
+      { method: "POST", path: "/auth/settings/accounts", body: { provider: "codex", name: "home" } },
+    ]);
+  });
+
+  it("lists the schedules and removes one after a confirmation", async () => {
+    const sent = node(view);
+    await open();
+    const schedule = within(screen.getByRole("listitem", { name: "Résumé du matin" }));
+    expect(schedule.getByText(/chaque jour à 8 h 00/)).toBeTruthy();
+    expect(schedule.getByText(/jamais/)).toBeTruthy();
+    expect(screen.getByText(/demande-la dans la conversation/)).toBeTruthy();
+    await userEvent.click(schedule.getByRole("button", { name: "Supprimer" }));
+    await userEvent.click(schedule.getByRole("button", { name: "Supprimer la tâche" }));
+    expect(sent).toEqual([{ method: "DELETE", path: "/auth/settings/schedules/3", body: undefined }]);
+  });
+
+  it("changes the password only when both new ones agree", async () => {
+    const sent = node(view);
+    await open();
+    await userEvent.type(screen.getByLabelText("Mot de passe actuel"), "the old password");
+    await userEvent.type(screen.getByLabelText("Nouveau mot de passe"), "a longer passphrase");
+    await userEvent.type(screen.getByLabelText("Nouveau mot de passe, encore une fois"), "another passphrase");
+    await userEvent.click(screen.getByRole("button", { name: "Changer le mot de passe" }));
+    expect(screen.getByRole("alert").textContent).toContain("différents");
+    expect(sent).toEqual([]);
+    const again = screen.getByLabelText("Nouveau mot de passe, encore une fois");
+    await userEvent.clear(again);
+    await userEvent.type(again, "a longer passphrase");
+    await userEvent.click(screen.getByRole("button", { name: "Changer le mot de passe" }));
+    expect(sent).toEqual([
+      {
+        method: "POST",
+        path: "/auth/settings/password",
+        body: { current: "the old password", new: "a longer passphrase", again: "a longer passphrase" },
+      },
+    ]);
+    expect(await screen.findByText(/Mot de passe changé/)).toBeTruthy();
+  });
+
+  it("says why the password cannot change here", async () => {
+    node(() => view({ password: { change: false, reason: "Le mot de passe vient d'une variable." } }));
+    await open();
+    expect(screen.getByText("Le mot de passe vient d'une variable.")).toBeTruthy();
+    expect(screen.queryByLabelText("Mot de passe actuel")).toBeNull();
+  });
+});

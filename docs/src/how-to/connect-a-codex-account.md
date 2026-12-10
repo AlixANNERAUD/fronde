@@ -20,6 +20,8 @@ and never passes `OPENAI_API_KEY` or `CODEX_API_KEY` to an agent.
 provider = "codex"
 ```
 
+Or add it from the [settings page](use-the-settings-page.md#add-an-account), then restart Fronde.
+
 A Codex account has no `oauth_token`: Fronde refuses one. With Claude accounts beside it, mark one
 account of each provider `default = true` when a provider has several (see
 [Configuration](../reference/configuration.md#accountsname)).
@@ -36,7 +38,7 @@ Which threads run on it:
 
 ## 2. Sign it in
 
-Either way below runs `codex login --device-auth` outside the agent's sandbox. It never runs in
+Each way below runs `codex login --device-auth` outside the agent's sandbox. It never runs in
 the account's Codex home, `<data>/accounts/<name>/codex`, which the account's agents can write. It
 runs in a staging home, `<data>/accounts/<name>/login`, that Fronde makes again, empty and private
 (0700), for each sign-in, with only Fronde's `config.toml` in it. When the sign-in completes,
@@ -65,6 +67,9 @@ Open https://auth.openai.com/codex/device and enter the code ABCD-EFGH: it expir
 
 Open the page, sign in with the ChatGPT account of the subscription, type the code. The command
 ends with `The Codex account chatgpt is signed in.`
+
+**From the settings page**: select *Se connecter* on the account. The page shows the button and
+the code (see [Change settings in the chat](use-the-settings-page.md#sign-an-account-in)).
 
 **From the chat**: send a message in a thread that runs on the account. Before the agent starts,
 the thread shows a card, « Connecter le compte Codex « chatgpt » », with a button to the page and

@@ -39,7 +39,7 @@ export default defineConfig({
         dontCacheBustURLsMatching: /^assets\//,
         navigateFallback: "index.html",
         // Only the pages the node serves with it: anything else goes to the node.
-        navigateFallbackAllowlist: [/^\/(?:sign-in|threads|new|t\/\d+|connections|documents(?:\/[0-9a-f]{32})?)?(?:\?.*)?$/],
+        navigateFallbackAllowlist: [/^\/(?:sign-in|threads|new|t\/\d+|connections|settings|documents(?:\/[0-9a-f]{32})?)?(?:\?.*)?$/],
       },
     }),
   ],

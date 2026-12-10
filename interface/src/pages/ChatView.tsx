@@ -3,7 +3,7 @@
 // cards, and the tool and sub-agent lines do not show.
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, FileText, KeyRound, LogOut, Menu, Plus } from "../components/icons";
+import { ArrowLeft, FileText, Gear, KeyRound, LogOut, Menu, Plus } from "../components/icons";
 import { Composer } from "../components/Composer";
 import { ModelPicker } from "../components/ModelPicker";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
@@ -152,6 +152,9 @@ export function ChatView(props: Props) {
                 </PlaceLink>
                 <PlaceLink place={{ view: "connections" }} aria-label="Mes connexions" className={ICON_LINK}>
                   <KeyRound />
+                </PlaceLink>
+                <PlaceLink place={{ view: "settings" }} aria-label="Réglages" className={ICON_LINK}>
+                  <Gear />
                 </PlaceLink>
               </>
             )}

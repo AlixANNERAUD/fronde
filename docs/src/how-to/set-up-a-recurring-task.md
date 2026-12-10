@@ -19,6 +19,7 @@ fronde schedule propose --title 'Bilan mensuel' --rule '0 9 3 * *' \
 For this example, put the `bilan` skill in the node's
 [skills directory](../reference/data-directory.md). You can also give the task in full.
 
-Use `fronde schedule ls` to find the schedule identifier. Run
-`fronde schedule remove <id>` and select *Supprimer le planning* in the chat to
-stop future runs.
+To stop future runs, delete the task on the
+[settings page](use-the-settings-page.md#scheduled-tasks). Or find the schedule identifier with
+`fronde schedule ls`, run `fronde schedule remove <id>` and select *Supprimer le planning* in
+the chat.

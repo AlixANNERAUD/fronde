@@ -9,6 +9,7 @@
 # How-to guides
 
 - [Sign in to the chat](how-to/sign-in-to-the-chat.md)
+- [Change settings in the chat](how-to/use-the-settings-page.md)
 - [Use the simple mode](how-to/use-simple-mode.md)
 - [Read reports](how-to/read-reports.md)
 - [Use several conversations](how-to/use-threads.md)

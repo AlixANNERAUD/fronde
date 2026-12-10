@@ -46,6 +46,9 @@ account. See [Configuration](../reference/configuration.md#accountsname).
 provider = "agy"
 ```
 
+You can also add the account and sign it in on the
+[settings page](use-the-settings-page.md#accounts).
+
 Start Fronde and send a chat message in an Antigravity thread. Open the Google page
 from the sign-in card and sign in. Paste the authorization code or the complete callback
 address into the card. The turn continues after sign-in. To sign in from a terminal,

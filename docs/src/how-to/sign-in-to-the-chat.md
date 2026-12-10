@@ -18,8 +18,9 @@ The browser stays signed in until 30 days pass without a visit.
 
 *Se déconnecter*, in the chat's header, signs the browser out.
 
-To sign every browser out, change the password (write a new one to the password file) and
-restart. Changing `server.token` does the same.
+To sign every other browser out, change the password on the
+[settings page](use-the-settings-page.md#password). To sign every browser out, write a new
+password to the password file and restart. Changing `server.token` does the same.
 
 ## Use the chat without a password
 

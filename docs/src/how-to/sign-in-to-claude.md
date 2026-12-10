@@ -7,6 +7,12 @@ plugins, MCP servers, hooks and permission rules do not apply to it. It signs in
 long-lived token, which you make once and give to Fronde as `[agent] oauth_token` (see
 [Configuration](../reference/configuration.md#agent)).
 
+## From the settings page
+
+Once Fronde runs, open the [settings page](use-the-settings-page.md#sign-an-account-in), select
+*Se connecter* on the Claude account and paste the token that `claude setup-token` printed.
+Fronde stores it in `fronde.db`. Add an account there first if you have none.
+
 ## Native
 
 1. In your own terminal and home, as usual, run `claude setup-token`. It signs in to your
