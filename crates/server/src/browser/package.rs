@@ -25,10 +25,16 @@ impl Package {
     /// The package to serve now. Looked up at each call: the owner can sign while the node runs.
     pub(super) fn path(&self) -> Option<PathBuf> {
         match &self.configured {
-            Some(file) => file.is_file().then(|| file.clone()),
+            Some(file) => regular_file(file).then(|| file.clone()),
             None => newest_package(&self.directory),
         }
     }
+}
+
+/// A regular file itself, not a symbolic link: a link in the package directory could name any
+/// file the node can read, such as its master key.
+fn regular_file(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
 }
 
 /// `web-ext sign` names each package after its version and keeps the older ones.
@@ -36,6 +42,7 @@ fn newest_package(directory: &std::path::Path) -> Option<PathBuf> {
     std::fs::read_dir(directory)
         .ok()?
         .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "xpi"))
         .max_by_key(|path| path.metadata().and_then(|file| file.modified()).ok())
@@ -59,5 +66,35 @@ mod tests {
             newest_package(directory.path()),
             Some(directory.path().join("new.xpi"))
         );
+    }
+
+    #[test]
+    fn links_and_directories_are_never_packages() {
+        let directory = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("master.key");
+        std::fs::write(&secret, "secret").unwrap();
+        std::os::unix::fs::symlink(&secret, directory.path().join("evil.xpi")).unwrap();
+        std::fs::create_dir(directory.path().join("folder.xpi")).unwrap();
+        assert_eq!(newest_package(directory.path()), None);
+
+        let link = directory.path().join("configured.xpi");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        assert_eq!(Package::with(Some(link), directory.path()).path(), None);
+        let file = directory.path().join("real.xpi");
+        std::fs::write(&file, "package").unwrap();
+        assert_eq!(
+            Package::with(Some(file.clone()), directory.path()).path(),
+            Some(file)
+        );
+    }
+
+    impl Package {
+        fn with(configured: Option<PathBuf>, directory: &std::path::Path) -> Self {
+            Self {
+                configured,
+                directory: directory.to_path_buf(),
+            }
+        }
     }
 }
