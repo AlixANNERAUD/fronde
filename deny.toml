@@ -38,6 +38,15 @@ allow = [
   "BSL-1.0",
   "CC0-1.0",
 ]
+# The desktop application only: Tauri parses HTML and CSS and finds the user's directories with
+# these. MPL-2.0 asks to publish changes to its own files, which we do not change.
+exceptions = [
+  { crate = "cssparser", allow = ["MPL-2.0"] },
+  { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+  { crate = "dtoa-short", allow = ["MPL-2.0"] },
+  { crate = "option-ext", allow = ["MPL-2.0"] },
+  { crate = "selectors", allow = ["MPL-2.0"] },
+]
 
 [bans]
 multiple-versions = "allow"

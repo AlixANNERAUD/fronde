@@ -8,6 +8,7 @@
 
 # How-to guides
 
+- [Install the desktop application on Linux](how-to/install-the-desktop-application.md)
 - [Sign in to the chat](how-to/sign-in-to-the-chat.md)
 - [Change settings in the chat](how-to/use-the-settings-page.md)
 - [Use the simple mode](how-to/use-simple-mode.md)

@@ -1,0 +1,242 @@
+//! What the application prepares before its node starts: the first launch, the directory it
+//! keeps, and what it changes in the node's configuration for its own window.
+
+use anyhow::{Context as _, ensure};
+use fronde_hub::config::{Config, PythonConfig};
+use std::fs;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+
+/// The application's own directory, in the platform's data directory beside the node's data
+/// `data`: its configuration, secrets and master key, out of the data directory so that a backup
+/// of the data holds no key.
+pub fn directory(data: &Path) -> PathBuf {
+    data.with_file_name("fronde-desktop")
+}
+
+/// The node's configuration in `directory`, written as `fronde init` writes it on the first
+/// launch, with the data in the platform's data directory. A later launch keeps it as it is.
+pub fn configuration(directory: &Path, user: &str, timezone: &str) -> anyhow::Result<PathBuf> {
+    let config = directory.join("fronde.toml");
+    if !config.exists() {
+        fronde::init::init(&fronde::init::Init {
+            config: &config,
+            force: false,
+            user,
+            timezone,
+            adapter: None,
+        })
+        .with_context(|| {
+            format!(
+                "cannot create the node in {}; delete the file it names and start Fronde again",
+                directory.display()
+            )
+        })?;
+    }
+    Ok(config)
+}
+
+/// The port to listen on: the one saved by the last launch when `free` says it still is, so that
+/// the pages keep their address and what the browser stored for it, else any free one (0).
+pub fn port(saved: Option<&str>, free: impl Fn(u16) -> bool) -> u16 {
+    saved
+        .and_then(|text| text.trim().parse().ok())
+        .filter(|&port| port != 0 && free(port))
+        .unwrap_or(0)
+}
+
+/// Changes the node's configuration, in memory only, for the application's window.
+pub fn adapt(
+    config: &mut Config,
+    port: u16,
+    python: Option<PathBuf>,
+    appimage: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    // Loopback only: another machine reaches this node through a central it links to.
+    config.server.listen = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+    let web = config.web.as_mut();
+    ensure!(
+        web.is_some(),
+        "the application shows the chat: add [web] to its configuration"
+    );
+    // The window loads the node over plain http.
+    if let Some(web) = web {
+        web.secure_cookie = false;
+    }
+    // Set here rather than written in the file: the path of an AppImage's files changes at each
+    // launch.
+    if config.python.is_none() {
+        config.python = python.map(|dir| PythonConfig { dir });
+    }
+    // The agent runs this binary as `fronde`, which loads the libraries the AppImage carries.
+    config.agent.read.extend(appimage);
+    Ok(())
+}
+
+/// Replaces the files of `to` with those of `from`: the components shipped with the application,
+/// at a path that stays the same between launches, so that a configuration can name them.
+pub fn copy_components(from: &Path, to: &Path) -> anyhow::Result<()> {
+    fronde_hub::private::create_dir_all(to)
+        .with_context(|| format!("cannot create {}", to.display()))?;
+    let entries = fs::read_dir(from).with_context(|| format!("cannot read {}", from.display()))?;
+    for entry in entries {
+        let source = entry?.path();
+        let Some(name) = source.file_name() else {
+            continue;
+        };
+        let target = to.join(name);
+        let content =
+            fs::read(&source).with_context(|| format!("cannot read {}", source.display()))?;
+        fronde_fs::write_atomic(&target, content)
+            .with_context(|| format!("cannot write {}", target.display()))?;
+    }
+    Ok(())
+}
+
+/// Makes `<directory>/bin/fronde` a link to `executable`, again at each launch: agents find the
+/// `fronde` command beside it on their `PATH`.
+#[cfg(unix)]
+pub fn install_command(directory: &Path, executable: &Path) -> anyhow::Result<PathBuf> {
+    let programs = directory.join("bin");
+    fronde_hub::private::create_dir_all(&programs)
+        .with_context(|| format!("cannot create {}", programs.display()))?;
+    let link = programs.join("fronde");
+    match fs::remove_file(&link) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error).with_context(|| format!("cannot replace {}", link.display()));
+        }
+    }
+    std::os::unix::fs::symlink(executable, &link)
+        .with_context(|| format!("cannot create {}", link.display()))?;
+    Ok(link)
+}
+
+/// Where a link needs rights, agents start the executable itself.
+#[cfg(not(unix))]
+pub fn install_command(_directory: &Path, executable: &Path) -> anyhow::Result<PathBuf> {
+    Ok(executable.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn first_launch(directory: &Path) -> PathBuf {
+        configuration(directory, "alix", "Europe/Paris").unwrap()
+    }
+
+    #[test]
+    fn the_application_directory_is_beside_the_data() {
+        assert_eq!(
+            directory(Path::new("/home/a/.local/share/fronde")),
+            Path::new("/home/a/.local/share/fronde-desktop")
+        );
+    }
+
+    #[test]
+    fn the_first_launch_creates_the_node_and_the_next_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let directory = dir.path().join("fronde-desktop");
+        let path = first_launch(&directory);
+        let config = fronde_hub::config::load(&path).unwrap();
+        assert_eq!(config.data.user, "alix");
+        assert!(
+            config
+                .web
+                .as_ref()
+                .is_some_and(|web| web.password.is_some())
+        );
+        assert!(directory.join("fronde_token").is_file());
+        // The key of stored secrets stays out of the data directory.
+        assert_eq!(
+            config.master_key_file().unwrap(),
+            directory.join("master.key")
+        );
+
+        let password = fs::read(directory.join("fronde_password")).unwrap();
+        fs::write(&path, "kept").unwrap();
+        assert_eq!(first_launch(&directory), path);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "kept");
+        assert_eq!(
+            fs::read(directory.join("fronde_password")).unwrap(),
+            password
+        );
+    }
+
+    #[test]
+    fn a_half_made_node_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("fronde_token"), "another's").unwrap();
+        let error = configuration(dir.path(), "alix", "UTC").unwrap_err();
+        assert!(format!("{error:#}").contains("fronde_token"), "{error:#}");
+        assert!(!dir.path().join("fronde.toml").exists());
+    }
+
+    #[test]
+    fn the_port_of_the_last_launch_is_kept_while_free() {
+        assert_eq!(port(Some("41234\n"), |_| true), 41234);
+        assert_eq!(port(Some("41234"), |_| false), 0);
+        for saved in [None, Some(""), Some("0"), Some("70000"), Some("x")] {
+            assert_eq!(port(saved, |_| true), 0, "{saved:?}");
+        }
+    }
+
+    #[test]
+    fn the_window_gets_a_loopback_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = first_launch(&dir.path().join("fronde-desktop"));
+        let mut config = fronde_hub::config::load(&path).unwrap();
+        config.web.as_mut().unwrap().secure_cookie = true;
+        config.server.listen = "0.0.0.0:8484".parse().unwrap();
+        adapt(
+            &mut config,
+            0,
+            Some("/app/python".into()),
+            Some("/mount".into()),
+        )
+        .unwrap();
+        assert_eq!(config.server.listen.to_string(), "127.0.0.1:0");
+        assert!(!config.web.as_ref().unwrap().secure_cookie);
+        assert_eq!(
+            config.python.as_ref().unwrap().dir,
+            Path::new("/app/python")
+        );
+        assert!(config.agent.read.contains(&PathBuf::from("/mount")));
+
+        // A configured Python stays.
+        adapt(&mut config, 1, Some("/other".into()), None).unwrap();
+        assert_eq!(
+            config.python.as_ref().unwrap().dir,
+            Path::new("/app/python")
+        );
+        config.web = None;
+        assert!(adapt(&mut config, 0, None, None).is_err());
+    }
+
+    #[test]
+    fn components_are_copied_over_those_of_the_last_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("bundle"), dir.path().join("kept"));
+        fs::create_dir_all(&from).unwrap();
+        fs::write(from.join("echo.wasm"), "new").unwrap();
+        fs::create_dir_all(&to).unwrap();
+        fs::write(to.join("echo.wasm"), "old").unwrap();
+        copy_components(&from, &to).unwrap();
+        assert_eq!(fs::read_to_string(to.join("echo.wasm")).unwrap(), "new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_command_follows_the_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        install_command(dir.path(), Path::new("/first/fronde-desktop")).unwrap();
+        let link = install_command(dir.path(), Path::new("/second/fronde-desktop")).unwrap();
+        assert_eq!(link, dir.path().join("bin/fronde"));
+        assert_eq!(
+            fs::read_link(&link).unwrap(),
+            Path::new("/second/fronde-desktop")
+        );
+    }
+}

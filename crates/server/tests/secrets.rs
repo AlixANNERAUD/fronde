@@ -152,6 +152,8 @@ const ALLOWED: &[(&str, usize)] = &[
     ("crates/db/src/master_key.rs", 2),
     // A stored secret's value, sealed by the cipher.
     ("crates/db/src/secrets.rs", 1),
+    // The sign-in cookie that the desktop application gives to its own web view.
+    ("crates/desktop/src/app.rs", 1),
     // Decode bound headers and read the private setup card answer.
     ("crates/hub/src/services/credentials.rs", 3),
     // The upstream MCP token handed to rmcp's transport.

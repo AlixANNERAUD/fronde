@@ -11,6 +11,8 @@ lcov.info
 /agent/node_modules
 /interface/node_modules
 /interface/dist
+# Written by the desktop application's build script.
+/crates/desktop/gen
 
 # Local configuration and secrets (never commit)
 /fronde.toml

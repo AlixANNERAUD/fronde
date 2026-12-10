@@ -48,6 +48,20 @@ Cargo's own test runs, which set `CARGO_MANIFEST_DIR`, are let through.
 [Security model](../explanation/security.md#the-agents-environment)). It is not meant to be run by
 hand.
 
+## `fronde-desktop`
+
+```text
+fronde-desktop [--hidden] [--quit]
+fronde-desktop <command> [options]
+```
+
+The [desktop application](../how-to/install-the-desktop-application.md). Without an argument it
+starts its node and opens its window, or opens the window of the application that runs.
+`--hidden` starts without the window, and `--quit` stops the application that runs. Any other
+argument goes to the `fronde` command line: `fronde-desktop check --config <file>` is
+`fronde check --config <file>`. The binary also runs as `fronde` when a link of that name starts
+it, which is what agents do.
+
 ## `fronde check`
 
 Validates the configuration and exits. It parses the file, then reads every secret: the server

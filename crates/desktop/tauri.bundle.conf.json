@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage"],
+    "category": "Productivity",
+    "shortDescription": "Personal agent hub",
+    "resources": {
+      "../../interface/dist/": "site/",
+      "../../components/dist/": "components/",
+      "../../python/": "python/"
+    }
+  }
+}
