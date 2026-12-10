@@ -297,3 +297,204 @@ async fn a_central_table_that_was_written_before_keeps_working() {
     let page = page_when_connected(central, &cookie).await;
     assert_eq!(page.text().await.unwrap(), INDEX);
 }
+
+/// A request to `address` as a browser behind the TLS proxy sends it for `host`.
+async fn request_for(
+    address: SocketAddr,
+    host: &str,
+    path: &str,
+    cookie: Option<&str>,
+    body: Option<&str>,
+) -> reqwest::Response {
+    let url = format!("http://{address}{path}");
+    let mut request = match body {
+        Some(body) => client()
+            .post(url)
+            .header("origin", format!("https://{host}"))
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(body.to_owned()),
+        None => client().get(url),
+    };
+    request = request.header("host", host);
+    if let Some(cookie) = cookie {
+        request = request.header("cookie", cookie);
+    }
+    timeout(WAIT, request.send()).await.unwrap().unwrap()
+}
+
+/// The `name=value` of the first cookie that `response` sets.
+fn first_cookie(response: &reqwest::Response) -> String {
+    response.headers()[SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+/// The chat of the node on its own origin.
+async fn open_node_chat(address: SocketAddr, host: &str, cookie: &str) -> Socket {
+    let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
+    let headers = request.headers_mut();
+    headers.insert("host", host.parse().unwrap());
+    headers.insert("cookie", cookie.parse().unwrap());
+    headers.insert("origin", format!("https://{host}").parse().unwrap());
+    timeout(WAIT, tokio_tungstenite::connect_async(request))
+        .await
+        .unwrap()
+        .unwrap()
+        .0
+}
+
+/// With `node_domain`, the node has an origin of its own: it gets its service worker there, and
+/// the central opens it with a hand-over. `localhost` is the domain, so that the node reaches the
+/// central by name.
+#[tokio::test]
+async fn the_owner_chats_with_their_node_on_its_own_origin() {
+    let directory = tempfile::tempdir().unwrap();
+    let central_config: fronde_central::config::Config = toml::from_str(&format!(
+        "[server]\nlisten = \"127.0.0.1:0\"\nsecure_cookie = true\nnode_domain = \"localhost\"\n\
+         [data]\ndir = {:?}\n",
+        directory.path().join("central").display().to_string()
+    ))
+    .unwrap();
+    let (central, _) = fronde_central::start(central_config.clone()).await.unwrap();
+    let db = fronde_central::open(&central_config.data.dir)
+        .await
+        .unwrap();
+    let password = fronde_central::people::add(&db, "maman").await.unwrap();
+    let code = fronde_central::nodes::new_code(&db, "maman").await.unwrap();
+
+    let node_directory = directory.path().join("node");
+    std::fs::create_dir_all(&node_directory).unwrap();
+    let path = write_config(&node_directory, "Alix");
+    let pairing = fronde::link::Pairing {
+        addresses: vec![format!("http://localhost:{}", central.port())],
+        code,
+        name: Some("laptop".into()),
+        link_name: Some("maison".into()),
+    };
+    fronde::link::link(&path, pairing, &mut Vec::new())
+        .await
+        .unwrap();
+    let config = fronde_hub::config::load(&path).unwrap();
+    let (_, _server) = timeout(
+        START,
+        fronde::start_with(config, fake_connector(), &site(&node_directory, INDEX)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let node = fronde_central::nodes::of(&db, "maman").await.unwrap()[0]
+        .id
+        .clone();
+    let apex = format!("localhost:{}", central.port());
+    let host = format!("{node}.localhost:{}", central.port());
+
+    let sign_in = async || {
+        let body = format!("name=maman&password={}", *password);
+        let response = request_for(central, &apex, "/central/sign-in", None, Some(&body)).await;
+        first_cookie(&response)
+    };
+    let open = async |cookie: &str| {
+        let body = format!("node={node}");
+        let response =
+            request_for(central, &apex, "/central/open", Some(cookie), Some(&body)).await;
+        let address = response.headers()[LOCATION].to_str().unwrap();
+        let path = address
+            .strip_prefix(&format!("https://{host}"))
+            .unwrap()
+            .to_owned();
+        let response = request_for(central, &host, &path, None, None).await;
+        assert_eq!(response.headers()[LOCATION], "/");
+        first_cookie(&response)
+    };
+
+    let cookie = sign_in().await;
+    let session = open(&cookie).await;
+    let page = timeout(WAIT, async {
+        loop {
+            let response = request_for(central, &host, "/", Some(&session), None).await;
+            if response.status() != StatusCode::SERVICE_UNAVAILABLE {
+                return response;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the node connects to the central");
+    assert_eq!(page.status(), StatusCode::OK);
+    // Nothing of the node sets a cookie, and the page cannot be framed.
+    assert!(page.headers().get(SET_COOKIE).is_none());
+    assert!(
+        page.headers()
+            .get_all("content-security-policy")
+            .iter()
+            .any(|value| value == "frame-ancestors 'none'")
+    );
+    assert_eq!(page.text().await.unwrap(), INDEX);
+
+    // The node's service worker, as a browser asks for its script.
+    let worker = timeout(
+        WAIT,
+        client()
+            .get(format!("http://{central}/sw.js"))
+            .header("host", &host)
+            .header("cookie", &session)
+            .header("service-worker", "script")
+            .send(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(worker.status(), StatusCode::OK);
+    assert_eq!(worker.text().await.unwrap(), "// worker");
+
+    let mut socket = open_node_chat(central, &host, &session).await;
+    say(
+        &mut socket,
+        ClientMsg::Hello {
+            last_seq: 0,
+            log_id: None,
+            thread: None,
+        },
+    )
+    .await;
+    match next_message(&mut socket).await {
+        ServerMsg::Hello { user, .. } => assert_eq!(user.as_deref(), Some("Alix")),
+        other => panic!("expected the node's hello, got {other:?}"),
+    }
+
+    // Signing out on the central closes the chat and ends the session of the origin.
+    let response = request_for(central, &apex, "/central/sign-out", Some(&cookie), Some("")).await;
+    assert_eq!(response.headers()[LOCATION], "/central/sign-in");
+    chat_closes(&mut socket, WAIT).await;
+    let response = request_for(central, &host, "/", Some(&session), None).await;
+    assert_eq!(response.headers()[LOCATION], "/sign-in");
+    let mut signed_out = open_node_chat(central, &host, &session).await;
+    match timeout(WAIT, signed_out.next()).await.unwrap() {
+        Some(Ok(Message::Close(Some(frame)))) => {
+            assert_eq!(u16::from(frame.code), CLOSE_SIGNED_OUT)
+        }
+        other => panic!("expected a close frame, got {other:?}"),
+    }
+
+    // Removal closes the open chat as well as preventing new requests.
+    let cookie = sign_in().await;
+    let session = open(&cookie).await;
+    let mut socket = open_node_chat(central, &host, &session).await;
+    let body = format!("node={node}");
+    let response = request_for(
+        central,
+        &apex,
+        "/central/remove",
+        Some(&cookie),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(response.headers()[LOCATION], "/central/");
+    chat_closes(&mut socket, WAIT).await;
+    let response = request_for(central, &host, "/", Some(&session), None).await;
+    assert_eq!(response.headers()[LOCATION], "/sign-in");
+}

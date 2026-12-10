@@ -6,6 +6,10 @@ use fronde_entity::central::nodes::Model as Node;
 /// The text of a page when something failed on the central's side.
 pub(crate) const UNAVAILABLE: &str = "Impossible pour le moment ; réessaie plus tard.";
 
+/// The text of a page when the browser sent a sign-in cookie twice.
+pub(crate) const DUPLICATE_COOKIE: &str = "Ce navigateur envoie deux cookies de connexion. \
+Efface les cookies de ce site, puis reconnecte-toi.";
+
 /// One node on the person's page.
 pub(crate) struct NodeRow<'a> {
     pub node: &'a Node,

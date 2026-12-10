@@ -71,7 +71,19 @@ pub async fn forward(
 ) -> Result<Response, hyper::Error> {
     let (mut parts, body) = request.into_parts();
     for_node(&mut parts, private);
-    send(sender, axum::http::Request::from_parts(parts, body)).await
+    send(sender, axum::http::Request::from_parts(parts, body), false).await
+}
+
+/// As [`forward`], for a node whose pages have a browser origin of their own: the node can
+/// install its service worker there. Its cookies are still removed.
+pub async fn forward_to_own_origin(
+    sender: SendRequest<Body>,
+    request: Request,
+    private: &[&str],
+) -> Result<Response, hyper::Error> {
+    let (mut parts, body) = request.into_parts();
+    for_node(&mut parts, private);
+    send(sender, axum::http::Request::from_parts(parts, body), true).await
 }
 
 /// Relays the browser's WebSocket of `request` to the node. The two sides stay connected until
@@ -103,6 +115,7 @@ where
     let mut response = send(
         sender,
         axum::http::Request::from_parts(parts, Body::empty()),
+        false,
     )
     .await?;
     if response.status() != StatusCode::OK {
@@ -193,14 +206,16 @@ pub fn for_node(parts: &mut Parts, private: &[&str]) {
 }
 
 /// Sends `request` to the node. The node's pages share a browser with the side that relays, so
-/// the node sets and clears no cookie there and installs no service worker.
+/// the node sets and clears no cookie there. Unless the node has an `own_origin`, it installs no
+/// service worker either.
 async fn send(
     mut sender: SendRequest<Body>,
     request: axum::http::Request<Body>,
+    own_origin: bool,
 ) -> Result<Response, hyper::Error> {
     // A browser marks the fetch of a service worker's script with this header, whatever its
     // path.
-    if request.headers().contains_key("service-worker") {
+    if !own_origin && request.headers().contains_key("service-worker") {
         return Ok(StatusCode::NOT_FOUND.into_response());
     }
     sender.ready().await?;
@@ -209,7 +224,9 @@ async fn send(
     headers.remove(header::SET_COOKIE);
     // It can clear the cookies of a whole domain, those of the side that relays included.
     headers.remove("clear-site-data");
-    headers.remove("service-worker-allowed");
+    if !own_origin {
+        headers.remove("service-worker-allowed");
+    }
     Ok(response.map(Body::new))
 }
 
@@ -262,6 +279,18 @@ mod tests {
         assert_eq!(response.headers()["x-kept"], "1");
         assert!(!response.headers().contains_key(header::SET_COOKIE));
         assert!(!response.headers().contains_key("service-worker-allowed"));
+        assert!(!response.headers().contains_key("clear-site-data"));
+    }
+
+    #[tokio::test]
+    async fn an_own_origin_gets_its_service_worker_and_still_no_cookie() {
+        let response =
+            forward_to_own_origin(node().await, request("service-worker", "script"), &[])
+                .await
+                .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["service-worker-allowed"], "/");
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
         assert!(!response.headers().contains_key("clear-site-data"));
     }
 

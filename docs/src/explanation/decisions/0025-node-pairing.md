@@ -73,7 +73,8 @@ machine run on their own origin, so they cannot use the sign-in or the pages of 
 accepts. In the other direction there is no limit: the node that accepts acts as the owner of the
 paired machine, as a central does. Pair a machine only with a node that you trust with it.
 
-**Open point.** `fronde-central` still gives all the nodes of a person one origin (ADR 0023).
+**On a central.** `fronde-central` gives each node its own origin when it has `[server]
+node_domain` (ADR 0023). Without it, the nodes of a person share one origin.
 
 ## Consequences
 

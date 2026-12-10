@@ -23,6 +23,42 @@ pub struct ServerConfig {
     /// it on when the central is served over https.
     #[serde(default)]
     pub secure_cookie: bool,
+    /// The host name of the central, such as `central.example`. When it is set, each node has the
+    /// origin `https://<node id>.<node_domain>`, and the central serves no other host. Without
+    /// it, all the nodes share the origin of the central.
+    #[serde(default)]
+    pub node_domain: Option<String>,
+}
+
+/// The longest `node_domain`: with the identifier of a node and a dot, a host name keeps within
+/// 253 characters.
+const MAX_NODE_DOMAIN: usize = 253 - 37;
+
+/// `[server] node_domain` in lowercase. Refuses anything but a host name: no scheme, port, path,
+/// trailing dot or IP address.
+pub fn node_domain(value: &str) -> anyhow::Result<String> {
+    let domain = value.to_ascii_lowercase();
+    let label = |label: &str| {
+        (1..=63).contains(&label.len())
+            && label
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    };
+    // A last label of digits only is an IPv4 address.
+    let name = domain.len() <= MAX_NODE_DOMAIN
+        && domain.split('.').all(label)
+        && domain
+            .rsplit('.')
+            .next()
+            .is_some_and(|last| !last.chars().all(|c| c.is_ascii_digit()));
+    anyhow::ensure!(
+        name,
+        "invalid [server] node_domain {value:?}: give the host name of the central only, such as \
+         \"central.example\""
+    );
+    Ok(domain)
 }
 
 /// `[data]`.
@@ -64,6 +100,28 @@ mod tests {
         let config = load(&file).unwrap();
         assert_eq!(config.data.dir, directory.path().join("data"));
         assert!(!config.server.secure_cookie);
+        assert!(config.server.node_domain.is_none());
+    }
+
+    #[test]
+    fn a_node_domain_is_a_host_name() {
+        assert_eq!(node_domain("Central.Example").unwrap(), "central.example");
+        assert_eq!(node_domain("localhost").unwrap(), "localhost");
+        for value in [
+            "",
+            "https://central.example",
+            "central.example:443",
+            "central.example/",
+            "central.example.",
+            "*.central.example",
+            "127.0.0.1",
+            "::1",
+            "-a.example",
+            "a..example",
+            &format!("{}.example", "a".repeat(64)),
+        ] {
+            assert!(node_domain(value).is_err(), "{value:?}");
+        }
     }
 
     #[test]

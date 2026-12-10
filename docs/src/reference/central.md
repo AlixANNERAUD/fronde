@@ -14,6 +14,7 @@ One strict TOML file. An unknown key is an error. The file holds no secret.
 | --- | --- | --- | --- |
 | `listen` | address | required | The address for browsers and nodes, such as `127.0.0.1:8485`. |
 | `secure_cookie` | boolean | `false` | Mark the cookies `Secure`, and accept forms only from https pages of the central. Set it to `true` when the central is served over https. Required if `listen` is outside loopback. |
+| `node_domain` | host name | none | The host name of the central, such as `fronde.example.org`. When it is set, each node has the origin `https://<node id>.<node_domain>` (see [Node origins](#node-origins)). Give no scheme, port, path or IP address. It needs `secure_cookie = true`. |
 
 ### `[data]`
 
@@ -49,6 +50,9 @@ request.
 
 ## Pages and endpoints
 
+This table is for a central without `node_domain`. [Node origins](#node-origins) gives the
+differences.
+
 | Path | Method | Use |
 | --- | --- | --- |
 | `/central/sign-in` | GET, POST | The sign-in form: name and password. A wrong attempt waits one second. The central checks one attempt at a time; another attempt during that time gets *Une autre connexion est en cours de vérification*. |
@@ -65,21 +69,62 @@ request.
 | every other path | any | Sent to the person's node, WebSockets included. Without the sign-in cookie, a page goes to `/central/sign-in`, and a WebSocket closes with code 4401. Without a node, a page goes to `/central/`. A node that is not connected gets `503`. |
 
 The central removes `Set-Cookie`, `Clear-Site-Data` and `Service-Worker-Allowed` from the
-responses of the nodes.
-All the nodes of a person share the origin of the central: see the open point of
-[ADR 0023](../explanation/decisions/0023-fronde-central.md).
+responses of the nodes. All the nodes of a person share the origin of the central.
 
 The forms are refused with `403` when their `Origin` is not the central's host (and, with
 `secure_cookie`, not https).
 
+## Node origins
+
+With `[server] node_domain`, the `Host` of a request chooses what answers. The central ignores
+the port.
+
+| Host | Answers |
+| --- | --- |
+| `<node_domain>` | The central's pages and the node endpoints, as above. `/` redirects to `/central/`. No path is relayed: another path gets `404`. |
+| `<node id>.<node_domain>` | One node. The identifier is a UUID in its canonical form. |
+| any other | `421`. A request with two `Host` headers too. |
+
+`/central/open` redirects to the hand-over on the origin of the node. A node that is not the
+person's gets `404`.
+
+On the origin of a node:
+
+| Request | Answer |
+| --- | --- |
+| `GET /central/enter?token=…` | Uses the hand-over token, sets the session cookie and redirects to `/`. A token is valid for 60 seconds, once, for its node. A wrong token, or a `Sec-Fetch-Site` other than `same-site` or `same-origin`, redirects to the central's page. |
+| `/central`, `/central/` | Redirects to the central's page. |
+| other paths under `/central/` and `/node/` | `404`. |
+| `/sign-in` | A navigation redirects to the central's page. Another request (`Sec-Fetch-Mode`) gets `401`. |
+| any other path, without a session of this node | A redirect to `/sign-in`. A WebSocket closes with code 4401. |
+| any other path, with the session | Relayed to this node, `/sw.js` included. A WebSocket, a method other than `GET`, `HEAD` and `OPTIONS`, or a request with an `Origin` gets `403` unless the `Origin` is this origin over https. |
+
+The central removes `Set-Cookie` and `Clear-Site-Data` from the responses of the nodes, and keeps
+`Service-Worker-Allowed`. It adds `Content-Security-Policy: frame-ancestors 'none'` and keeps the
+policy of the node. A request with two cookies of the central's name for that host gets `400`.
+
 ### Cookies
+
+With `node_domain`:
+
+| Cookie | Host | Holds | Browser lifetime |
+| --- | --- | --- | --- |
+| `__Host-fronde_central` | `<node_domain>` | The same value as `fronde_central` below | 30 days, renewed by the machine list |
+| `__Host-fronde_node_session` | `<node id>.<node_domain>` | A random value of 256 bits | 30 days, renewed at most once a day by a request |
+
+Both are `HttpOnly`, `Secure`, `SameSite=Lax`, with `Path=/` and no `Domain`. A sign-out ends the
+node sessions of every browser of the person. A removal ends the sessions of the node. A new
+password ends the sessions of the person. The central closes the browser sockets of an ended
+session as below.
+
+Without `node_domain`:
 
 | Cookie | Holds | Browser lifetime |
 | --- | --- | --- |
 | `fronde_central` | `<name>.<HMAC-SHA256 of the name, keyed with the person's password hash>` | 30 days, renewed by the machine list and forwarded responses |
 | `fronde_node` | The identifier of the node that the browser shows | 1 year |
 
-The central stores no session. A new password invalidates the previous sign-in cookie. The
+The central stores no session for these two cookies. A new password invalidates the previous sign-in cookie. The
 central keeps both cookies from the nodes. Signing out or changing a password on the central's
 page closes the person's open browser sockets. A browser with a valid cookie can reconnect.
 
@@ -100,6 +145,7 @@ tries again. After a `401`, the node stops trying and must be linked again.
 | `people` | The name, the argon2id hash of the password, and when the person was added. |
 | `nodes` | The node's identifier (a UUID the node made), its owner, name and platform, the SHA-256 digest of its token, when it was paired, and when the central last saw its connection. |
 | `pairing_codes` | The SHA-256 digest of each code not used yet, its owner, and when it expires. Expired codes are removed when a new code is made. |
+| `node_sessions` | With `node_domain`: the SHA-256 digest of each hand-over token or session cookie of a node, its owner and node, the digest of the sign-in that made it, and when it expires. Expired rows are removed when a new token is made. |
 
 To back up, stop the central and copy the data directory, or use
 `sqlite3 central.db ".backup /path/to/central.db"`.

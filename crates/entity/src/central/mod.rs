@@ -2,6 +2,7 @@
 
 pub mod prelude;
 
+pub mod node_sessions;
 pub mod nodes;
 pub mod pairing_codes;
 pub mod people;

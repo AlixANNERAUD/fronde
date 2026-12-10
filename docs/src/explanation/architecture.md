@@ -191,7 +191,8 @@ The web interface in `interface/` is a React and TypeScript progressive web app
 a name and a password, and it relays each person's browser to one of their nodes. A node opens
 a WebSocket to the central and keeps it open. The binary messages of that WebSocket carry one
 HTTP/2 connection, on which the central sends the browser's requests and the node answers with
-its usual chat routes. The central runs no agent and stores no conversation. See
+its usual chat routes. With `[server] node_domain`, each node has its own browser origin,
+`<node id>.<node_domain>`. The central runs no agent and stores no conversation. See
 [Set up a central](../how-to/set-up-a-central.md) and
 [ADR 0023](decisions/0023-fronde-central.md).
 

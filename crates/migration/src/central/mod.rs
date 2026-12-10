@@ -5,6 +5,7 @@
 use sea_orm_migration::prelude::*;
 
 mod m20261208_000001_central;
+mod m20261210_000002_node_sessions;
 
 /// Every migration of `central.db`, in the order they apply.
 pub struct Migrator;
@@ -12,6 +13,9 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(m20261208_000001_central::Migration)]
+        vec![
+            Box::new(m20261208_000001_central::Migration),
+            Box::new(m20261210_000002_node_sessions::Migration),
+        ]
     }
 }

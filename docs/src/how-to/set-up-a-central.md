@@ -21,6 +21,8 @@ On the server, write `central.toml`:
 listen = "127.0.0.1:8485"
 # The central is served over https: the cookies are Secure.
 secure_cookie = true
+# Optional: an origin for each node, https://<node id>.fronde.example.org.
+# node_domain = "fronde.example.org"
 
 [data]
 dir = "/var/lib/fronde-central"
@@ -54,6 +56,71 @@ Then start the central:
 ```sh
 fronde-central serve --config central.toml
 ```
+
+## Give each node its own origin
+
+By default, all the nodes of a person share the address of the central. A page of one node can
+then act as the person on the central and on their other nodes. Also, the chat does not install
+as an app. With `node_domain`, each node has the address `https://<node id>.<node_domain>`, and
+the browser keeps them apart. Use it when you run several nodes. See
+[ADR 0023](../explanation/decisions/0023-fronde-central.md).
+
+You need:
+
+- a domain whose DNS you control;
+- a wildcard DNS record;
+- a wildcard certificate. A public authority gives it only after a DNS-01 challenge, so the proxy
+  needs an API token of your DNS provider.
+
+1. Create two DNS records that name the server:
+
+   ```text
+   fronde.example.org.    A    203.0.113.10
+   *.fronde.example.org.  A    203.0.113.10
+   ```
+
+2. Add the DNS module of your provider to Caddy. For Cloudflare:
+
+   ```sh
+   caddy add-package github.com/caddy-dns/cloudflare
+   ```
+
+3. Serve both names. The proxy must send the `Host` header unchanged, as Caddy does:
+
+   ```text
+   fronde.example.org, *.fronde.example.org {
+       tls {
+           dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+       }
+       reverse_proxy 127.0.0.1:8485
+   }
+   ```
+
+   Give Caddy the variable `CLOUDFLARE_API_TOKEN`, a token that can edit the DNS records of that
+   zone only.
+
+4. Set the host name of the central in `central.toml`, then restart the central:
+
+   ```toml
+   [server]
+   listen = "127.0.0.1:8485"
+   secure_cookie = true
+   node_domain = "fronde.example.org"
+   ```
+
+What changes:
+
+- Each person signs in again. The sign-in cookie has a new name.
+- *Ouvrir* goes to the node's own address. Bookmarks and apps are for one node.
+- The central serves `fronde.example.org` and the addresses of the nodes only. It refuses every
+  other host name and address. So the routes of each link must use `https://fronde.example.org`.
+  Change a link with `fronde route add` and `fronde route remove`.
+- Update the nodes. The interface of an older node can show its own sign-in form when the session
+  ends.
+- *Se déconnecter* also closes the nodes in the person's other browsers.
+
+To put each node on a phone's home screen, open the node from *Mes machines*, then use the
+browser's *Add to Home Screen*.
 
 ## 3. Add the people
 
@@ -99,6 +166,9 @@ The person opens `https://fronde.example.org` and gets the chat of their node. T
 signed them in, so the node does not ask for its own password.
 
 ## Choose a node
+
+With `node_domain`, a person opens each node from *Mes machines* with *Ouvrir*, and each tab keeps
+its node. The rest of this section is for a central without it.
 
 A person with one node always gets that node. A person with several nodes chooses one on
 *Mes machines* (`/central/`) with *Ouvrir*. The browser keeps the choice in a cookie. Reload an

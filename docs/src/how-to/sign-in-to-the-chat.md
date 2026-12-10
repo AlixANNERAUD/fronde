@@ -46,7 +46,9 @@ forward.
 
 Use the browser to add the chat to the home screen. The browser requires HTTPS or a
 loopback address such as `localhost`, `127.0.0.1` or `[::1]`. See
-[Run behind a reverse proxy](reverse-proxy.md) to set up HTTPS.
+[Run behind a reverse proxy](reverse-proxy.md) to set up HTTPS. Through a central, the chat
+installs only when the central
+[gives each node its own origin](set-up-a-central.md#give-each-node-its-own-origin).
 
 The service worker caches the page files. The chat needs a connection to the node. After an
 update, the browser can show the previous page once before it loads the new version. A signed-out

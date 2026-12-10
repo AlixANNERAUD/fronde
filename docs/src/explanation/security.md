@@ -1099,9 +1099,21 @@ An attacker who controls the central's host can:
   start a turn through its web interface.
 - Read or change the people, nodes and pairing codes recorded in `central.db`.
 
+Without `[server] node_domain`, all the nodes of a person share the origin of the central. The
+pages of one node can use the person's sign-in on the central, and act there on their other nodes.
+So one compromised node, or one hostile page that a node shows, reaches every node of the person.
+
+With `node_domain`, each node has its own origin. Its pages cannot read or use the sign-in of the
+central or the pages of another node. The central's cookies are `__Host-` cookies, which a
+subdomain cannot set for another host. The central checks the `Origin` of each change. The hosts
+stay one site for the browser, so a node can still set cookies for the whole domain, fill the
+cookie store of the domain, or make the browser load an address of another node without reading
+the answer. See [ADR 0023](decisions/0023-fronde-central.md).
+
 A copy of `central.db` alone lets an attacker forge a sign-in cookie for any person in the copy
 whose password hash is still current. The central signs the cookie with the password hash
-(ADR 0023). Like the node's cookie in ADR 0003, the cookie is stateless.
+(ADR 0023). Like the node's cookie in ADR 0003, the cookie is stateless. The session of a node
+origin is not: `central.db` holds the digest of its cookie, which gives no access by itself.
 
 ## Paired machines
 
@@ -1116,9 +1128,7 @@ host only. The pages of a machine cannot read or use the sign-in of the node tha
 request for their origin reaches its pages or endpoints. The relay removes `Set-Cookie` and
 `Clear-Site-Data`, and does not relay the script of a service worker.
 
-The central does not give each node its own origin: the pages of one node of a person can use
-their sign-in on the central, and act there on their other nodes
-([ADR 0023](decisions/0023-fronde-central.md)).
+The central does the same with `[server] node_domain` (see [The central](#the-central)).
 
 A route uses https, so that no network reads the node token or the relayed traffic. Plain http
 is accepted only on loopback. A route that refuses the token does not get it again until the

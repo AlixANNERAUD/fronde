@@ -2,14 +2,16 @@
 //! (ADR 0023). A WebSocket of the browser becomes an extended CONNECT stream (RFC 8441), and the
 //! central copies its bytes in the two directions.
 
-use crate::web::{COOKIE, Central, NODE_COOKIE, cookie_value, cookies};
-use crate::{nodes, pages};
+use crate::web::{COOKIE, Central, HOST_COOKIE, NODE_COOKIE, cookie_value, cookies};
+use crate::{nodes, pages, sessions};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use fronde_entity::central::nodes::Model as Node;
 use fronde_entity::central::people::Model as Person;
-use fronde_link::relay::{RelayError, forward, forward_websocket, is_websocket, signed_out};
+use fronde_link::relay::{
+    RelayError, forward, forward_to_own_origin, forward_websocket, is_websocket, signed_out,
+};
 use std::sync::Arc;
 use std::time::Duration;
 use subtle::ConstantTimeEq;
@@ -19,13 +21,41 @@ use tokio::sync::broadcast;
 const SIGN_IN_CHECK: Duration = Duration::from_secs(20);
 
 /// The cookies of the central, which a node never needs.
-const PRIVATE: [&str; 2] = [COOKIE, NODE_COOKIE];
+const PRIVATE: [&str; 4] = [COOKIE, NODE_COOKIE, HOST_COOKIE, sessions::COOKIE];
 
-/// Every path that is not the central's: sent to the node the person chose.
+/// The events that close a relayed browser socket. Subscribed before the sign-in is checked, so
+/// that none is missed.
+pub(crate) struct Closing {
+    sign_outs: broadcast::Receiver<String>,
+    revocations: broadcast::Receiver<String>,
+}
+
+impl Closing {
+    pub(crate) fn subscribe(central: &Central) -> Self {
+        Self {
+            sign_outs: central.signed_out.subscribe(),
+            revocations: central.links.revocations(),
+        }
+    }
+}
+
+/// What the central decided about a request that it relays.
+pub(crate) struct Relayed {
+    pub person: Person,
+    pub node: Node,
+    /// For a WebSocket.
+    pub closing: Option<Closing>,
+    /// The node has a browser origin of its own.
+    pub own_origin: bool,
+    /// The `Set-Cookie` header that keeps the browser signed in.
+    pub cookie: Option<HeaderValue>,
+}
+
+/// Every path that is not the central's, when the nodes share its origin: sent to the node the
+/// person chose.
 pub(crate) async fn relay(State(central): State<Arc<Central>>, request: Request) -> Response {
     let websocket = is_websocket(request.headers());
-    let sign_out_events = websocket.then(|| central.signed_out.subscribe());
-    let revocations = websocket.then(|| central.links.revocations());
+    let closing = websocket.then(|| Closing::subscribe(&central));
     let Some(person) = central.signed_in(request.headers()).await else {
         if websocket {
             return signed_out(request).await;
@@ -43,11 +73,31 @@ pub(crate) async fn relay(State(central): State<Arc<Central>>, request: Request)
                 .into_response();
         }
     };
-    let Some(node) = chosen(&nodes, request.headers()) else {
+    let Some(node) = chosen(&nodes, request.headers()).cloned() else {
         return Redirect::to("/central/").into_response();
     };
+    let cookie = Some(central.sign_in_cookie(&person));
+    let relayed = Relayed {
+        person,
+        node,
+        closing,
+        own_origin: false,
+        cookie,
+    };
+    to_node(central, request, relayed).await
+}
+
+/// Sends the signed-in person's request to their node.
+pub(crate) async fn to_node(central: Arc<Central>, request: Request, relayed: Relayed) -> Response {
+    let Relayed {
+        person,
+        node,
+        closing,
+        own_origin,
+        cookie,
+    } = relayed;
     // Refused at once: nothing is queued for a node that is not connected.
-    let registered = nodes::registered(node);
+    let registered = nodes::registered(&node);
     let Some(connection) = central.links.connection(&registered).await else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -55,17 +105,20 @@ pub(crate) async fn relay(State(central): State<Arc<Central>>, request: Request)
         )
             .into_response();
     };
-    if let (Some(mut sign_outs), Some(revoked)) = (sign_out_events, revocations) {
+    if let Some(Closing {
+        mut sign_outs,
+        revocations,
+    }) = closing
+    {
         if !crate::web::same_origin(request.headers(), central.secure_cookie) {
             return StatusCode::FORBIDDEN.into_response();
         }
-        let cookie = central.sign_in_cookie(&person);
         let closed = {
             let central = central.clone();
             async move {
                 tokio::select! {
                     () = wait_for_name(&mut sign_outs, &person.name) => {}
-                    () = central.links.removal(revoked, &registered) => {}
+                    () = central.links.removal(revocations, &registered) => {}
                     () = wait_for_cookie_change(&central.db, &person) => {}
                 }
             }
@@ -73,14 +126,21 @@ pub(crate) async fn relay(State(central): State<Arc<Central>>, request: Request)
         let mut response = forward_websocket(connection.sender, request, &PRIVATE, closed)
             .await
             .unwrap_or_else(unreachable_node);
-        response.headers_mut().append(header::SET_COOKIE, cookie);
+        if let Some(cookie) = cookie {
+            response.headers_mut().append(header::SET_COOKIE, cookie);
+        }
         return response;
     }
-    let mut response = forward(connection.sender, request, &PRIVATE)
-        .await
-        .unwrap_or_else(unreachable_node);
+    let mut response = if own_origin {
+        forward_to_own_origin(connection.sender, request, &PRIVATE).await
+    } else {
+        forward(connection.sender, request, &PRIVATE).await
+    }
+    .unwrap_or_else(unreachable_node);
     let headers = response.headers_mut();
-    headers.append(header::SET_COOKIE, central.sign_in_cookie(&person));
+    if let Some(cookie) = cookie {
+        headers.append(header::SET_COOKIE, cookie);
+    }
     headers.append(header::CACHE_CONTROL, HeaderValue::from_static("private"));
     response
 }

@@ -6,8 +6,10 @@ pub mod config;
 pub mod nodes;
 pub mod people;
 
+mod node_origins;
 mod pages;
 mod relay;
+mod sessions;
 mod web;
 
 pub use sea_orm::DatabaseConnection;
@@ -51,6 +53,19 @@ pub async fn start(
             "set [server] secure_cookie = true and serve the central behind an HTTPS reverse proxy when listening outside loopback"
         );
     }
+    let node_domain = config
+        .server
+        .node_domain
+        .as_deref()
+        .map(config::node_domain)
+        .transpose()?;
+    if node_domain.is_some() && !config.server.secure_cookie {
+        // Browsers refuse a `__Host-` cookie without `Secure`.
+        anyhow::bail!(
+            "set [server] secure_cookie = true: [server] node_domain needs the central and the \
+             nodes on https"
+        );
+    }
     // Held as long as the central runs: one process per data directory.
     prepare_data_directory(&config.data.dir)?;
     let running = fronde_db::running::claim(&config.data.dir, "fronde-central serve")?;
@@ -59,7 +74,11 @@ pub async fn start(
         .await
         .with_context(|| format!("cannot listen on {listen}"))?;
     let address = listener.local_addr()?;
-    let app = router(Arc::new(Central::new(db, config.server.secure_cookie)));
+    let mut central = Central::new(db, config.server.secure_cookie);
+    if let Some(domain) = node_domain {
+        central = central.with_node_domain(domain);
+    }
+    let app = router(Arc::new(central));
     let handle = tokio::spawn(async move {
         let _running = running;
         if let Err(error) = axum::serve(listener, app).await {

@@ -26,7 +26,7 @@ and offers a web chat. One node serves one person. The architecture decisions ar
 | `extension/` | The browser extension (TypeScript, Manifest V3, built with WXT from `wxt.config.ts` and `src/entrypoints/`), a standalone npm project with its own tests; `PROTOCOL.md` defines its WebSocket messages with the node. It depends on no Fronde crate. |
 | `interface/` (not a crate) | The React and TypeScript web app that the node serves: sign-in, chat, threads and request cards (`src/pages/`, `src/components/`), with its framework-free model (`src/model/`) and its types generated from `fronde-protocol` (`src/protocol/`). |
 | `crates/link` (`fronde-link`) | What the central and a node that accepts links share: pairing codes and node tokens (`pairing.rs`), the connected nodes (`registry.rs`) and the relay of browser requests (`relay.rs`). |
-| `crates/central` (`fronde-central`) | Signs people in, manages paired nodes in `central.db` and relays browser requests over each node's outbound WebSocket (`web.rs`, `nodes.rs`, `relay.rs`). It uses shared process hardening from `fronde-db`, and the `central` modules of `fronde-migration` and `fronde-entity`. |
+| `crates/central` (`fronde-central`) | Signs people in, manages paired nodes in `central.db` and relays browser requests over each node's outbound WebSocket (`web.rs`, `nodes.rs`, `relay.rs`), on one origin for each node with `[server] node_domain` (`node_origins.rs`, `sessions.rs`). It uses shared process hardening from `fronde-db`, and the `central` modules of `fronde-migration` and `fronde-entity`. |
 
 Components are built by `mise run components`, which builds each project listed in
 `$FRONDE_COMPONENTS` and copies the `.wasm` files to `components/dist`, each with its manifest

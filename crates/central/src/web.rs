@@ -1,8 +1,9 @@
 //! The central's own pages under `/central/`, the node endpoints under `/node/`, and the
-//! sign-in cookie. Every other path goes to the person's node ([`crate::relay`]).
+//! sign-in cookie. Without `node_domain`, every other path goes to the person's node
+//! ([`crate::relay`]). With it, each node has an origin of its own ([`crate::node_origins`]).
 
 use crate::pages::{self, NodeRow};
-use crate::{nodes, people, relay};
+use crate::{node_origins, nodes, people, relay, sessions};
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Json, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -28,10 +29,13 @@ use zeroize::Zeroizing;
 
 /// The cookie of a signed-in browser: `<name>.<HMAC>`.
 pub(crate) const COOKIE: &str = "fronde_central";
+/// The name of that cookie with `node_domain`. `__Host-` keeps the pages of the nodes, which are
+/// on subdomains, from setting it.
+pub(crate) const HOST_COOKIE: &str = "__Host-fronde_central";
 /// The cookie that names the node a browser shows.
 pub(crate) const NODE_COOKIE: &str = "fronde_node";
-/// How long the sign-in cookie lasts without a visit; each visit starts it again.
-const COOKIE_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// How long a sign-in cookie lasts without a visit; each visit starts it again.
+pub(crate) const COOKIE_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// How long the node cookie lasts.
 const NODE_COOKIE_LIFETIME: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 /// How long a wrong password waits before its answer.
@@ -43,6 +47,8 @@ pub struct Central {
     pub(crate) links: Arc<Registry>,
     /// Served behind https: the cookies are `Secure`, and only https pages are the central's.
     pub(crate) secure_cookie: bool,
+    /// `[server] node_domain`: each node has an origin of its own under it.
+    pub(crate) node_domain: Option<String>,
     pub(crate) signed_out: broadcast::Sender<String>,
     /// Held while one password is checked, and through the wait after a wrong one: all clients
     /// together get about one guess per [`FAILURE_DELAY`].
@@ -60,15 +66,30 @@ impl Central {
             )),
             db,
             secure_cookie,
+            node_domain: None,
             signed_out: broadcast::channel(16).0,
             attempt: Arc::default(),
             pairing: Attempts::default(),
         }
     }
 
+    /// Gives each node the origin `<node id>.<domain>`. `domain` comes from
+    /// [`crate::config::node_domain`], and the central is served over https.
+    pub fn with_node_domain(mut self, domain: String) -> Self {
+        self.node_domain = Some(domain);
+        self
+    }
+
+    fn sign_in_cookie_name(&self) -> &'static str {
+        match self.node_domain {
+            Some(_) => HOST_COOKIE,
+            None => COOKIE,
+        }
+    }
+
     /// The person signed in with `headers`' cookie, if any.
     pub(crate) async fn signed_in(&self, headers: &HeaderMap) -> Option<Person> {
-        for value in cookies(headers, COOKIE) {
+        for value in cookies(headers, self.sign_in_cookie_name()) {
             let Some((name, _)) = value.split_once('.') else {
                 continue;
             };
@@ -93,10 +114,14 @@ impl Central {
 
     /// The `Set-Cookie` header that signs `person` in, for [`COOKIE_LIFETIME`] from now.
     pub(crate) fn sign_in_cookie(&self, person: &Person) -> HeaderValue {
-        self.cookie(COOKIE, &cookie_value(person), COOKIE_LIFETIME)
+        self.cookie(
+            self.sign_in_cookie_name(),
+            &cookie_value(person),
+            COOKIE_LIFETIME,
+        )
     }
 
-    fn cookie(&self, name: &str, value: &str, lifetime: Duration) -> HeaderValue {
+    pub(crate) fn cookie(&self, name: &str, value: &str, lifetime: Duration) -> HeaderValue {
         let secure = if self.secure_cookie { "; Secure" } else { "" };
         let cookie = format!(
             "{name}={value}; HttpOnly; SameSite=Lax; Path=/; Max-Age={}{secure}",
@@ -170,9 +195,11 @@ pub(crate) fn same_origin(headers: &HeaderMap, https: bool) -> bool {
     }
 }
 
-/// The central's routes. Every path that is not the central's goes to the person's node.
+/// The central's routes. Without `node_domain`, every path that is not the central's goes to the
+/// person's node.
 pub fn router(central: Arc<Central>) -> Router {
-    Router::new()
+    let isolated = central.node_domain.is_some();
+    let router = Router::new()
         .route("/central", get(|| async { Redirect::to("/central/") }))
         .route("/central/", get(home))
         .route("/central/sign-in", get(sign_in_page).post(sign_in))
@@ -186,13 +213,27 @@ pub fn router(central: Arc<Central>) -> Router {
         .route("/central/pair", post(pairing_code))
         .route("/central/password", post(change_password))
         .route(PAIR_PATH, post(pair))
-        .route(CONNECT_PATH, get(connect))
-        .fallback(relay::relay)
-        .with_state(central)
-        // The node's service worker answers `/` and `/sign-in` from its cache, which hides the
-        // central's redirects and pages. Without it, each page load reaches the central.
-        .layer(middleware::from_fn(refuse_service_worker))
-        .layer(middleware::map_response(security_headers))
+        .route(CONNECT_PATH, get(connect));
+    let router = if isolated {
+        router
+            .fallback(node_origins::central_fallback)
+            .with_state(central.clone())
+            .layer(middleware::from_fn_with_state(
+                central.clone(),
+                node_origins::by_host,
+            ))
+    } else {
+        router
+            .fallback(relay::relay)
+            .with_state(central.clone())
+            // The node's service worker answers `/` and `/sign-in` from its cache, which hides
+            // the central's redirects and pages. Without it, each page load reaches the central.
+            .layer(middleware::from_fn(refuse_service_worker))
+    };
+    router.layer(middleware::map_response_with_state(
+        central,
+        security_headers,
+    ))
 }
 
 /// Prevent the node's service worker from hiding the central's pages, including encoded paths.
@@ -222,12 +263,15 @@ async fn connect(
 }
 
 /// No page may be framed by another site, sniffed into another type, or leak its address.
-async fn security_headers(mut response: Response) -> Response {
+async fn security_headers(State(central): State<Arc<Central>>, mut response: Response) -> Response {
     let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("frame-ancestors 'none'"),
-    );
+    let framing = HeaderValue::from_static("frame-ancestors 'none'");
+    if central.node_domain.is_some() {
+        // A node's own policy, such as the sandbox of a file, applies too.
+        headers.append(header::CONTENT_SECURITY_POLICY, framing);
+    } else {
+        headers.insert(header::CONTENT_SECURITY_POLICY, framing);
+    }
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -243,7 +287,7 @@ fn to_sign_in() -> Response {
     Redirect::to("/central/sign-in").into_response()
 }
 
-fn internal(error: anyhow::Error) -> Response {
+pub(crate) fn internal(error: anyhow::Error) -> Response {
     tracing::error!("{error:#}");
     (
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -270,7 +314,10 @@ async fn home_with(
         Ok(nodes) => nodes,
         Err(error) => return internal(error),
     };
-    let chosen = relay::chosen(&nodes, headers).map(|node| node.id.clone());
+    // With origins of their own, the browser shows the node of each tab.
+    let chosen = relay::chosen(&nodes, headers)
+        .filter(|_| central.node_domain.is_none())
+        .map(|node| node.id.clone());
     let mut rows = Vec::with_capacity(nodes.len());
     for node in &nodes {
         rows.push(NodeRow {
@@ -341,9 +388,13 @@ async fn sign_out(State(central): State<Arc<Central>>, headers: HeaderMap) -> Re
         return StatusCode::FORBIDDEN.into_response();
     }
     if let Some(person) = central.signed_in(&headers).await {
+        // Before the event: a socket that connects again must not find a session.
+        if let Err(error) = sessions::end_all(&central.db, &person.name).await {
+            return internal(error);
+        }
         let _ = central.signed_out.send(person.name);
     }
-    let cookie = central.cookie(COOKIE, "", Duration::ZERO);
+    let cookie = central.cookie(central.sign_in_cookie_name(), "", Duration::ZERO);
     ([(header::SET_COOKIE, cookie)], to_sign_in()).into_response()
 }
 
@@ -352,7 +403,7 @@ struct NodeForm {
     node: String,
 }
 
-/// Shows the node of the form in this browser from now on.
+/// Shows the node of the form: from now on in this browser, or on the node's own origin.
 async fn open_node(
     State(central): State<Arc<Central>>,
     headers: HeaderMap,
@@ -364,12 +415,31 @@ async fn open_node(
     let Some(person) = central.signed_in(&headers).await else {
         return to_sign_in();
     };
-    match nodes::of(&central.db, &person.name).await {
-        Ok(nodes) if nodes.iter().any(|node| node.id == form.node) => {
-            let cookie = central.cookie(NODE_COOKIE, &form.node, NODE_COOKIE_LIFETIME);
-            ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
+    let owned = match nodes::of(&central.db, &person.name).await {
+        Ok(nodes) => nodes.iter().any(|node| node.id == form.node),
+        Err(error) => return internal(error),
+    };
+    let Some(domain) = &central.node_domain else {
+        if !owned {
+            return Redirect::to("/central/").into_response();
         }
-        Ok(_) => Redirect::to("/central/").into_response(),
+        let cookie = central.cookie(NODE_COOKIE, &form.node, NODE_COOKIE_LIFETIME);
+        return ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response();
+    };
+    // The same answer for a node of another person and for no node at all. The identifier
+    // becomes a host name: only the canonical form, whatever the database holds.
+    if !owned || !node_origins::is_node_id(&form.node) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match sessions::hand_over(&central.db, &person, &form.node).await {
+        Ok(token) => {
+            let address = node_origins::enter_address(domain, &headers, &form.node, &token);
+            (
+                [(header::CACHE_CONTROL, "no-store")],
+                Redirect::to(&address),
+            )
+                .into_response()
+        }
         Err(error) => internal(error),
     }
 }
