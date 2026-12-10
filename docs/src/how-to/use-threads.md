@@ -36,7 +36,7 @@ The first list shows the providers that have an account. The models of a provide
 its agent started once. Until then, only *Modèle par défaut* is offered.
 
 Under the title of an open conversation, the header shows its provider and model, such as
-*Claude · modèle par défaut*. Antigravity works only in conversations you write in yourself:
+*Claude · modèle par défaut*. Each row of the thread list shows them too. Antigravity works only in conversations you write in yourself:
 its answers to sub-agents' results wait for your next message.
 
 ## Switch between threads

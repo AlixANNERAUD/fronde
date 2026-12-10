@@ -81,7 +81,7 @@ type RowProps = {
   onFold: Props["onFold"];
 };
 
-/** One thread: title, badges, status, last activity; arrow keys move to the next or previous. */
+/** One thread: title, badges, status, agent; arrow keys move to the next or previous. */
 function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProps) {
   const [renaming, setRenaming] = useState(false);
   const { summary, depth, waiting } = row;
@@ -159,6 +159,7 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
             </>
           )}
         </span>
+        <span className="truncate text-xs text-muted-foreground">{row.agent}</span>
       </PlaceLink>
       <ThreadMenu
         prefix={`tl-${id}`}

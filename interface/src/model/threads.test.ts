@@ -95,6 +95,16 @@ describe("threads", () => {
     expect(threads.rows()).toHaveLength(2);
   });
 
+  it("names the provider and model of each row", () => {
+    const threads = new Threads();
+    threads.apply({
+      type: "threads",
+      threads: [summary(1, "a", "10:00", { model: "opus" }), summary(2, "b", "09:00")],
+      providers: [{ id: "claude", name: "Claude", models: [{ id: "opus", name: "Opus" }] }],
+    });
+    expect(threads.rows().map((row) => row.agent)).toEqual(["Claude · Opus", "Claude · modèle par défaut"]);
+  });
+
   it("keeps each thread's chat, and names the thread in its hello", () => {
     const threads = new Threads();
     expect(hello(threads.chat())).toEqual({ type: "hello", last_seq: 0, thread: 1 });

@@ -12,7 +12,7 @@ import {
   type ThreadSummary,
 } from "../protocol/generated";
 import { Chat } from "./chat";
-import type { Choice } from "./choice";
+import { agentLabel, type Choice } from "./choice";
 import type { Usage } from "./usage";
 
 /** A thread as the list shows it: under its parent, one level further in per ancestor. */
@@ -28,6 +28,8 @@ export type ListRow = {
   folded: boolean;
   /** The shown thread is one of these sub-agents, so they cannot be folded. */
   holdsCurrent: boolean;
+  /** The provider and model, as the conversation's header names them. */
+  agent: string;
 };
 
 /** A thread message the server refused, for the page to say why. */
@@ -145,6 +147,7 @@ export class Threads {
         descendants: descendants.length,
         folded,
         holdsCurrent,
+        agent: agentLabel(this.providers, summary),
       });
       if (!folded) {
         for (const child of children(summary.id)) visit(child, depth + 1);
