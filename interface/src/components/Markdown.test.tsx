@@ -104,7 +104,7 @@ describe("Markdown of an agent", () => {
     const write = vi.spyOn(navigator.clipboard, "writeText");
     message("```rust", "fn main() {", "    println!(\"<b>\");", "}", "```");
     expect(screen.getByText("rust")).toBeTruthy();
-    const button = screen.getByRole("button", { name: "Copier le code" });
+    const button = screen.getByRole("button", { name: "Copier le code rust" });
     button.focus();
     await user.keyboard("{Enter}");
     expect(write).toHaveBeenCalledWith("fn main() {\n    println!(\"<b>\");\n}");
