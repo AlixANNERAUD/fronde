@@ -1330,6 +1330,7 @@ async fn browser_type_secret_never_reaches_log() {
         ClientMsg::Send {
             text: "Salut".into(),
             thread: None,
+            attachments: Vec::new(),
         },
     ] {
         send_text(&mut chat_socket, serde_json::to_string(&message).unwrap()).await;
