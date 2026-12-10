@@ -395,7 +395,19 @@ async fn remove(path: &Path) {
 async fn link(stored: &Path, path: &Path) -> anyhow::Result<()> {
     match tokio::fs::hard_link(stored, path).await {
         Ok(()) => return Ok(()),
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(()),
+        // Linked by an earlier turn. Anything but a regular file there was not made by Fronde:
+        // the prompt would name a path that leads elsewhere.
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            let metadata = tokio::fs::symlink_metadata(path)
+                .await
+                .with_context(|| format!("cannot read {}", path.display()))?;
+            anyhow::ensure!(
+                metadata.is_file(),
+                "{} is not a regular file: remove it, then send the message again",
+                path.display()
+            );
+            return Ok(());
+        }
         Err(_) => {}
     }
     tokio::fs::copy(stored, path)
@@ -723,5 +735,23 @@ mod tests {
         };
         let blocks = store.prompt_blocks(&[large], true, &agent).await.unwrap();
         assert!(!blocks.iter().any(|b| matches!(b, ContentBlock::Image(_))));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_planted_at_the_agents_path_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let stored = directory.path().join("stored");
+        std::fs::write(&stored, "file").unwrap();
+        let elsewhere = directory.path().join("elsewhere");
+        std::fs::write(&elsewhere, "secret").unwrap();
+        let planted = directory.path().join("planted.png");
+        std::os::unix::fs::symlink(&elsewhere, &planted).unwrap();
+        let error = link(&stored, &planted).await.unwrap_err().to_string();
+        assert!(error.contains("not a regular file"), "{error}");
+        // A regular file left by an earlier turn is kept.
+        let earlier = directory.path().join("earlier.png");
+        link(&stored, &earlier).await.unwrap();
+        link(&stored, &earlier).await.unwrap();
     }
 }
