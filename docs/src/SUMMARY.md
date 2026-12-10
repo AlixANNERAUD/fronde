@@ -90,3 +90,4 @@
   - [0023. fronde-central](explanation/decisions/0023-fronde-central.md)
   - [0024. Team policy for delegated tasks](explanation/decisions/0024-team-policy.md)
   - [0025. Pairing between two nodes](explanation/decisions/0025-node-pairing.md)
+  - [0026. Desktop application](explanation/decisions/0026-desktop-application.md)

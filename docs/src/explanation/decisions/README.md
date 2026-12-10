@@ -30,3 +30,4 @@ its own file instead of being rewritten.
 - [0023](0023-fronde-central.md): fronde-central, Accepted (2026-12-08)
 - [0024](0024-team-policy.md): Team policy for delegated tasks, Accepted (2026-12-08)
 - [0025](0025-node-pairing.md): Pairing between two nodes, Proposed (2026-12-10)
+- [0026](0026-desktop-application.md): Desktop application, Accepted (2026-12-10)
