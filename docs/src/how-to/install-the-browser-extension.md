@@ -83,10 +83,13 @@ number appears on the extension's icon and the browser shows a notification. Ope
 | Access to a site | The browser asks you to allow that one site. |
 | Connect a service | Opens the site in a window marked "Fronde". Sign in as usual, then open the extension again and select **C'est fait**. |
 | Copy cookies | Sends that service's cookies to your node, so that it can work while the browser is closed. A site, a bank in particular, can refuse them from another address. |
+| Give your tab | Lets Fronde read and drive the tab that you look at. The browser asks to allow its site when needed. |
 | Screenshots | Asked once. The browser asks for access to all sites, because it captures a tab only with it. The extension still acts only on the sites that you allowed. |
 
-The extension acts only in tabs that it opened. While your node drives such a tab, the extension
-keeps a record of its requests, with passwords, tokens and cookies replaced by placeholders.
+The extension acts only in the tabs that it opened, in the sign-in windows that its clicks open,
+and in the tabs that you [give it](connect-a-service-in-the-browser.md#give-fronde-a-tab). While
+it owns a tab, it keeps a record of its requests, with passwords, tokens and cookies replaced by
+placeholders.
 
 ## Remove access
 

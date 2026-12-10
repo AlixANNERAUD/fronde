@@ -1,13 +1,17 @@
-// The popup: pairing, connection state, the requests that wait, the allowed sites.
+// The popup: pairing, connection state, the requests that wait, the tabs of Fronde, the allowed
+// sites.
 import type { Pending } from "../../approvals.ts";
 import { browser } from "../../browser.ts";
 import { hostPattern } from "../../gate.ts";
+import type { Offer } from "../../given_tabs.ts";
 import { isPairingAddress, offerFrom, readPairingPage } from "../../hand_over.ts";
 import { LABELS } from "../../marks.ts";
 import type { PopupMessage, PopupState } from "../../popup_messages.ts";
 
 const element = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 let shown = "";
+/** The tab that the person looks at, when Fronde can take it: an `http` or `https` page. */
+let front: (Offer & { title: string }) | undefined;
 // The extension opens this page in a tab after the installation.
 const firstRun = location.hash === "#welcome";
 
@@ -22,6 +26,18 @@ function button(label: string, click: () => void, secondary = false): HTMLButton
   if (secondary) result.className = "secondary";
   result.addEventListener("click", click);
   return result;
+}
+
+async function frontTab(): Promise<typeof front> {
+  // The window of the popup is the window that the person looks at.
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id === undefined || !tab.url || !/^https?:/.test(tab.url)) return undefined;
+  return { tab: tab.id, origin: new URL(tab.url).origin, title: tab.title || tab.url };
+}
+
+async function refresh(): Promise<void> {
+  front = await frontTab();
+  await send({ kind: "state" });
 }
 
 function texts(pending: Pending): { text: string; accept: string } {
@@ -40,6 +56,15 @@ function texts(pending: Pending): { text: string; accept: string } {
           "est fermé. Un site, surtout une banque, peut refuser ces cookies depuis une autre adresse.",
         accept: "Copier",
       };
+    case "tab":
+      return {
+        text:
+          `« ${pending.from} » demande l'onglet que tu regardes : ${pending.reason}\n` +
+          (front
+            ? `Onglet : ${front.title} (${front.origin})`
+            : "Va sur la page à confier, puis rouvre l'extension."),
+        accept: "Confier cet onglet",
+      };
     case "screenshot":
       return {
         text:
@@ -50,7 +75,27 @@ function texts(pending: Pending): { text: string; accept: string } {
   }
 }
 
+/** Gives the front tab, to answer `request` when there is one. */
+function giveFront(request?: string): void {
+  const offer = front;
+  if (!offer) return;
+  const { tab, origin } = offer;
+  void browser.runtime.sendMessage<PopupMessage>(
+    request === undefined
+      ? { kind: "giving", offer: { tab, origin } }
+      : { kind: "approving", id: request, offer: { tab, origin } },
+  );
+  // As in `accept`: nothing may be awaited before `permissions.request`.
+  void browser.permissions.request({ origins: [hostPattern(origin)] }).then((granted) => {
+    if (request !== undefined) {
+      return send({ kind: "answer", id: request, accepted: granted, offer: { tab, origin } });
+    }
+    return send(granted ? { kind: "give", offer: { tab, origin } } : { kind: "prompt_over" });
+  });
+}
+
 function accept(pending: Pending): void {
+  if (pending.kind === "tab") return giveFront(pending.id);
   if (!pending.patterns.length) {
     void send({ kind: "answer", id: pending.id, accepted: true });
     return;
@@ -87,7 +132,7 @@ async function offer(): Promise<void> {
 
 function render(state: PopupState): void {
   // The same state again would take the focus away from a button.
-  const next = JSON.stringify(state);
+  const next = JSON.stringify([state, front]);
   if (next === shown) return;
   shown = next;
   const statuses = {
@@ -111,14 +156,17 @@ function render(state: PopupState): void {
       const item = document.createElement("li");
       const paragraph = document.createElement("p");
       paragraph.textContent = text;
+      const yes = button(label, () => accept(pending));
+      yes.disabled = pending.kind === "tab" && !front;
       item.append(
         paragraph,
-        button(label, () => accept(pending)),
+        yes,
         button("Refuser", () => void send({ kind: "answer", id: pending.id, accepted: false }), true),
       );
       return item;
     }),
   );
+  element("give").hidden = !front || state.tabs.some((tab) => tab.id === front?.tab);
   element("tabs").replaceChildren(
     ...state.tabs.map((tab) => {
       const item = document.createElement("li");
@@ -129,7 +177,8 @@ function render(state: PopupState): void {
         () => void send({ kind: "pause", tab: tab.id, paused: !tab.paused }),
         true,
       );
-      item.append(label, toggle);
+      const release = button("Reprendre la main", () => void send({ kind: "release", tab: tab.id }), true);
+      item.append(label, toggle, release);
       return item;
     }),
   );
@@ -162,10 +211,14 @@ element("pairing").addEventListener("submit", (event) => {
   });
 });
 element("unpair").addEventListener("click", () => void send({ kind: "unpair" }));
+element("give").addEventListener("click", () => giveFront());
 
-void browser.runtime.sendMessage<PopupMessage, PopupState>({ kind: "state" }).then((state) => {
+void browser.runtime.sendMessage<PopupMessage>({ kind: "prompt_over" });
+void frontTab().then(async (tab) => {
+  front = tab;
+  const state = await browser.runtime.sendMessage<PopupMessage, PopupState>({ kind: "state" });
   render(state);
   // A paired extension never takes the code of a page: the person unpairs first.
-  if (!state.paired) return offer();
+  if (!state.paired) await offer();
 });
-setInterval(() => void send({ kind: "state" }), 1000);
+setInterval(() => void refresh(), 1000);

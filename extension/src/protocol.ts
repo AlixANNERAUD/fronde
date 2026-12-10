@@ -118,6 +118,14 @@ export interface PageRequest {
   timeout_ms?: number;
 }
 
+export interface TabRequest {
+  type: "request_tab";
+  id: string;
+  /** Who asks: the title of a thread, or the name of a client. */
+  from: string;
+  reason: string;
+}
+
 export interface RecordsRequest {
   type: "requests";
   id: string;
@@ -132,6 +140,7 @@ export type NodeRequest =
   | SignInRequest
   | ExportCookiesRequest
   | PageRequest
+  | TabRequest
   | RecordsRequest;
 
 export type NodeMessage =
@@ -177,6 +186,7 @@ const REQUESTS: Record<NodeRequest["type"], [Record<string, Kind>, Record<string
       timeout_ms: "number",
     },
   ],
+  request_tab: [{ from: "string", reason: "string" }, {}],
   requests: [{}, { tab: "number", after: "number", limit: "number" }],
 };
 

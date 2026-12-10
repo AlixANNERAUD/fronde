@@ -39,6 +39,7 @@ const dependencies = {
   tabs: {
     get: async () => ({ id: 1, url: `${bank}/accounts` }),
     act: (_id: number, run: () => unknown) => run(),
+    click: (_id: number, run: () => unknown) => run(),
   },
 } as unknown as PageDependencies;
 const click = () => runPage({ type: "page", id: "1", action: "click", tab: 1, selector: "button" }, dependencies);
@@ -105,6 +106,7 @@ describe("page driving", () => {
           return { id: 1, url: calls <= 2 ? `${bank}/login` : `${otherAllowed}/evil` };
         },
         act: (_id: number, run: () => unknown) => run(),
+        click: (_id: number, run: () => unknown) => run(),
       },
       redactSecret,
     } as unknown as PageDependencies;
@@ -127,6 +129,7 @@ describe("page driving", () => {
       tabs: {
         get: async () => ({ id: 1, url: `${bank}/login` }),
         act: (_id: number, run: () => unknown) => run(),
+        click: (_id: number, run: () => unknown) => run(),
       },
       redactSecret,
     } as unknown as PageDependencies;

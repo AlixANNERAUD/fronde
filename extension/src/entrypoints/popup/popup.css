@@ -54,6 +54,7 @@ ul {
 
 #pending p {
   margin: 0 0 8px;
+  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 
@@ -69,6 +70,14 @@ ul {
   gap: 8px;
   margin-top: 6px;
   overflow-wrap: anywhere;
+}
+
+#tabs li span {
+  flex: 1;
+}
+
+#give {
+  margin-bottom: 8px;
 }
 
 #sites {

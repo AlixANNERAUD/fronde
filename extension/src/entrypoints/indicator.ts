@@ -1,4 +1,4 @@
-// The pill that the owner sees on a tab that Fronde opened. The background page injects this file,
+// The pill that the owner sees on a tab that Fronde owns. The background page injects this file,
 // then sends the state to show. The pill is in a closed shadow root: the page cannot read it or
 // click its buttons. It is a `div`, because a page could define a custom element name.
 import { defineUnlistedScript } from "wxt/utils/define-unlisted-script";

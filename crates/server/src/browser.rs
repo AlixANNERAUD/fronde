@@ -154,7 +154,9 @@ impl Failure {
                 }
                 match code.as_str() {
                     "declined" => "The user declined in the browser. Continue without this action.",
-                    "no_such_tab" => "Open a tab with browser_open and use its tab number.",
+                    "no_such_tab" => {
+                        "Open a tab with browser_open and use its tab number, or ask for the user's tab with browser_request_tab."
+                    }
                     "no_such_element" => "Read a fresh browser snapshot and choose a visible element.",
                     "paused" => {
                         "The owner paused this tab. Ask them to resume it with \"Reprendre\" on the page or in the extension popup, then try again."

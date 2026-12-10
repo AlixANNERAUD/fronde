@@ -535,6 +535,19 @@ thread's home without a card. Claude Code's `Agent` tool is off. The agent deleg
 ## Browser
 
 Use `browser_tabs`, `browser_open`, `browser_navigate` and `browser_close` to work with tabs.
+These tools reach only the tabs that Fronde owns:
+
+- the tabs that Fronde opened;
+- the tabs that a click of Fronde made a page open, such as a sign-in window;
+- the tabs that the owner gave in the extension.
+
+A tab that the owner opens is not one of them. `browser_close` refuses a tab that the owner gave.
+
+`browser_request_tab` asks the owner for the tab that they look at. It takes a `reason`, which the
+owner reads with the title of the thread, and an optional `device`. The extension offers only the
+front tab of the focused window. The tool waits up to 10 minutes and answers
+`{"tab", "url", "title"}`. After a refusal or no answer, the error says how to continue.
+
 Use `browser_snapshot`, `browser_click`, `browser_type` and `browser_wait` to act on a page.
 `browser_type` accepts either `text` or a `secret_ref` from [`user_secret`](#user_secret), not
 both. With `secret_ref`:

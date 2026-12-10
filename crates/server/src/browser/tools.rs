@@ -8,6 +8,7 @@ use fronde_hub::services::{A_MONTH, LifetimeChoice};
 use fronde_hub::source::Native;
 use fronde_hub::threads::ThreadControl;
 use fronde_hub::tools::{CallContext, ToolOutput, typed_tool_with_context};
+use fronde_protocol::text::{Notes, line};
 use fronde_protocol::{Card, Response, ThreadId};
 use fronde_requests::{Ask, Caller, Requests, Resolution, Waiter};
 use reqwest::Url;
@@ -210,6 +211,15 @@ macro_rules! arguments {
     };
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RequestTab {
+    /// Why you need the tab, in a few words. The user reads it.
+    reason: String,
+    /// Paired device identifier, required if several devices are connected.
+    device: Option<String>,
+}
+
 arguments!(Tabs {});
 arguments!(Open { url: String });
 arguments!(Navigate {
@@ -297,7 +307,7 @@ impl Browser {
         let mut tools = vec![
             action!(
                 "browser_tabs",
-                "List the tabs opened by Fronde.",
+                "List the tabs you may use: those Fronde opened and those the user gave.",
                 Tabs,
                 "tabs"
             ),
@@ -313,7 +323,30 @@ impl Browser {
                 Navigate,
                 "navigate"
             ),
-            action!("browser_close", "Close a Fronde tab.", Tab, "close"),
+            action!(
+                "browser_close",
+                "Close a tab that Fronde opened. Leave a tab that the user gave open.",
+                Tab,
+                "close"
+            ),
+            {
+                let browser = self.clone();
+                let threads = hub.threads.clone();
+                typed_tool_with_context(
+                    "browser_request_tab",
+                    "Ask the user to give you the browser tab they are looking at, with a short reason. Use it only for a page that browser_open cannot show you. Waits up to 10 minutes for the answer.",
+                    true,
+                    move |context, args: RequestTab| {
+                        let browser = browser.clone();
+                        let threads = threads.clone();
+                        async move {
+                            browser
+                                .request_tab(&context, threads.as_deref(), args)
+                                .await
+                        }
+                    },
+                )
+            },
             action!(
                 "browser_snapshot",
                 "Read the visible text or accessibility snapshot of a Fronde tab.",
@@ -415,6 +448,51 @@ impl Browser {
         self.dispatch(&connection, context, request, Arc::default())
             .await
             .0
+    }
+
+    /// Asks the owner, in the extension, for the tab they look at.
+    async fn request_tab(
+        &self,
+        context: &CallContext,
+        threads: Option<&dyn ThreadControl>,
+        args: RequestTab,
+    ) -> ToolOutput {
+        let mut notes = Notes::default();
+        let reason = line(&args.reason, 200, &mut notes);
+        if reason.is_empty() {
+            return ToolOutput::error(
+                "Give a short reason: the user reads it before they give a tab.",
+            );
+        }
+        let from = match (&context.caller, threads) {
+            (Caller::Thread(thread), Some(threads)) => threads
+                .title(*thread)
+                .await
+                .unwrap_or_else(|| format!("thread {}", thread.0)),
+            (Caller::Mcp(name), _) => name.clone(),
+            (caller, _) => caller.id(),
+        };
+        let from = line(&from, 80, &mut notes);
+        let connection = match self.connection(args.device.as_deref()).await {
+            Ok(connection) => connection,
+            Err(error) => return self.unavailable(&context.topic, error).await,
+        };
+        let request = json!({"type": "request_tab", "from": from, "reason": reason});
+        // Dropping the call withdraws the request from the extension.
+        let result = tokio::select! {
+            result = connection.call(request, APPROVAL_TIME) => result,
+            () = context.cancelled.cancelled() => Err(Failure::Timeout),
+        };
+        match result {
+            Ok(value) => ToolOutput::ok(value),
+            Err(Failure::Rejected { code, .. }) if code == "declined" => ToolOutput::error(
+                "The user refused to give their tab. Do not ask again unless they want it. Continue without it, or open the page with browser_open.",
+            ),
+            Err(Failure::Timeout) => ToolOutput::error(
+                "The user did not answer. Say in your reply which page you need and why, or open it with browser_open.",
+            ),
+            Err(error) => ToolOutput::error(error.hint()),
+        }
     }
 
     async fn type_action(

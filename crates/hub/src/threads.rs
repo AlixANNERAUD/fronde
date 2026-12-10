@@ -254,6 +254,10 @@ pub trait ThreadControl: Send + Sync {
     /// Whether `thread` is a sub-agent's, another thread's agent having started it; an unknown
     /// thread counts as one.
     async fn is_sub_agent(&self, thread: ThreadId) -> bool;
+    /// The title of `thread`, to name it to the owner outside the chat.
+    async fn title(&self, _thread: ThreadId) -> Option<String> {
+        None
+    }
     /// Whether `turn` is `thread`'s running turn, not ending, and neither a wake nor a
     /// proposal review: a secret is used only in such a turn.
     async fn is_owner_turn(&self, thread: ThreadId, turn: Option<u64>) -> bool;

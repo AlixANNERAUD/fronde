@@ -1,4 +1,4 @@
-// Shows the owner the state of each tab that Fronde opened: the pill in the page and the badge of
+// Shows the owner the state of each tab that Fronde owns: the pill in the page and the badge of
 // the toolbar icon.
 import { browser } from "./browser.ts";
 import type { Gate } from "./gate.ts";

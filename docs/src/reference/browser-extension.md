@@ -11,8 +11,11 @@ See [Browser devices](browser-devices.md) for pairing and tool use.
 After the installation, the extension opens its first page, which leads to pairing. In Firefox and
 Zen, its button starts in the toolbar.
 
-Each tab that the extension opened shows its state, and you can pause it. See
-[See and pause what Fronde does](../how-to/connect-a-service-in-the-browser.md#see-and-pause-what-fronde-does).
+The extension owns the tabs that it opens, the tabs that its clicks make a page open, and the
+tabs that you give. It records and drives no other tab. Each owned tab shows its state, and you
+can pause it or take it back. See
+[See and pause what Fronde does](../how-to/connect-a-service-in-the-browser.md#see-and-pause-what-fronde-does)
+and [Owned tabs](https://github.com/AlixANNERAUD/fronde/blob/main/extension/PROTOCOL.md#owned-tabs).
 
 ## Browsers
 
@@ -26,12 +29,13 @@ Each tab that the extension opened shows its state, and you can pause it. See
 | Permission | Use |
 | --- | --- |
 | Optional host permissions | Asked for one site at a time. All sites only for screenshots. |
-| `activeTab` | Reads the pairing code on the tab on which the person opens the extension. |
+| `activeTab` | Reads the pairing code, and the address and title of the tab that the person can give, on the tab on which the person opens the extension. |
 | `storage` | The node's address, the device token, the allowed origins. |
 | `alarms` | Reconnects after the browser stopped the background page. |
 | `notifications` | Says that a request waits for the person. |
-| `scripting` | Page driving, the response record and the state pill, in the extension's own tabs. |
-| `webRequest`, `webNavigation` | The request record of the extension's own tabs. |
+| `scripting` | Page driving, the response record and the state pill, in the owned tabs. |
+| `webRequest` | The request record of the owned tabs. |
+| `webNavigation` | The address of each owned tab, and the tabs that a page of an owned tab opens. |
 | `declarativeNetRequest` | Sets `Origin` and `Referer` on the gateway's requests, and blocks their redirects to sites that are not allowed. The browser says at installation that the extension can block content on any page. |
 | `cookies` | The cookie export that the person confirms. |
 | `downloads` | Reads the file that a click downloads. |
@@ -99,6 +103,8 @@ To check them, from the root of the repository:
 ## Limits
 
 - One node at a time.
+- A browser that blocks pop-ups can refuse a window that a click of Fronde opens with
+  `window.open`. Allow pop-ups for the site, or open the window yourself and give its tab.
 - A gateway request and a response body are at most 8 MiB.
 - Cookies of private windows and of Firefox containers are not used.
 - A secret that has an unusual name stays visible in the network record. A secret that

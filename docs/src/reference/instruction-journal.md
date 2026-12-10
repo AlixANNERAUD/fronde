@@ -774,6 +774,22 @@ the history gives no reason, the entry says so.
   `a_message_carries_its_files_to_the_log_and_the_agent` check that the text and the blocks are
   sent, not that an agent obeys them.
 
+## Agent reaches for a tab that is not its own
+
+- 2026-12-10, `feat: own only the tabs of Fronde and ask for the user's tab`. Surfaces: `browser/tools.rs`
+  `browser_request_tab` description, `reason` field and refusals; the `browser_tabs` and
+  `browser_close` descriptions; the `no_such_tab` hint in `browser.rs`; the refusal of `close` in
+  `extension/src/pages.ts`. Change: `browser_tabs` lists the tabs that Fronde opened and those the
+  user gave. The new tool asks for the tab that the user looks at, only for a page that
+  `browser_open` cannot show, with a short reason. A refusal says not to ask again and to continue
+  or use `browser_open`. No answer says to name the page and the reason in the reply.
+  `browser_close` says to leave a given tab open. Rationale: the extension no longer takes the
+  tabs that the owner opens, so the agent needs a way to ask for one. Expected: the agent opens
+  its own tabs first, asks rarely, and does not ask twice after a refusal. Observed: to observe.
+  Scope: general (only Claude Code has read it). Evaluation:
+  `browser_request_tab_returns_the_tab_that_the_owner_gives` in `server/src/browser/tests.rs` and
+  `extension/test/ownership.test.ts`.
+
 ## Surfaces
 
 | Surface | File and symbol | Last journal entry |
@@ -802,6 +818,7 @@ the history gives no reason, the entry says so.
 | Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `not_installed`, `SignInFailed::notice` | 2026-12-08 |
 | Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |
 | Antigravity instructions | `crates/agent/src/provider.rs` `SessionMeta::Antigravity`, `crates/server/src/antigravity.rs` `prepare_agent` | 2026-12-08 |
+| `browser_*` descriptions, refusals and hints | `crates/server/src/browser/tools.rs`, `crates/server/src/browser.rs` `Failure::hint` | 2026-12-10 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-10 |
 | `fronde report` help and refusals | `crates/server/src/client.rs` `Command::Report`, `publish_report` | 2026-12-09 |
 | Report publish refusals | `crates/server/src/reports.rs` `publish` | 2026-12-09 |

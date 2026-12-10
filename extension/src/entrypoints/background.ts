@@ -8,6 +8,7 @@ import { Connection, type Socket } from "../connection.ts";
 import { exportCookies } from "../cookies.ts";
 import { clearRules, forceHeaders } from "../force_headers.ts";
 import { Gate, hostPattern } from "../gate.ts";
+import { giveTab, type Offer } from "../given_tabs.ts";
 import type { PillMessage } from "../marks.ts";
 import type { PopupMessage, PopupState } from "../popup_messages.ts";
 import { Vault } from "../placeholders.ts";
@@ -66,6 +67,7 @@ export default defineBackground(() => {
       sign_in: pending.stage === "confirm" ? "" : `Connecter ${pending.service}.`,
       export_cookies: `Copier les cookies de ${pending.service} vers ton nœud ?`,
       screenshot: "Fronde demande à faire des captures d'écran.",
+      tab: `« ${pending.from} » demande l'onglet que tu regardes.`,
     };
     const message = messages[pending.kind];
     if (!message) return;
@@ -117,6 +119,10 @@ export default defineBackground(() => {
       if (gate.holds(tab.url)) inject(id);
       return { tab: id, url: tab.url };
     },
+    handedTab: async (id) => {
+      const tab = await tabs.get(id);
+      return { tab: id, url: tab.url, title: tab.title ?? "" };
+    },
     refusePaused: (id) => tabs.refusePaused(id),
   };
 
@@ -142,7 +148,8 @@ export default defineBackground(() => {
     const origins = screenshots ? [...patterns, "<all_urls>"] : patterns;
     if (origins.length) await browser.permissions.remove({ origins }).catch(() => undefined);
     await gate.clear();
-    await signals.showAll();
+    // This removes the pill and the badge of each tab too.
+    for (const id of tabs.ids()) tabs.release(id);
     vault.clear();
     records.clear();
     await browser.storage.local.remove("credentials");
@@ -164,13 +171,24 @@ export default defineBackground(() => {
     alive: () => void browser.runtime.getPlatformInfo(),
   });
 
+  const granted = (patterns: string[]): Promise<boolean> => browser.permissions.contains({ origins: patterns });
+  const give = (offer: Offer): Promise<boolean> => giveTab(offer, { gate, tabs, granted, inject });
+
   /** Takes the person's acceptance only when the browser gave the permissions. */
-  async function accept(id: string): Promise<void> {
+  async function accept(id: string, offer?: Offer): Promise<void> {
     const pending = approvals.get(id);
     if (!pending) return;
-    const granted = !pending.patterns.length || (await browser.permissions.contains({ origins: pending.patterns }));
-    if (granted) for (const origin of pending.origins) await gate.approve(origin);
-    approvals.answer(id, granted);
+    // A request for a tab stays when the tab left the site: the person can try again.
+    if (pending.kind === "tab") {
+      if (offer && (await give(offer))) {
+        pending.tab = offer.tab;
+        approvals.answer(id, true);
+      }
+      return;
+    }
+    const held = !pending.patterns.length || (await granted(pending.patterns));
+    if (held) for (const origin of pending.origins) await gate.approve(origin);
+    approvals.answer(id, held);
   }
 
   const permissionsChanged = (): void => void gate.sync().then(() => signals.showAll());
@@ -178,16 +196,14 @@ export default defineBackground(() => {
   browser.permissions.onRemoved.addListener(permissionsChanged);
 
   // The popup may close when the browser shows its permission prompt, before it can answer.
-  const approving = new Set<string>();
+  const approving = new Map<string, { patterns: string[]; run(): unknown }>();
+  /** The key of a tab that the person gives without a request. A request has a number. */
+  const GIVING = "give";
   browser.permissions.onAdded.addListener(() => {
-    for (const id of approving) {
-      const patterns = approvals.get(id)?.patterns;
-      if (!patterns) approving.delete(id);
-      else {
-        void browser.permissions.contains({ origins: patterns }).then((granted) => {
-          if (granted && approving.delete(id)) void accept(id);
-        });
-      }
+    for (const [key, { patterns, run }] of approving) {
+      void granted(patterns).then((held) => {
+        if (held && approving.delete(key)) void run();
+      });
     }
   });
 
@@ -219,13 +235,33 @@ export default defineBackground(() => {
       case "unpair":
         await connection.unpair();
         break;
-      case "approving":
-        approving.add(message.id);
+      case "prompt_over":
+        // A later grant, for another reason, must not finish what the person refused.
+        approving.clear();
         break;
+      case "approving": {
+        const { id, offer } = message;
+        const patterns = offer ? [hostPattern(offer.origin)] : approvals.get(id)?.patterns;
+        if (patterns) approving.set(id, { patterns, run: () => accept(id, offer) });
+        break;
+      }
+      case "giving": {
+        const { offer } = message;
+        approving.set(GIVING, { patterns: [hostPattern(offer.origin)], run: () => give(offer) });
+        break;
+      }
       case "answer":
         approving.delete(message.id);
-        if (message.accepted) await accept(message.id);
+        if (message.accepted) await accept(message.id, message.offer);
         else approvals.answer(message.id, false);
+        break;
+      case "give":
+        approving.delete(GIVING);
+        await give(message.offer);
+        break;
+      case "release":
+        // What was recorded goes too: the person takes the tab back.
+        if (tabs.release(message.tab)) records.forget(message.tab);
         break;
       case "forget_origin":
         await gate.forget(message.origin);

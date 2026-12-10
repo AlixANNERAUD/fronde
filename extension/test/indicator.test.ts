@@ -11,7 +11,7 @@ import { ACT_SHOWN_MS, Tabs } from "../src/tabs.ts";
 import { memoryGate } from "./helpers.ts";
 
 const browser = vi.hoisted(() => {
-  const listeners: Record<string, ((...args: any[]) => void)[]> = { created: [], removed: [], committed: [] };
+  const listeners: Record<string, ((...args: any[]) => void)[]> = { removed: [], target: [], committed: [] };
   const event = (name: string) => ({ addListener: (listener: (...args: any[]) => void) => listeners[name]!.push(listener) });
   const calls = {
     injected: [] as number[],
@@ -24,9 +24,8 @@ const browser = vi.hoisted(() => {
     chrome: {
       runtime: {},
       storage: { session: { get: async () => ({}), set: async () => undefined } },
-      webNavigation: { onCommitted: event("committed") },
+      webNavigation: { onCommitted: event("committed"), onCreatedNavigationTarget: event("target") },
       tabs: {
-        onCreated: event("created"),
         onRemoved: event("removed"),
         get: async (id: number) => {
           const tab = calls.open.get(id);
@@ -110,13 +109,16 @@ describe("the state of a tab", () => {
   });
 
   test("keeps the pause across a navigation, and gives it to a pop-up", async () => {
+    vi.useFakeTimers();
     await owned(1);
+    // The owner pauses just after the click that opens the pop-up.
+    await tabs.click(1, async () => undefined);
     tabs.pause(1, true);
     browser.fire("committed", { tabId: 1, frameId: 0, url: `${bank}/next` });
     await tabs.ready;
     expect(mark(1)).toBe("paused");
     browser.calls.open.set(3, { url: `${bank}/popup`, title: "Popup" });
-    browser.fire("created", { id: 3, openerTabId: 1 });
+    browser.fire("target", { sourceTabId: 1, tabId: 3 });
     await tabs.ready;
     expect(mark(3)).toBe("paused");
     // The pause ends when the tab closes.

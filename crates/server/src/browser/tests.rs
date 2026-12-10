@@ -1099,6 +1099,10 @@ impl fronde_hub::threads::ThreadControl for WakeThreadControl {
         false
     }
 
+    async fn title(&self, thread: ThreadId) -> Option<String> {
+        (thread == ThreadId::MAIN).then(|| "Budget\u{202e} review".to_owned())
+    }
+
     async fn is_owner_turn(&self, _: ThreadId, turn: Option<u64>) -> bool {
         turn.is_some() && !self.woken.load(Ordering::Relaxed)
     }
@@ -1274,6 +1278,79 @@ master_key = { file = "master.key" }
                 .await
         })
     }
+}
+
+#[tokio::test]
+async fn browser_request_tab_returns_the_tab_that_the_owner_gives() {
+    let bench = SecretBrowserBench::start().await;
+    let mut socket = bench.pair().await;
+    let call = |context: CallContext, arguments: Value| {
+        let hub = bench.hub.clone();
+        tokio::spawn(async move {
+            hub.registry
+                .call_as(&context, "browser_request_tab", arguments)
+                .await
+        })
+    };
+    let thread = SecretBrowserBench::context(Caller::Thread(ThreadId::MAIN), "conversation");
+
+    let blank = call(thread.clone(), json!({"reason": " "})).await.unwrap();
+    assert!(blank.is_error && blank.to_text().contains("short reason"));
+
+    let accepted = call(thread.clone(), json!({"reason": "Read the invoice"}));
+    let wire = read_frame(&mut socket).await;
+    assert_eq!(wire["type"], "request_tab");
+    assert_eq!(wire["reason"], "Read the invoice");
+    let from = wire["from"].as_str().unwrap();
+    assert!(from.starts_with("Budget") && !from.contains('\u{202e}'));
+    let tab = json!({"tab": 7, "url": "https://shop.example/invoice", "title": "Invoice"});
+    write_frame(
+        &mut socket,
+        json!({"type": "result", "id": wire["id"], "ok": true, "value": tab}),
+    )
+    .await;
+    let output = accepted.await.unwrap();
+    assert!(!output.is_error);
+    assert_eq!(output.value, tab);
+
+    // A thread without a title and an outside client are named too.
+    for (caller, name) in [
+        (Caller::Thread(ThreadId(2)), "thread 2"),
+        (Caller::Mcp("script".into()), "script"),
+    ] {
+        let context = SecretBrowserBench::context(caller, "conversation");
+        let refused = call(context, json!({"reason": "Read it"}));
+        let wire = read_frame(&mut socket).await;
+        assert_eq!(wire["from"], name);
+        write_frame(
+            &mut socket,
+            json!({"type": "result", "id": wire["id"], "ok": false,
+                "error": {"code": "declined", "message": "The person refused."}}),
+        )
+        .await;
+        let refused = refused.await.unwrap();
+        assert!(refused.is_error);
+        let text = refused.to_text();
+        assert!(
+            text.contains("refused") && text.contains("browser_open"),
+            "{text}"
+        );
+    }
+
+    let cancelled = call(thread.clone(), json!({"reason": "Read it"}));
+    let wire = read_frame(&mut socket).await;
+    thread.cancelled.cancel();
+    let output = cancelled.await.unwrap();
+    assert!(
+        output.to_text().contains("did not answer"),
+        "{}",
+        output.to_text()
+    );
+    assert_eq!(
+        read_frame(&mut socket).await,
+        json!({"type": "cancel", "id": wire["id"]})
+    );
+    bench.server.abort();
 }
 
 #[tokio::test]

@@ -217,7 +217,7 @@ async function download(request: PageRequest, dependencies: PageDependencies) {
     const href = String((await inPage(tab, { ...command, action: "link" }, dependencies))["href"] ?? "");
     url = /^(data|blob):/.test(href)
       ? href
-      : await dependencies.tabs.act(tab.id, () =>
+      : await dependencies.tabs.click(tab.id, () =>
           downloadStarted(tab.url, () => inPage(tab, command, dependencies), request.timeout_ms ?? DEFAULT_TIMEOUT_MS),
         );
     // The owner can have paused the tab during the click.
@@ -252,9 +252,17 @@ export async function runPage(request: PageRequest, dependencies: PageDependenci
         return landed(tab.id, dependencies);
       });
     }
-    case "close":
-      await browser.tabs.remove((await tabs.get(request.tab)).id);
+    case "close": {
+      const { id } = await tabs.get(request.tab);
+      if (tabs.given(id)) {
+        throw new RequestError(
+          "invalid_request",
+          "The user gave this tab: do not close it. Leave it open. They take it back in the extension.",
+        );
+      }
+      await browser.tabs.remove(id);
       return {};
+    }
     case "wait":
       return wait(request, dependencies);
     case "screenshot":
@@ -277,12 +285,10 @@ export async function runPage(request: PageRequest, dependencies: PageDependenci
         command.submit = request.submit === true;
         if (command.secret) pinned = secretOrigin(request, tab.url);
       }
-      return request.action === "snapshot"
-        ? inPage(tab, command, dependencies)
-        : tabs.act(tab.id, async () => {
-            const current = await allowedTab(request, dependencies);
-            return inPage(current, command, dependencies, pinned);
-          });
+      if (request.action === "snapshot") return inPage(tab, command, dependencies);
+      const run = async () => inPage(await allowedTab(request, dependencies), command, dependencies, pinned);
+      // Only a click, or a submitted form, can make the page open a tab for Fronde.
+      return request.action === "click" || command.submit ? tabs.click(tab.id, run) : tabs.act(tab.id, run);
     }
     default:
       throw new RequestError("unsupported", `Unknown page action "${request.action}": update the extension.`);

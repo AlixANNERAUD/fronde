@@ -151,6 +151,12 @@ export class RecordStore {
     return { records, next: records.at(-1)?.seq ?? after };
   }
 
+  /** Drops the requests of a tab that the person took back. */
+  forget(tab: number): void {
+    for (const kept of this.kept) if (kept.entry.tab === tab) this.total -= kept.size;
+    this.kept = this.kept.filter((kept) => kept.entry.tab !== tab);
+  }
+
   clear(): void {
     this.kept = [];
     this.total = 0;

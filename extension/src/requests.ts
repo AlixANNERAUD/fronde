@@ -17,6 +17,8 @@ export interface RequestDependencies {
   /** Opens the sign-in page in the Fronde window, without recording it. */
   openSignIn(url: string): Promise<number>;
   signedIn(tab: number): Promise<{ tab: number; url: string }>;
+  /** The tab that the person gave, as the node sees it. */
+  handedTab(tab: number): Promise<{ tab: number; url: string; title: string }>;
   /** Throws for a tab that the owner paused. */
   refusePaused(tab: number): void;
 }
@@ -63,6 +65,13 @@ export async function handleRequest(
       // Each export needs a click, even for origins that are already allowed.
       if ((await approvals.ask(item, signals?.cancelled)) !== true) throw declined();
       return { cookies: await dependencies.exportCookies(item.origins) };
+    }
+    case "request_tab": {
+      const { id, from, reason } = request;
+      const item: Pending = { id, kind: "tab", service: "", origins: [], patterns: [], from, reason };
+      // The popup puts the given tab in the request before it accepts it.
+      if ((await approvals.ask(item, signals?.cancelled)) !== true || item.tab === undefined) throw declined();
+      return dependencies.handedTab(item.tab);
     }
     case "page":
       return dependencies.page(request);

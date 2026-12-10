@@ -55,7 +55,7 @@ both the node and the extension.
 
 ## Page actions
 
-Page tools such as `browser_click` and `browser_type` bypass the service write policy and
+Page tools reach only the tabs that Fronde owns (see [Tools](tools.md#browser)). Page tools such as `browser_click` and `browser_type` bypass the service write policy and
 journal. The extension still checks the origin permission. `browser_type` accepts either plain
 `text` or a `secret_ref` from `user_secret` (see [Tools](tools.md#browser)). If the browser
 disconnects or times out after a click or form submission, check the page before you send the

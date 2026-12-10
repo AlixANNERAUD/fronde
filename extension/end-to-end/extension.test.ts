@@ -29,6 +29,10 @@ const APPLICATION = `<!doctype html><title>Test bank</title>
 <button onclick="document.getElementById('name').textContent = 'clicked ' + search.value">Apply</button>
 <a href="/export.csv">Export</a>
 <a id="inline" download="note.txt" href="data:text/plain,inline">Note</a>
+<a id="statement" target="_blank" href="/statement?link">Statement</a>
+<button id="popup" onclick="const opened = window.open(); setTimeout(() => opened.location = '/statement?popup', 300)">
+  Sign in elsewhere
+</button>
 <script>
   // Late enough for the recorder to be in place, as for a request that follows a click.
   setTimeout(async () => {
@@ -109,6 +113,7 @@ function site(hosts: string[]): Server {
       });
     }
     if (request.url?.split("?")[0] === "/application") return send("text/html", APPLICATION);
+    if (request.url?.split("?")[0] === "/statement") return send("text/html", "<title>Statement</title><p>March</p>");
     if (request.url === "/leave") {
       const port = request.headers.host!.split(":")[1];
       return response.writeHead(307, { location: `http://localhost:${port}/api/echo` }).end();
@@ -299,8 +304,15 @@ describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, ()
   test("shows the pill on its own tabs only, and pauses there", async () => {
     const page = context.pages().find((page) => page.url() === `${origin}/application`)!;
     await vi.waitFor(async () => expect((await pill(page)).label).toBe("Fronde observe"), PATIENT);
-    // A window of its own: Chromium gives a new tab of a window the tab in front as its opener.
-    await popup.evaluate((url) => chrome.windows.create({ url }), `${origin}/application?mine`);
+    // A new tab of the person in the Fronde window, as after Ctrl+T: Chromium gives it the tab in
+    // front as its opener.
+    await popup.evaluate(
+      async ([url, opener]) => {
+        const { windowId } = await chrome.tabs.get(opener as number);
+        await chrome.tabs.create({ windowId, openerTabId: opener as number, url: url as string });
+      },
+      [`${origin}/application?mine`, tab] as const,
+    );
     const mine = await vi.waitFor(() => {
       const found = context.pages().find((page) => page.url() === `${origin}/application?mine`);
       expect(found).toBeDefined();
@@ -333,6 +345,80 @@ describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, ()
     await press(page);
     await vi.waitFor(async () => expect((await pill(page)).label).toBe("Fronde observe"), PATIENT);
     await node.value({ type: "page", action: "snapshot", tab, mode: "text" });
+  });
+
+  const pageAt = (url: string) =>
+    vi.waitFor(() => {
+      const found = context.pages().find((page) => page.url() === url);
+      expect(found).toBeDefined();
+      return found!;
+    }, PATIENT);
+  const owned = async (): Promise<{ tab: number; url: string }[]> =>
+    (await node.value({ type: "page", action: "tabs" })).tabs;
+  const ownedAt = (url: string) =>
+    vi.waitFor(async () => {
+      const found = (await owned()).find((tab) => tab.url === url);
+      expect(found).toBeDefined();
+      return found!.tab;
+    }, PATIENT);
+
+  test("owns the tabs that its clicks open, not the person's", async () => {
+    const page = context.pages().find((page) => page.url() === `${origin}/application`)!;
+    // The click of the test above is past: longer than CLICK_OPENS_MS.
+    await page.waitForTimeout(2_500);
+    await page.locator("#statement").click({ button: "middle" });
+    const middle = await pageAt(`${origin}/statement?link`);
+    await middle.waitForTimeout(1000);
+    expect((await owned()).some((tab) => tab.url.includes("/statement"))).toBe(false);
+    expect(await pills(middle)).toBe(0);
+    await middle.close();
+
+    await node.value({ type: "page", action: "click", tab, selector: "#statement" });
+    const link = await ownedAt(`${origin}/statement?link`);
+    await node.value({ type: "page", action: "close", tab: link });
+
+    // Playwright turns the popup blocker off: with it, the browser can refuse a pop-up that a
+    // script opens without a click of the person.
+    await node.value({ type: "page", action: "click", tab, selector: "#popup" });
+    const popped = await ownedAt(`${origin}/statement?popup`);
+    await node.value({ type: "page", action: "close", tab: popped });
+  });
+
+  /** A popup that takes `url` as the tab that the person looks at: headless Chromium has no toolbar. */
+  async function popupOn(url: string): Promise<Page> {
+    const opened = await context.newPage();
+    await opened.goto(popup.url());
+    await opened.evaluate(async (url) => {
+      const tabs = await chrome.tabs.query({});
+      const front = tabs.find((tab) => tab.url === url)!;
+      chrome.tabs.query = (async () => [front]) as typeof chrome.tabs.query;
+    }, url);
+    return opened;
+  }
+
+  test("takes the tab that the person gives, until they take it back", async () => {
+    const url = `${origin}/statement?given`;
+    await popup.evaluate((url) => chrome.windows.create({ url }), url);
+    const mine = await pageAt(url);
+    const remote = await popupOn(url);
+    await remote.getByRole("button", { name: "Confier cet onglet à Fronde" }).click();
+    const given = await ownedAt(url);
+    await vi.waitFor(async () => expect((await pill(mine)).label).toBe("Fronde observe"), PATIENT);
+    const closed = await node.request({ type: "page", action: "close", tab: given });
+    expect(closed.error).toMatchObject({ code: "invalid_request" });
+
+    await popup.getByRole("listitem").filter({ hasText: "Statement" }).getByRole("button", { name: "Reprendre la main" }).click();
+    await vi.waitFor(async () => expect(await pills(mine)).toBe(0), PATIENT);
+    const refused = await node.request({ type: "page", action: "snapshot", tab: given, mode: "text" });
+    expect(refused.error?.code).toBe("no_such_tab");
+
+    const asked = node.value({ type: "request_tab", from: "Budget", reason: "Read the statement of March" });
+    await remote.getByText("« Budget » demande l'onglet que tu regardes : Read the statement of March").waitFor();
+    await remote.getByRole("button", { name: "Confier cet onglet", exact: true }).click();
+    expect(await asked).toEqual({ tab: given, url, title: "Statement" });
+
+    await remote.close();
+    await mine.close();
   });
 
   test("records the page's requests, without their secrets", async () => {

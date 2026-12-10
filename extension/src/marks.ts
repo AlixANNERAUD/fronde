@@ -1,4 +1,4 @@
-// What the owner sees of a tab that Fronde opened: in the page, on the toolbar icon and in the
+// What the owner sees of a tab that Fronde owns: in the page, on the toolbar icon and in the
 // popup.
 
 export type Mark = "observe" | "act" | "paused";

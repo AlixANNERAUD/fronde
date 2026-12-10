@@ -160,8 +160,8 @@ exactly one result for each `id`, except after `cancel`. Results can arrive in a
 | `unsupported` | The extension does not know this request |
 | `failed` | Any other error; `message` says what happened |
 
-Some requests wait for the person: `permission`, `sign_in`, `export_cookies` and the first
-`screenshot`. The extension lists them in its popup, shows a number on its icon and sends a
+Some requests wait for the person: `permission`, `sign_in`, `export_cookies`, `request_tab` and
+the first `screenshot`. The extension lists them in its popup, shows a number on its icon and sends a
 notification. They stay until the person answers or the node sends:
 
 ```json
@@ -311,17 +311,16 @@ not private windows, not Firefox containers.
 ## Page driving
 
 All page requests have `"type": "page"` and an `action`. A `tab` is a number that the extension
-gave. The extension acts only on tabs that it opened, and on tabs that those tabs opened. All of
-them are in one window, in a tab group "Fronde" where the browser has tab groups. The current
-origin of the tab must be approved. A script that finds the tab on another origin does nothing,
-and the result is `tab_moved`.
+gave. The extension acts only on the tabs that it owns (see [Owned tabs](#owned-tabs)). The
+current origin of the tab must be approved. A script that finds the tab on another origin does
+nothing, and the result is `tab_moved`.
 
 | `action` | Fields | Result value |
 | --- | --- | --- |
 | `tabs` | none | `{"tabs": [{"tab", "url", "title", "paused"}]}` |
 | `open` | `url` | `{"tab", "url", "title"}` |
 | `navigate` | `tab`, `url` | `{"tab", "url", "title"}` |
-| `close` | `tab` | `{}` |
+| `close` | `tab` | `{}`, or `invalid_request` for a tab that the person gave |
 | `snapshot` | `tab`, `mode`: `text` or `accessibility` | `{"url", "title", "content", "truncated"}` |
 | `click` | `tab`, `ref` or `selector` | `{}` |
 | `type` | `tab`, `ref` or `selector`, `text`, `secret` and `origin` (optional), `submit` (optional) | `{}` |
@@ -353,6 +352,56 @@ and the result is `tab_moved`.
   a download of a `data:` address in Firefox, or in a page that sends no referrer.
 - Page actions reach the top frame only. Frames and closed shadow roots are not visible.
 
+### Owned tabs
+
+The extension records and drives the tabs that it owns, and no other tab. A tab is owned when one
+of these is true:
+
+- The extension opened it, for `open` or `sign_in`. These tabs are in one window, in a tab group
+  "Fronde" where the browser has tab groups.
+- A page of an owned tab opened it during a click of the extension. The browser reports such a tab
+  with `webNavigation.onCreatedNavigationTarget`: a link, `window.open` or a form. The extension
+  clicks for `click`, for `type` with `submit` and for a `download` of an element. The window
+  stays open until 2 seconds after the command.
+- The person gave it in the popup (see [`request_tab`](#request_tab)). The tab stays where it is.
+
+The browser sends no navigation target for a new tab that the person opens (Ctrl+T), even when
+that tab names an owned tab as its opener. So such a tab is not owned.
+
+Limits of the click signal:
+
+- A link that the person opens in a new tab, in the same owned tab and in the same time, is owned.
+- A page that opens a tab more than 2 seconds after the click opens a tab that is not owned.
+- A click of the extension is not a click of the person. A browser that blocks pop-ups can refuse
+  the `window.open` of such a click. A link with `target="_blank"` opens.
+
+The person takes a tab back with **Reprendre la main** in the popup. The extension then deletes
+the network record of that tab. It keeps the values behind placeholders until the browser closes. `close` closes only a tab that the extension owns for another reason than
+a gift: the person's own tab stays open. An owned tab stays owned when the person navigates it.
+Unpairing releases all tabs.
+
+### `request_tab`
+
+```json
+{"type": "request_tab", "id": "r6", "from": "Budget", "reason": "Read the invoice of March"}
+```
+
+The node asks for the tab that the person looks at. `from` names who asks: the title of a thread,
+or the name of a client. `reason` is the agent's own text. The popup shows both, with the title
+and the origin of the front tab of the focused window. It offers no other tab. One click asks the
+browser for the permission for that origin when it is missing, and gives the tab. Result value:
+
+```json
+{"tab": 12, "url": "https://bank.example/invoices/3", "title": "Invoice"}
+```
+
+A given origin is then allowed, as after `permission`. A refusal answers `declined`. The node
+sends `cancel` when it stops waiting.
+
+The person can also give the front tab without a request, with **Confier cet onglet à Fronde**.
+This uses no message with the node: the tab appears in the next `tabs` result. Only an `http` or
+`https` page can be given.
+
 ### Secrets
 
 A `type` with `secret: true` follows these rules:
@@ -376,17 +425,18 @@ A `type` with `secret: true` follows these rules:
   too.
 
 Protocol version 3 is required. An older extension ignores unknown fields and would type a secret
-without these rules.
+without these rules. `request_tab` is part of version 3, which no release had before it.
 
 ### Pause
 
-The person can pause each tab that the extension opened. This uses no message with the node.
+The person can pause each owned tab. This uses no message with the node.
 
 - Every `page` action on a paused tab returns `paused`. So does `requests` with its `tab`.
 - The extension records nothing from a paused tab. A `requests` answer for all tabs still holds
   what was recorded before the pause.
-- The pause stays when the tab navigates. A tab that a paused tab opens is paused too. The pause
-  ends when the person resumes the tab or closes it.
+- The pause stays when the tab navigates. A tab that becomes owned from a paused tab is paused
+  too. The pause ends when the person resumes the tab, gives it again, takes it back or closes
+  it.
 - A command that already runs can finish. A `wait` and a `download` check the pause again.
 - The pause applies to tabs only. It does not stop `fetch` or `export_cookies`, and the node can
   open another tab.
@@ -398,7 +448,7 @@ click, or cover the pill with a modal dialog or a full-screen element. The popup
 
 ## Network record
 
-The extension records the requests of the tabs that it drives, on approved origins. The node
+The extension records the requests of the tabs that it owns, on approved origins. The node
 reads the record:
 
 ```json

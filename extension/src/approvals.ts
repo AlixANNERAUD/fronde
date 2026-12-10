@@ -2,7 +2,7 @@
 
 export interface Pending {
   id: string;
-  kind: "permission" | "sign_in" | "export_cookies" | "screenshot";
+  kind: "permission" | "sign_in" | "export_cookies" | "screenshot" | "tab";
   service: string;
   /** The origins that accepting allows. */
   origins: string[];
@@ -11,6 +11,11 @@ export interface Pending {
   url?: string;
   /** A sign-in waits twice: before the page opens, then until the person is signed in. */
   stage?: "open" | "confirm";
+  /** A request for the person's tab: who asks, and why. */
+  from?: string;
+  reason?: string;
+  /** The tab that the person gave to answer it. */
+  tab?: number;
 }
 
 /**

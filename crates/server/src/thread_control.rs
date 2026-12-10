@@ -254,6 +254,11 @@ impl ThreadControl for ThreadBridge {
         self.0.ask_during(caller, ask).await.map_err(hub_error)
     }
 
+    async fn title(&self, thread: ThreadId) -> Option<String> {
+        let row = self.0.get(thread).await.ok().flatten();
+        row.map(|row| row.title).filter(|title| !title.is_empty())
+    }
+
     async fn is_sub_agent(&self, thread: ThreadId) -> bool {
         match self.0.get(thread).await {
             Ok(Some(row)) => row.parent.is_some(),

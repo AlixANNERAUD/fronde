@@ -247,7 +247,7 @@ pub struct BrowserConnect {
 
 #[derive(Subcommand)]
 pub enum BrowserCommand {
-    /// Read the network record for tabs opened by Fronde.
+    /// Read the network record for the tabs that Fronde owns.
     Requests {
         #[command(flatten)]
         options: CallOptions,

@@ -24,9 +24,29 @@ switches it to the browser. To add an API origin to the service, run this comman
 fronde services add <service> --origin <url> --credential none
 ```
 
+## Give Fronde a tab
+
+Fronde drives only its own tabs: the tabs that it opens, and the sign-in windows that its clicks
+open. It does not drive a tab that you open. To give it one:
+
+1. Go to the tab.
+2. Open the extension and select **Confier cet onglet à Fronde**.
+3. If the browser asks, allow the site. The site then shows in **Sites autorisés**.
+
+Fronde can also ask for the tab that you look at. A number then appears on the extension's icon.
+Open the extension: it shows who asks, why, and the tab that you would give. Select **Confier cet
+onglet** or **Refuser**. Go to another tab first if the wrong one shows.
+
+To take a tab back, open the extension and select **Reprendre la main** next to the tab. Fronde
+deletes its record of the requests of that tab. It keeps the passwords and tokens that it replaced
+by placeholders until the browser closes. Fronde never closes a tab that you gave.
+
+A tab that you give stays yours to navigate. Fronde keeps it until you take it back, close it or
+unpair, on each allowed site that you visit in it.
+
 ## See and pause what Fronde does
 
-Each tab that Fronde opened shows a small pill in a corner of the page:
+Each tab of Fronde shows a small pill in a corner of the page:
 
 | Pill | Meaning | Badge of the toolbar icon |
 | --- | --- | --- |
@@ -41,7 +61,8 @@ you, the badge shows the number of requests instead of the symbol.
 
 To stop Fronde on one tab:
 
-1. Select **Pause** on the pill, or next to the tab in the extension popup.
+1. Select **Pause** on the pill, or next to the tab in the extension popup. To stop Fronde for
+   good on that tab, select **Reprendre la main** in the popup.
 2. Do what you want in the tab. Fronde records nothing and refuses all commands for it. It
    tells the agent to ask you to resume.
 3. Select **Reprendre** to let Fronde continue.
