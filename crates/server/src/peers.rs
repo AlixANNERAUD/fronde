@@ -1,42 +1,29 @@
 //! The node's side that accepts the links of other nodes (ADR 0025). Another node pairs once at
 //! `POST /node/pair` and keeps a WebSocket open to `GET /node/ws`. The owner's browser opens one
-//! of these nodes with a cookie, and this node then relays its requests to it. The page *Mes
-//! connexions* reads the machines and the links from `/auth/machines`.
+//! of these nodes on an origin of its own ([`origin`]). The page *Mes connexions* reads the
+//! machines and the links from `/auth/machines`.
+
+mod origin;
+
+pub(crate) use origin::{peer_host, relay};
 
 use crate::link::{LinkState, Status};
-use crate::web::{Web, same_origin};
+use crate::web::{Web, for_loopback_host, same_origin};
 use anyhow::{Context as _, bail};
 use async_trait::async_trait;
-use axum::extract::{Path, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::middleware::Next;
-use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use fronde_db::{DatabaseConnection, peers};
 use fronde_link::pairing::{self, CODE_LIFETIME};
 use fronde_link::registry::{Node, Registry, Store};
-use fronde_link::relay::{
-    RelayError, cookies, forward, forward_websocket, is_service_worker, is_websocket,
-};
 use fronde_protocol::node::{CONNECT_PATH, PAIR_PATH, PairRequest, PairResponse};
-use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use std::io::Write;
 use std::sync::Arc;
-use std::time::Duration;
-
-/// The cookie that names the machine a browser shows.
-const PEER_COOKIE: &str = "fronde_peer";
-/// The name of that machine, which the interface reads to say where the owner is.
-const PEER_NAME_COOKIE: &str = "fronde_peer_name";
-/// How long both cookies last.
-const PEER_COOKIE_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-/// This node's own page that leaves a machine, kept while one is open.
-const LEAVE_PATH: &str = "/auth/machines/local";
-/// The cookies of this node, which another machine never needs.
-const PRIVATE: [&str; 3] = [crate::web::COOKIE, PEER_COOKIE, PEER_NAME_COOKIE];
 
 /// What the accepting side and the interface share.
 pub(crate) struct Machines {
@@ -44,18 +31,21 @@ pub(crate) struct Machines {
     registry: Arc<Registry>,
     /// The links of this node to others.
     links: Status,
+    /// The browsers that opened one of these machines.
+    pub(crate) sessions: origin::Sessions,
 }
 
 impl Machines {
-    pub(crate) fn new(database: DatabaseConnection, links: Status) -> Self {
-        Self {
+    pub(crate) fn new(database: DatabaseConnection, links: Status) -> anyhow::Result<Self> {
+        Ok(Self {
             registry: Arc::new(Registry::new(
                 Arc::new(PeerStore(database.clone())),
                 "accepting node",
             )),
             database,
             links,
-        }
+            sessions: origin::Sessions::new()?,
+        })
     }
 }
 
@@ -198,7 +188,6 @@ pub(crate) fn routes(machines: Arc<Machines>) -> Router<Arc<Web>> {
         .route("/auth/machines/code", post(code))
         .route("/auth/machines/{id}/open", post(open))
         .route("/auth/machines/{id}/remove", post(remove))
-        .route(LEAVE_PATH, get(leave))
         .layer(axum::Extension(machines))
 }
 
@@ -206,7 +195,8 @@ pub(crate) fn routes(machines: Arc<Machines>) -> Router<Arc<Web>> {
 struct MachineList {
     peers: Vec<PeerRow>,
     links: Vec<LinkState>,
-    /// False on a relayed page: a machine opened through a node cannot open another one.
+    /// False unless this page is on this node itself, at a loopback address: a machine opens on
+    /// `<id>.localhost`, and a relayed page cannot open another machine.
     can_open: bool,
 }
 
@@ -248,7 +238,7 @@ async fn list(
     let list = MachineList {
         peers: rows,
         links: machines.links.list(),
-        can_open: !web.relayed,
+        can_open: opens_machines(&web, &headers),
     };
     ([(header::CACHE_CONTROL, "no-store")], Json(list)).into_response()
 }
@@ -295,30 +285,20 @@ async fn remove(
     }
 }
 
-fn peer_cookie(
-    web: &Web,
-    name: &str,
-    value: &str,
-    lifetime: Duration,
-    hidden: bool,
-) -> HeaderValue {
-    let secure = if web.secure_cookie { "; Secure" } else { "" };
-    let hidden = if hidden { "; HttpOnly" } else { "" };
-    let cookie = format!(
-        "{name}={value}{hidden}; SameSite=Lax; Path=/; Max-Age={}{secure}",
-        lifetime.as_secs()
-    );
-    HeaderValue::from_str(&cookie).expect("an identifier, an encoded name and ASCII attributes")
+/// Whether a machine can open from the page that sent `headers`.
+fn opens_machines(web: &Web, headers: &HeaderMap) -> bool {
+    !web.relayed && for_loopback_host(headers)
 }
 
-/// Shows the machine `id` in this browser from now on.
+/// `POST /auth/machines/{id}/open`: the address that shows the machine `id` on its own origin,
+/// with a token that works once.
 async fn open(
     State(web): State<Arc<Web>>,
     axum::Extension(machines): axum::Extension<Arc<Machines>>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if web.relayed || !from_own_page(&web, &headers) {
+    if !opens_machines(&web, &headers) || !from_own_page(&web, &headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let peer = match peers::find(&machines.database, &id).await {
@@ -326,113 +306,20 @@ async fn open(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return failed(error),
     };
-    // The interface decodes it with `decodeURIComponent`, which keeps `+` as it is.
-    let name: String = url::form_urlencoded::byte_serialize(peer.name.as_bytes()).collect();
-    let name = name.replace('+', "%20");
-    let mut response = StatusCode::NO_CONTENT.into_response();
-    let set = response.headers_mut();
-    set.append(
-        header::SET_COOKIE,
-        peer_cookie(&web, PEER_COOKIE, &peer.id, PEER_COOKIE_LIFETIME, true),
-    );
-    set.append(
-        header::SET_COOKIE,
-        peer_cookie(&web, PEER_NAME_COOKIE, &name, PEER_COOKIE_LIFETIME, false),
-    );
-    response
-}
-
-/// Shows this node again. It only forgets a choice of the browser, so it needs no sign-in.
-async fn leave(State(web): State<Arc<Web>>) -> Response {
-    let mut response = Redirect::to("/").into_response();
-    for (name, hidden) in [(PEER_COOKIE, true), (PEER_NAME_COOKIE, false)] {
-        response.headers_mut().append(
-            header::SET_COOKIE,
-            peer_cookie(&web, name, "", Duration::ZERO, hidden),
-        );
-    }
-    response
-}
-
-fn unreachable_machine(error: RelayError) -> Response {
-    tracing::debug!("a request to a paired machine failed: {error}");
-    (StatusCode::BAD_GATEWAY, offline_page("cette machine")).into_response()
-}
-
-/// The page of a machine that does not answer, with the way back.
-fn offline_page(name: &str) -> Html<String> {
-    let name = name
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;");
-    Html(format!(
-        "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><meta name=\"viewport\" \
-         content=\"width=device-width\"><title>Machine hors ligne</title><body><h1>{name} est \
-         hors ligne</h1><p>Vérifie que Fronde tourne sur cette machine.</p><p><a \
-         href=\"{LEAVE_PATH}\">Revenir à ce nœud</a></p></body></html>"
-    ))
-}
-
-/// Relays the requests of the signed-in browser that opened a machine. Every other request is
-/// this node's.
-pub(crate) async fn relay(
-    State((web, machines)): State<(Arc<Web>, Arc<Machines>)>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let Some(id) = cookies(request.headers(), PEER_COOKIE)
-        .next()
-        .map(str::to_owned)
-    else {
-        return next.run(request).await;
-    };
-    // This node's own rules answer a browser that is not signed in.
-    if request.uri().path() == LEAVE_PATH || !web.signed_in(request.headers()) {
-        return next.run(request).await;
-    }
-    let websocket = is_websocket(request.headers());
-    // The request is moved to the machine: the sign-in cookie is renewed from its headers.
-    let headers = request.headers().clone();
-    let signals = websocket.then(|| (web.signed_out.subscribe(), machines.registry.revocations()));
-    let peer = match peers::find(&machines.database, &id).await {
-        Ok(Some(peer)) => peer,
-        // A machine that was removed: back to this node.
-        Ok(None) => return next.run(request).await,
+    let home = headers
+        .get(header::ORIGIN)
+        .and_then(|origin| origin.to_str().ok())
+        .unwrap_or_default();
+    let token = match machines.sessions.hand_over(&peer.id, home) {
+        Ok(token) => token,
         Err(error) => return failed(error),
     };
-    if is_service_worker(&percent_decode_str(request.uri().path()).decode_utf8_lossy()) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let node = registered(&peer);
-    let Some(connection) = machines.registry.connection(&node).await else {
-        return (StatusCode::SERVICE_UNAVAILABLE, offline_page(&peer.name)).into_response();
+    let Some(url) = origin::entry_address(&headers, &peer.id, &token) else {
+        return StatusCode::FORBIDDEN.into_response();
     };
-    if let Some((mut signed_out, revoked)) = signals {
-        if !same_origin(request.headers(), web.secure_cookie) {
-            return StatusCode::FORBIDDEN.into_response();
-        }
-        let closed = {
-            let machines = machines.clone();
-            async move {
-                tokio::select! {
-                    _ = signed_out.changed() => {}
-                    () = machines.registry.removal(revoked, &node) => {}
-                }
-            }
-        };
-        let mut response = forward_websocket(connection.sender, request, &PRIVATE, closed)
-            .await
-            .unwrap_or_else(unreachable_machine);
-        web.renew(&headers, &mut response);
-        return response;
-    }
-    let mut response = forward(connection.sender, request, &PRIVATE)
-        .await
-        .unwrap_or_else(unreachable_machine);
-    web.renew(&headers, &mut response);
-    response
-        .headers_mut()
-        .append(header::CACHE_CONTROL, HeaderValue::from_static("private"));
-    response
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(serde_json::json!({ "url": url })),
+    )
+        .into_response()
 }

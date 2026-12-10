@@ -46,17 +46,6 @@ pub fn is_websocket(headers: &HeaderMap) -> bool {
         .is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
 }
 
-/// Whether the percent-decoded path `path` names the service worker `sw.js`. A node's service
-/// worker would answer pages from its cache, which hides the pages of the side that relays.
-pub fn is_service_worker(path: &str) -> bool {
-    // The node's file server ignores empty and `.` segments, so `//sw.js` names `sw.js` too.
-    let file: Vec<&str> = path
-        .split('/')
-        .filter(|segment| !segment.is_empty() && *segment != ".")
-        .collect();
-    file.join("/").eq_ignore_ascii_case("sw.js")
-}
-
 /// Accepts the WebSocket of a browser that is not signed in, and closes it with the code that
 /// tells the page to sign in, as a node does.
 pub async fn signed_out(request: Request) -> Response {

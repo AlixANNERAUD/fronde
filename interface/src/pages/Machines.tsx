@@ -8,8 +8,8 @@ const REFRESH = 5_000;
 const BUTTON =
   "inline-flex min-h-11 items-center rounded-md border px-3 text-sm outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-9";
 
-/** `go`: leaves the app for `path`, which the node serves again. */
-export function Machines({ go = (path: string) => location.assign(path) }: { go?: (path: string) => void }) {
+/** `go`: leaves the app for `url`. */
+export function Machines({ go = (url: string) => location.assign(url) }: { go?: (url: string) => void }) {
   const [state, setState] = useState<State>();
   const [failed, setFailed] = useState<string>();
   const [code, setCode] = useState<string>();
@@ -57,12 +57,11 @@ export function Machines({ go = (path: string) => location.assign(path) }: { go?
     await load();
   }
 
+  /** A machine shows on an origin of its own, which the node names. */
   async function open(peer: Peer) {
-    await act(`/auth/machines/${encodeURIComponent(peer.id)}/open`);
-    // The service worker of this node would answer with its own files in front of the machine.
-    const workers = (await navigator.serviceWorker?.getRegistrations()) ?? [];
-    await Promise.all(workers.map((worker) => worker.unregister()));
-    go("/");
+    const response = await act(`/auth/machines/${encodeURIComponent(peer.id)}/open`);
+    const { url } = (await response.json()) as { url: string };
+    go(url);
   }
 
   return (
@@ -73,6 +72,11 @@ export function Machines({ go = (path: string) => location.assign(path) }: { go?
       {state && (
         <>
           {state.peers.length === 0 && <p>Aucune machine liée à ce nœud.</p>}
+          {state.peers.length > 0 && !state.can_open && (
+            <p className="text-sm text-muted-foreground">
+              Une machine s’ouvre depuis ce nœud lui-même, à une adresse « localhost ».
+            </p>
+          )}
           {state.peers.length > 0 && (
             <ul className="divide-y">
               {state.peers.map((peer) => (

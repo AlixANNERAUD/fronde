@@ -1462,7 +1462,7 @@ async fn start_with_stdio(
         let reports = reports.expect("the chat has a report catalogue");
         let settings = settings.expect("the chat has settings");
         let status = link::Status::new(&targets);
-        let machines = Arc::new(peers::Machines::new(db.clone(), status.clone()));
+        let machines = Arc::new(peers::Machines::new(db.clone(), status.clone())?);
         // The chat as a central or another node relays it: they signed the owner in, and check
         // the scheme of their own pages.
         if !targets.is_empty() {
@@ -1508,8 +1508,10 @@ async fn start_with_stdio(
             },
             site_root,
             browser,
-            machines,
+            machines.clone(),
         ));
+        // Over every route: no request for the origin of a machine reaches this node's own.
+        app = app.layer(middleware::from_fn_with_state(machines, peers::relay));
     }
     let handle = tokio::spawn(async move {
         let _running = running;

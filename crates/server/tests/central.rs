@@ -13,6 +13,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 const INDEX: &str = "<!doctype html><title>Fronde</title>";
 
@@ -32,6 +33,23 @@ async fn sign_in(address: SocketAddr, password: &str) -> String {
         .next()
         .unwrap()
         .to_owned()
+}
+
+async fn open_chat(address: SocketAddr, cookie: Option<&str>) -> Socket {
+    let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
+    if let Some(cookie) = cookie {
+        request
+            .headers_mut()
+            .insert("cookie", cookie.parse().unwrap());
+    }
+    request
+        .headers_mut()
+        .insert("origin", format!("http://{address}").parse().unwrap());
+    timeout(WAIT, tokio_tungstenite::connect_async(request))
+        .await
+        .unwrap()
+        .unwrap()
+        .0
 }
 
 /// The page, once the node is connected: the central answers 503 until then.

@@ -13,7 +13,6 @@ use axum::{Form, Router};
 use fronde_entity::central::people::Model as Person;
 use fronde_link::registry::Registry;
 pub(crate) use fronde_link::relay::cookies;
-use fronde_link::relay::is_service_worker;
 use fronde_protocol::node::{CONNECT_PATH, PAIR_PATH, PairRequest};
 use hmac::{Hmac, KeyInit, Mac};
 use percent_encoding::percent_decode_str;
@@ -198,7 +197,12 @@ async fn refuse_service_worker(
     next: middleware::Next,
 ) -> Response {
     let path = percent_decode_str(request.uri().path()).decode_utf8_lossy();
-    if is_service_worker(&path) {
+    // The node's file server ignores empty and `.` segments, so `//sw.js` names `sw.js` too.
+    let file: Vec<&str> = path
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect();
+    if file.join("/").eq_ignore_ascii_case("sw.js") {
         return StatusCode::NOT_FOUND.into_response();
     }
     next.run(request).await

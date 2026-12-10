@@ -81,7 +81,10 @@ fn normalize_code(code: &str) -> String {
 /// Refuses a request whose node identifier, name or platform is not valid. The error says what
 /// is wrong.
 pub fn check(request: &PairRequest) -> Result<(), String> {
-    if uuid::Uuid::parse_str(&request.node_id).is_err() {
+    // As `Uuid` writes it: a node's identifier names its browser origin on the side that relays.
+    let canonical =
+        uuid::Uuid::parse_str(&request.node_id).is_ok_and(|id| id.to_string() == request.node_id);
+    if !canonical {
         return Err("node_id must be a UUID; the node makes it once".into());
     }
     let name = request.name.trim();
@@ -129,6 +132,10 @@ mod tests {
         for request in [
             PairRequest {
                 node_id: "1".into(),
+                ..valid.clone()
+            },
+            PairRequest {
+                node_id: valid.node_id.to_uppercase(),
                 ..valid.clone()
             },
             PairRequest {

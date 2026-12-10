@@ -7,9 +7,8 @@ connects to it, and you open the second node from the first one. See
 In this guide, the *desktop* accepts the link and the *laptop* connects to it. Both have
 `[web]` in their configuration.
 
-> **Warning:** pair only machines that you trust as much as the desktop. The desktop can act as
-> you on the laptop. While you have the laptop open from the desktop, the pages of the laptop can
-> act as you on the desktop.
+> **Warning:** the desktop can act as you on the laptop. Pair the laptop only with a desktop
+> that you trust.
 
 ## 1. Make the desktop reachable
 
@@ -61,13 +60,18 @@ chooses the name of the link, and `--name` the name that the desktop shows. Star
 
 ## 4. Open the laptop from the desktop
 
-On the desktop, *Mes connexions* lists the laptop with its state and the address that it uses.
-Click *Ouvrir*. The browser shows the pages of the laptop, with a banner. *Revenir à ce nœud*
-shows the desktop again. The laptop does not ask for its password: the desktop signed you in.
+On the computer of the desktop, open the desktop at a loopback address, such as
+`http://localhost:8484`, and sign in. *Mes connexions* lists the laptop with its state and the
+address that it uses. Click *Ouvrir*. The browser shows the pages of the laptop at
+`http://<identifier of the laptop>.localhost:8484`, with a banner. *Revenir à ce nœud* shows the
+desktop again. The laptop does not ask for its password: the desktop signed you in.
 
-*Ouvrir* removes the service worker of the desktop from this browser, so that the pages come
-from the laptop. The next visit to the desktop installs it again. Other open tabs show the laptop
-after a reload.
+The laptop has its own browser origin, so its pages cannot use your sign-in on the desktop. A
+sign-out on the desktop, or a restart of the desktop, closes the laptop pages: open it again
+from *Mes connexions*.
+
+A machine does not open from another computer, and not through a reverse proxy at another name.
+The browser must resolve `<name>.localhost` to your computer, as Chromium and Firefox do.
 
 On the laptop, *Mes connexions* lists the link, its addresses, and the one in use.
 

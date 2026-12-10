@@ -14,7 +14,6 @@ use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 pub const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -90,23 +89,6 @@ pub async fn post(address: SocketAddr, path: &str, body: &str, cookie: &str) -> 
     .await
     .unwrap()
     .unwrap()
-}
-
-pub async fn open_chat(address: SocketAddr, cookie: Option<&str>) -> Socket {
-    let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
-    if let Some(cookie) = cookie {
-        request
-            .headers_mut()
-            .insert("cookie", cookie.parse().unwrap());
-    }
-    request
-        .headers_mut()
-        .insert("origin", format!("http://{address}").parse().unwrap());
-    timeout(WAIT, tokio_tungstenite::connect_async(request))
-        .await
-        .unwrap()
-        .unwrap()
-        .0
 }
 
 pub async fn say(socket: &mut Socket, message: ClientMsg) {

@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::{Form, Json, Router};
+use axum::{Extension, Form, Json, Router};
 use fronde_agent::threads::Threads;
 use fronde_requests::Requests;
 use hmac::{Hmac, KeyInit, Mac};
@@ -148,7 +148,7 @@ pub(crate) enum Checked {
 }
 
 /// The HMAC-SHA256 of `data` under `key`.
-fn keyed(key: &[u8], data: &[u8]) -> [u8; 32] {
+pub(crate) fn keyed(key: &[u8], data: &[u8]) -> [u8; 32] {
     let mut mac =
         <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes keys of any length");
     mac.update(data);
@@ -241,9 +241,8 @@ pub(crate) fn router(
             web.clone(),
             require_same_origin,
         ));
-    // Only this node's own listener relays to a paired machine: no chain of relays.
-    let relay_to = (!web.relayed).then(|| (web.clone(), machines.clone()));
-    let router = crate::browser::admin_routes(browser)
+    let sign_out = post(sign_out).layer(Extension(machines.clone()));
+    crate::browser::admin_routes(browser)
         .merge(crate::peers::routes(machines))
         .route("/", signed_in.clone())
         .route("/settings", signed_in.clone())
@@ -257,19 +256,14 @@ pub(crate) fn router(
         // The forms post under `/auth`, apart from the pages, so that in development Vite serves
         // the pages and passes only these to the server (interface/vite.config.ts).
         .route("/auth/sign-in", post(sign_in))
-        .route("/auth/sign-out", post(sign_out))
+        .route("/auth/sign-out", sign_out)
         .route("/auth/services", services)
         .route("/ws", get(ws::upgrade).connect(ws::upgrade))
         .merge(settings)
         .with_state(web.clone())
         .merge(reads.route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in)))
         .merge(assets)
-        .fallback_service(static_files(site_root));
-    let router = match relay_to {
-        Some(state) => router.layer(middleware::from_fn_with_state(state, crate::peers::relay)),
-        None => router,
-    };
-    router
+        .fallback_service(static_files(site_root))
         .layer(middleware::from_fn_with_state(web, require_loopback_host))
         .layer(middleware::map_response(security_headers))
 }
@@ -370,6 +364,7 @@ async fn require_sign_in(State(web): State<Arc<Web>>, request: Request, next: Ne
     response
 }
 
+/// `<id>.localhost` is the origin of a paired machine: this node's own pages never answer it.
 /// With `auth = "none"` no cookie tells the user's browser from a page of another site that
 /// resolves its own name to this machine (DNS rebinding): only requests for a loopback name are
 /// answered. Requests relayed by a central or a node come from it alone.
@@ -378,14 +373,16 @@ async fn require_loopback_host(
     request: Request,
     next: Next,
 ) -> Response {
-    if web.sign_in.is_none() && !web.relayed && !for_loopback_host(request.headers()) {
+    let machine = crate::peers::peer_host(request.headers(), request.uri()).is_some();
+    let foreign = web.sign_in.is_none() && !for_loopback_host(request.headers());
+    if !web.relayed && (machine || foreign) {
         return StatusCode::FORBIDDEN.into_response();
     }
     next.run(request).await
 }
 
 /// Whether `Host` names this machine: `localhost` or a loopback address.
-fn for_loopback_host(headers: &HeaderMap) -> bool {
+pub(crate) fn for_loopback_host(headers: &HeaderMap) -> bool {
     headers
         .get(header::HOST)
         .and_then(|host| host.to_str().ok())
@@ -445,7 +442,11 @@ async fn sign_in(
     response
 }
 
-async fn sign_out(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
+async fn sign_out(
+    State(web): State<Arc<Web>>,
+    Extension(machines): Extension<Arc<crate::peers::Machines>>,
+    headers: HeaderMap,
+) -> Response {
     if !same_origin(&headers, web.secure_cookie) {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -459,6 +460,8 @@ async fn sign_out(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
         // The other tabs of this browser must stop. The sockets of other browsers reconnect
         // with their cookie.
         web.signed_out.send_replace(());
+        // The origins of the machines have cookies of their own, which this one cannot clear.
+        machines.sessions.end();
     }
     response
 }

@@ -8,7 +8,7 @@ use fronde_protocol::{CLOSE_SIGNED_OUT, ClientMsg, Event, ServerMsg};
 use futures::StreamExt;
 use links::*;
 use reqwest::StatusCode;
-use reqwest::header::{LOCATION, SET_COOKIE};
+use reqwest::header::{CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use serde_json::Value;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,8 @@ use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::{self, Message};
 
 const DESKTOP: &str = "<!doctype html><title>Desktop</title>";
 const LAPTOP: &str = "<!doctype html><title>Laptop</title>";
@@ -121,6 +122,96 @@ fn set_cookie(response: &reqwest::Response, name: &str) -> String {
         .to_owned()
 }
 
+/// A browser on the origin `host` of a machine: the connection goes to `address`, as
+/// `*.localhost` does.
+struct Origin<'a> {
+    address: SocketAddr,
+    host: &'a str,
+}
+
+impl Origin<'_> {
+    async fn get(&self, path: &str, cookie: Option<&str>) -> reqwest::Response {
+        let mut request = client()
+            .get(format!("http://{}{path}", self.address))
+            .header(HOST, self.host);
+        if let Some(cookie) = cookie {
+            request = request.header(COOKIE, cookie);
+        }
+        timeout(WAIT, request.send()).await.unwrap().unwrap()
+    }
+
+    async fn post(&self, path: &str, cookie: &str) -> reqwest::Response {
+        let request = client()
+            .post(format!("http://{}{path}", self.address))
+            .header(HOST, self.host)
+            .header(ORIGIN, format!("http://{}", self.host))
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(COOKIE, cookie);
+        timeout(WAIT, request.send()).await.unwrap().unwrap()
+    }
+}
+
+/// The chat's WebSocket on `host`, from a page of `origin`.
+async fn chat_on(
+    address: SocketAddr,
+    host: &str,
+    origin: &str,
+    cookie: &str,
+) -> Result<Socket, tungstenite::Error> {
+    let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
+    let headers = request.headers_mut();
+    headers.insert("host", host.parse().unwrap());
+    headers.insert("origin", origin.parse().unwrap());
+    headers.insert("cookie", cookie.parse().unwrap());
+    timeout(WAIT, tokio_tungstenite::connect_async(request))
+        .await
+        .unwrap()
+        .map(|(socket, _)| socket)
+}
+
+/// Opens the machine `id` as its button does: the host of its origin, and the path that
+/// exchanges the token.
+async fn open(address: SocketAddr, id: &str, session: &str) -> (String, String) {
+    let answer = json(post(address, &format!("/auth/machines/{id}/open"), "", session).await).await;
+    let url = url::Url::parse(answer["url"].as_str().unwrap()).unwrap();
+    assert_eq!(url.scheme(), "http");
+    assert_eq!(url.port(), Some(address.port()));
+    let host = format!("{}:{}", url.host_str().unwrap(), address.port());
+    assert_eq!(host, format!("{id}.localhost:{}", address.port()));
+    let path = format!("{}?{}", url.path(), url.query().unwrap());
+    (host, path)
+}
+
+/// The cookies of the origin of a machine, from the answer that exchanged a token.
+fn machine_cookies(entered: &reqwest::Response) -> String {
+    assert_eq!(entered.headers()[LOCATION], "/");
+    let session = entered
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().unwrap())
+        .find(|value| value.starts_with("fronde_peer_session="))
+        .unwrap();
+    assert!(session.contains("; HttpOnly") && session.contains("; SameSite=Lax"));
+    assert!(!session.contains("Domain"), "{session}");
+    [
+        "fronde_peer_session",
+        "fronde_peer_name",
+        "fronde_peer_origin",
+    ]
+    .map(|name| set_cookie(entered, name))
+    .join("; ")
+}
+
+async fn closed_to_sign_in(socket: &mut Socket) {
+    match timeout(WAIT, socket.next()).await.unwrap() {
+        Some(Ok(Message::Close(Some(frame)))) => {
+            assert_eq!(u16::from(frame.code), CLOSE_SIGNED_OUT)
+        }
+        other => panic!("expected a close frame, got {other:?}"),
+    }
+}
+
 async fn hello(socket: &mut Socket) -> (Option<String>, bool) {
     say(
         socket,
@@ -199,37 +290,82 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
     assert_eq!(list["links"][0]["name"], "desktop");
     assert_eq!(list["links"][0]["routes"].as_array().unwrap().len(), 2);
 
-    // Open the laptop from the desktop's pages.
-    let opened = post(address, &format!("/auth/machines/{id}/open"), "", &session).await;
-    assert_eq!(opened.status(), StatusCode::NO_CONTENT);
-    let peer = set_cookie(&opened, "fronde_peer");
-    assert_eq!(
-        set_cookie(&opened, "fronde_peer_name"),
-        "fronde_peer_name=laptop"
-    );
-    let cookies = format!("{session}; {peer}");
-    let page = get(address, "/", Some(&cookies)).await;
+    // Only a page of this node at a loopback address opens a machine.
+    let open_path = format!("/auth/machines/{id}/open");
+    let elsewhere = Origin {
+        address,
+        host: "desktop.example",
+    };
+    let refused = elsewhere.post(&open_path, &session).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let listed = json(elsewhere.get("/auth/machines", Some(&session)).await).await;
+    assert_eq!(listed["can_open"], false);
+    let refused = client()
+        .post(format!("http://{address}{open_path}"))
+        .header(COOKIE, &session)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let (host, enter) = open(address, &id, &session).await;
+    let machine = Origin {
+        address,
+        host: &host,
+    };
+    // The sign-in of this node opens nothing there, and none of this node's own is reached.
+    for path in ["/", "/auth/machines", "/auth/services", "/mcp", "/node/ws"] {
+        let closed = machine.get(path, Some(&session)).await;
+        assert_eq!(closed.status(), StatusCode::FORBIDDEN, "{path}");
+        assert!(closed.text().await.unwrap().contains("Machine fermée"));
+    }
+    for path in ["/auth/machines/code", "/auth/sign-in", "/node/pair"] {
+        let closed = machine.post(path, &session).await;
+        assert_eq!(closed.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    let mut socket = chat_on(address, &host, &format!("http://{host}"), &session)
+        .await
+        .unwrap();
+    closed_to_sign_in(&mut socket).await;
+
+    // The token becomes the cookie of that origin, once.
+    let entered = machine.get(&enter, None).await;
+    assert_eq!(entered.status(), StatusCode::SEE_OTHER);
+    let cookies = machine_cookies(&entered);
+    assert!(cookies.contains("fronde_peer_name=laptop"), "{cookies}");
+    let again = machine.get(&enter, None).await;
+    assert_eq!(again.status(), StatusCode::FORBIDDEN);
+    assert!(!again.headers().contains_key(SET_COOKIE));
+
+    let page = machine.get("/", Some(&cookies)).await;
     assert_eq!(page.text().await.unwrap(), LAPTOP);
-    // A service worker would answer with the files of one node in front of the other.
-    let worker = get(address, "/sw.js", Some(&cookies)).await;
-    assert_eq!(worker.status(), StatusCode::NOT_FOUND);
-    let worker = get(address, "/sw.js", Some(&session)).await;
-    assert_eq!(worker.status(), StatusCode::OK);
-    // The cookie alone opens nothing.
-    let page = get(address, "/", Some(&peer)).await;
-    assert_eq!(page.headers()[LOCATION], "/sign-in");
-    // `/mcp` stays this node's, and it takes only tokens.
-    let tools = get(address, "/mcp", Some(&cookies)).await;
-    assert_eq!(tools.status(), StatusCode::UNAUTHORIZED);
+    // The cookie of the machine is not this node's sign-in, under any name.
+    let value = cookies.split([';', '=']).nth(1).unwrap();
+    for cookie in [cookies.clone(), format!("fronde_session={value}")] {
+        let page = get(address, "/", Some(&cookie)).await;
+        assert_eq!(page.headers()[LOCATION], "/sign-in", "{cookie}");
+    }
     // The laptop's own machines, with no relay beyond it.
-    let relayed = json(get(address, "/auth/machines", Some(&cookies)).await).await;
+    let relayed = json(machine.get("/auth/machines", Some(&cookies)).await).await;
     assert_eq!(relayed["can_open"], false);
     assert_eq!(relayed["links"][0]["name"], "desktop");
-    let chained = post(address, &format!("/auth/machines/{id}/open"), "", &cookies).await;
+    let chained = machine.post(&open_path, &cookies).await;
     assert_eq!(chained.status(), StatusCode::FORBIDDEN);
+    // No service worker installs through a relay, whatever its path.
+    let worker = client()
+        .get(format!("http://{address}/sw.js"))
+        .header(HOST, &host)
+        .header(COOKIE, &cookies)
+        .header("service-worker", "script")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(worker.status(), StatusCode::NOT_FOUND);
 
     // The chat is the laptop's, without its password.
-    let mut socket = open_chat(address, Some(&cookies)).await;
+    let mut socket = chat_on(address, &host, &format!("http://{host}"), &cookies)
+        .await
+        .unwrap();
     assert_eq!(hello(&mut socket).await, (Some("Laptop".into()), true));
     say(
         &mut socket,
@@ -250,27 +386,37 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
         }
     }
     assert_eq!(said, "Bonjour maman !");
-    let mut signed_out = open_chat(address, Some(&peer)).await;
-    match timeout(WAIT, signed_out.next()).await.unwrap() {
-        Some(Ok(Message::Close(Some(frame)))) => {
-            assert_eq!(u16::from(frame.code), CLOSE_SIGNED_OUT)
+
+    // The page of one origin opens no socket on the other.
+    let local = format!("http://{address}");
+    for (host, origin, cookie) in [
+        (host.as_str(), local.as_str(), cookies.as_str()),
+        (
+            &address.to_string(),
+            &format!("http://{host}"),
+            session.as_str(),
+        ),
+    ] {
+        match chat_on(address, host, origin, cookie).await {
+            Err(tungstenite::Error::Http(response)) => {
+                assert_eq!(response.status(), StatusCode::FORBIDDEN)
+            }
+            other => panic!("expected a refusal for {origin} on {host}, got {other:?}"),
         }
-        other => panic!("expected a close frame, got {other:?}"),
     }
 
-    // Back to this node.
-    let left = get(address, "/auth/machines/local", Some(&cookies)).await;
-    assert_eq!(left.headers()[LOCATION], "/");
-    assert_eq!(set_cookie(&left, "fronde_peer"), "fronde_peer=");
-    let page = get(address, "/", Some(&session)).await;
-    assert_eq!(page.text().await.unwrap(), DESKTOP);
-
-    // Signing out on this node closes the relayed chat.
+    // Signing out on this node ends the sessions of the machines.
     post(address, "/auth/sign-out", "", &session).await;
     chat_closes(&mut socket, WAIT).await;
+    let closed = machine.get("/", Some(&cookies)).await;
+    assert_eq!(closed.status(), StatusCode::FORBIDDEN);
 
-    // Removing the machine closes it too, and the browser is back on this node.
-    let mut socket = open_chat(address, Some(&cookies)).await;
+    // Removing the machine closes it.
+    let (_, enter) = open(address, &id, &session).await;
+    let cookies = machine_cookies(&machine.get(&enter, None).await);
+    let mut socket = chat_on(address, &host, &format!("http://{host}"), &cookies)
+        .await
+        .unwrap();
     assert_eq!(hello(&mut socket).await, (Some("Laptop".into()), true));
     let removed = post(
         address,
@@ -281,8 +427,8 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
     .await;
     assert_eq!(removed.status(), StatusCode::NO_CONTENT);
     chat_closes(&mut socket, WAIT).await;
-    let page = get(address, "/", Some(&cookies)).await;
-    assert_eq!(page.text().await.unwrap(), DESKTOP);
+    let closed = machine.get("/", Some(&cookies)).await;
+    assert_eq!(closed.status(), StatusCode::FORBIDDEN);
     machines_when(laptop.address, &laptop_session, |list| {
         list["links"][0]["problem"] == "refused"
     })
@@ -318,19 +464,112 @@ async fn a_machine_that_is_off_shows_the_way_back() {
     })
     .await;
     let id = list["peers"][0]["id"].as_str().unwrap().to_owned();
-    let opened = post(address, &format!("/auth/machines/{id}/open"), "", &session).await;
-    let cookies = format!("{session}; {}", set_cookie(&opened, "fronde_peer"));
+    let (host, enter) = open(address, &id, &session).await;
+    let machine = Origin {
+        address,
+        host: &host,
+    };
+    let cookies = machine_cookies(&machine.get(&enter, None).await);
 
     laptop.server.abort();
     machines_when(address, &session, |list| {
         list["peers"][0]["connected"] == false
     })
     .await;
-    let page = get(address, "/", Some(&cookies)).await;
+    let page = machine.get("/", Some(&cookies)).await;
     assert_eq!(page.status(), StatusCode::SERVICE_UNAVAILABLE);
     let page = page.text().await.unwrap();
     assert!(page.contains("laptop est hors ligne"), "{page}");
-    assert!(page.contains("/auth/machines/local"), "{page}");
+    let back = format!("href=\"http://{address}/connections\"");
+    assert!(page.contains(&back), "{page}");
+    desktop.server.abort();
+}
+
+/// With `auth = "none"` no sign-in tells the origins apart: the host does.
+#[tokio::test]
+async fn without_a_sign_in_the_origin_of_a_machine_still_reaches_nothing_here() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = prepare(directory.path(), "Desktop");
+    let text = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace("password = { file = \"password\" }", "auth = \"none\"");
+    fronde_hub::private::write(&config, text).unwrap();
+    let desktop = start(&config, DESKTOP).await;
+    let address = desktop.address;
+    let on = |host: String| async move {
+        let origin = Origin {
+            address,
+            host: &host,
+        };
+        let mut statuses = Vec::new();
+        for path in ["/", "/auth/machines"] {
+            statuses.push(origin.get(path, None).await.status());
+        }
+        statuses
+    };
+    let port = address.port();
+    assert_eq!(
+        on(format!("localhost:{port}")).await,
+        [StatusCode::OK, StatusCode::OK]
+    );
+    for host in [
+        format!("{}.localhost:{port}", uuid::Uuid::new_v4()),
+        format!("fronde.localhost:{port}"),
+    ] {
+        assert_eq!(
+            on(host.clone()).await,
+            [StatusCode::FORBIDDEN, StatusCode::FORBIDDEN],
+            "{host}"
+        );
+    }
+    let host = format!("{}.localhost:{port}", uuid::Uuid::new_v4());
+    let mut socket = chat_on(address, &host, &format!("http://{host}"), "a=b")
+        .await
+        .unwrap();
+    closed_to_sign_in(&mut socket).await;
+    desktop.server.abort();
+}
+
+#[tokio::test]
+async fn a_node_cannot_pair_with_itself() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = prepare(directory.path(), "Desktop");
+    let desktop = start(&config, DESKTOP).await;
+    let address = desktop.address;
+    let session = sign_in(address).await;
+    let code = new_code(address, &session).await;
+    let pair = |node_id: String, code: String| async move {
+        let body = serde_json::json!({
+            "code": code,
+            "node_id": node_id,
+            "name": "desktop",
+            "platform": "linux",
+        });
+        client()
+            .post(format!("http://{address}/node/pair"))
+            .header(CONTENT_TYPE, "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .unwrap()
+    };
+    // The node makes its identifier at its first pairing request.
+    let other = uuid::Uuid::new_v4().to_string();
+    let wrong = pair(other.clone(), "AAAA-AAAA-AAAA".into()).await;
+    assert_eq!(wrong.status(), StatusCode::FORBIDDEN);
+    let database = fronde_db::open(&config.with_file_name("data"))
+        .await
+        .unwrap();
+    let own = fronde_db::kv::get(&database, "central", "node_id")
+        .await
+        .unwrap()
+        .unwrap();
+    let refused = pair(String::from_utf8(own).unwrap(), code.clone()).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let why = refused.text().await.unwrap();
+    assert!(why.contains("cannot pair with itself"), "{why}");
+    // The code is not used up.
+    assert_eq!(pair(other, code).await.status(), StatusCode::OK);
     desktop.server.abort();
 }
 

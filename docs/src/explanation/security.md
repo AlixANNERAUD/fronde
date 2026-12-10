@@ -963,9 +963,16 @@ A node can accept the links of other nodes of its owner ([ADR 0025](decisions/00
 It keeps only the SHA-256 digests of the pairing codes and of the node tokens. A paired node
 treats relayed requests as requests from its signed-in owner, as it does for a central. So the
 node that accepts can act as the owner on each paired node. The paired node cannot send requests
-to the node that accepts over the link. However, the browser runs the pages of an open machine on
-the origin of the node that accepts, so those pages can act as the owner there. Pair only
-machines that you trust as much as the node that accepts them.
+to the node that accepts over the link.
+
+The browser shows each machine on an origin of its own, `<id>.localhost`, with a cookie of that
+host only. The pages of a machine cannot read or use the sign-in of the node that accepts, and no
+request for their origin reaches its pages or endpoints. The relay removes `Set-Cookie` and does
+not relay the script of a service worker.
+
+The central does not give each node its own origin: the pages of one node of a person can use
+their sign-in on the central, and act there on their other nodes
+([ADR 0023](decisions/0023-fronde-central.md)).
 
 A route can use plain HTTP on a local network. The node token and all relayed traffic then cross
 that network in clear text. Use https, or a VPN that encrypts, when the network is not yours.

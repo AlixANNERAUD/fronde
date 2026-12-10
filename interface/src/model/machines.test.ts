@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMachines, linkState, peerName, peerState, type NodeLink, type Peer } from "./machines";
+import { isMachines, linkState, openedMachine, peerState, type NodeLink, type Peer } from "./machines";
 
 const peer: Peer = {
   id: "n1",
@@ -31,10 +31,15 @@ describe("machines", () => {
   });
 
   it("reads the open machine from the cookies", () => {
-    expect(peerName("a=1; fronde_peer_name=mon%20portable; b=2")).toBe("mon portable");
-    expect(peerName("fronde_peer=n1")).toBeUndefined();
-    expect(peerName("fronde_peer_name=")).toBeUndefined();
-    expect(peerName("fronde_peer_name=%E0%A4%A")).toBeUndefined();
+    const cookies = "a=1; fronde_peer_name=mon%20portable; fronde_peer_origin=http%3A%2F%2Flocalhost%3A8484";
+    expect(openedMachine(cookies)).toEqual({ name: "mon portable", home: "http://localhost:8484" });
+    expect(openedMachine("fronde_peer_name=a; fronde_peer_origin=javascript%3Aalert(1)")).toEqual({
+      name: "a",
+      home: undefined,
+    });
+    expect(openedMachine("fronde_peer_origin=http%3A%2F%2Flocalhost")).toBeUndefined();
+    expect(openedMachine("fronde_peer_name=")).toBeUndefined();
+    expect(openedMachine("fronde_peer_name=%E0%A4%A")).toBeUndefined();
   });
 
   it("recognises the answer of the node", () => {

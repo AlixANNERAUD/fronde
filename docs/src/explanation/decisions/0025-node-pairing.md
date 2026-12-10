@@ -42,14 +42,23 @@ network: a private, link-local or shared address (such as the addresses of Tails
 without a dot or ending in `.local` or `.lan`. A node serves plain HTTP, and most local and VPN
 addresses have no certificate. On such a route, the traffic is private only if the network is.
 
-**Open a machine.** The page *Mes connexions* lists the paired machines. *Ouvrir* sets the
-cookie `fronde_peer`, as the central sets `fronde_node`. With this cookie, the node relays the
-requests of its web interface from its signed-in browser to that machine, WebSockets included.
-`/mcp`, the service gateway, `/node/pair`, `/node/ws` and `/auth/machines/local` stay its own.
-The last one removes the cookie, and the relayed interface shows a link to it. A node never relays without the cookie, unlike a central
-with one node. While a machine is open, `/sw.js` gets `404`, and the page unregisters the
-service worker of the local node before it opens a machine: a service worker would answer with
-the files of one node in front of the other.
+**Open a machine.** The page *Mes connexions* lists the paired machines. Each machine has a
+browser origin of its own: `<id>.localhost`, with the identifier of the machine, on the listener
+of the node that accepts. *Ouvrir* asks that node for the address of this origin with a one-time
+token, valid for 60 seconds. The origin exchanges the token for the cookie
+`fronde_peer_session`, which holds for this host only and for this machine only. Its value is a
+keyed digest with a key of its own, so neither this cookie nor the sign-in cookie of the node is
+accepted for the other. The node answers each request for `<id>.localhost` itself or relays it to
+that machine, WebSockets included. No such request reaches the pages or the endpoints of the node
+that accepts, also with `[web] auth = "none"`. A relayed answer sets no cookie, and the script of
+a service worker is not relayed.
+
+The node keeps the sessions in memory. A restart or a sign-out on the node that accepts ends all
+of them.
+
+A machine opens only from a page of the node itself at a loopback address (`localhost`,
+`127.0.0.1` or `::1`): `<id>.localhost` names the computer of the browser. Behind a reverse proxy
+at another name, a machine would need `<id>.<host>`, with wildcard DNS and TLS. This is not done.
 
 **Removal and versions.** The rules of ADR 0023 apply. A removal closes the connection and the
 relayed browser sockets. A node refuses a machine with another protocol version.
@@ -57,15 +66,12 @@ relayed browser sockets. A node refuses a machine with another protocol version.
 **What a paired machine can do.** The node that accepts the link is the HTTP/2 client. The
 paired machine cannot send a request on this connection, and its token opens nothing else. The
 node that accepts does not call the tools of the paired machine: it relays only the web
-interface, not `/mcp`. Delegation between nodes is outside this decision. However, the web
-interface carries trust in both directions:
+interface, not `/mcp`. Delegation between nodes is outside this decision. The pages of an open
+machine run on their own origin, so they cannot use the sign-in or the pages of the node that
+accepts. In the other direction there is no limit: the node that accepts acts as the owner of the
+paired machine, as a central does. Pair a machine only with a node that you trust with it.
 
-- The node that accepts acts as the owner of the paired machine, as a central does.
-- The browser runs the interface of the paired machine on the origin of the node that accepts.
-  A paired machine that an attacker controls can therefore act as the owner on that node while
-  the owner has it open.
-
-Pair only machines that you trust as much as the node that accepts them.
+**Open point.** `fronde-central` still gives all the nodes of a person one origin (ADR 0023).
 
 ## Consequences
 
@@ -82,3 +88,5 @@ Bad:
 - The route in use changes only at a new connection.
 - A change of the routes needs a restart of the node, as each change of its configuration.
 - A machine opened through a node cannot open a third machine: there is no chain of relays.
+- A machine opens only in a browser on the computer of the node that accepts.
+- The browser must resolve `<id>.localhost` to this computer. Chromium and Firefox do.

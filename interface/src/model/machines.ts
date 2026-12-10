@@ -22,7 +22,7 @@ export type NodeLink = {
 export type Machines = {
   peers: Peer[];
   links: NodeLink[];
-  /** False on the page of a machine opened through another node. */
+  /** False unless the page is on the node itself, at a loopback address. */
   can_open: boolean;
 };
 
@@ -47,17 +47,26 @@ export function linkState(link: NodeLink): string {
   return "Connexion…";
 }
 
-/** The machine that this browser shows through another node, from the cookie that node set. */
-export function peerName(cookies: string): string | undefined {
+/** The value of the cookie `name`, decoded. */
+function cookie(cookies: string, name: string): string | undefined {
   const value = cookies
     .split(";")
     .map((pair) => pair.trim())
-    .find((pair) => pair.startsWith("fronde_peer_name="))
-    ?.slice("fronde_peer_name=".length);
+    .find((pair) => pair.startsWith(`${name}=`))
+    ?.slice(name.length + 1);
   if (!value) return undefined;
   try {
     return decodeURIComponent(value);
   } catch {
     return undefined;
   }
+}
+
+/** The machine that another node shows on this origin, and that node, from the cookies it set. */
+export function openedMachine(cookies: string): { name: string; home: string | undefined } | undefined {
+  const name = cookie(cookies, "fronde_peer_name");
+  if (name === undefined) return undefined;
+  const home = cookie(cookies, "fronde_peer_origin");
+  // The machine can write its cookies: only a web address becomes a link.
+  return { name, home: home && /^https?:\/\//.test(home) ? home : undefined };
 }

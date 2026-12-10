@@ -51,9 +51,8 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `POST /auth/settings/password` | JSON `current`, `new`, `again`: writes the new password, signs every other browser out and sets a new cookie. `429` while another check runs. |
 | `GET /auth/machines` | JSON with `peers` (`id`, `name`, `platform`, `connected`, `route`, `last_seen`), `links` (`name`, `routes`, `active`, `problem`) and `can_open`. Requires the same sign-in as the chat. |
 | `POST /auth/machines/code` | Makes a pairing code: JSON `{ "code" }`. Requires web sign-in and the same origin. |
-| `POST /auth/machines/<id>/open` | Sets the cookies `fronde_peer` and `fronde_peer_name` (30 days): this node then relays the browser's requests to that machine. `403` on a relayed page. Requires web sign-in and the same origin. |
+| `POST /auth/machines/<id>/open` | JSON `{ "url" }`: the address that opens the machine on `<id>.localhost`, with a token that works once, for 60 seconds. `403` unless the page is on this node at a loopback address, and `403` on a relayed page. Requires web sign-in and the same origin. |
 | `POST /auth/machines/<id>/remove` | Removes the machine: its token stops working, its connection and the relayed sockets close. Requires web sign-in and the same origin. |
-| `GET /auth/machines/local` | Clears the two cookies and redirects to `/`. This path is never relayed. |
 | `POST /node/pair` | Another node pairs: JSON `{ "code", "node_id", "name", "platform" }`. Answers `{ "token" }`, or `403` with the reason as text. |
 | `GET /node/ws` | A paired node's WebSocket, with `Authorization: Bearer <token>` and `Fronde-Node-Protocol: 1`. A wrong version gets `400` with both versions in the text, and an unknown token gets `401`. |
 | `GET /auth/services` | The configured services in name order. Each JSON entry has `name` and `origins`. Requires the same sign-in as the chat. |
@@ -76,16 +75,25 @@ Every `/auth/settings` change requires the sign-in and an `Origin` that names th
 `Host`, as `/auth/sign-out` does: else `303` to `/sign-in`, or `403`. A refusal is `400` (`404`
 for an unknown schedule) with a JSON `error`, a French sentence that says what to fix.
 
-With the cookie `fronde_peer` of a paired machine and the sign-in cookie, this node sends every
-request of the web interface to that machine, WebSockets included, except the `/node/` paths and
-`/auth/machines/local`. It does not send them its sign-in cookie. `/sw.js` then gets `404`. A
-machine that is not connected gets `503`, on a page that links back to this node.
-
 The chat pages, document pages, `/connections`, `/settings` and `/sign-in` serve the same web
 interface.
 If the build is missing, the server returns `503`. The response names `FRONDE_SITE_ROOT`, its
 current value and `mise run interface-build`. The server serves compressed static files when
 the browser accepts their encoding.
+
+### The origin of a paired machine
+
+A request whose `Host` is `<id>.localhost`, with the identifier of a paired machine, never reaches
+this node's own pages or endpoints, also with `[web] auth = "none"`.
+
+| Request | Answer |
+| --- | --- |
+| `GET /auth/machines/enter?token=<token>` | Exchanges the token of `/auth/machines/<id>/open` for the cookie `fronde_peer_session`, sets `fronde_peer_name` and `fronde_peer_origin`, and redirects to `/`. A used, expired or foreign token gets `403`. |
+| Any other request with the cookie of this machine | Relayed to the machine, WebSockets included, without this node's cookies. `Set-Cookie` and `Service-Worker-Allowed` are removed from the answer, and a request for the script of a service worker gets `404`. An `Origin` of another page gets `403`. A machine that is not connected gets `503`. |
+| Any request without that cookie | `403`, on a page of this node. A WebSocket closes with code 4401. |
+
+The three cookies hold for the host `<id>.localhost` only, for 30 days. `fronde_peer_session` is
+`HttpOnly`. A sign-out or a restart of this node ends every session.
 
 ### The sign-in cookie
 
