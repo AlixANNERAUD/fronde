@@ -149,7 +149,8 @@ echo "$stamp" > python/.installed
 [tasks.deny]
 description = "Check advisories, licences, bans and sources, components included"
 run = [
-  "cargo deny check",
+  # With the desktop application's window, which the workspace's own build leaves out.
+  "cargo deny --features fronde-desktop/app check",
   "set -e; for p in $FRONDE_COMPONENT_SDK $FRONDE_COMPONENTS; do cargo deny --manifest-path $p/Cargo.toml check; done",
 ]
 
@@ -214,6 +215,24 @@ cargo run --package fronde -- serve --config "$dev/fronde.toml"
 description = "Build the components, the web interface and the release binary, and fetch Python"
 depends = ["interface-build"]
 run = ["mise run components", "mise run python", "cargo build --release --package fronde"]
+
+# The desktop application (crates/desktop). Its window sits behind the feature `app`, which needs
+# the system's web view, so lint, test and build leave it out. The Tauri CLI is a tool of these
+# tasks only: the container image and CI do not install it.
+[tasks.desktop-lint]
+description = "Run clippy on the desktop application with its window (needs WebKitGTK)"
+depends = ["components"]
+run = "cargo clippy --package fronde-desktop --features app --all-targets -- -D warnings"
+
+[tasks.desktop-build]
+description = "Build the desktop application's Linux packages (.deb and AppImage)"
+depends = ["interface-build"]
+tools = { "npm:@tauri-apps/cli" = "2.13.0" }
+run = [
+  "mise run components",
+  "mise run python",
+  "cd crates/desktop && tauri build --features app --config tauri.bundle.conf.json",
+]
 
 # `interface/` is the web interface, which the node serves by default; Node.js comes from [tools]. `npm ci` runs again only
 # when the lock file changes.

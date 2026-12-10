@@ -30,11 +30,30 @@ mise run agent   # the Claude adapter, to chat with a real agent
 | `mise run interface-types` | Writes the web interface's types and test vectors from `crates/protocol` |
 | `mise run build` | Release build: `interface-build`, `components` and `python`, then `target/release/fronde`, which approves the components of `components/dist` it was built with |
 | `mise run docs` | Builds this guide into `docs/book` |
+| `mise run desktop-build` | The [desktop application](install-the-desktop-application.md)'s `.deb` and AppImage into `target/release/bundle`, after `interface-build`, `components` and `python` |
+| `mise run desktop-lint` | clippy on the desktop application with its window. `lint` checks it without, so this one needs WebKitGTK |
 | `mise run extension-build` | Builds the [browser extension](install-the-browser-extension.md) into `extension/dist` |
 | `mise run extension-test` | Type check and tests of the browser extension. `test` and `check` leave it out, and no continuous integration job runs it: run it by hand after a change in `extension/` |
 | `mise run entities` | Regenerates the database entities (`crates/entity`) from the migrations |
 
 Builds are heavy: run one Cargo command at a time, through a task or `mise exec -- cargo …`.
+
+## Work on the desktop application
+
+The crate `crates/desktop` builds in two ways. Without a feature it is only the decisions that
+need no window (first launch, autostart, notification texts), which `lint` and `test` cover on
+any machine. The feature `app` adds Tauri, the window and the binary, and needs the
+[development packages](install-the-desktop-application.md#build-the-packages). Run
+`mise run desktop-lint` after a change there. The package list of `mise run deny` includes the
+feature. For a window without a package, run:
+
+```sh
+mise run interface-build
+mise exec -- cargo run --package fronde-desktop --features app
+```
+
+This starts a real node on your own data: set `XDG_DATA_HOME` to a scratch directory to keep
+away from it.
 
 ## Check other platforms from Linux
 

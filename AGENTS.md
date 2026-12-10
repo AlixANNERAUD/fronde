@@ -59,6 +59,8 @@ through mr-boxington.
 | `mise run deny` | cargo-deny: advisories, licences, bans, sources, for the root workspace and the components |
 | `mise run check` | What CI runs: lint, tests, cargo-deny, `interface-test` |
 | `mise run cross-check` | Checks the server packages for Windows GNU and Apple Silicon macOS from Linux |
+| `mise run desktop-lint` | clippy on the desktop application with its window (needs WebKitGTK) |
+| `mise run desktop-build` | The desktop application's `.deb` and AppImage into `target/release/bundle`, after `interface-build`, `components` and `python` |
 | `mise run dev` | The server on http://127.0.0.1:8484 for `interface-dev` (password `fronde`; config and data in `target/dev`) |
 | `mise run build` | Release build: `interface-build`, `components` and `python`, then `target/release/fronde` |
 | `mise run interface-dev` | The React interface with hot reload on http://127.0.0.1:5173; `/ws` and `/auth` go to `mise run dev` |
