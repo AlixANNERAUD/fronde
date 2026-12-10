@@ -54,7 +54,8 @@ tracing-subscriber.workspace = true
 url.workspace = true
 uuid.workspace = true
 webpki-roots.workspace = true
-zeroize.workspace = true
+# The settings page reads secrets as `Zeroizing` strings from JSON.
+zeroize = { workspace = true, features = ["serde"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
