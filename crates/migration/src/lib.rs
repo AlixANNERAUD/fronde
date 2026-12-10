@@ -28,6 +28,7 @@ mod m20261210_000015_peers;
 mod m20261210_000016_secret_expiry;
 mod m20261210_000017_attachments;
 mod m20261211_000018_thread_organization;
+mod m20261211_000019_exec_approvals;
 
 /// Every migration of Fronde, in the order they apply.
 pub struct Migrator;
@@ -54,6 +55,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261210_000016_secret_expiry::Migration),
             Box::new(m20261210_000017_attachments::Migration),
             Box::new(m20261211_000018_thread_organization::Migration),
+            Box::new(m20261211_000019_exec_approvals::Migration),
         ]
     }
 }

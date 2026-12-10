@@ -328,6 +328,8 @@ mod linux {
                     .as_deref()
                     .unwrap_or(DEFAULT_PORTS)
                     .to_vec(),
+                pinned_read: Vec::new(),
+                pinned_write: Vec::new(),
             })
         }
     }

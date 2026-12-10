@@ -419,7 +419,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
 
 async fn dispatch(command: &Command) -> anyhow::Result<ExitCode> {
     match command {
-        Command::Client(command) => command.run().await.map(|()| ExitCode::SUCCESS),
+        Command::Client(command) => command.run().await,
         Command::Init { config, force } => init(config, *force).map(|()| ExitCode::SUCCESS),
         Command::Check { config } => check(config).await.map(|()| {
             println!("config OK");
@@ -453,10 +453,7 @@ async fn dispatch(command: &Command) -> anyhow::Result<ExitCode> {
         } => crate::secret::remove_service(&fronde_hub::config::load(config)?, name)
             .await
             .map(|()| ExitCode::SUCCESS),
-        Command::Services { action } => client::Command::Service(action.clone())
-            .run()
-            .await
-            .map(|()| ExitCode::SUCCESS),
+        Command::Services { action } => client::Command::Service(action.clone()).run().await,
         Command::Secret { action } => secret(action).await,
         Command::Account {
             action: AccountCommand::Login { name, config },

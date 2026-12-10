@@ -11,6 +11,7 @@ pub mod codex;
 pub mod config_edit;
 #[cfg(target_os = "linux")]
 mod dir_ops;
+pub mod exec;
 mod files;
 mod gateway;
 pub use fronde_db::hardening;
@@ -522,6 +523,8 @@ pub async fn start_node(
 ) -> anyhow::Result<node::Node> {
     // The confinement that the start log describes once the node listens.
     let mut confined = None;
+    // The confinement of the agent, which `exec_in_folder` runs commands with.
+    let mut commands = None;
     let connector = match &config.web {
         Some(_) => {
             let mut confine = agent_confine(&config, helper)?;
@@ -533,6 +536,7 @@ pub async fn start_node(
             );
             tracing::info!("agents: {}", pool_line(&config, confine.scope.as_ref()));
             tracing::info!("sub-agents: {}", children_line(&config));
+            commands = Some(confine.clone());
             confined_connector(confine)
         }
         // Without `[web]` there is no chat, so no agent to start.
@@ -551,7 +555,7 @@ pub async fn start_node(
         } else {
             None
         };
-    let node = start_with_stdio(config, connector, site_root, launcher, helper).await?;
+    let node = start_with_stdio(config, connector, site_root, launcher, helper, commands).await?;
     // After the bind: the configuration may name port 0, for any free one.
     if let Some(confine) = &confined {
         match sandbox_line(confine, node.address().port()) {
@@ -989,6 +993,30 @@ fn protected_paths(config: &Config) -> Vec<PathBuf> {
 }
 
 fn agent_sandbox(config: &Config, executable: &Path) -> anyhow::Result<Sandbox> {
+    let (sandbox, granted) = agent_grants(config, executable, &config.agent.read)?;
+    for skipped in &granted.skipped {
+        tracing::warn!("agent sandbox: {skipped}");
+    }
+    if !granted.under_home.is_empty() {
+        let paths: Vec<String> = granted
+            .under_home
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        tracing::warn!(
+            "agent sandbox: the agent may read these paths inside your home: {}; keep secrets out of them",
+            paths.join(", ")
+        );
+    }
+    Ok(sandbox)
+}
+
+/// The sandbox that reads `read` besides what its programs need, and what to say of it.
+fn agent_grants(
+    config: &Config,
+    executable: &Path,
+    read: &[PathBuf],
+) -> anyhow::Result<(Sandbox, Grants)> {
     let executable = executable
         .canonicalize()
         .with_context(|| format!("cannot find the fronde executable {}", executable.display()))?;
@@ -998,7 +1026,7 @@ fn agent_sandbox(config: &Config, executable: &Path) -> anyhow::Result<Sandbox> 
         executable.display()
     );
     // The executable may live beside files that must stay outside the sandbox.
-    let mut extra = config.agent.read.clone();
+    let mut extra = read.to_vec();
     extra.push(executable);
     let system = SYSTEM_READ.map(PathBuf::from);
     let path = agent_variable(config, "PATH");
@@ -1036,20 +1064,6 @@ fn agent_sandbox(config: &Config, executable: &Path) -> anyhow::Result<Sandbox> 
             }
         }
     }
-    for skipped in &granted.skipped {
-        tracing::warn!("agent sandbox: {skipped}");
-    }
-    if !granted.under_home.is_empty() {
-        let paths: Vec<String> = granted
-            .under_home
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect();
-        tracing::warn!(
-            "agent sandbox: the agent may read these paths inside your home: {}; keep secrets out of them",
-            paths.join(", ")
-        );
-    }
     let mut connect_ports = CONNECT_PORTS.to_vec();
     for name in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
         let port = agent_variable(config, name)
@@ -1061,13 +1075,16 @@ fn agent_sandbox(config: &Config, executable: &Path) -> anyhow::Result<Sandbox> 
             connect_ports.push(port);
         }
     }
-    Ok(Sandbox {
-        read: granted.read,
-        write: granted.write,
+    let sandbox = Sandbox {
+        read: std::mem::take(&mut granted.read),
+        write: std::mem::take(&mut granted.write),
         connect_ports,
         bind_ephemeral_ports: false,
         bind_ports: Vec::new(),
-    })
+        pinned_read: Vec::new(),
+        pinned_write: Vec::new(),
+    };
+    Ok((sandbox, granted))
 }
 
 /// What no agent inherits from Fronde's environment: every `{ env }` secret's variable, and
@@ -1341,7 +1358,7 @@ pub async fn start_with(
     site_root: &Path,
 ) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
     let executable = std::env::current_exe().context("cannot find the running executable")?;
-    let node = start_with_stdio(config, connector, site_root, None, &executable).await?;
+    let node = start_with_stdio(config, connector, site_root, None, &executable, None).await?;
     Ok((node.address, node.server))
 }
 
@@ -1351,6 +1368,7 @@ async fn start_with_stdio(
     site_root: &Path,
     launcher: Option<Arc<dyn fronde_hub::upstream::StdioLauncher>>,
     executable: &Path,
+    commands: Option<Confine>,
 ) -> anyhow::Result<node::Node> {
     let token = config.server.token.resolve().context("server.token")?;
     check_token(&token)?;
@@ -1625,6 +1643,13 @@ async fn start_with_stdio(
         },
         None => None,
     };
+    // Built before the hub takes the configuration.
+    let runner = match (&commands, &chat) {
+        (Some(confine), Some((threads, ..))) => {
+            exec::folder_runner(&config, executable, confine, threads.clone())?
+        }
+        _ => None,
+    };
     let hub = Arc::new(
         Hub::start_with_stdio(
             config,
@@ -1637,6 +1662,9 @@ async fn start_with_stdio(
         )
         .await?,
     );
+    if let Some(runner) = runner {
+        hub.offer_exec(runner)?;
+    }
     let threads = chat.as_ref().map(|(threads, ..)| threads.clone());
     let browser = Arc::new(browser::Browser::new(db.clone()));
     let api = router_with_browser(hub, token, threads, browser.clone());

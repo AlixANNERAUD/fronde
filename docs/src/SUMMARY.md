@@ -17,6 +17,7 @@
 - [See what the agent did](how-to/see-what-the-agent-did.md)
 - [Send images and files](how-to/send-files.md)
 - [Quote a reply](how-to/quote-a-reply.md)
+- [Let the agent work in another folder](how-to/let-the-agent-work-in-another-folder.md)
 - [Set up a recurring task](how-to/set-up-a-recurring-task.md)
 - [Run in Docker](how-to/run-in-docker.md)
 - [Run as a systemd service](how-to/run-as-a-service.md)

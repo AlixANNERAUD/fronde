@@ -1,0 +1,93 @@
+# Let the agent work in another folder
+
+An agent reads and writes only its own folders (see
+[Where the agent runs](../explanation/security.md#where-the-agent-runs)). To work in another
+folder, it asks Fronde to run a program there. Fronde confines that program to the folder. The
+agent itself gains no access.
+
+You need the agent's sandbox: Linux, with `[agent] sandbox = true`, the default. Without the
+sandbox, the agent already reaches every file that your user reaches, and Fronde does not offer
+this.
+
+## Ask for it
+
+Name the folder in your message, for example "run the tests of `~/code/blog`". The agent also
+asks on its own when a command fails with `Permission denied`. It runs:
+
+```sh
+fronde exec --in ~/code/blog -- git log --oneline -5
+fronde exec --in ~/code/blog --write -- sh -c 'sed -i s/teh/the/g README.md'
+```
+
+Without `--write`, the program can only read the folder. See
+[`fronde exec`](../reference/command-line.md#fronde-exec).
+
+## Answer the card
+
+The card names the conversation, the folder, the access (*lecture seule* or *lecture et
+écriture*), and the whole command.
+
+| Button | Effect |
+| --- | --- |
+| *Cette fois* | Fronde runs this command. The next one asks again. |
+| *Pour cette conversation* | Fronde runs any command in this folder, with this access, for this conversation. A restart of Fronde forgets it. |
+| *Toujours pour ce dossier* | Fronde runs any command in this folder, with this access, for every conversation. Fronde keeps the approval in its database. |
+| *Refuser* | Nothing runs. |
+
+Read the buttons with care. *Pour cette conversation* and *Toujours pour ce dossier* approve the
+folder, not the program on the card.
+
+- An approval to read does not approve writing.
+- An approval names one folder. A parent folder or a subfolder gets its own card.
+- A card that nobody answers closes after 10 minutes.
+
+## What the program gets
+
+The program reads the folder, and writes it with `--write`. It also reads and writes the
+conversation's working folder, so that the agent can use the results. The
+[security page](../explanation/security.md#a-command-in-an-approved-folder) lists every grant.
+
+The program does not read the agent's home, although `HOME` names it. A tool that keeps a cache
+or a configuration in `HOME` fails with `Permission denied`. Give it a directory that it can
+write:
+
+```sh
+fronde exec --in ~/code/blog --write -- sh -c 'HOME="$TMPDIR" npm test'
+```
+
+## Folders that Fronde refuses
+
+Fronde shows no card for these folders:
+
+- your home directory, `/`, and every folder that holds your home;
+- a folder that is, holds or is inside the data directory, the configuration's directory, a
+  secret file, systemd's credentials, `~/.ssh`, `~/.gnupg`, `/dev`, `/proc` or `/sys`;
+- with `--write`, a folder that is, holds or is inside a place programs run from: a system
+  directory, an entry of the `PATH`, the adapter's install or the `fronde` program.
+
+A symbolic link counts as the folder that it points to. Keep the configuration file in a
+directory of its own: Fronde refuses every folder inside the configuration's directory.
+
+## When the agent cannot ask
+
+Only a turn that your message started can ask. A run of a
+[recurring task](set-up-a-recurring-task.md) counts as yours. Fronde refuses a turn that a
+sub-agent's result started, a background review, and every sub-agent.
+
+## Remove a permanent approval
+
+Fronde has no command for this yet. Stop Fronde, then delete the row with SQLite:
+
+```sh
+sqlite3 <data>/fronde.db "DELETE FROM exec_approvals WHERE folder = '/home/you/code/blog'"
+```
+
+## Limits
+
+- The program gets no terminal and no standard input.
+- It has no token: it cannot call Fronde's tools.
+- It stops after 10 minutes, or after `--timeout` (at most one hour). It also stops when the turn
+  ends or when you press *Stop*.
+- Fronde returns the first 8 KiB and the last 24 KiB of each output stream.
+- Without a systemd user manager (in a container, for example), a process that the program starts
+  in a new session can outlive it. That process stays confined.

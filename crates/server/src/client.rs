@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Read as _, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::time::Duration;
 
 const FREE_TEXT_CHOICES: [&str; 2] = ["Answer in my own words", "No answer"];
@@ -153,6 +154,27 @@ pub enum Command {
     },
     /// Print the bundled Python module.
     PythonModule,
+    /// Run a program in a folder outside the thread's folders, once the owner approves it.
+    ///
+    /// The program is confined to the folder and the thread's working folder. Its output goes to
+    /// this command's, and its exit status is this command's: 124 when it ran out of time,
+    /// 128 plus the signal number when a signal killed it.
+    Exec {
+        #[command(flatten)]
+        connection: Connection,
+        /// The folder to run in.
+        #[arg(long = "in", value_name = "FOLDER")]
+        folder: PathBuf,
+        /// Let the program create, change and delete files in the folder.
+        #[arg(long)]
+        write: bool,
+        /// Kill the program after this many seconds.
+        #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u32).range(1..=3600))]
+        timeout: u32,
+        /// The program and its arguments, after `--`.
+        #[arg(last = true, required = true, value_name = "PROGRAM")]
+        command: Vec<String>,
+    },
 }
 
 #[derive(Clone, Subcommand)]
@@ -385,20 +407,35 @@ impl ScheduleCommand {
 type Client = RunningService<RoleClient, ClientConfig>;
 
 impl Command {
-    pub async fn run(&self) -> Result<()> {
-        self.run_client().await.or_else(|error| {
-            if error
-                .downcast_ref::<io::Error>()
-                .is_some_and(|error| error.kind() == io::ErrorKind::BrokenPipe)
-                || error
-                    .downcast_ref::<serde_json::Error>()
-                    .is_some_and(|error| error.io_error_kind() == Some(io::ErrorKind::BrokenPipe))
-            {
-                Ok(())
-            } else {
-                Err(error)
-            }
-        })
+    pub async fn run(&self) -> Result<ExitCode> {
+        if let Self::Exec {
+            connection,
+            folder,
+            write,
+            timeout,
+            command,
+        } = self
+        {
+            return exec(connection, folder, *write, *timeout, command).await;
+        }
+        self.run_client()
+            .await
+            .map(|()| ExitCode::SUCCESS)
+            .or_else(|error| {
+                if error
+                    .downcast_ref::<io::Error>()
+                    .is_some_and(|error| error.kind() == io::ErrorKind::BrokenPipe)
+                    || error
+                        .downcast_ref::<serde_json::Error>()
+                        .is_some_and(|error| {
+                            error.io_error_kind() == Some(io::ErrorKind::BrokenPipe)
+                        })
+                {
+                    Ok(ExitCode::SUCCESS)
+                } else {
+                    Err(error)
+                }
+            })
     }
 
     async fn run_client(&self) -> Result<()> {
@@ -426,6 +463,7 @@ impl Command {
                 | ServiceCommand::Connect(BrowserConnect { connection, .. })
                 | ServiceCommand::ExportCookies { connection, .. },
             ) => (connection, None),
+            Self::Exec { .. } => unreachable!("run returns before connecting here"),
             Self::PythonModule => {
                 let mut output = io::stdout();
                 output.write_all(crate::PYTHON_MODULE)?;
@@ -764,12 +802,79 @@ impl Command {
                 write_json(out, &result)?;
                 next
             }
-            Self::PythonModule => {
+            Self::PythonModule | Self::Exec { .. } => {
                 unreachable!("handled before connecting to MCP")
             }
         };
         Ok(next)
     }
+}
+
+/// `fronde exec`: asks the hub to run the program, and gives back its output and status. An
+/// interrupt or a termination cancels the call, which kills the program.
+async fn exec(
+    connection: &Connection,
+    folder: &Path,
+    write: bool,
+    timeout: u32,
+    command: &[String],
+) -> Result<ExitCode> {
+    let (program, args) = command.split_first().context("give a program after --")?;
+    // The node resolves links; only the current directory is this process's.
+    let folder = std::path::absolute(folder)
+        .with_context(|| format!("cannot find the folder {}", folder.display()))?;
+    let folder = folder.to_str().context("the folder's path must be UTF-8")?;
+    let arguments = object(json!({
+        "folder": folder,
+        "program": program,
+        "args": args,
+        "write": write,
+        "timeout_ms": u64::from(timeout) * 1000,
+    }))?;
+    let mut client = connect(connection.url.as_deref()).await?;
+    let result = tokio::select! {
+        result = call_tool(&client, "exec_in_folder", arguments) => result,
+        () = interrupted() => Err(anyhow::anyhow!("interrupted: the command is cancelled")),
+    };
+    let _ = client.close_with_timeout(Duration::from_secs(2)).await;
+    let (result, next) = result?;
+    io::stdout().write_all(result["stdout"].as_str().unwrap_or_default().as_bytes())?;
+    io::stdout().flush()?;
+    io::stderr().write_all(result["stderr"].as_str().unwrap_or_default().as_bytes())?;
+    if let Some(next) = next {
+        writeln!(io::stderr(), "next: {next}")?;
+    }
+    Ok(ExitCode::from(exit_status(&result)))
+}
+
+/// The exit status `fronde exec` ends with for the tool's `result`, as a shell reports one.
+fn exit_status(result: &Value) -> u8 {
+    let byte = |value: i64| u8::try_from(value).unwrap_or(u8::MAX);
+    if let Some(code) = result["exit_code"].as_i64() {
+        byte(code)
+    } else if let Some(signal) = result["signal"].as_i64() {
+        byte(signal.saturating_add(128))
+    } else if result["timed_out"] == true {
+        124
+    } else {
+        125
+    }
+}
+
+/// Returns when this process is told to stop.
+async fn interrupted() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// Refuses a bad `--expires` before the call, in the same words as `fronde secret set`.

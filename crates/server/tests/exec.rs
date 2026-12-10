@@ -1,0 +1,693 @@
+//! `exec_in_folder`: the card, the approvals, the turns that may ask, and the command's
+//! confinement through the real `fronde __confine` helper. The agents are fake; the commands are
+//! shells.
+
+#![cfg(target_os = "linux")]
+
+use fronde::thread_control::ThreadBridge;
+use fronde_agent::acp::{AgentClient, AgentSpec};
+use fronde_agent::assistant::{Assistant, Connector};
+use fronde_agent::confine::Support;
+use fronde_agent::fake::{FakeScript, fake_agent, text_chunk};
+use fronde_agent::log::Event;
+use fronde_agent::threads::{ThreadId, Threads, thread_dirs};
+use fronde_db::DatabaseConnection;
+use fronde_hub::Hub;
+use fronde_hub::threads::ThreadControl;
+use fronde_protocol::{Card, RequestId, Response};
+use fronde_requests::Requests;
+use rmcp::ServiceExt;
+use rmcp::model::{CallToolRequestParams, ClientConfig};
+use rmcp::service::RunningService;
+use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use secrecy::{ExposeSecret, SecretString};
+use serde_json::{Value, json};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::Notify;
+use tokio::time::timeout;
+
+const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+const WAIT: Duration = Duration::from_secs(60);
+/// What a task of a sub-agent says, so that the fake agent knows it plays one.
+const SUB_AGENT: &str = "sub-agent";
+
+type Client = RunningService<rmcp::RoleClient, ClientConfig>;
+
+/// Whether this kernel can confine a command. When it cannot, the tests have nothing to check;
+/// with `FRONDE_REQUIRE_LANDLOCK=1` (CI on a kernel that has it), that is a failure.
+fn landlock() -> bool {
+    let support = Support::probe();
+    if !support.ready() {
+        assert!(
+            std::env::var_os("FRONDE_REQUIRE_LANDLOCK").is_none(),
+            "FRONDE_REQUIRE_LANDLOCK is set, but this kernel cannot confine a command \
+             ({support:?})"
+        );
+        eprintln!("this kernel cannot confine a command ({support:?}): nothing to check");
+    }
+    support.ready()
+}
+
+/// A node's hub with `exec_in_folder`, its threads' agents fake and holding each turn open until
+/// `gate` is notified.
+struct Bench {
+    root: tempfile::TempDir,
+    data: PathBuf,
+    db: DatabaseConnection,
+    addr: SocketAddr,
+    threads: Arc<Threads>,
+    requests: Arc<Requests>,
+    tokens: Arc<Mutex<Vec<(ThreadId, String)>>>,
+    gate: Arc<Notify>,
+}
+
+impl Bench {
+    async fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        for directory in ["config", "readable", "project", "outside"] {
+            std::fs::create_dir(root.path().join(directory)).unwrap();
+        }
+        std::fs::write(root.path().join("project/in"), "content\n").unwrap();
+        std::fs::write(root.path().join("outside/secret"), "outside-secret").unwrap();
+        std::fs::write(root.path().join("readable/note"), "agent-read-secret").unwrap();
+        let data = root.path().join("data");
+        let file = root.path().join("config/fronde.toml");
+        std::fs::write(
+            &file,
+            format!(
+                r#"
+[server]
+token = {{ env = "FRONDE_TEST_SERVER_TOKEN" }}
+[data]
+dir = "{}"
+timezone = "Europe/Paris"
+[memory]
+git = false
+[secrets]
+backend = "file"
+master_key = {{ file = "{}" }}
+[agent]
+read = ["{}"]
+env = {{ EXEC_TEST_VARIABLE = "from the configuration" }}
+"#,
+                data.display(),
+                root.path().join("config/master.key").display(),
+                root.path().join("readable").display(),
+            ),
+        )
+        .unwrap();
+        let config = fronde_hub::config::load(&file).unwrap();
+        let helper = Path::new(env!("CARGO_BIN_EXE_fronde"));
+        let confine = fronde::agent_confine(&config, helper).unwrap();
+        let db = fronde_db::open(&data).await.unwrap();
+        let gate = Arc::new(Notify::new());
+        let tokens: Arc<Mutex<Vec<(ThreadId, String)>>> = Arc::default();
+        let connector: Connector = Arc::new({
+            let (tokens, gate) = (tokens.clone(), gate.clone());
+            move |spec: &AgentSpec, resume, events| {
+                tokens
+                    .lock()
+                    .unwrap()
+                    .push((spec.thread, spec.hub_token.expose_secret().to_owned()));
+                let script = FakeScript {
+                    updates: vec![text_chunk("Je regarde."), text_chunk(" Voilà.")],
+                    pause: Some((1, gate.clone())),
+                    ..FakeScript::default()
+                };
+                let spec = spec.clone();
+                Box::pin(async move {
+                    let (transport, _) = fake_agent(script);
+                    AgentClient::connect(transport, &spec, resume, events).await
+                })
+            }
+        });
+        let main = thread_dirs(&data, ThreadId::MAIN);
+        let spec = AgentSpec {
+            thread: ThreadId::MAIN,
+            provider: &fronde_agent::provider::Provider::CLAUDE,
+            command: vec!["claude-agent-acp".into()],
+            env: config.agent.env.clone().into_iter().collect(),
+            cwd: main.work,
+            read_only_workspace: false,
+            home: main.home,
+            hub_url: "http://127.0.0.1:1/mcp".into(),
+            hub_token: SecretString::from(String::new()),
+            oauth_token: None,
+            secret_env: Vec::new(),
+            system_prompt: String::new(),
+            usage: None,
+            account: Some("claude".into()),
+            write: Vec::new(),
+            read: Vec::new(),
+        };
+        let threads = Threads::open(db.clone(), &data, spec, connector)
+            .await
+            .unwrap();
+        let requests = Requests::open(db.clone(), threads.clone()).await.unwrap();
+        threads.set_requests(&requests).await;
+        let runner = fronde::exec::folder_runner(&config, helper, &confine, threads.clone())
+            .unwrap()
+            .expect("the agent is confined");
+        let control: Arc<dyn ThreadControl> = Arc::new(ThreadBridge(threads.clone()));
+        let hub = Hub::start(
+            config,
+            db.clone(),
+            vec![],
+            Some(requests.clone()),
+            Some(control),
+            None,
+        )
+        .await
+        .unwrap();
+        hub.offer_exec(runner).unwrap();
+        let app = fronde::router(
+            Arc::new(hub),
+            SecretString::from(TOKEN),
+            Some(threads.clone()),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self {
+            root,
+            data,
+            db,
+            addr,
+            threads,
+            requests,
+            tokens,
+            gate,
+        }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.path().canonicalize().unwrap().join(name)
+    }
+
+    /// The main thread's working folder.
+    fn work(&self) -> PathBuf {
+        thread_dirs(&self.data, ThreadId::MAIN)
+            .work
+            .canonicalize()
+            .unwrap()
+    }
+
+    async fn assistant(&self, id: ThreadId) -> Arc<Assistant> {
+        self.threads.assistant(id).await.unwrap().unwrap()
+    }
+
+    fn token_of(&self, id: ThreadId) -> Option<String> {
+        self.tokens
+            .lock()
+            .unwrap()
+            .iter()
+            .rfind(|(thread, _)| *thread == id)
+            .map(|(_, token)| token.clone())
+    }
+
+    /// The token of thread `id`'s agent, once it starts.
+    async fn started(&self, id: ThreadId) -> String {
+        timeout(WAIT, async {
+            loop {
+                if let Some(token) = self.token_of(id) {
+                    return token;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the agent never started")
+    }
+
+    /// A message of the owner's to the main thread: its turn is held, and its agent's client.
+    async fn turn(&self) -> Client {
+        self.assistant(ThreadId::MAIN)
+            .await
+            .send("Salut".into())
+            .await;
+        let token = self.started(ThreadId::MAIN).await;
+        self.client(&token).await
+    }
+
+    async fn client(&self, token: &str) -> Client {
+        let transport = StreamableHttpClientTransport::from_config(
+            StreamableHttpClientTransportConfig::with_uri(format!("http://{}/mcp", self.addr))
+                .auth_header(token),
+        );
+        timeout(WAIT, ClientConfig::default().serve(transport))
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    /// The cards shown in the main thread, in order.
+    async fn cards(&self) -> Vec<(RequestId, Card)> {
+        self.assistant(ThreadId::MAIN)
+            .await
+            .log()
+            .since(0)
+            .into_iter()
+            .filter_map(|entry| match entry.event {
+                Event::Request { id, card, .. } => Some((id, card)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The card number `index`, counted from 0, once it is shown.
+    async fn card(&self, index: usize) -> (RequestId, Card) {
+        timeout(WAIT, async {
+            loop {
+                if let Some(card) = self.cards().await.into_iter().nth(index) {
+                    return card;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("no card was shown")
+    }
+
+    async fn answer(&self, id: RequestId, choice: &str) {
+        let response = Response::Permission {
+            choice: choice.into(),
+        };
+        self.requests.answer(id, response, "alix").await.unwrap();
+    }
+
+    /// Runs `script` in `folder`, answering the card with `choice` when one is due.
+    async fn run(
+        &self,
+        client: &Client,
+        folder: &Path,
+        script: &str,
+        write: bool,
+        choice: Option<&str>,
+    ) -> Value {
+        let before = self.cards().await.len();
+        let call = call_in_background(client, arguments(folder, script, write));
+        if let Some(choice) = choice {
+            let (id, _) = self.card(before).await;
+            self.answer(id, choice).await;
+        }
+        let result = timeout(WAIT, call).await.unwrap().unwrap();
+        assert_eq!(
+            self.cards().await.len(),
+            before + usize::from(choice.is_some()),
+            "{result}"
+        );
+        result
+    }
+}
+
+fn arguments(folder: &Path, script: &str, write: bool) -> Value {
+    json!({"folder": folder, "program": "sh", "args": ["-c", script], "write": write})
+}
+
+fn call_in_background(client: &Client, arguments: Value) -> tokio::task::JoinHandle<Value> {
+    let peer = client.peer().clone();
+    tokio::spawn(async move {
+        let params = CallToolRequestParams::new("exec_in_folder")
+            .with_arguments(arguments.as_object().unwrap().clone());
+        let result = peer.call_tool(params).await.unwrap();
+        match &result.content[0] {
+            rmcp::model::ContentBlock::Text(text) => serde_json::from_str(&text.text).unwrap(),
+            other => panic!("{other:?}"),
+        }
+    })
+}
+
+async fn call(client: &Client, arguments: Value) -> Value {
+    timeout(WAIT, call_in_background(client, arguments))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+fn error(result: &Value) -> &str {
+    result["error"]
+        .as_str()
+        .unwrap_or_else(|| panic!("not refused: {result}"))
+}
+
+fn stdout(result: &Value) -> &str {
+    result["result"]["stdout"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no output: {result}"))
+}
+
+/// The process number `file` holds, once a command wrote it.
+async fn process_in(file: &Path) -> String {
+    timeout(WAIT, async {
+        loop {
+            if let Ok(pid) = std::fs::read_to_string(file)
+                && pid.ends_with('\n')
+            {
+                return pid.trim().to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the command never wrote {}", file.display()))
+}
+
+/// Waits for the process whose number `file` holds to be gone.
+async fn gone(file: &Path) {
+    let pid = process_in(file).await;
+    timeout(WAIT, async {
+        // A zombie has no command line left.
+        while std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|line| !line.is_empty()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the command was not stopped");
+}
+
+#[tokio::test]
+async fn each_choice_of_the_card_lasts_as_it_says() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::new().await;
+    let client = bench.turn().await;
+    let project = bench.path("project");
+
+    // "Cette fois": the next call asks again.
+    let result = bench
+        .run(&client, &project, "cat in", false, Some("once"))
+        .await;
+    assert_eq!(result["result"]["exit_code"], 0, "{result}");
+    assert_eq!(stdout(&result), "content\n");
+    let (_, card) = bench.card(0).await;
+    let Card::Permission { body, options, .. } = card else {
+        panic!("{card:?}");
+    };
+    let body = body.unwrap();
+    for shown in [
+        "Conversation : Fronde (n° 1)",
+        &format!("Dossier : {}", project.display()),
+        "Accès : lecture seule",
+        "sh -c 'cat in'",
+    ] {
+        assert!(body.contains(shown), "{shown}: {body}");
+    }
+    let labels: Vec<_> = options.into_iter().filter_map(|o| o.label).collect();
+    assert_eq!(
+        labels,
+        [
+            "Cette fois",
+            "Pour cette conversation",
+            "Toujours pour ce dossier",
+            "Refuser"
+        ]
+    );
+
+    // "Refuser": nothing runs.
+    let result = bench
+        .run(&client, &project, "echo ran", false, Some("refuse"))
+        .await;
+    assert!(error(&result).contains("refused"), "{result}");
+
+    // "Pour cette conversation": reading goes on without a card, writing asks again.
+    bench
+        .run(&client, &project, "true", false, Some("conversation"))
+        .await;
+    let result = bench.run(&client, &project, "cat in", false, None).await;
+    assert_eq!(stdout(&result), "content\n");
+    bench
+        .run(&client, &project, "true", true, Some("conversation"))
+        .await;
+    bench.run(&client, &project, "true", true, None).await;
+    bench.run(&client, &project, "true", false, None).await;
+    let key = project.to_str().unwrap();
+    let stored = fronde_db::exec_approvals::find(&bench.db, key)
+        .await
+        .unwrap();
+    assert!(stored.is_none(), "{stored:?}");
+
+    // "Toujours pour ce dossier": kept in the database, for reading or for writing.
+    let outside = bench.path("outside");
+    let key = outside.to_str().unwrap();
+    bench
+        .run(&client, &outside, "true", false, Some("always"))
+        .await;
+    let stored = fronde_db::exec_approvals::find(&bench.db, key)
+        .await
+        .unwrap();
+    assert!(!stored.unwrap().write);
+    bench.run(&client, &outside, "true", false, None).await;
+    bench
+        .run(&client, &outside, "true", true, Some("always"))
+        .await;
+    let stored = fronde_db::exec_approvals::find(&bench.db, key)
+        .await
+        .unwrap();
+    assert!(stored.unwrap().write);
+    bench.run(&client, &outside, "true", true, None).await;
+    bench.gate.notify_waiters();
+}
+
+#[tokio::test]
+async fn the_command_reaches_its_folder_and_the_working_folder_only() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::new().await;
+    let client = bench.turn().await;
+    let project = bench.path("project");
+    let work = bench.work();
+    let home = thread_dirs(&bench.data, ThreadId::MAIN).home;
+    std::fs::write(home.join("settings"), "home-secret").unwrap();
+    let script = format!(
+        "export LC_ALL=C; cat in; cat {outside}/secret {readable}/note \"$HOME/settings\"; \
+         echo new > made; cp in {work}/result; echo temporary > \"$TMPDIR/file\"; \
+         printf '%s\\n' \"$EXEC_TEST_VARIABLE\" \"$HOME\" \"${{FRONDE_HUB_TOKEN-no token}}\"",
+        outside = bench.path("outside").display(),
+        readable = bench.path("readable").display(),
+        work = work.display(),
+    );
+
+    let result = bench
+        .run(&client, &project, &script, false, Some("once"))
+        .await;
+    let out = stdout(&result);
+    assert_eq!(
+        out,
+        format!(
+            "content\nfrom the configuration\n{}\nno token\n",
+            home.display()
+        ),
+        "{result}"
+    );
+    let denied = result["result"]["stderr"].as_str().unwrap();
+    assert_eq!(
+        denied.matches("Permission denied").count(),
+        4,
+        "three reads outside and one write in a read-only folder: {denied}"
+    );
+    assert!(!project.join("made").exists());
+    assert_eq!(
+        std::fs::read_to_string(work.join("result")).unwrap(),
+        "content\n"
+    );
+    // Its temporary directory goes with it.
+    assert_eq!(std::fs::read_dir(home.join("tmp")).unwrap().count(), 0);
+
+    let result = bench
+        .run(&client, &project, "echo new > made", true, Some("once"))
+        .await;
+    assert_eq!(result["result"]["exit_code"], 0, "{result}");
+    assert_eq!(
+        std::fs::read_to_string(project.join("made")).unwrap(),
+        "new\n"
+    );
+    bench.gate.notify_waiters();
+}
+
+#[tokio::test]
+async fn a_refused_folder_shows_no_card() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::new().await;
+    let client = bench.turn().await;
+    let link = bench.path("project/link");
+    std::os::unix::fs::symlink(&bench.data, &link).unwrap();
+    for (folder, why) in [
+        (bench.data.clone(), "no command may reach"),
+        (bench.work(), "no command may reach"),
+        (bench.path("config"), "no command may reach"),
+        (link, "no command may reach"),
+        // It holds the data and the configuration.
+        (bench.root.path().to_path_buf(), "no command may reach"),
+        (PathBuf::from("/"), "home"),
+        (PathBuf::from("/proc"), "no command may reach"),
+        (bench.path("absent"), "cannot find"),
+        (PathBuf::from("project"), "absolute"),
+    ] {
+        let result = call(&client, arguments(&folder, "true", false)).await;
+        assert!(error(&result).contains(why), "{folder:?}: {result}");
+    }
+    // Where programs are run from is read, never written.
+    let result = call(&client, arguments(Path::new("/usr"), "true", true)).await;
+    assert!(error(&result).contains("programs are run from"), "{result}");
+    assert!(bench.cards().await.is_empty());
+    bench.gate.notify_waiters();
+}
+
+#[tokio::test]
+async fn only_a_turn_of_the_owners_message_may_ask() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::new().await;
+    let client = bench.turn().await;
+    let project = bench.path("project");
+    fronde_db::exec_approvals::add(&bench.db, project.to_str().unwrap(), false)
+        .await
+        .unwrap();
+    let run = arguments(&project, "echo ran", false);
+    assert_eq!(stdout(&call(&client, run.clone()).await), "ran\n");
+
+    // A sub-agent runs nothing, even in an approved folder.
+    let params = CallToolRequestParams::new("threads_start")
+        .with_arguments(json!({"task": SUB_AGENT}).as_object().unwrap().clone());
+    client.call_tool(params).await.unwrap();
+    let child = timeout(WAIT, async {
+        loop {
+            let found = bench
+                .tokens
+                .lock()
+                .unwrap()
+                .iter()
+                .find_map(|(thread, _)| (*thread != ThreadId::MAIN).then_some(*thread));
+            if let Some(child) = found {
+                return child;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the sub-agent never started");
+    let child = bench.client(&bench.started(child).await).await;
+    let result = call(&child, run.clone()).await;
+    assert!(error(&result).contains("sub-agent"), "{result}");
+
+    // Once the sub-agent ends, its result wakes the main thread in a turn of wake origin.
+    let main = bench.assistant(ThreadId::MAIN).await;
+    timeout(WAIT, async {
+        loop {
+            bench.gate.notify_waiters();
+            let entries = main.log().since(0);
+            if entries
+                .iter()
+                .any(|entry| matches!(entry.event, Event::Woken { .. }))
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the main thread was never woken");
+    let result = call(&client, run.clone()).await;
+    assert!(
+        error(&result).contains("owner's message started"),
+        "{result}"
+    );
+
+    // No turn runs: refused too.
+    timeout(WAIT, async {
+        while main.current_turn().await.is_some() {
+            bench.gate.notify_waiters();
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the turn never ended");
+    let result = call(&client, run).await;
+    assert!(
+        error(&result).contains("owner's message started"),
+        "{result}"
+    );
+}
+
+#[tokio::test]
+async fn a_timeout_the_end_of_the_turn_and_a_cancel_stop_the_command() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::new().await;
+    let client = bench.turn().await;
+    let project = bench.path("project");
+    fronde_db::exec_approvals::add(&bench.db, project.to_str().unwrap(), true)
+        .await
+        .unwrap();
+    // A child of the shell, which only the kill of the whole group reaches.
+    let script = |file: &str| format!("sleep 600 & echo $! > {file}; wait");
+
+    let mut run = arguments(&project, &script("timed"), true);
+    // Long enough for the shell to start on a loaded machine.
+    run["timeout_ms"] = 10_000.into();
+    let result = call(&client, run).await;
+    assert_eq!(result["result"]["timed_out"], true, "{result}");
+    gone(&project.join("timed")).await;
+
+    // Dropping the call sends `notifications/cancelled`.
+    let running = call_in_background(&client, arguments(&project, &script("cancelled"), true));
+    process_in(&project.join("cancelled")).await;
+    running.abort();
+    gone(&project.join("cancelled")).await;
+
+    // The owner stops the turn.
+    let running = call_in_background(&client, arguments(&project, &script("stopped"), true));
+    process_in(&project.join("stopped")).await;
+    bench.assistant(ThreadId::MAIN).await.cancel().await;
+    let result = timeout(WAIT, running).await.unwrap().unwrap();
+    assert_eq!(result["result"]["stopped"], true, "{result}");
+    gone(&project.join("stopped")).await;
+    bench.gate.notify_waiters();
+}
+
+#[tokio::test]
+async fn the_command_line_gives_the_output_and_the_status() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::new().await;
+    bench.turn().await;
+    let token = bench.started(ThreadId::MAIN).await;
+    let project = bench.path("project");
+    fronde_db::exec_approvals::add(&bench.db, project.to_str().unwrap(), false)
+        .await
+        .unwrap();
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"));
+    command
+        .args(["exec", "--in", ".", "--", "sh", "-c"])
+        // The long output, then both streams and a status.
+        .arg("head -c 100000 /dev/zero | tr '\\0' a; echo; echo end; echo oops >&2; exit 3")
+        .current_dir(&project)
+        .env("FRONDE_URL", format!("http://{}", bench.addr))
+        .env("FRONDE_HUB_TOKEN", token)
+        .env_remove("FRONDE_LOG")
+        .kill_on_drop(true);
+    let output = timeout(WAIT, command.output()).await.unwrap().unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(3), "{error}");
+    assert_eq!(error, "oops\n");
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        out.starts_with("aaaa") && out.ends_with("aaa\nend\n"),
+        "{}",
+        out.len()
+    );
+    assert!(out.contains(" bytes cut here]"), "{}", out.len());
+    assert!(out.len() < 40_000, "{}", out.len());
+    bench.gate.notify_waiters();
+}

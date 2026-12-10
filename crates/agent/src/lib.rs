@@ -9,6 +9,7 @@ pub mod assistant;
 pub mod attachments;
 pub mod confine;
 pub mod elicitation;
+pub mod exec;
 #[cfg(feature = "testing")]
 pub mod fake;
 pub mod log;

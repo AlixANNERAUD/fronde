@@ -11,7 +11,7 @@ and, separately, a key file.
 | `memory/MEMORY.md` | Facts, preferences and decisions, capped by `memory_limit`. |
 | `memory/journal/YYYY-MM-DD.md` | One file a day, one timed line per entry, append-only. |
 | `memory/.git` | The memory's history, when `[memory] git = true`. |
-| `fronde.db` | The database: one SQLite file, created at the first start and updated to the running version's schema at each start, all of an update or none of it. It holds the conversations, one thread each (see below), the component approvals you gave (see [Configuration](configuration.md#kind--component)), the secrets you stored, encrypted (see [Store a secret](../how-to/store-a-secret.md)), the requests agents made to you, with who answered what and when (see [Requests and cards](../explanation/requests.md)), the memory's search index, rebuilt from the memory files at each start, and small values in a key-value table: each provider's model list (`provider/<id>`, `models`), the node's identifier for its links (`central`, `node_id`: a UUID made by the first `fronde link` or pairing), and each account's latest usage reading (`account/<name>`, `usage`: the subscription's windows, see [Usage and quotas](../explanation/subscriptions.md#usage-and-quotas); a reading an earlier version kept under `provider/<name>` is moved there at start, the later of the two kept when both exist, and removed when no account has that name), kept across restarts. Expired entries are deleted at start and every hour. |
+| `fronde.db` | The database: one SQLite file, created at the first start and updated to the running version's schema at each start, all of an update or none of it. It holds the conversations, one thread each (see below), the component approvals you gave (see [Configuration](configuration.md#kind--component)), the folders where you always let an agent run commands (see [Let the agent work in another folder](../how-to/let-the-agent-work-in-another-folder.md)), the secrets you stored, encrypted (see [Store a secret](../how-to/store-a-secret.md)), the requests agents made to you, with who answered what and when (see [Requests and cards](../explanation/requests.md)), the memory's search index, rebuilt from the memory files at each start, and small values in a key-value table: each provider's model list (`provider/<id>`, `models`), the node's identifier for its links (`central`, `node_id`: a UUID made by the first `fronde link` or pairing), and each account's latest usage reading (`account/<name>`, `usage`: the subscription's windows, see [Usage and quotas](../explanation/subscriptions.md#usage-and-quotas); a reading an earlier version kept under `provider/<name>` is moved there at start, the later of the two kept when both exist, and removed when no account has that name), kept across restarts. Expired entries are deleted at start and every hour. |
 | `fronde.db-wal`, `fronde.db-shm` | SQLite's write-ahead log and its index, beside the database while Fronde runs (`fronde check` does not create them when Fronde is not running). The log holds the latest changes: never delete `fronde.db` without it, and see below for backups. |
 | `master.key` | Only from an earlier version, which kept the master key here. Fronde moves it to its place beside the configuration (or to `[secrets] master_key`) at the next start or `fronde secret` command, and logs it. If both places hold a key and they differ, Fronde refuses to start: keep the one that opens the stored secrets (`fronde check` says) and move the other away. |
 | `fronde.lock` | Locked by `fronde serve` while it runs, and by `fronde secret rotate-key` and `move-key`, so that none of them runs beside another on this data directory; it holds the process id and command of the last one. The system releases the lock when the process ends, crash included; deleting the file while nothing runs is harmless. |
@@ -62,6 +62,10 @@ media type, size, SHA-256 digest and upload time. The conversation's entries rep
 identifier, name, type and size, never the bytes. Fronde deletes the files and rows of a thread
 that is no longer in the database.
 
+The `exec_approvals` table holds one row per folder that you approved for good (*Toujours pour
+ce dossier*): the canonical path, whether commands may write there, and when you approved it. An
+approval for one conversation stays in memory.
+
 The `schedules` table holds approved recurring tasks. Each row has an identifier, a
 title, a task, a cron rule, a provider, an optional named account, creation and run
 timestamps, and an enabled flag. Timestamps are stored in UTC. The last run time is
@@ -71,7 +75,8 @@ Its previous threads and their logs remain.
 
 To start a new conversation, stop Fronde, delete `fronde.db`, `fronde.db-wal` and `fronde.db-shm`,
 and start it again. This also drops the memory's search index, rebuilt at the start, signs every
-browser out, forgets the component approvals stored there (hashes in the configuration stay),
+browser out, forgets the component and folder approvals stored there (hashes in the configuration
+stay),
 drops the schedules and
 the stored secrets: set them again afterwards (the master key can stay). A `reports/`
 directory that an earlier version made stays on disk. To remove it, delete it while Fronde is

@@ -103,6 +103,13 @@ pub struct Sandbox {
     /// TCP ports it may listen on, on any address: Landlock does not tell them apart.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bind_ports: Vec<u16>,
+    /// Directories to read and run that the helper opens without following a symbolic link: it
+    /// stops when a path changed after the node checked it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_read: Vec<PathBuf>,
+    /// [`Sandbox::pinned_read`], with write access.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_write: Vec<PathBuf>,
 }
 
 impl Policy {
@@ -260,6 +267,46 @@ impl Confine {
                 );
             }
         }
+        if let Some(sandbox) = &mut policy.sandbox {
+            sandbox.bind_ephemeral_ports = spec.provider.id == Provider::AGY.id;
+            add_hub_port(sandbox, &spec.hub_url)?;
+        }
+        // The agent's own server: Fronde picks its port, the only one the agent may listen on,
+        // since Landlock allows ports, not addresses.
+        let mut server_port = None;
+        if spec.provider.server_password_env.is_some()
+            && let Some(sandbox) = &mut policy.sandbox
+        {
+            let port = free_loopback_port()?;
+            sandbox.bind_ports.push(port);
+            sandbox.connect_ports.push(port);
+            server_port = Some(port);
+        }
+        let mut args = args.to_vec();
+        if let Some(port) = server_port {
+            args.extend(["--hostname", "127.0.0.1", "--port"].map(str::to_owned));
+            args.push(port.to_string());
+        }
+        if spec.provider.id == Provider::AGY.id && policy.sandbox.is_some() {
+            args.push("--dangerously-skip-permissions".to_owned());
+        }
+        let unit = self
+            .scope
+            .as_ref()
+            .map(|scope| scope.new_unit(spec.thread.0));
+        self.helper_command(policy, env, program, &args, unit)
+    }
+
+    /// The command line and environment that run `program` through the helper under `policy`,
+    /// with `env` added to Fronde's environment and kept. With a scope, `unit` names it.
+    pub(crate) fn helper_command(
+        &self,
+        mut policy: Policy,
+        env: Vec<(String, String)>,
+        program: &str,
+        args: &[String],
+        unit: Option<String>,
+    ) -> anyhow::Result<HelperCommand> {
         for (name, _) in &env {
             if !policy.keep_env.contains(name) {
                 policy.keep_env.push(name.clone());
@@ -288,41 +335,15 @@ impl Confine {
                 env.push((name.to_owned(), String::new()));
             }
         }
-        if let Some(sandbox) = &mut policy.sandbox {
-            sandbox.bind_ephemeral_ports = spec.provider.id == Provider::AGY.id;
-            let port = url_port(&spec.hub_url)
-                .with_context(|| format!("no port in the hub's URL {}", spec.hub_url))?;
-            if !sandbox.connect_ports.contains(&port) {
-                sandbox.connect_ports.push(port);
-            }
-        }
-        // The agent's own server: Fronde picks its port, the only one the agent may listen on,
-        // since Landlock allows ports, not addresses.
-        let mut server_port = None;
-        if spec.provider.server_password_env.is_some()
-            && let Some(sandbox) = &mut policy.sandbox
-        {
-            let port = free_loopback_port()?;
-            sandbox.bind_ports.push(port);
-            sandbox.connect_ports.push(port);
-            server_port = Some(port);
-        }
         let mut helper_args = vec![
             SUBCOMMAND.to_owned(),
             "--policy".to_owned(),
             policy.to_arg(),
             "--".to_owned(),
-            program.clone(),
+            program.to_owned(),
         ];
         helper_args.extend(args.iter().cloned());
-        if let Some(port) = server_port {
-            helper_args.extend(["--hostname", "127.0.0.1", "--port"].map(str::to_owned));
-            helper_args.push(port.to_string());
-        }
-        if spec.provider.id == Provider::AGY.id && policy.sandbox.is_some() {
-            helper_args.push("--dangerously-skip-permissions".to_owned());
-        }
-        let Some(scope) = &self.scope else {
+        let (Some(scope), Some(unit)) = (&self.scope, unit) else {
             return Ok(HelperCommand {
                 program: self.helper.clone(),
                 args: helper_args,
@@ -332,7 +353,6 @@ impl Confine {
             });
         };
         // `systemd-run --scope` puts itself in the scope and `exec`s the helper.
-        let unit = scope.new_unit(spec.thread.0);
         let mut run_args = scope.args(Some(&unit));
         run_args.push(path_string(&self.helper)?);
         run_args.extend(helper_args);
@@ -354,7 +374,16 @@ fn free_loopback_port() -> anyhow::Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
-fn path_string(path: &Path) -> anyhow::Result<String> {
+/// Lets the process reach the hub, as the agent does.
+pub(crate) fn add_hub_port(sandbox: &mut Sandbox, hub_url: &str) -> anyhow::Result<()> {
+    let port = url_port(hub_url).with_context(|| format!("no port in the hub's URL {hub_url}"))?;
+    if !sandbox.connect_ports.contains(&port) {
+        sandbox.connect_ports.push(port);
+    }
+    Ok(())
+}
+
+pub(crate) fn path_string(path: &Path) -> anyhow::Result<String> {
     path.to_str()
         .map(str::to_owned)
         .with_context(|| format!("{} is not valid UTF-8", path.display()))
@@ -662,6 +691,94 @@ pub fn write_grant(dir: &Path, protected: &[PathBuf]) -> anyhow::Result<PathBuf>
     Ok(canonical)
 }
 
+/// Where no command may run in an approved folder, besides what [`grants`] protects.
+#[derive(Clone, Debug, Default)]
+pub struct Refused {
+    /// What no folder may be, hold or be inside: what [`grants`] protects, the owner's `~/.ssh`
+    /// and `~/.gnupg`, and the kernel's file systems.
+    pub never: Vec<PathBuf>,
+    /// What no folder may be or hold: the owner's home.
+    pub home: Option<PathBuf>,
+    /// What the folder of a command that writes may not be, hold or be inside: where programs
+    /// are read from, the system's directories, the `PATH` entries and the `fronde` executable.
+    pub programs: Vec<PathBuf>,
+}
+
+impl Refused {
+    /// The places refused for the owner whose home is `home`. `protected` is what [`grants`]
+    /// protects, and `programs` what the agent may read and run.
+    pub fn new(protected: &[PathBuf], home: Option<&Path>, programs: &[PathBuf]) -> Self {
+        let mut never = protected.to_vec();
+        if let Some(home) = home {
+            never.extend([home.join(".ssh"), home.join(".gnupg")]);
+        }
+        // `/dev` holds terminals, shared memory and disks, and `/proc` and `/sys` the kernel's
+        // settings. The agent reads only parts of them.
+        never.extend(["/dev", "/proc", "/sys"].map(PathBuf::from));
+        Self {
+            never: canonical_paths(&never),
+            home: home.map(canonical),
+            programs: canonical_paths(programs),
+        }
+    }
+
+    /// `folder` canonical, when a command may run in it, with write access when `write`; else
+    /// why not and what to do. A symbolic link is judged by what it points to.
+    pub fn folder(&self, folder: &Path, write: bool) -> Result<PathBuf, String> {
+        let shown = folder.display();
+        if !folder.is_absolute() {
+            return Err(format!(
+                "{shown} is not an absolute path; give the folder's full path"
+            ));
+        }
+        let canonical = folder.canonicalize().map_err(|error| {
+            format!("cannot find the folder {shown}: {error}; give an existing folder")
+        })?;
+        if !canonical.is_dir() {
+            return Err(format!(
+                "{shown} is not a folder; give the folder that holds it"
+            ));
+        }
+        if canonical.to_str().is_none() {
+            return Err(format!("{shown} is not valid UTF-8; rename it"));
+        }
+        let name = if canonical == folder {
+            shown.to_string()
+        } else {
+            format!("{shown} (which is {})", canonical.display())
+        };
+        if let Some(home) = &self.home
+            && home.starts_with(&canonical)
+        {
+            return Err(format!(
+                "{name} is or holds the owner's home, which no command gets whole; give the \
+                 folder of one project inside it"
+            ));
+        }
+        if canonical.parent().is_none() {
+            return Err("no command gets / whole; give the folder of one project".to_owned());
+        }
+        let overlaps =
+            |place: &&PathBuf| canonical.starts_with(place) || place.starts_with(&canonical);
+        if let Some(place) = self.never.iter().find(overlaps) {
+            return Err(format!(
+                "{name} is, holds or is inside {}, which no command may reach (Fronde's data and \
+                 configuration, secrets, ~/.ssh, ~/.gnupg and the kernel's file systems); do not \
+                 retry it, and ask the owner to move the files you need elsewhere",
+                place.display()
+            ));
+        }
+        if write && let Some(place) = self.programs.iter().find(overlaps) {
+            return Err(format!(
+                "{name} is, holds or is inside {}, where programs are run from, so no command may \
+                 write it; leave out --write to read it, or give a folder outside it",
+                place.display()
+            ));
+        }
+        Ok(canonical)
+    }
+}
+
 /// `paths` resolved as [`grants`] resolves protected paths, for [`Confine::protected`].
 pub fn canonical_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths.iter().map(|p| canonical(p)).collect()
@@ -841,10 +958,12 @@ fn probe_abi() -> u8 {
 mod landlock_rules {
     use super::Sandbox;
     use ::landlock::{
-        ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, NetPort, Ruleset, RulesetAttr,
-        RulesetCreatedAttr, RulesetStatus, Scope, path_beneath_rules,
+        ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, NetPort, PathBeneath, Ruleset,
+        RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope, path_beneath_rules,
     };
     use anyhow::{Context, bail};
+    use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+    use std::path::Path;
 
     /// The newest ABI this build knows; the kernel's own may be older, and what it lacks is left
     /// out (best effort), but [`super::Support::require`] has checked the minimum first.
@@ -886,6 +1005,24 @@ mod landlock_rules {
             .map_or(0, |(abi, _)| abi)
     }
 
+    /// The directory at `path` itself: a symbolic link anywhere on the way is an error, so that a
+    /// path changed after the node checked it grants nothing.
+    fn open_pinned(path: &Path) -> anyhow::Result<std::os::fd::OwnedFd> {
+        openat2(
+            CWD,
+            path,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::NO_SYMLINKS,
+        )
+        .with_context(|| {
+            format!(
+                "cannot open {}: the folder changed after the node checked it",
+                path.display()
+            )
+        })
+    }
+
     pub(super) fn apply(sandbox: &Sandbox) -> anyhow::Result<()> {
         let mut ruleset = Ruleset::default()
             .handle_access(AccessFs::from_all(ABI))?
@@ -894,6 +1031,14 @@ mod landlock_rules {
             .create()?
             .add_rules(path_beneath_rules(&sandbox.read, AccessFs::from_read(ABI)))?
             .add_rules(path_beneath_rules(&sandbox.write, AccessFs::from_all(ABI)))?;
+        for (directories, access) in [
+            (&sandbox.pinned_read, AccessFs::from_read(ABI)),
+            (&sandbox.pinned_write, AccessFs::from_all(ABI)),
+        ] {
+            for directory in directories {
+                ruleset = ruleset.add_rule(PathBeneath::new(open_pinned(directory)?, access))?;
+            }
+        }
         for port in &sandbox.connect_ports {
             ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::ConnectTcp))?;
         }
@@ -1126,8 +1271,7 @@ mod tests {
                     read: vec!["/usr".into()],
                     write: vec!["/dev/null".into()],
                     connect_ports: CONNECT_PORTS.to_vec(),
-                    bind_ephemeral_ports: false,
-                    bind_ports: Vec::new(),
+                    ..Sandbox::default()
                 }),
             },
             protected: Vec::new(),
@@ -1631,6 +1775,85 @@ mod tests {
         assert!(text.ends_with(SOCKETS), "{text}");
         assert!(!text.contains("not confined"), "{text}");
         assert!(support(1).describe(&[]).starts_with("unavailable"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_gets_no_folder_that_holds_what_it_must_not_reach() {
+        let (root, data, config) = tree();
+        let base = root.path().canonicalize().unwrap();
+        let home = root.path().join("owner");
+        for dir in [".ssh/keys", ".gnupg", "project/src", "tools/bin"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        let secret = root.path().join("secrets/token");
+        std::fs::create_dir_all(secret.parent().unwrap()).unwrap();
+        std::fs::write(&secret, "").unwrap();
+        let refused = Refused::new(
+            &[data.clone(), config.clone(), secret.clone()],
+            Some(&home),
+            &[home.join("tools/bin"), PathBuf::from("/usr")],
+        );
+        let project = home.join("project").canonicalize().unwrap();
+        assert_eq!(refused.folder(&project, true), Ok(project.clone()));
+        assert_eq!(
+            refused.folder(&home.join("project/src/.."), false),
+            Ok(project.clone())
+        );
+        let link = |name: &str, to: &Path| {
+            let link = project.join(name);
+            std::os::unix::fs::symlink(to, &link).unwrap();
+            link
+        };
+        for folder in [
+            // The home itself and what holds it.
+            home.clone(),
+            base.clone(),
+            PathBuf::from("/"),
+            // The data and configuration directories, a secret file's, and what is inside.
+            data.clone(),
+            data.join("agent"),
+            config.clone(),
+            secret.parent().unwrap().to_path_buf(),
+            // The owner's keys.
+            home.join(".ssh"),
+            home.join(".ssh/keys"),
+            home.join(".gnupg"),
+            // The kernel's file systems.
+            PathBuf::from("/dev/shm"),
+            PathBuf::from("/proc"),
+            PathBuf::from("/sys"),
+            // Links that lead there.
+            link("to-ssh", &home.join(".ssh")),
+            link("to-home", &home),
+            link("to-data", &data),
+        ] {
+            let error = refused.folder(&folder, false).unwrap_err();
+            assert!(
+                error.contains("no command"),
+                "{}: {error}",
+                folder.display()
+            );
+        }
+        // Where programs are run from: read, never written.
+        let tools = home.join("tools").canonicalize().unwrap();
+        for folder in [
+            tools.clone(),
+            tools.join("bin"),
+            PathBuf::from("/usr/share"),
+        ] {
+            refused.folder(&folder, false).unwrap();
+            let error = refused.folder(&folder, true).unwrap_err();
+            assert!(error.contains("leave out --write"), "{error}");
+        }
+        for (folder, why) in [
+            (PathBuf::from("project"), "absolute"),
+            (home.join("absent"), "cannot find"),
+            (secret, "not a folder"),
+        ] {
+            let error = refused.folder(&folder, false).unwrap_err();
+            assert!(error.contains(why), "{error}");
+        }
     }
 
     fn tree() -> (tempfile::TempDir, PathBuf, PathBuf) {

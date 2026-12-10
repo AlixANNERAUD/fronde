@@ -72,6 +72,11 @@ fn tool_rules(tools: &[ToolDef]) -> String {
             "- A task to repeat: schedules_propose, or `fronde schedule propose` in a shell with a 10-minute timeout. The owner approves it on a card.\n",
         );
     }
+    if tools.iter().any(|d| d.name == crate::exec::TOOL) {
+        s.push_str(
+            "- A command fails with \"Permission denied\" on a path outside your folders: run it with `fronde exec --in <folder> -- <program> [args]` (--write to change files there), with a shell timeout of 10 minutes or more. The owner approves the folder on a card. Never retry a refused folder.\n",
+        );
+    }
     s.push_str("- Never poll: if something is not ready, say so and stop.\n");
     let deferred: Vec<&ToolDef> = tools.iter().filter(|d| d.deferred).collect();
     if !deferred.is_empty() {
@@ -102,6 +107,18 @@ mod tests {
             deferred: true,
             source: source.into(),
         }
+    }
+
+    #[test]
+    fn the_other_folder_rule_only_with_the_tool() {
+        let rule = "fronde exec --in <folder>";
+        let without = instructions("alix", &[def("memory_add", "hub")], None);
+        assert!(!without.contains(rule), "{without}");
+        let with = instructions("alix", &[def("exec_in_folder", "hub")], None);
+        assert!(
+            with.contains(rule) && with.contains("Never retry a refused folder"),
+            "{with}"
+        );
     }
 
     #[test]

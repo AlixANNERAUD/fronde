@@ -25,7 +25,9 @@ does. Text shown only to people (card labels, page text, French chat notices) is
   (`crates/hub/src/schedules/tools.rs`), `integrations_request_setup`
   (`crates/hub/src/integrations.rs`) and `code_run_python` (`crates/wasm/src/python.rs`).
 - Texts returned to the agent that steer it: the unknown tool answer (`unknown_tool` in
-  `crates/hub/src/tools.rs`), the `threads_*` refusals, hints and the data note
+  `crates/hub/src/tools.rs`), the `exec_in_folder` refusals and hints (`crates/hub/src/exec.rs`,
+  and the folder refusals `Refused::folder` in `crates/agent/src/confine.rs`), the `threads_*`
+  refusals, hints and the data note
   (`crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs`), the `next` hints of
   `user_ask`, `user_secret` and `integrations_request_setup`, the form refusal `SECRET_REFUSAL`
   (`crates/requests/src/elicitation.rs`), and the wake prompts `prompt` and `with_held`
@@ -876,6 +878,20 @@ the history gives no reason, the entry says so.
   Observed: to observe. Scope: providers with home instructions (no agent has read it yet).
   Evaluation: `thread_home_refreshes_at_agent_start` checks the sentence.
 
+## Agent cannot reach a folder outside its own
+
+- 2026-12-10, commit `feat: run a command in a folder the owner approves`. Surface: `exec.rs`
+  `DESCRIPTION`, refusals and `next` hints of `exec_in_folder`; `confine.rs` `Refused::folder`;
+  `guide.rs` `tool_rules`; the help of `fronde exec`. Change: the instructions say that a command
+  that fails with "Permission denied" on a path outside the agent's folders runs with `fronde
+  exec --in <folder>`, with a shell timeout of 10 minutes or more, and "Never retry a refused
+  folder". Each refusal says why and what to do. Rationale: the sandbox of a running agent cannot
+  widen, and without the rule the agent reports the denial or tries other paths. Expected: the
+  agent asks once, with the narrowest folder and `--write` only when it must, and goes on
+  without the folder after a refusal. Observed: to observe. Scope: general (no model has read it
+  yet). Evaluation: `server/tests/exec.rs` and `guide.rs` tests check the behaviour of the tool
+  and that the rule is sent, not that an agent obeys it.
+
 ## Surfaces
 
 | Surface | File and symbol | Last journal entry |
@@ -911,3 +927,4 @@ the history gives no reason, the entry says so.
 | Antigravity instructions | `crates/agent/src/provider.rs` `SessionMeta::Antigravity`, `crates/server/src/antigravity.rs` `prepare_agent` | 2026-12-08 |
 | `browser_*` descriptions, refusals and hints | `crates/server/src/browser/tools.rs`, `crates/server/src/browser.rs` `Failure::hint` | 2026-12-10 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-10 |
+| `exec_in_folder` | `crates/hub/src/exec.rs` `DESCRIPTION`, `crates/agent/src/confine.rs` `Refused::folder` | 2026-12-10 |

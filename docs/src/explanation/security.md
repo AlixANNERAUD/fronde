@@ -1006,6 +1006,50 @@ What the sandbox does not cover:
   cap costs the machine some memory, never the agent's confinement. Whatever the case, the
   agent writes no core dump (`RLIMIT_CORE` 0), which would hold its tokens.
 
+### A command in an approved folder
+
+An agent cannot widen its own sandbox: Landlock only adds limits. To work elsewhere, it asks
+Fronde to start a program in a folder (`exec_in_folder`, or `fronde exec`; see
+[Let the agent work in another folder](../how-to/let-the-agent-work-in-another-folder.md)).
+Fronde starts it, not the agent, through the same `fronde __confine` helper, as a new process
+with new Landlock rules. The program may:
+
+- read and run the system's directories, the `PATH` entries, the adapters' installs and the
+  `fronde` program, as the agent may;
+- read and write `/dev/null` and `/dev/full`, and read `/dev/zero`, `/dev/random` and
+  `/dev/urandom`;
+- read the approved folder, and write it only when the command asks to write and your approval
+  says so;
+- read and write the working folder of the conversation, so that the agent gets the results;
+- read and write a temporary directory made for this command in the `tmp` of the agent's home,
+  its `TMPDIR`, which Fronde removes when the command ends;
+- use the network as the agent does: the same TCP ports, the same seccomp filter.
+
+It does not get the agent's home, `[agent] read`, the files sent to the conversation, a
+provider account's directory, or any token. Its environment is the agent's allow list with
+`[agent] env`, `HOME` (the agent's home, which it cannot read) and its own `TMPDIR`. It has the
+agent's priority, OOM score and core dump limit, and its own systemd scope with the limits of
+`[agent.limits]`, in the agents' slice.
+
+Fronde asks you before it starts the program, on a card that shows the whole command. It keeps an
+approval for one command, for one conversation (in memory) or for good (the `exec_approvals`
+table of `fronde.db`). An approval names a folder, with or without write access, and covers every
+program that runs there. Fronde judges the folder after it resolves every symbolic link, and
+refuses the folders that the
+[how-to guide](../how-to/let-the-agent-work-in-another-folder.md#folders-that-fronde-refuses)
+lists. The helper opens the approved folder, the working folder and the temporary directory
+without following any symbolic link: a path that changed after the check stops the command.
+
+Only a turn that your message started may ask, and no sub-agent may. The command ends with that
+turn, on **Stop**, on its timeout, or when the call is cancelled: Fronde kills its process group
+and stops its scope. Without a scope, a process that left the group lives on, under the same
+Landlock rules.
+
+A program that you approve can read the whole folder and send it over port 443, as the agent can
+with its own files. Approve a folder only if the agent may read everything in it. A program that
+writes a folder can leave code there that you run later, a Git hook or a build script for
+instance.
+
 ## Command source confinement
 
 Fronde clears the command's environment on every platform. It passes the absolute entries

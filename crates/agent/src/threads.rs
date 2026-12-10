@@ -35,6 +35,7 @@ use sea_orm::{
     QueryFilter, QueryOrder, QuerySelect,
 };
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
+use tokio_util::sync::CancellationToken;
 
 pub use fronde_protocol::ThreadId;
 
@@ -1210,6 +1211,25 @@ impl Threads {
             Some(assistant) => assistant.is_owner_turn(turn).await,
             None => false,
         }
+    }
+
+    /// [`Assistant::owner_turn`] of `thread`'s agent; `None` for a thread that is not open.
+    pub async fn owner_turn(
+        &self,
+        thread: ThreadId,
+        turn: Option<u64>,
+    ) -> Option<CancellationToken> {
+        let assistant = self.open.lock().await.get(&thread).cloned();
+        match assistant {
+            Some(assistant) => assistant.owner_turn(turn).await,
+            None => None,
+        }
+    }
+
+    /// How thread `id`'s agent starts: its provider, directories and `[agent] env`, with no
+    /// token. `None` for a thread that does not exist or whose provider is not configured.
+    pub async fn spec_of(&self, id: ThreadId) -> anyhow::Result<Option<AgentSpec>> {
+        Ok(self.get(id).await?.and_then(|row| self.spec_for(&row)))
     }
 
     /// The live hub tokens of the threads' agent processes.

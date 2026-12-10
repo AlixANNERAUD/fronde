@@ -117,11 +117,11 @@ impl HubServer {
     }
 
     /// Whether `caller` is offered the tool `name`: the `threads_*` and `integrations_*` tools
-    /// only to a thread's agent, and those that start or drive sub-agents only to a thread that may still
-    /// delegate. Each tool refuses the others' calls anyway.
+    /// and `exec_in_folder` only to a thread's agent, and those that start or drive sub-agents
+    /// only to a thread that may still delegate. Each tool refuses the others' calls anyway.
     fn offers(name: &str, caller: &Caller, delegates: bool) -> bool {
         // Setting up an integration is for Fronde's own agents only.
-        if name.starts_with("integrations_") {
+        if name.starts_with("integrations_") || name == crate::exec::TOOL {
             return matches!(caller, Caller::Thread(_));
         }
         if !name.starts_with("threads_") {

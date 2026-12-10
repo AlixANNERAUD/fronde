@@ -160,6 +160,10 @@ turn. When the agent's side cancels a request first, its card closes too, so a l
 recorded as granted. A permission still pending when Fronde stops expires at the next start,
 since the agent's call that waited on it is gone with the agent's process.
 
+Fronde asks some permissions of its own with the same card and its own button labels, such as
+[a command in another folder](../how-to/let-the-agent-work-in-another-folder.md). That card
+waits 10 minutes.
+
 *Toujours autoriser* is the agent's own option, and Fronde passes it on without keeping anything.
 With Claude Code, it adds an allow rule for the running session. That rule expires when the
 agent process stops.

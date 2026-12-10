@@ -410,6 +410,27 @@ Days between two dates:
 {"result": {"value": 38}}
 ```
 
+## A command in another folder
+
+`exec_in_folder` runs a program in a folder outside the agent's folders, once you approve it on a
+card. Served only with `[web]` and the agent's sandbox, and only to a thread's agent. `fronde
+exec` calls it (see [Command line](command-line.md#fronde-exec)).
+
+| Argument | Meaning |
+| --- | --- |
+| `folder` | An absolute path to an existing folder. |
+| `program` | A name found on `PATH`, or a path, relative to the folder. |
+| `args` | Its arguments, one string each. Optional. |
+| `write` | `true` to let the program write in the folder. Optional, `false` by default. |
+| `timeout_ms` | 1000 to 3600000. Optional, 600000 by default. |
+
+The result holds `folder`, `stdout`, `stderr` and one of `exit_code`, `signal`, `timed_out` or
+`stopped`. A program that exits with an error is not a tool error. The tool refuses, with the
+reason and what to do: a sub-agent; a turn that your message did not start; a refused folder; a
+command too long to show whole on the card; your refusal, or no answer within 10 minutes. See
+[A command in an approved folder](../explanation/security.md#a-command-in-an-approved-folder)
+for the grants and the refused folders.
+
 ## Subscription accounts
 
 `accounts_list` takes no arguments. When `[web]` is enabled, any authenticated MCP client can

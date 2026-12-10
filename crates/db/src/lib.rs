@@ -9,6 +9,7 @@ pub const TESTING: bool = cfg!(feature = "testing");
 pub mod approvals;
 pub mod browser_devices;
 mod ephemeral;
+pub mod exec_approvals;
 pub mod hardening;
 pub mod kv;
 pub mod master_key;

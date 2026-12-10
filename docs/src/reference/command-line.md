@@ -350,6 +350,30 @@ returns its status with exit status 0.
 
 See [Call tools from a script](../how-to/call-tools-from-a-script.md) for examples.
 
+## `fronde exec`
+
+```text
+fronde exec [--url <url>] --in <folder> [--write] [--timeout <seconds>] -- <program> [args…]
+```
+
+Runs a program in a folder outside the thread's folders, once you approve it on a card. Use it
+from a thread's shell: it needs the thread's token. The program is confined to the folder and
+the thread's working folder (see
+[Let the agent work in another folder](../how-to/let-the-agent-work-in-another-folder.md)).
+No shell reads the arguments: use `sh -c` for a pipe or a variable.
+
+| Option | Meaning |
+| --- | --- |
+| `--in <folder>` | The folder to run in, the program's working directory. A relative path starts from the current directory. |
+| `--write` | Lets the program create, change and delete files in the folder. |
+| `--timeout <seconds>` | Kills the program after this time: 1 to 3600, 600 by default. The wait for your answer, at most 10 minutes, does not count. |
+
+The command prints the program's standard output and standard error on its own. Each stream
+keeps its first 8 KiB and its last 24 KiB, with a note where bytes are cut. The command exits
+with the program's status, 128 plus the signal number when a signal killed it, 124 when the time
+ran out, and 125 when the end of the turn stopped it. A refusal, yours or Fronde's, prints an
+error and exits with 1. An interrupt or a termination of `fronde exec` cancels the program.
+
 ## `fronde services`
 
 The online commands use `FRONDE_URL` and `FRONDE_HUB_TOKEN` like the tool commands above.

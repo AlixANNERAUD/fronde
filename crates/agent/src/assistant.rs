@@ -234,6 +234,9 @@ pub enum Refused {
 
 struct Turn {
     cancel: CancellationToken,
+    /// Cancelled when the turn is stopped or starts to end: what the node runs for it stops
+    /// then ([`Assistant::owner_turn`]).
+    ended: CancellationToken,
     /// The seq of its user message, or of the `ChildEnded` entry of a wake, if it was logged.
     seq: Option<u64>,
     /// Its requests are being cancelled: it asks nothing more.
@@ -1103,6 +1106,7 @@ impl Assistant {
         };
         *turn = Some(Turn {
             cancel: cancel.clone(),
+            ended: cancel.child_token(),
             seq: start.seq,
             ending: false,
             proposal_review: start.proposal_review,
@@ -1178,6 +1182,7 @@ impl Assistant {
             let quiet = match self.turn.lock().await.as_mut() {
                 Some(turn) => {
                     turn.ending = true;
+                    turn.ended.cancel();
                     turn.quiet
                 }
                 None => false,
@@ -1592,12 +1597,20 @@ impl Assistant {
     /// background review: the only turn in which a secret may be used, as [`Self::ask_during`]
     /// asks one only then.
     pub async fn is_owner_turn(&self, turn: Option<u64>) -> bool {
+        self.owner_turn(turn).await.is_some()
+    }
+
+    /// While `turn` is a turn as [`Self::is_owner_turn`] says: a token cancelled when it is
+    /// stopped or ends.
+    pub async fn owner_turn(&self, turn: Option<u64>) -> Option<CancellationToken> {
         let current = self.turn.lock().await;
-        turn.is_some()
-            && running(current.as_ref()) == turn
-            && !current
-                .as_ref()
-                .is_some_and(|turn| turn.woken_by.is_some() || turn.proposal_review)
+        let current = current.as_ref();
+        if turn.is_none() || running(current) != turn {
+            return None;
+        }
+        current
+            .filter(|turn| turn.woken_by.is_none() && !turn.proposal_review)
+            .map(|turn| turn.ended.clone())
     }
 
     /// Opens `ask`, a request this thread's agent makes through the hub during its turn

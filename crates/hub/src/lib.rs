@@ -5,6 +5,7 @@
 pub const TESTING: bool = cfg!(feature = "testing");
 
 pub mod config;
+pub mod exec;
 pub mod guide;
 pub mod integrations;
 pub mod mcp;
@@ -54,6 +55,20 @@ pub struct Hub {
 }
 
 impl Hub {
+    /// Offers `exec_in_folder`, which runs commands through `runner` in the folders the owner
+    /// approves. Without the chat there is nobody to approve one: nothing is offered.
+    pub fn offer_exec(&self, runner: Arc<dyn exec::Runner>) -> anyhow::Result<()> {
+        let (Some(requests), Some(threads)) = (&self.requests, &self.threads) else {
+            return Ok(());
+        };
+        let asking = user::Asking {
+            requests: requests.clone(),
+            threads: Some(threads.clone()),
+        };
+        let (def, handler) = exec::tool(self.db.clone(), asking, runner);
+        self.registry.register(def, handler)
+    }
+
     /// Open memory, register the hub's own tools, start `components` (one that fails is skipped
     /// with a warning, unless it is waiting for a stored secret: that one is tried again) and
     /// connect upstream servers in the background. With `requests` (the chat runs), the `user_*`
