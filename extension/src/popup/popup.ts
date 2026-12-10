@@ -65,9 +65,14 @@ function accept(pending: Pending): void {
 async function offer(): Promise<void> {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (tab?.id === undefined || !tab.url || !isPairingAddress(tab.url)) return;
-  const [read] = await browser.scripting.executeScript({ target: { tabId: tab.id }, func: readPairingPage });
   const note = element("offer");
   try {
+    // The tab can move to another page or close before the script runs.
+    const [read] = await browser.scripting
+      .executeScript({ target: { tabId: tab.id }, func: readPairingPage })
+      .catch(() => {
+        throw new Error("La page a changé : rouvre l'extension.");
+      });
     const found = offerFrom(tab.url, read?.result ?? null);
     if (!found) return;
     element<HTMLInputElement>("node-url").value = found.nodeUrl;
