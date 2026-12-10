@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
+use tauri::webview::cookie::SameSite;
 use tauri::webview::{Cookie, NewWindowResponse};
 use tauri::{
     AppHandle, Manager as _, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
@@ -263,6 +264,7 @@ fn sign_in(window: &WebviewWindow, shown: &Shown) -> anyhow::Result<()> {
             .domain(host.to_owned())
             .path("/")
             .http_only(true)
+            .same_site(SameSite::Lax)
             .build();
         window.set_cookie(cookie)?;
     }
