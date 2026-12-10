@@ -64,8 +64,21 @@ the owner. They store the secret as `fronde secret set <name> --origin <origin>`
 origin on the card before you choose one of them: Fronde sends the secret only there.
 
 For a secret kept in memory (`1 h` or `24 h`), the agent gets a `secret_ref` and never reads the
-value. It can pass that `secret_ref` to `browser_type` to type the secret into a password or text
-field on an allowed browser tab, where snapshots keep the field masked.
+value.
+
+## Let the agent sign in on a web page
+
+The agent can type a secret that you give in a card into a page, without reading it:
+
+1. The agent asks with `user_secret` and gives the origin of the page, such as
+   `https://bank.example`.
+2. Check the origin on the card: *Cette conversation, 1 h pour https://bank.example*. Then type
+   the value and press *Enregistrer*.
+3. The agent passes the `secret_ref` to `browser_type`.
+
+`browser_type` types it in a password field of that origin only. The extension hides the value in
+everything that it sends back to the agent. The page itself gets the value, so use this only on a
+site that you trust. See [what this does not cover](../explanation/security.md#secrets-typed-in-a-web-page).
 
 Never paste a secret in a chat message: that one goes through the model and the conversation.
 Refuse the card if you did not expect it.

@@ -205,6 +205,18 @@ async fn user_secret_validates_its_arguments() {
             json!({"remember": {"name": "nextcloud", "origin": "http://cloud.example"}}),
             "remember.origin http://cloud.example is plain http to another machine",
         ),
+        (
+            json!({"origin": "https://bank.example/login"}),
+            "origin: origin \"https://bank.example/login\" must be scheme://host[:port]",
+        ),
+        (
+            json!({"origin": "http://bank.example"}),
+            "origin http://bank.example is plain http to another machine",
+        ),
+        (
+            json!({"origin": "https://bank.example", "remember": {"name": "bank", "origin": "https://other.example"}}),
+            "origin https://bank.example and remember.origin https://other.example differ",
+        ),
         (json!({"timeout_ms": 999}), "timeout_ms 999 is out of range"),
         (
             json!({"client_request_id": ""}),
@@ -254,6 +266,8 @@ async fn user_secret_shows_a_secret_card() {
             reason: "Pour lire ton agenda.".into(),
             placeholder: Some("xxxx-xxxx".into()),
             url: Some("https://cloud.example/settings/security".into()),
+            // The origin that remember names is the one the card asks for.
+            origin: Some("https://cloud.example".into()),
             remember: Some(Remember {
                 name: "nextcloud".into(),
                 origin: "https://cloud.example".into(),
@@ -284,11 +298,12 @@ async fn user_secret_returns_a_reference_not_the_value() {
     assert!(value["result"]["expires_at"].is_string(), "{value}");
     assert_eq!(value["result"]["lifetime"], "1h", "{value}");
     assert_eq!(value["result"]["single_use"], true, "{value}");
+    // No origin was asked for, so no page can take it.
     assert!(
         value["next"]
             .as_str()
             .unwrap()
-            .contains("Pass secret_ref to browser_type"),
+            .contains("browser_type cannot type it"),
         "{value}"
     );
     let secret_ref = value["result"]["secret_ref"].as_str().unwrap();
@@ -305,6 +320,40 @@ async fn user_secret_returns_a_reference_not_the_value() {
             .expose_secret(),
         CANARY
     );
+}
+
+/// The origin is on the card, canonical, and travels with the secret kept in memory.
+#[tokio::test]
+async fn user_secret_binds_the_reference_to_its_origin() {
+    let mut bench = bench().await;
+    for (given, expected) in [
+        ("HTTPS://Bank.Example:443", "https://bank.example"),
+        ("http://127.0.0.1:8080", "http://127.0.0.1:8080"),
+    ] {
+        let call = bench.call(context(), with(json!({"origin": given})));
+        let (id, card, _) = bench.card().await;
+        assert!(
+            matches!(&card, Card::Secret { origin: Some(origin), remember: None, .. } if origin == expected),
+            "{card:?}"
+        );
+        bench
+            .requests
+            .answer(id, secret(CANARY, Keep::Day), ALIX)
+            .await
+            .unwrap();
+        let value = result(call).await;
+        let next = value["next"].as_str().unwrap();
+        assert!(
+            next.contains(&format!("into a password field on {expected}")),
+            "{next}"
+        );
+        let secret_ref = value["result"]["secret_ref"].as_str().unwrap();
+        let held = bench
+            .secrets
+            .reserve(secret_ref, &context().secret_scope())
+            .unwrap();
+        assert_eq!(held.origin(), Some(expected));
+    }
 }
 
 /// A reference given to one thread's agent is refused to another thread's, in its stream or in
@@ -434,7 +483,7 @@ async fn user_secret_says_how_long_it_lasts() {
     assert_eq!(value["result"]["single_use"], false, "{value}");
     let next = value["next"].as_str().unwrap();
     assert!(next.contains("usable more than once"), "{next}");
-    assert!(next.contains("Pass secret_ref to browser_type"), "{next}");
+    assert!(next.contains("browser_type cannot type it"), "{next}");
 
     let remember = json!({"remember": {"name": "nextcloud", "origin": "https://cloud.example"}});
     let call = bench.call(context(), with(remember));

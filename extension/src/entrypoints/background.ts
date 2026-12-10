@@ -20,6 +20,7 @@ import { handleRequest, type RequestDependencies } from "../requests.ts";
 import type { RunnerDependencies } from "../runner.ts";
 import { BADGE_COLOR, Signals } from "../signals.ts";
 import { Tabs } from "../tabs.ts";
+import { TypedSecrets } from "../typed_secrets.ts";
 
 const DEFAULT_NODE_URL = "http://127.0.0.1:8484";
 
@@ -32,13 +33,16 @@ export default defineBackground(() => {
   });
 
   const vault = new Vault((secrets) => void browser.storage.session.set({ secrets }));
-  const records = new RecordStore(vault);
+  // In memory only, as the vault: a background page that was stopped must not forget them.
+  const typed = new TypedSecrets((typedSecrets) => void browser.storage.session.set({ typedSecrets }));
+  const records = new RecordStore(vault, typed);
   const tabs = new Tabs();
   const ready = Promise.all([
     tabs.ready,
     clearRules(),
     gate.sync(),
     browser.storage.session.get("secrets").then((s) => vault.load((s["secrets"] as [string, string][]) ?? [])),
+    browser.storage.session.get("typedSecrets").then((s) => typed.load((s["typedSecrets"] as string[]) ?? [])),
   ]);
 
   const approvals = new Approvals((added) => {
@@ -92,7 +96,7 @@ export default defineBackground(() => {
         tabs,
         gate,
         runner,
-        redactSecret: (secret) => records.redactSecret(secret),
+        redactSecret: (secret) => typed.add(secret),
         allowScreenshots: async ({ id }) => {
           const allowed = await approvals.ask({
             id,
@@ -154,6 +158,7 @@ export default defineBackground(() => {
       await ready;
       return handleRequest(request, requestDependencies, signals);
     },
+    redact: (value) => typed.result(value),
     cancel: (id) => approvals.answer(id, "cancelled"),
     dropped: () => approvals.clear(),
     alive: () => void browser.runtime.getPlatformInfo(),

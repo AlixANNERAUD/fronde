@@ -1354,6 +1354,7 @@ async fn browser_type_secret_never_reaches_log() {
     let ask = json!({
         "label": "Mot de passe",
         "reason": "Pour se connecter.",
+        "origin": "https://bank.example",
         "timeout_ms": 5000,
     });
     let secret_call = tokio::spawn({
@@ -1429,6 +1430,7 @@ async fn browser_type_secret_never_reaches_log() {
     .unwrap();
     assert_eq!(wire["action"], "type");
     assert_eq!(wire["secret"], true);
+    assert_eq!(wire["origin"], "https://bank.example");
     assert_eq!(wire["text"], BROWSER_CANARY);
     send_text(
         &mut browser_socket,

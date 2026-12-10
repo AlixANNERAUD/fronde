@@ -37,7 +37,7 @@ export function SecretCard(props: CardProps<"secret">) {
         <p className="text-sm wrap-break-word text-muted-foreground">{card.label}</p>
       </CardContent>
       <ClosedFooter by={item.by}>
-        <Ended outcome={item.outcome} remember={card.remember} />
+        <Ended outcome={item.outcome} remember={card.remember} origin={card.origin} />
       </ClosedFooter>
     </Card>
   );
@@ -49,7 +49,7 @@ function OpenSecretCard({ item, card, open, send, header }: CardProps<"secret"> 
   const [invalid, setInvalid] = useState<string>();
   const [sent, setSent] = useState(false);
   const { id, refusal } = item;
-  const { remember } = card;
+  const { remember, origin } = card;
   const disabled = !open || (sent && refusal === undefined);
 
   const empty = () => {
@@ -90,11 +90,11 @@ function OpenSecretCard({ item, card, open, send, header }: CardProps<"secret"> 
             {card.label}
           </label>
           <SecretBox id={`r${id}-secret`} ref={box} placeholder={card.placeholder} disabled={disabled} />
-          <p className="text-sm wrap-break-word text-muted-foreground">{fate(keep, remember)}</p>
+          <p className="text-sm wrap-break-word text-muted-foreground">{fate(keep, remember, origin)}</p>
         </div>
         <fieldset className="flex min-w-0 flex-col gap-2" disabled={disabled}>
           <legend className="mb-2 text-sm font-medium">Durée de conservation</legend>
-          {lifetimes(remember).map((choice) => (
+          {lifetimes(remember, origin).map((choice) => (
             <label
               key={choice.keep}
               className="flex min-h-11 w-full items-center gap-3 rounded-md border p-3 has-checked:bg-primary/5"
@@ -132,10 +132,14 @@ function OpenSecretCard({ item, card, open, send, header }: CardProps<"secret"> 
 }
 
 /** The lifetimes the card offers: the sealed ones only where the asker offered to remember. */
-function lifetimes(remember: Remember | undefined): { keep: Keep; label: string; sealed: boolean }[] {
+function lifetimes(
+  remember: Remember | undefined,
+  origin: string | undefined,
+): { keep: Keep; label: string; sealed: boolean }[] {
+  const site = origin ? ` pour ${origin}` : "";
   const held = [
-    { keep: "conversation" as const, label: "Cette conversation, 1 h", sealed: false },
-    { keep: "day" as const, label: "Aujourd'hui, 24 h", sealed: false },
+    { keep: "conversation" as const, label: `Cette conversation, 1 h${site}`, sealed: false },
+    { keep: "day" as const, label: `Aujourd'hui, 24 h${site}`, sealed: false },
   ];
   if (!remember) return held;
   return [
@@ -146,12 +150,13 @@ function lifetimes(remember: Remember | undefined): { keep: Keep; label: string;
 }
 
 /** What happens to the secret with the lifetime picked. */
-function fate(keep: Keep, remember: Remember | undefined): string {
+function fate(keep: Keep, remember: Remember | undefined, origin: string | undefined): string {
+  const site = origin ? `, saisi seulement sur ${origin}` : "";
   if (keep === "day") {
-    return "Pour cette conversation seulement, pendant 24 h, jamais montré à l'agent.";
+    return `Pour cette conversation seulement, pendant 24 h${site}, jamais montré à l'agent.`;
   }
   if (!remember || keep === "conversation") {
-    return "Pour cette conversation seulement, utilisable une fois, jamais montré à l'agent.";
+    return `Pour cette conversation seulement, utilisable une fois${site}, jamais montré à l'agent.`;
   }
   const sealed = `Scellé sous le nom « ${remember.name} », envoyé seulement à ${remember.origin}`;
   return keep === "month" ? `${sealed}, effacé après 30 jours.` : `${sealed}.`;
@@ -165,14 +170,27 @@ const KEY_PLACES: Record<KeyPlace, string> = {
 };
 
 /** How a secret card ended. Never the secret. */
-function Ended({ outcome, remember }: { outcome: Outcome; remember: Remember | undefined }) {
+function Ended({
+  outcome,
+  remember,
+  origin,
+}: {
+  outcome: Outcome;
+  remember: Remember | undefined;
+  origin: string | undefined;
+}) {
+  const site = origin ? ` pour ${origin}` : "";
   switch (outcome.type) {
     case "saved":
       if (outcome.kept === "conversation") {
-        return <WideBadge>Enregistré, jamais montré à l'agent</WideBadge>;
+        return <WideBadge>Enregistré{site}, jamais montré à l'agent</WideBadge>;
       }
       if (outcome.kept === "day") {
-        return <WideBadge>Enregistré pour 24 h, jamais montré à l'agent</WideBadge>;
+        return (
+          <WideBadge>
+            Enregistré{site} pour 24 h, jamais montré à l'agent
+          </WideBadge>
+        );
       }
       return (
         <>

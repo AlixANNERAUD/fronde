@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Connection, type ConnectionDependencies, PING_MS, type Socket } from "../src/connection.ts";
 import { type Credentials, RequestError } from "../src/protocol.ts";
+import { TypedSecrets } from "../src/typed_secrets.ts";
 
 class FakeSocket implements Socket {
   sent: Record<string, unknown>[] = [];
@@ -31,7 +32,7 @@ class FakeSocket implements Socket {
 
 const device = { name: "test", browser: "chrome" as const, extension_version: "0.1.0" };
 
-function setup(credentials?: Credentials) {
+function setup(credentials?: Credentials, typed = new TypedSecrets()) {
   const sockets: FakeSocket[] = [];
   let stored = credentials;
   const dependencies: ConnectionDependencies = {
@@ -48,6 +49,7 @@ function setup(credentials?: Credentials) {
     }),
     device: async () => device,
     handle: vi.fn(async () => ({ done: true })),
+    redact: (value) => typed.result(value),
     cancel: vi.fn(),
     dropped: vi.fn(),
     alive: vi.fn(),
@@ -59,8 +61,8 @@ function setup(credentials?: Credentials) {
 
 const credentials = { device_id: "d1", device_token: "secret" };
 
-async function connected() {
-  const run = setup(credentials);
+async function connected(typed?: TypedSecrets) {
+  const run = setup(credentials, typed);
   await run.connection.start();
   run.socket().onopen!();
   await run.socket().receive({ type: "welcome" });

@@ -541,6 +541,7 @@ fn answers() -> Vec<(Card, Response)> {
         reason: "Pour lire ton agenda.".into(),
         placeholder: None,
         url: None,
+        origin: None,
         remember: remember.then(|| Remember {
             name: "agenda".into(),
             origin: "https://example.org".into(),

@@ -9,6 +9,7 @@ use fronde_db::secrets::{self, SOURCES};
 use fronde_entity::secrets as rows;
 use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
 use secrecy::{ExposeSecret as _, SecretString};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 const ORIGIN: &str = "https://cloud.example";
@@ -319,7 +320,7 @@ async fn a_database_from_before_expiries() {
 }
 
 #[tokio::test]
-async fn reserve_consumes_only_on_success_and_blocks_concurrent_use() {
+async fn reserve_consumes_only_a_sent_secret_and_blocks_concurrent_use() {
     let bench = bench().await;
     let Kept::Memory { reference, .. } = bench.put(None, Lifetime::Once).await.unwrap() else {
         panic!("expected in-memory secret");
@@ -333,10 +334,16 @@ async fn reserve_consumes_only_on_success_and_blocks_concurrent_use() {
     assert!(bench.store.take(ref_str, &scope()).is_err());
     drop(first);
 
-    // After release, it can be reserved again and consumed on success.
+    // A target that proves it did not use a sent value leaves it.
+    let unused = bench.store.reserve(ref_str, &scope()).unwrap();
+    unused.sent().store(true, Ordering::Release);
+    unused.release();
+
+    // After release, it can be reserved again, and a sent one is consumed by the drop.
     let second = bench.store.reserve(ref_str, &scope()).unwrap();
     assert_eq!(second.value().expose_secret(), CANARY);
-    second.consume();
+    second.sent().store(true, Ordering::Release);
+    drop(second);
     assert!(bench.store.reserve(ref_str, &scope()).is_err());
     assert!(bench.store.take(ref_str, &scope()).is_err());
 
@@ -353,8 +360,9 @@ async fn reserve_consumes_only_on_success_and_blocks_concurrent_use() {
     let b = bench.store.reserve(day_ref, &scope()).unwrap();
     assert_eq!(a.value().expose_secret(), CANARY);
     assert_eq!(b.value().expose_secret(), CANARY);
-    a.consume();
-    b.consume();
+    a.sent().store(true, Ordering::Release);
+    drop(a);
+    drop(b);
     assert_eq!(
         bench.store.take(day_ref, &scope()).unwrap().expose_secret(),
         CANARY

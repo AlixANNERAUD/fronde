@@ -16,7 +16,7 @@ use secrecy::ExposeSecret as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub(crate) const APPROVAL_TIME: Duration = Duration::from_secs(600);
@@ -228,13 +228,31 @@ arguments!(Type {
     selector: Option<String>,
     /// Plain text to type. Give either text or secret_ref, not both.
     text: Option<String>,
-    /// Secret reference from user_secret (sr_...). Accepted only on a password input, text input, or textarea.
+    /// Secret reference from user_secret (sr_...), asked with the origin of this tab. Accepted only on <input type="password">.
     secret_ref: Option<String>,
     submit: Option<bool>,
 });
 arguments!(Wait { tab: u64, selector: Option<String>, text: Option<String>, timeout_ms: Option<u32> });
 arguments!(Download { tab: u64, url: Option<String>, r#ref: Option<String>, selector: Option<String>, timeout_ms: Option<u32> });
 arguments!(Record { tab: Option<u64>, after: Option<u64>, limit: Option<u32> });
+
+/// Whether the extension's answer proves that a `type` command changed nothing in the page. Any
+/// other end (a timeout, a lost connection, `failed`) may follow the typing.
+fn types_nothing(error: &Failure) -> bool {
+    match error {
+        Failure::OriginNotPermitted(_) => true,
+        Failure::Rejected { code, .. } => matches!(
+            code.as_str(),
+            "no_such_element"
+                | "no_such_tab"
+                | "paused"
+                | "invalid_request"
+                | "unsupported"
+                | "tab_moved"
+        ),
+        _ => false,
+    }
+}
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -314,7 +332,7 @@ impl Browser {
                 let threads = hub.threads.clone();
                 typed_tool_with_context(
                     "browser_type",
-                    "Replace the text in a field in a Fronde tab. Give text, or secret_ref from user_secret for a password or text field.",
+                    "Replace the text in a field in a Fronde tab. Give text, or secret_ref from user_secret for a password field only.",
                     true,
                     move |context, args: Type| {
                         let browser = browser.clone();
@@ -394,9 +412,9 @@ impl Browser {
             Ok(connection) => connection,
             Err(error) => return self.unavailable(&context.topic, error).await,
         };
-        match self.dispatch(&connection, context, request).await {
-            Ok(output) | Err(output) => output,
-        }
+        self.dispatch(&connection, context, request, Arc::default())
+            .await
+            .0
     }
 
     async fn type_action(
@@ -433,11 +451,17 @@ impl Browser {
                 return ToolOutput::error("Give either text or secret_ref.");
             }
         };
-        if let (Caller::Thread(thread), Some(threads)) = (&context.caller, threads)
-            && threads.is_wake_turn(*thread).await
-        {
+        // A thread's agent must prove that it calls from a turn that may use a secret.
+        let allowed = match (&context.caller, threads) {
+            (Caller::Thread(thread), Some(threads)) => {
+                threads.is_owner_turn(*thread, context.turn).await
+            }
+            (Caller::Thread(_), None) => false,
+            _ => true,
+        };
+        if !allowed {
             return ToolOutput::error(
-                "this turn was started by a sub-agent's result (or by a turn that was), not by the user: it cannot use a secret_ref; end your turn saying what you need, and use it in the turn the user's next message starts",
+                "a secret_ref works only in a running turn that no sub-agent's result and no background review started; end your turn saying what you need, and use it in the turn the user's next message starts",
             );
         }
         let connection = match self.connection(args.device.as_deref()).await {
@@ -456,12 +480,18 @@ impl Browser {
             Ok(reserved) => reserved,
             Err(error) => return ToolOutput::error(error.to_string()),
         };
+        let Some(origin) = reserved.origin() else {
+            return ToolOutput::error(
+                "this secret_ref names no origin, so it cannot be typed in a page: ask the user again with user_secret and origin set to the origin of the tab, such as \"https://bank.example\"",
+            );
+        };
         let mut request = json!({
             "type": "page",
             "action": "type",
             "tab": args.tab,
             "text": reserved.value().expose_secret(),
             "secret": true,
+            "origin": origin,
         });
         if let Some(reference) = args.r#ref {
             request["ref"] = json!(reference);
@@ -472,22 +502,25 @@ impl Browser {
         if let Some(submit) = args.submit {
             request["submit"] = json!(submit);
         }
-        match self.dispatch(&connection, context, request).await {
-            Ok(output) => {
-                reserved.consume();
-                output
-            }
-            // A refusal or failure releases the reservation without consuming a single-use secret.
-            Err(output) => output,
+        // Dropping `reserved` once the command went out consumes a single-use secret, whatever
+        // happens to this call: only the extension can prove that nothing was typed.
+        let sent = reserved.sent();
+        let (output, typed_nothing) = self.dispatch(&connection, context, request, sent).await;
+        if typed_nothing {
+            reserved.release();
         }
+        output
     }
 
+    /// Sends `request` to the extension. With the output goes whether the extension proved that
+    /// it typed nothing.
     async fn dispatch(
         &self,
         connection: &Connection,
         context: &CallContext,
         request: Value,
-    ) -> Result<ToolOutput, ToolOutput> {
+        dispatched: Arc<AtomicBool>,
+    ) -> (ToolOutput, bool) {
         let requested = Duration::from_millis(request["timeout_ms"].as_u64().unwrap_or(30_000));
         let wait = match request["action"].as_str() {
             Some("screenshot") => APPROVAL_TIME,
@@ -498,7 +531,6 @@ impl Browser {
         let file = matches!(request["action"].as_str(), Some("screenshot" | "download"));
         let writes = request["action"] == "click"
             || (request["action"] == "type" && request["submit"] == true);
-        let dispatched = Arc::default();
         let result = tokio::select! {
             result = async {
                 if matches!(request["action"].as_str(), Some("open" | "navigate")) {
@@ -528,24 +560,26 @@ impl Browser {
                     .as_object_mut()
                     .and_then(|fields| fields.remove("body"))
                 else {
-                    return Err(ToolOutput::error(Failure::Invalid.hint()));
+                    return (ToolOutput::error(Failure::Invalid.hint()), false);
                 };
                 let mut output = ToolOutput::ok(value);
                 output.binary_body = Some(body.into_boxed_str());
-                Ok(output)
+                (output, false)
             }
-            Ok(value) => Ok(ToolOutput::ok(value)),
+            Ok(value) => (ToolOutput::ok(value), false),
             Err(error)
                 if writes
                     && dispatched.load(Ordering::Relaxed)
                     && (matches!(error, Failure::Disconnected | Failure::Timeout)
                         || matches!(&error, Failure::Rejected { code, .. } if code == "timeout")) =>
             {
-                Err(ToolOutput::error(
-                    Failure::WriteOutcomeUnknown(Box::new(error)).hint(),
-                ))
+                let hint = Failure::WriteOutcomeUnknown(Box::new(error)).hint();
+                (ToolOutput::error(hint), false)
             }
-            Err(error) => Err(ToolOutput::error(error.hint())),
+            Err(error) => {
+                let typed_nothing = types_nothing(&error);
+                (ToolOutput::error(error.hint()), typed_nothing)
+            }
         }
     }
 

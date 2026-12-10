@@ -1497,6 +1497,18 @@ impl Assistant {
         )
     }
 
+    /// Whether `turn` is the running turn, not ending, and follows no sub-agent result or
+    /// background review: the only turn in which a secret may be used, as [`Self::ask_during`]
+    /// asks one only then.
+    pub async fn is_owner_turn(&self, turn: Option<u64>) -> bool {
+        let current = self.turn.lock().await;
+        turn.is_some()
+            && running(current.as_ref()) == turn
+            && !current
+                .as_ref()
+                .is_some_and(|turn| turn.woken_by.is_some() || turn.proposal_review)
+    }
+
     /// Opens `ask`, a request this thread's agent makes through the hub during its turn
     /// [`Ask::turn`], and shows its card while that turn still runs, as the agent's own cards
     /// are: a turn that ends or is stopped meanwhile waits for the card and cancels it with its
@@ -1518,7 +1530,7 @@ impl Assistant {
             return Ok(None);
         }
         // A secret kept "for this conversation" would go to a turn the owner did not start.
-        // The first tool that takes a `secret_ref` must refuse it in such a turn too: a
+        // A tool that takes a `secret_ref` refuses it in such a turn too (`is_owner_turn`): a
         // reference given earlier in the conversation still works there. A form's secret
         // fields count.
         let woken = turn
@@ -2085,6 +2097,7 @@ impl Assistant {
                 body: None,
             },
             Challenge::Paste(url) => Card::Secret {
+                origin: None,
                 label: "Code d'autorisation".into(),
                 reason: format!(
                     "Connecter le compte {} « {account} ». Ouvre la page, connecte-toi et colle le code d'autorisation.",

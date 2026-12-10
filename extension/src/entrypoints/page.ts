@@ -39,8 +39,13 @@ function visible(element: Element): boolean {
   return box.width > 0 || box.height > 0 || element.children.length > 0;
 }
 
+/** `…` shows a cut. It also lets the background hide the start of a secret left there. */
+function cut(text: string): string {
+  return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+}
+
 function clean(text: string | null | undefined): string {
-  return (text ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  return cut((text ?? "").replace(/\s+/g, " ").trim());
 }
 
 function role(element: Element): string {
@@ -78,7 +83,7 @@ function name(element: Element): string {
 function state(element: Element): string {
   const input = element as HTMLInputElement;
   const parts: string[] = [];
-  if (element.tagName === "A") parts.push(`href=${JSON.stringify((element as HTMLAnchorElement).href.slice(0, 200))}`);
+  if (element.tagName === "A") parts.push(`href=${JSON.stringify(cut((element as HTMLAnchorElement).href))}`);
   if (element.tagName === "INPUT") {
     parts.push(`type=${input.type}`);
     if (input.type === "checkbox" || input.type === "radio") parts.push(input.checked ? "checked" : "unchecked");
@@ -167,24 +172,26 @@ function find(command: { ref?: string; selector?: string }): Element | PageOutco
   };
 }
 
+/** Only a password input: a screenshot shows what any other field holds. */
 function isSecretTarget(element: Element): boolean {
-  if (element instanceof HTMLInputElement) {
-    return element.type === "password" || element.type === "text";
-  }
-  return element instanceof HTMLTextAreaElement;
+  return element instanceof HTMLInputElement && element.type === "password";
 }
 
+const NOT_A_PASSWORD: PageOutcome = {
+  ok: false,
+  code: "invalid_request",
+  message:
+    'A secret can only be typed into a password input (<input type="password">): screenshots show what other ' +
+    "fields hold. Take a snapshot and pick the field with type=password.",
+};
+
 function type(element: Element, text: string, submit: boolean, secret = false): PageOutcome {
-  if (secret && !isSecretTarget(element)) {
-    return {
-      ok: false,
-      code: "invalid_request",
-      message: "A secret can only be typed into a password input, a text input, or a textarea.",
-    };
-  }
+  if (secret && !isSecretTarget(element)) return NOT_A_PASSWORD;
   element.scrollIntoView({ block: "center" });
   const target = element as HTMLInputElement;
   target.focus();
+  // The page can show the password as text when the field takes the focus.
+  if (secret && !isSecretTarget(element)) return NOT_A_PASSWORD;
   if (element instanceof HTMLSelectElement) {
     const option = [...element.options].find((o) => o.value === text || clean(o.text) === clean(text));
     if (!option) return { ok: false, code: "no_such_element", message: `The list has no option "${text}".` };

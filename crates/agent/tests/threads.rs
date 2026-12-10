@@ -2797,6 +2797,7 @@ fn secret_ask(assistant: &Assistant, turn: Option<u64>) -> Ask {
             reason: "Pour l'agenda.".into(),
             placeholder: None,
             url: None,
+            origin: None,
             remember: None,
         },
         ..ask(assistant.topic())

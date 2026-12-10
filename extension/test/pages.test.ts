@@ -53,7 +53,7 @@ describe("page driving", () => {
 
     // The tab navigated after the check.
     vi.stubGlobal("location", { origin: "https://other.example" });
-    await expect(click()).rejects.toMatchObject({ code: "failed" });
+    await expect(click()).rejects.toMatchObject({ code: "tab_moved" });
     expect(browser.page).toHaveBeenCalledOnce();
   });
 
@@ -112,10 +112,10 @@ describe("page driving", () => {
     vi.stubGlobal("location", { origin: bank });
     await expect(
       runPage(
-        { type: "page", id: "1", action: "type", tab: 1, selector: "input", text: "top-secret", secret: true },
+        { type: "page", id: "1", action: "type", tab: 1, selector: "input", text: "top-secret", secret: true, origin: bank },
         movedDependencies,
       ),
-    ).rejects.toMatchObject({ code: "failed" });
+    ).rejects.toMatchObject({ code: "tab_moved" });
     expect(browser.page).not.toHaveBeenCalled();
     expect(redactSecret).not.toHaveBeenCalled();
 
@@ -132,14 +132,34 @@ describe("page driving", () => {
     } as unknown as PageDependencies;
     await expect(
       runPage(
-        { type: "page", id: "1", action: "type", tab: 1, selector: "input", text: "top-secret", secret: true },
+        { type: "page", id: "1", action: "type", tab: 1, selector: "input", text: "top-secret", secret: true, origin: bank },
         steadyDependencies,
       ),
-    ).rejects.toMatchObject({ code: "failed" });
+    ).rejects.toMatchObject({ code: "tab_moved" });
     expect(browser.page).not.toHaveBeenCalled();
   });
 
-  test("secret typing accepts password, text, and textarea fields, refuses others, and masks snapshots", () => {
+  test("types a secret only on the origin that it was asked for", async () => {
+    browser.page.mockClear();
+    vi.stubGlobal("location", { origin: bank });
+    const redactSecret = vi.fn();
+    const request = { type: "page", id: "1", action: "type", tab: 1, selector: "input", text: "top-secret", secret: true } as const;
+    const secretDependencies = { ...dependencies, redactSecret };
+
+    await expect(runPage({ ...request, origin: "https://other.example" }, secretDependencies)).rejects.toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining(`origin "${bank}"`),
+    });
+    await expect(runPage(request, secretDependencies)).rejects.toMatchObject({ code: "invalid_request" });
+    expect(browser.page).not.toHaveBeenCalled();
+    expect(redactSecret).not.toHaveBeenCalled();
+
+    await expect(runPage({ ...request, origin: bank }, secretDependencies)).resolves.toEqual({});
+    expect(redactSecret).toHaveBeenCalledWith("top-secret");
+    expect(browser.page).toHaveBeenCalledOnce();
+  });
+
+  test("secret typing accepts password fields only and masks snapshots", () => {
     class StubNode {
       static TEXT_NODE = 3;
     }
@@ -268,34 +288,35 @@ describe("page driving", () => {
       frondePage: (command: Record<string, unknown>) => { ok: boolean; code?: string; message?: string; value?: Record<string, unknown> };
     }).frondePage;
 
-    // Non-password, non-text elements are refused without modifying them.
-    for (const selector of ["#email", "#chk", "#sub", "#sel", "#ed", "#btn"]) {
+    // Every other element is refused without modifying it: a screenshot would show its value.
+    for (const selector of ["#tok", "#key", "#email", "#chk", "#sub", "#sel", "#ed", "#btn"]) {
       const outcome = frondePage({ action: "type", selector, text: "secret-val", secret: true });
       expect(outcome.ok, selector).toBe(false);
       expect(outcome.code).toBe("invalid_request");
-      expect(outcome.message).toContain("password input, a text input, or a textarea");
+      expect(outcome.message).toContain('<input type="password">');
     }
+    expect(textInput._value).toBe("");
+    expect(textarea._value).toBe("");
     expect(emailInput._value).toBe("");
     expect(select.value).toBe("");
 
-    // Password input, text input, and textarea accept secrets.
+    // A page that shows the password as text when the field takes the focus gets nothing.
+    pwInput.focus = () => (pwInput.type = "text");
+    expect(frondePage({ action: "type", selector: "#pw", text: "pw-secret", secret: true }).ok).toBe(false);
+    expect(pwInput._value).toBe("");
+    pwInput.focus = () => undefined;
+    pwInput.type = "password";
+
     expect(frondePage({ action: "type", selector: "#pw", text: "pw-secret", secret: true }).ok).toBe(true);
     expect(pwInput._value).toBe("pw-secret");
-    expect(frondePage({ action: "type", selector: "#tok", text: "tok-secret", secret: true }).ok).toBe(true);
-    expect(textInput._value).toBe("tok-secret");
-    expect(frondePage({ action: "type", selector: "#key", text: "key-secret", secret: true }).ok).toBe(true);
-    expect(textarea._value).toBe("key-secret");
 
-    // Accessibility snapshot masks all three and never leaks any secret value.
+    // The page can show the field as text afterwards: the snapshot still masks it.
+    pwInput.type = "text";
     const snap = frondePage({ action: "snapshot", mode: "accessibility" });
     expect(snap.ok).toBe(true);
     const content = String(snap.value?.["content"]);
     expect(content).not.toContain("pw-secret");
-    expect(content).not.toContain("tok-secret");
-    expect(content).not.toContain("key-secret");
-    expect(content).toContain('"Password" type=password value="***"');
-    expect(content).toContain('"API Token" type=text value="***"');
-    expect(content).toContain('"Recovery Key" value="***"');
+    expect(content).toContain('"Password" type=text value="***"');
 
     // Restore mocked global frondePage for other tests.
     (globalThis as unknown as { frondePage: unknown }).frondePage = browser.page;

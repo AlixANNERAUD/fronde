@@ -43,7 +43,7 @@ Each tab that the extension opened shows its state, and you can pause it. See
 | --- | --- | --- |
 | `storage.local` | Node address, device identifier and token, allowed origins | Until unpaired |
 | `storage.local` | The corner of the state pill | Until the extension is removed |
-| `storage.session` | Owned tabs and their pause, the secret values behind placeholders | Until the browser closes |
+| `storage.session` | Owned tabs and their pause, the secret values behind placeholders, the secrets that `browser_type` typed | Until the browser closes |
 | Memory | The network record (last 500 requests, at most 16 Mi characters) | Until the browser stops the extension |
 
 ## Checks in Firefox and Zen
@@ -101,6 +101,9 @@ To check them, from the root of the repository:
 - One node at a time.
 - A gateway request and a response body are at most 8 MiB.
 - Cookies of private windows and of Firefox containers are not used.
-- A secret that has an unusual name stays visible in the network record.
+- A secret that has an unusual name stays visible in the network record. A secret that
+  `browser_type` typed from a `secret_ref` is replaced in every result, whatever its name. See
+  [Secrets typed in a web page](../explanation/security.md#secrets-typed-in-a-web-page) for what
+  this does not cover.
 - Responses of page loads, form posts, workers and WebSockets are not recorded.
 - Page driving reaches the top frame of a page only.

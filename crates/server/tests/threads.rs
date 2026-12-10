@@ -3028,6 +3028,91 @@ async fn a_wake_turn_asks_no_secret_and_names_its_sub_agent() {
     bench.gate.notify_waiters();
 }
 
+/// `browser_type` with a `secret_ref` goes past the turn check only in a running turn that no
+/// sub-agent's result started, as the real threads tell it: not between turns (a command left in
+/// the background calls then), not in a wake's turn.
+#[tokio::test]
+async fn a_secret_ref_is_typed_only_in_a_turn_the_owner_started() {
+    let quick = FakeScript {
+        updates: vec![text_chunk("Fait.")],
+        ..FakeScript::default()
+    };
+    let bench = limited(Some(quick), fronde_agent::threads::Limits::default()).await;
+    let token = bench.start(ThreadId::MAIN).await;
+    let main = bench.client(&token, "claude-code", &[]).await;
+    let typing = json!({"arguments": {"name": "browser_type", "arguments":
+        {"tab": 1, "selector": "#pw", "secret_ref": "sr_AAAAAAAAAAAAAAAAAAAAAA"}}});
+    let refused_for_the_turn = |answer: &Value| {
+        answer["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("works only in a running turn"))
+    };
+
+    // The owner's turn: the call goes on to the browser, of which there is none.
+    let answer = call(&main, "use_tool", typing.clone()).await;
+    assert!(!refused_for_the_turn(&answer), "{answer}");
+    assert!(
+        answer["error"].as_str().unwrap().contains("browser"),
+        "{answer}"
+    );
+
+    let child = start_child(&main, TASK).await;
+    until_idle(&*bench.assistant(child).await).await;
+    let main_assistant = bench.assistant(ThreadId::MAIN).await;
+    until_woken(&bench, ThreadId::MAIN, child).await;
+    // `until_woken` may have let the wake's turn end: no turn runs, and the token still works.
+    timeout(WAIT, async {
+        while main_assistant.current_turn().await.is_some() {
+            bench.gate.notify_waiters();
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the turns never ended");
+    let answer = call(&main, "use_tool", typing.clone()).await;
+    assert!(refused_for_the_turn(&answer), "no running turn: {answer}");
+
+    // A second sub-agent's result starts a wake's turn, held open. The thread's agent process
+    // serves its turns one after the other, with one token.
+    main_assistant.send("Encore".into()).await;
+    timeout(WAIT, async {
+        while main_assistant.current_turn().await.is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the owner's second turn never started");
+    let child = start_child(&main, "Mesure la fenêtre.").await;
+    until_idle(&*bench.assistant(child).await).await;
+    let before = main_assistant.log().last_seq();
+    timeout(WAIT, async {
+        loop {
+            let entries = main_assistant.log().since(before);
+            let woken = entries
+                .iter()
+                .position(|entry| matches!(entry.event, Event::Woken { .. }));
+            match woken {
+                Some(woken)
+                    if entries[woken..]
+                        .iter()
+                        .any(|entry| matches!(entry.event, Event::Assistant { .. })) =>
+                {
+                    return;
+                }
+                Some(_) => {}
+                None => bench.gate.notify_waiters(),
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the wake turn never started");
+    assert!(main_assistant.current_turn().await.is_some());
+    let answer = call(&main, "use_tool", typing).await;
+    assert!(refused_for_the_turn(&answer), "a wake's turn: {answer}");
+    bench.gate.notify_waiters();
+}
+
 /// Both guarded windows read, the 5-hour one at `session` and the weekly one at `weekly`,
 /// resetting at `resets_at`.
 fn reading(

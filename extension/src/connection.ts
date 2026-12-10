@@ -41,6 +41,8 @@ export interface ConnectionDependencies {
   forget(): Promise<void>;
   device(): Promise<Device>;
   handle(request: NodeRequest, signals: RequestSignals): Promise<unknown>;
+  /** Hides the typed secrets in what goes to the node. Every result passes through it. */
+  redact(value: unknown): unknown;
   cancel(id: string): void;
   /** The connection dropped: requests that wait for the person are discarded. */
   dropped(): void;
@@ -263,6 +265,16 @@ export class Connection {
   }
 
   private send(message: ExtensionMessage): void {
+    // The one place where results are serialized: nothing a page showed leaves around it.
+    if (message.type === "result") {
+      const { redact } = this.dependencies;
+      if (message.ok) message = { ...message, value: redact(message.value) };
+      else {
+        // The code is the extension's own word, and the node acts on it.
+        const { code, ...shown } = message.error;
+        message = { ...message, error: { code, ...(redact(shown) as typeof shown) } };
+      }
+    }
     let frame = JSON.stringify(message);
     if (message.type === "result" && frame.length > MAX_FRAME_BYTES / 2) {
       // Characters can take several bytes: measure the long frames.

@@ -8,6 +8,7 @@ import {
   type PageReport,
   RecordStore,
 } from "../src/records.ts";
+import { TypedSecrets } from "../src/typed_secrets.ts";
 
 const origin = "https://api.example";
 const url = `${origin}/v1/accounts?access_token=s3cret`;
@@ -129,9 +130,10 @@ describe("network record", () => {
 
   test("redacts typed secrets in URLs, headers, and bodies without keeping them in the vault", () => {
     const vault = new Vault();
-    const store = new RecordStore(vault);
+    const secrets = new TypedSecrets();
+    const store = new RecordStore(vault, secrets);
     const typed = "typed-secret value&1";
-    store.redactSecret(typed);
+    secrets.add(typed);
     store.begin("1", 1, "POST", `${origin}/login?q=${encodeURIComponent(typed)}`, `passphrase=${new URLSearchParams([["k", typed]]).toString().slice(2)}`);
     store.requestHeaders("1", [["x-auth-custom", typed]]);
     store.response("1", 200, [["x-echo", typed]]);

@@ -1099,10 +1099,12 @@ impl fronde_hub::threads::ThreadControl for WakeThreadControl {
         false
     }
 
-    async fn is_wake_turn(&self, _: ThreadId) -> bool {
-        self.woken.load(Ordering::Relaxed)
+    async fn is_owner_turn(&self, _: ThreadId, turn: Option<u64>) -> bool {
+        turn.is_some() && !self.woken.load(Ordering::Relaxed)
     }
 }
+
+const BANK: &str = "https://bank.example";
 
 struct SecretBrowserBench {
     _directory: tempfile::TempDir,
@@ -1210,6 +1212,7 @@ master_key = { file = "master.key" }
         }
     }
 
+    /// A secret held in memory for `context`, asked for [`BANK`].
     async fn put_secret(
         &self,
         context: &CallContext,
@@ -1229,7 +1232,34 @@ master_key = { file = "master.key" }
         else {
             panic!("expected in-memory secret");
         };
+        self.secrets.bind_origin(reference.as_str(), BANK);
         reference.as_str().to_owned()
+    }
+
+    /// Calls `browser_type` with the secret `reference` and returns the frame the extension gets.
+    async fn dispatched(
+        &self,
+        socket: &mut FakeBrowser,
+        context: &CallContext,
+        reference: &str,
+    ) -> (
+        tokio::task::JoinHandle<fronde_hub::tools::ToolOutput>,
+        Value,
+    ) {
+        let call = self.call_type(
+            context.clone(),
+            json!({"tab": 42, "selector": "#pw", "secret_ref": reference}),
+        );
+        let wire = read_frame(socket).await;
+        assert_eq!(wire["secret"], true);
+        (call, wire)
+    }
+
+    /// Whether `reference` still gives its value to `context`; asking does not use it.
+    fn still_held(&self, context: &CallContext, reference: &str) -> bool {
+        self.secrets
+            .reserve(reference, &context.secret_scope())
+            .is_ok()
     }
 
     fn call_type(
@@ -1267,6 +1297,7 @@ async fn browser_type_types_secret_ref_once_without_returning_it() {
     assert_eq!(wire["ref"], "e1");
     assert_eq!(wire["text"], SECRET);
     assert_eq!(wire["secret"], true);
+    assert_eq!(wire["origin"], BANK);
     assert_eq!(wire["submit"], true);
     assert!(wire.get("secret_ref").is_none(), "{wire}");
 
@@ -1298,7 +1329,7 @@ async fn browser_type_types_secret_ref_once_without_returning_it() {
 }
 
 #[tokio::test]
-async fn browser_type_keeps_secret_ref_on_refusal_and_wake_turn() {
+async fn browser_type_keeps_secret_ref_when_nothing_was_typed() {
     use fronde_db::secret_store::Lifetime;
 
     const SECRET: &str = "canary-refusal-secret-3c91d0";
@@ -1343,26 +1374,43 @@ async fn browser_type_keeps_secret_ref_on_refusal_and_wake_turn() {
     assert!(
         wake_refused
             .to_text()
-            .contains("started by a sub-agent's result"),
+            .contains("works only in a running turn"),
         "{}",
         wake_refused.to_text()
     );
     bench.woken.store(false, Ordering::Relaxed);
+
+    // So does a call that comes outside any turn, as from a command left in the background.
+    let idle = CallContext {
+        turn: None,
+        ..context.clone()
+    };
+    let idle_refused = bench
+        .call_type(
+            idle,
+            json!({"tab": 42, "selector": "#pw", "secret_ref": secret_ref}),
+        )
+        .await
+        .unwrap();
+    assert!(
+        idle_refused
+            .to_text()
+            .contains("works only in a running turn"),
+        "{}",
+        idle_refused.to_text()
+    );
 
     // Extension refusals before typing do not consume the single-use reference.
     for error in [
         json!({"code": "no_such_element", "message": "No element e1"}),
         json!({"code": "paused"}),
         json!({"code": "origin_not_permitted", "origin": "https://other.example"}),
-        json!({"code": "invalid_request", "message": "A secret can only be typed into a password input, a text input, or a textarea."}),
-        json!({"code": "failed", "message": "The tab left https://bank.example: take a new snapshot, then try again."}),
+        json!({"code": "no_such_tab"}),
+        json!({"code": "unsupported"}),
+        json!({"code": "invalid_request", "message": "This secret is for https://bank.example, but the tab is on https://other.example."}),
+        json!({"code": "tab_moved", "message": "The tab left https://bank.example: take a new snapshot, then try again."}),
     ] {
-        let call = bench.call_type(
-            context.clone(),
-            json!({"tab": 42, "selector": "#pw", "secret_ref": secret_ref}),
-        );
-        let wire = read_frame(&mut socket).await;
-        assert_eq!(wire["secret"], true);
+        let (call, wire) = bench.dispatched(&mut socket, &context, &secret_ref).await;
         write_frame(
             &mut socket,
             json!({"type": "result", "id": wire["id"], "ok": false, "error": error}),
@@ -1386,6 +1434,115 @@ async fn browser_type_keeps_secret_ref_on_refusal_and_wake_turn() {
     )
     .await;
     assert!(!call.await.unwrap().is_error);
+    bench.server.abort();
+}
+
+#[tokio::test]
+async fn browser_type_consumes_a_dispatched_secret() {
+    use fronde_db::secret_store::Lifetime;
+
+    const SECRET: &str = "canary-dispatched-secret-7b21f6";
+    let bench = SecretBrowserBench::start().await;
+    let mut socket = bench.pair().await;
+    let context = SecretBrowserBench::context(Caller::Thread(ThreadId::MAIN), "conversation");
+    let put = || bench.put_secret(&context, SECRET, Lifetime::Once);
+
+    // The extension answers with an end that may follow the typing.
+    for code in ["failed", "timeout", "declined"] {
+        let reference = put().await;
+        let (call, wire) = bench.dispatched(&mut socket, &context, &reference).await;
+        assert!(!bench.still_held(&context, &reference), "in use");
+        write_frame(
+            &mut socket,
+            json!({"type": "result", "id": wire["id"], "ok": false, "error": {"code": code}}),
+        )
+        .await;
+        assert!(call.await.unwrap().is_error);
+        assert!(!bench.still_held(&context, &reference), "{code}");
+    }
+
+    // The caller gives the call up.
+    let reference = put().await;
+    let cancelled = CallContext {
+        cancelled: tokio_util::sync::CancellationToken::new(),
+        ..context.clone()
+    };
+    let (call, _) = bench.dispatched(&mut socket, &cancelled, &reference).await;
+    cancelled.cancelled.cancel();
+    assert!(call.await.unwrap().is_error);
+    assert!(!bench.still_held(&context, &reference), "cancelled");
+    assert_eq!(read_frame(&mut socket).await["type"], "cancel");
+
+    // The call is dropped without an answer.
+    let reference = put().await;
+    let (call, _) = bench.dispatched(&mut socket, &context, &reference).await;
+    call.abort();
+    assert!(call.await.unwrap_err().is_cancelled());
+    assert!(!bench.still_held(&context, &reference), "dropped");
+    assert_eq!(read_frame(&mut socket).await["type"], "cancel");
+
+    // The browser goes away.
+    let reference = put().await;
+    let (call, _) = bench.dispatched(&mut socket, &context, &reference).await;
+    socket.close(None).await.unwrap();
+    assert!(call.await.unwrap().is_error);
+    assert!(!bench.still_held(&context, &reference), "disconnected");
+    bench.server.abort();
+}
+
+#[tokio::test]
+async fn browser_type_refuses_a_secret_ref_without_an_origin() {
+    use fronde_db::secret_store::{Kept, Lifetime};
+
+    let bench = SecretBrowserBench::start().await;
+    let _socket = bench.pair().await;
+    let context = SecretBrowserBench::context(Caller::Thread(ThreadId::MAIN), "conversation");
+    let Kept::Memory { reference, .. } = bench
+        .secrets
+        .put(
+            context.secret_scope(),
+            None,
+            SecretString::from("canary-unbound-secret-1d4c90"),
+            Lifetime::Once,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected in-memory secret");
+    };
+    let refused = bench
+        .call_type(
+            context.clone(),
+            json!({"tab": 42, "selector": "#pw", "secret_ref": reference.as_str()}),
+        )
+        .await
+        .unwrap();
+    assert!(
+        refused.to_text().contains("names no origin"),
+        "{}",
+        refused.to_text()
+    );
+    assert!(bench.still_held(&context, reference.as_str()));
+    bench.server.abort();
+}
+
+#[tokio::test]
+async fn a_protocol_2_extension_is_refused() {
+    let bench = SecretBrowserBench::start().await;
+    let code = bench.browser.pairing_code().await.unwrap();
+    let (mut socket, _) = connect_async(&bench.address).await.unwrap();
+    write_frame(
+        &mut socket,
+        json!({
+            "type": "pair", "protocol": 2, "code": code,
+            "device": {"name": "Old browser", "browser": "firefox", "extension_version": "0.1.0"}
+        }),
+    )
+    .await;
+    let refused = read_frame(&mut socket).await;
+    assert_eq!(refused["type"], "refused");
+    assert_eq!(refused["reason"], "unsupported_protocol");
+    assert!(bench.browser.connection(None).await.is_err());
     bench.server.abort();
 }
 

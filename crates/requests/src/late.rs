@@ -49,7 +49,7 @@ pub(crate) fn answer(
         }
         (Card::Form { fields, .. }, Resolution::Declined) => (no_answer(fields), None),
         (
-            Card::Secret { .. },
+            Card::Secret { origin, .. },
             Resolution::Saved(Saved::Conversation {
                 secret_ref,
                 expires_at,
@@ -58,13 +58,17 @@ pub(crate) fn answer(
         ) => (
             format!("Secret enregistré : secret_ref {secret_ref} (pour cette conversation)"),
             Some(format!(
-                "The secret_ref is usable {}, in this conversation only, until {}.",
+                "The secret_ref is usable {}, in this conversation only, until {}. {}",
                 if *single_use {
                     "once"
                 } else {
                     "more than once"
                 },
-                expires_at.to_rfc3339()
+                expires_at.to_rfc3339(),
+                match origin {
+                    Some(origin) => format!("browser_type can type it on {origin} only."),
+                    None => "It names no origin, so browser_type cannot type it.".into(),
+                }
             )),
         ),
         (
@@ -239,6 +243,7 @@ mod tests {
             reason: "Pour lire l'agenda.".into(),
             placeholder: None,
             url: None,
+            origin: None,
             remember: None,
         };
         let saved = Resolution::Saved(Saved::Conversation {

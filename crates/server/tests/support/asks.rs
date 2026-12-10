@@ -84,7 +84,7 @@ impl ThreadControl for Asks {
         false
     }
 
-    async fn is_wake_turn(&self, _: ThreadId) -> bool {
-        false
+    async fn is_owner_turn(&self, _: ThreadId, _: Option<u64>) -> bool {
+        true
     }
 }

@@ -14,8 +14,8 @@ export interface PageDependencies {
   runner: RunnerDependencies;
   /** Asks the person for the permission that screenshots need. */
   allowScreenshots(request: PageRequest): Promise<void>;
-  /** Registers a typed secret for redaction in the network record. */
-  redactSecret?(secret: string): void;
+  /** Registers a secret before it is typed, so that nothing shows it to the node afterwards. */
+  redactSecret(secret: string): void;
 }
 
 function required(value: string | undefined, field: string): string {
@@ -32,15 +32,36 @@ async function allowedTab(request: { tab?: number }, { tabs, gate }: PageDepende
 
 /** The tab can navigate between the check of its origin and a script: the script checks again. */
 const moved = (origin: string): RequestError =>
-  new RequestError("failed", `The tab left ${origin}: take a new snapshot, then try again.`);
+  new RequestError("tab_moved", `The tab left ${origin}: take a new snapshot, then try again.`);
+
+/** The origin that a secret was asked for, which must be the tab's. */
+function secretOrigin(request: PageRequest, url: string): string {
+  let wanted: string;
+  try {
+    wanted = new URL(required(request.origin, "origin")).origin;
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    throw new RequestError("invalid_request", 'Send "origin" as scheme://host[:port].');
+  }
+  const current = originOf(url);
+  if (current !== wanted) {
+    throw new RequestError(
+      "invalid_request",
+      `This secret is for ${wanted}, but the tab is on ${current}: ask the user again with user_secret and ` +
+        `origin "${current}", or go to ${wanted}.`,
+    );
+  }
+  return wanted;
+}
 
 async function inPage(
   tab: { id: number; url: string },
   command: PageCommand,
   dependencies: PageDependencies,
+  pinned?: string,
 ): Promise<Record<string, unknown>> {
   const target = { tabId: tab.id };
-  const origin = originOf(tab.url);
+  const origin = pinned ?? originOf(tab.url);
   await browser.scripting.executeScript({ target, files: ["page.js"] });
   // Check the tab's origin right before passing command (which may carry a secret) to the page.
   const current = await allowedTab({ tab: tab.id }, dependencies);
@@ -87,7 +108,8 @@ async function wait(request: PageRequest, dependencies: PageDependencies) {
       if ((await inPage(tab, command, dependencies))["found"]) return {};
     } catch (error) {
       // A page that is loading takes no script, and a sign-in may pass through another site.
-      const transient = !(error instanceof RequestError) || ["failed", "origin_not_permitted"].includes(error.code);
+      const transient =
+        !(error instanceof RequestError) || ["failed", "tab_moved", "origin_not_permitted"].includes(error.code);
       if (!transient || Date.now() >= end) throw error;
     }
     if (Date.now() >= end) throw late;
@@ -244,6 +266,7 @@ export async function runPage(request: PageRequest, dependencies: PageDependenci
     case "type": {
       const tab = await allowedTab(request, dependencies);
       const command: PageCommand = { action: request.action };
+      let pinned: string | undefined;
       if (request.mode) command.mode = request.mode;
       if (request.ref) command.ref = request.ref;
       if (request.selector) command.selector = request.selector;
@@ -252,12 +275,13 @@ export async function runPage(request: PageRequest, dependencies: PageDependenci
         command.text = request.text;
         command.secret = request.secret === true;
         command.submit = request.submit === true;
+        if (command.secret) pinned = secretOrigin(request, tab.url);
       }
       return request.action === "snapshot"
         ? inPage(tab, command, dependencies)
         : tabs.act(tab.id, async () => {
             const current = await allowedTab(request, dependencies);
-            return inPage(current, command, dependencies);
+            return inPage(current, command, dependencies, pinned);
           });
     }
     default:

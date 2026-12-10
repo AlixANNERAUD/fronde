@@ -12,7 +12,7 @@
 
 pub use crate::ephemeral::{EphemeralScope, RefError, SecretRef};
 
-use crate::ephemeral::{self, EphemeralSecrets};
+use crate::ephemeral::{self, EphemeralSecrets, Reservation};
 use crate::master_key::{Backend, Backends, KeyLock, MasterKey};
 use crate::secrets::{self, Listed, SOURCES};
 use anyhow::{Context as _, bail, ensure};
@@ -20,6 +20,7 @@ use chrono::{DateTime, SubsecRound as _, Utc};
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use secrecy::SecretString;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// How long a single-use secret waits to be used.
@@ -396,21 +397,26 @@ impl SecretStore {
         self.memory.take(reference, scope)
     }
 
-    /// Reserves the value behind `reference` for `scope`. Calling [`ReservedSecret::consume`]
-    /// removes a single-use secret; dropping without consuming releases it so a refusal before use
-    /// does not lose it.
+    /// Binds the secret held in memory behind `reference` to `origin` (canonical), the only one
+    /// it may be typed on.
+    pub fn bind_origin(&self, reference: &str, origin: &str) {
+        self.memory.bind_origin(reference, origin);
+    }
+
+    /// Reserves the value behind `reference` for `scope`. Once [`ReservedSecret::sent`] says the
+    /// value left Fronde, dropping the reservation removes a single-use secret. Before that, or
+    /// after [`ReservedSecret::release`], dropping leaves it available.
     pub fn reserve(
         &self,
         reference: &str,
         scope: &EphemeralScope,
     ) -> Result<ReservedSecret<'_>, RefError> {
-        let (value, once) = self.memory.reserve(reference, scope)?;
+        let reservation = self.memory.reserve(reference, scope)?;
         Ok(ReservedSecret {
             store: self,
             reference: reference.to_owned(),
-            value,
-            once,
-            done: false,
+            reservation,
+            sent: Arc::default(),
         })
     }
 
@@ -501,32 +507,45 @@ pub fn parse_expiry(text: &str) -> anyhow::Result<Duration> {
     }
 }
 
-/// An ephemeral secret held while a tool uses it. Consuming removes a single-use secret; dropping
-/// without consuming releases it so a refusal before use leaves it available.
+/// An ephemeral secret held while a tool uses it. Dropping it removes a single-use secret when
+/// its value was sent, and else leaves it available.
 pub struct ReservedSecret<'a> {
     store: &'a SecretStore,
     reference: String,
-    value: SecretString,
-    once: bool,
-    done: bool,
+    reservation: Reservation,
+    sent: Arc<AtomicBool>,
 }
 
 impl ReservedSecret<'_> {
     pub fn value(&self) -> &SecretString {
-        &self.value
+        &self.reservation.value
     }
 
-    pub fn consume(mut self) {
-        self.done = true;
-        if self.once {
-            self.store.memory.consume(&self.reference);
-        }
+    /// The web origin it may be typed on, if the user was asked for one.
+    pub fn origin(&self) -> Option<&str> {
+        self.reservation.origin.as_deref()
+    }
+
+    /// For the one who sends the value: set it when the value leaves Fronde. A call dropped after
+    /// that cannot give a single-use secret a second use.
+    pub fn sent(&self) -> Arc<AtomicBool> {
+        self.sent.clone()
+    }
+
+    /// The target proves it did not use the value: a single-use secret stays.
+    pub fn release(self) {
+        self.sent.store(false, Ordering::Release);
     }
 }
 
 impl Drop for ReservedSecret<'_> {
     fn drop(&mut self) {
-        if !self.done && self.once {
+        if !self.reservation.once {
+            return;
+        }
+        if self.sent.load(Ordering::Acquire) {
+            self.store.memory.consume(&self.reference);
+        } else {
             self.store.memory.release(&self.reference);
         }
     }

@@ -86,6 +86,15 @@ struct Held {
     /// True while a single-use secret is being sent to a tool's target: a second call cannot
     /// take it concurrently, and a refusal releases it back.
     in_use: bool,
+    /// The web origin the value may be typed on; `None`: no tool may type it in a page.
+    origin: Option<String>,
+}
+
+/// A reference's value, held for one use.
+pub struct Reservation {
+    pub value: SecretString,
+    pub once: bool,
+    pub origin: Option<String>,
 }
 
 struct AtPlace {
@@ -140,6 +149,7 @@ impl EphemeralSecrets {
                 expires_at,
                 once,
                 in_use: false,
+                origin: None,
             },
         );
         Ok((reference, expires_at))
@@ -177,14 +187,22 @@ impl EphemeralSecrets {
         Ok(entry.value.clone())
     }
 
+    /// Binds the secret behind `reference` to `origin` (canonical), the only one it may be typed
+    /// on. For the one who put it, before the reference is given out.
+    pub fn bind_origin(&self, reference: &str, origin: &str) {
+        if let Some(entry) = self.held().get_mut(reference) {
+            entry.origin = Some(origin.to_owned());
+        }
+    }
+
     /// Reads the value behind `reference` for `scope`. A single-use secret is marked in use until
     /// [`Self::consume`] or [`Self::release`] is called, so a refusal before use does not lose it
-    /// and a concurrent call cannot take it twice. Returns the value and whether it is single use.
+    /// and a concurrent call cannot take it twice.
     pub fn reserve(
         &self,
         reference: &str,
         scope: &EphemeralScope,
-    ) -> Result<(SecretString, bool), RefError> {
+    ) -> Result<Reservation, RefError> {
         self.reserve_at(reference, scope, Utc::now())
     }
 
@@ -193,7 +211,7 @@ impl EphemeralSecrets {
         reference: &str,
         scope: &EphemeralScope,
         now: DateTime<Utc>,
-    ) -> Result<(SecretString, bool), RefError> {
+    ) -> Result<Reservation, RefError> {
         let mut held = self.held();
         sweep(&mut held, now);
         let entry = held.get_mut(reference).ok_or(RefError)?;
@@ -203,7 +221,11 @@ impl EphemeralSecrets {
         if entry.once {
             entry.in_use = true;
         }
-        Ok((entry.value.clone(), entry.once))
+        Ok(Reservation {
+            value: entry.value.clone(),
+            once: entry.once,
+            origin: entry.origin.clone(),
+        })
     }
 
     /// Removes a single-use secret after its reserved use succeeded.

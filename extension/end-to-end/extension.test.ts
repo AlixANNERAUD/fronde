@@ -113,6 +113,19 @@ function site(hosts: string[]): Server {
       const port = request.headers.host!.split(":")[1];
       return response.writeHead(307, { location: `http://localhost:${port}/api/echo` }).end();
     }
+    if (request.url === "/vault") {
+      return send(
+        "text/html",
+        '<title>Vault</title><form action="/vault/open"><input name="user" aria-label="User">' +
+          '<input type="password" name="password" aria-label="Password"><button>Open</button></form>',
+      );
+    }
+    // A page that shows what it was given, in its title and its text.
+    if (request.url?.startsWith("/vault/open?")) {
+      const given = new URL(request.url, "http://site").searchParams.get("password")!;
+      const shown = given.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      return send("text/html", `<title>Vault of ${shown}</title><p>No vault opens with ${shown}</p>`);
+    }
     if (request.url === "/api/me") return send("application/json", '{"name":"Ann","access_token":"response-secret"}');
     if (request.url === "/export.csv") {
       return send("text/csv", "date,amount\n2026-12-08,12\n", {
@@ -390,6 +403,27 @@ describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, ()
     expect(decoded(file.body)).toContain("2026-12-08,12");
     const inline = await node.value({ type: "page", action: "download", tab, selector: "#inline" });
     expect(decoded(inline.body)).toBe("inline");
+  });
+
+  test("shows the node no secret that it typed, wherever the page puts it", async () => {
+    const secret = "Tr0ub4dor & <3 staples";
+    const { tab: vault } = await node.value({ type: "page", action: "open", url: `${origin}/vault` });
+    const type = { type: "page", action: "type", tab: vault, text: secret, secret: true, submit: true };
+
+    const visible = await node.request({ ...type, origin, selector: "[name=user]" });
+    expect(visible.error?.code).toBe("invalid_request");
+    const elsewhere = await node.request({ ...type, origin: "https://bank.example", selector: "[type=password]" });
+    expect(elsewhere.error?.message).toContain(`origin "${origin}"`);
+
+    await node.value({ ...type, origin, selector: "[type=password]" });
+    await node.value({ type: "page", action: "wait", tab: vault, text: "No vault opens" });
+    const text = await node.value({ type: "page", action: "snapshot", tab: vault, mode: "text" });
+    expect(text.content).toBe("No vault opens with {{fronde:secret}}");
+    expect(text.title).toBe("Vault of {{fronde:secret}}");
+    expect(text.url).toBe(`${origin}/vault/open?user=&password={{fronde:secret}}`);
+    const { tabs } = await node.value({ type: "page", action: "tabs" });
+    const { records } = await node.value({ type: "requests", tab: vault });
+    expect(JSON.stringify([tabs, records])).not.toMatch(/Tr0ub4dor|staples/);
   });
 
   test("exports the service's cookies after a click", async () => {

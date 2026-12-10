@@ -129,6 +129,10 @@ pub enum Card {
         /// A sign-in or setup page, over https, shown as a button naming its host.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
+        /// The web origin the secret is for: a secret kept for this conversation can be typed on
+        /// it only. With [`Remember`], the same origin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<String>,
         /// Offered, whenever the asker offers it, besides keeping it for this conversation:
         /// keep the secret, sealed, under this name for this origin.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -236,6 +240,7 @@ impl Card {
                 reason,
                 placeholder,
                 url,
+                origin,
                 remember,
             } => {
                 text("label", label, MAX_SECRET_LABEL, false)?;
@@ -245,6 +250,9 @@ impl Card {
                 }
                 if let Some(url) = url {
                     text("url", url, MAX_URL, false)?;
+                }
+                if let Some(origin) = origin {
+                    text("origin", origin, MAX_URL, false)?;
                 }
                 if let Some(remember) = remember {
                     text("remember.name", &remember.name, MAX_KEY, false)?;
@@ -1482,6 +1490,7 @@ mod tests {
             reason: "Pour lire ton agenda.".into(),
             placeholder: None,
             url: Some("https://cloud.example/settings".into()),
+            origin: None,
             remember: remember.then(|| Remember {
                 name: "nextcloud".into(),
                 origin: "https://cloud.example".into(),

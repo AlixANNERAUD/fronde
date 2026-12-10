@@ -182,6 +182,26 @@ the history gives no reason, the entry says so.
   `browser_type_types_secret_ref_once_without_returning_it` and
   `browser_type_keeps_secret_ref_on_refusal_and_wake_turn` in `server/src/browser/tests.rs`, and
   `extension/test/pages.test.ts` check the texts and refusals.
+- 2026-12-10, `fix: keep typed secrets out of what the agent reads`. Surfaces: `user.rs`
+  `SECRET_DESCRIPTION`, the new `origin` argument, the `saved_secret` `next` hint and the
+  `origin` refusals; the late-answer note in `requests/src/late.rs`; `browser/tools.rs`
+  `browser_type` description, `secret_ref` description and refusals; the `tab_moved` hint in
+  `browser.rs`; `extension/src/entrypoints/page.ts` field refusal and `extension/src/pages.ts`
+  origin refusal; what snapshots and other results show. Change: `user_secret` says to give
+  `origin` to type the secret with `browser_type`, and says that a secret without one cannot be
+  typed. `browser_type` takes a `secret_ref` for a password field only, on that origin only, in a
+  running turn that the owner's side started. The refusals name the missing or wrong origin and how
+  to ask again. A snapshot shows a non-empty password field or a field that got a secret as
+  `value="***"`, and every result shows a typed secret as `{{fronde:secret}}`. Rationale: the
+  owner must choose where the secret goes, a screenshot must not show it, and a page that echoes it
+  must not give it back to the agent. Expected: the agent passes `origin` when it plans to type,
+  picks the password field, does not read `***` or the placeholder as the real value, and does not
+  type either of them back. Observed: to observe. Scope: general. Evaluation:
+  `user_secret_binds_the_reference_to_its_origin` in `hub/tests/user_secret.rs`,
+  `a_secret_ref_is_typed_only_in_a_turn_the_owner_started` in `server/tests/threads.rs`,
+  `server/src/browser/tests.rs`, `extension/test/pages.test.ts` and
+  `extension/test/typed_secrets.test.ts` check the texts and refusals, not that an agent obeys
+  them.
 - 2026-11-17, `83e0d92`. Surface: `threads.rs` `START_DESCRIPTION`; `guide.rs` rule. Change:
   "No secrets in `task`", "with the whole task and no secret in it". Rationale: not recorded.
   Expected: no secret is copied into a sub-agent's task. Observed: not recorded. Scope: general

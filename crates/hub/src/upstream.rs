@@ -1193,7 +1193,7 @@ mod tests {
         /// What the journal saw: a card shown, or a request closed.
         #[derive(Debug)]
         enum Seen {
-            Shown(RequestId, Card, Caller, String),
+            Shown(RequestId, Box<Card>, Caller, String),
             Closed(RequestId, Outcome),
         }
 
@@ -1208,9 +1208,12 @@ mod tests {
                 card: &Card,
                 caller: &Caller,
             ) -> anyhow::Result<u64> {
-                let _ = self
-                    .0
-                    .send(Seen::Shown(id, card.clone(), caller.clone(), topic.into()));
+                let _ = self.0.send(Seen::Shown(
+                    id,
+                    Box::new(card.clone()),
+                    caller.clone(),
+                    topic.into(),
+                ));
                 Ok(id)
             }
 
@@ -1269,7 +1272,7 @@ mod tests {
 
             async fn card(&mut self) -> (RequestId, Card, Caller) {
                 match self.next().await {
-                    Seen::Shown(id, card, caller, _) => (id, card, caller),
+                    Seen::Shown(id, card, caller, _) => (id, *card, caller),
                     other => panic!("not a card: {other:?}"),
                 }
             }

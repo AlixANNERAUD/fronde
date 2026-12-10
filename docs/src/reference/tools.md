@@ -178,6 +178,11 @@ refused. A call cut short behaves as `user_ask`'s: an outside client's card clos
 stays open and its answer (the reference or the stored name, never the value) comes as a
 message.
 
+`origin`, when given, is the origin of the page where `browser_type` is to type the secret:
+`scheme://host[:port]`, over https, or http to this machine, stored normalised. The card shows it,
+and the `secret_ref` can be typed on that origin only. With `remember`, `origin` is the same as
+`remember.origin` or is left out. A `secret_ref` asked without an origin cannot be typed.
+
 The user picks how long the secret is kept. The result says what the agent got:
 
 | `lifetime` | Card choice | `single_use` | Result holds |
@@ -197,12 +202,10 @@ The user picks how long the secret is kept. The result says what the agent got:
    "next": "Kept for this conversation only, … Pass secret_ref to browser_type …"}
   ```
 
-  Pass `secret_ref` to [`browser_type`](#browser) to type the value into a password input, text
-  input, or textarea without reading it. A `1h` reference is consumed on a successful type only; a
-  refusal before typing does not consume it. A `secret_ref` is refused in a wake turn (see
-  [Threads](#threads)), as `user_secret` is. To give a component a credential, use `remember`, or
-  set the component up with [`integrations_request_setup`](#setting-up-an-integration), whose card
-  takes the password itself.
+  Pass `secret_ref` to [`browser_type`](#browser) to type the value into a password field of the
+  `origin` without reading it. To give a component a credential, use `remember`, or set the
+  component up with [`integrations_request_setup`](#setting-up-an-integration), whose card takes
+  the password itself.
 
 - **Kept for an origin** (`30d` and `forever`), offered only when the call gives
   `remember: { name, origin }`. `name` is lower-case letters, digits and `_`, starting with a
@@ -533,12 +536,23 @@ thread's home without a card. Claude Code's `Agent` tool is off. The agent deleg
 
 Use `browser_tabs`, `browser_open`, `browser_navigate` and `browser_close` to work with tabs.
 Use `browser_snapshot`, `browser_click`, `browser_type` and `browser_wait` to act on a page.
-`browser_type` accepts either `text` or a `secret_ref` from [`user_secret`](#user_secret) (not
-both). With `secret_ref`, Fronde checks the tab's origin right before typing, accepts only a
-password input (`<input type="password">`), a text input (`<input type="text">`) or a
-`<textarea>`, masks the field in later snapshots (`value="***"`), redacts the typed value from
-the network record, and refuses the call in a wake turn. A wrong, expired, used or foreign
-`secret_ref` gets the same refusal, which tells the agent to ask again with `user_secret`.
+`browser_type` accepts either `text` or a `secret_ref` from [`user_secret`](#user_secret), not
+both. With `secret_ref`:
+
+- The field must be a password input (`<input type="password">`).
+- The tab must be on the `origin` that `user_secret` was given.
+- A thread's agent must call in a running turn that no sub-agent result and no background review
+  started.
+- A single-use reference is used up when the command goes to the extension. It stays only when the
+  extension answers that it typed nothing (`no_such_element`, `no_such_tab`, `paused`,
+  `origin_not_permitted`, `invalid_request`, `unsupported`, `tab_moved`).
+- A wrong, expired, used or foreign `secret_ref` gets the same refusal, which tells the agent to
+  ask again with `user_secret`.
+
+Later snapshots show the field as `value="***"`, and every result shows the typed value as
+`{{fronde:secret}}`. See
+[Secrets typed in a web page](../explanation/security.md#secrets-typed-in-a-web-page).
+
 Run `fronde run browser_screenshot` or `fronde run browser_download` to save a file and print
 its path. The file tools require the command-line client. Use `browser_requests` to read
 the network record. Use `services_connect` to show a sign-in card and `services_export_cookies`

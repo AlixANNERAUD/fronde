@@ -216,6 +216,11 @@ reason: string, placeholder?: string,
  */
 url?: string, 
 /**
+ * The web origin the secret is for: a secret kept for this conversation can be typed on
+ * it only. With [`Remember`], the same origin.
+ */
+origin?: string, 
+/**
  * Offered, whenever the asker offers it, besides keeping it for this conversation:
  * keep the secret, sealed, under this name for this origin.
  */

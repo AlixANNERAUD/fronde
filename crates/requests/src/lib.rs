@@ -916,11 +916,20 @@ impl Requests {
                 reference,
                 expires_at,
                 single_use,
-            } => Saved::Conversation {
-                secret_ref: reference.as_str().to_owned(),
-                expires_at,
-                single_use,
-            },
+            } => {
+                if let Card::Secret {
+                    origin: Some(origin),
+                    ..
+                } = card
+                {
+                    secrets.store.bind_origin(reference.as_str(), origin);
+                }
+                Saved::Conversation {
+                    secret_ref: reference.as_str().to_owned(),
+                    expires_at,
+                    single_use,
+                }
+            }
             Kept::Sealed(seal) => {
                 new_key = self.new_key(secrets, &seal);
                 let label = label

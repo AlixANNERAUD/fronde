@@ -221,10 +221,8 @@ the card: one use within one hour, or any number of uses for 24 hours. Every ref
 same message, so a probe learns nothing. Expired ones are wiped at the next use of the store and
 every hour, all of them when Fronde stops. Starting a new
 conversation will forget that conversation's references (**planned**: nothing starts a new
-conversation yet). `browser_type` takes a `secret_ref`, refuses it in a wake turn, consumes a
-single-use reference on a successful type only, checks the tab's origin right before typing,
-accepts only a password input, text input or textarea, masks the field in later snapshots and
-redacts the typed value from the network record.
+conversation yet). `browser_type` can type one in a web page, see
+[Secrets typed in a web page](#secrets-typed-in-a-web-page).
 
 The asker is a thread's agent, in its own thread (see [Threads](#threads)), or an outside MCP
 client by the name it gave in `clientInfo`.
@@ -240,6 +238,44 @@ lock, and the closed card and the log say where, to be backed up.
 
 The card's link button takes an `https://` address only, with no user name or password before
 the host, and names the host it opens: the agent's text never becomes a link otherwise.
+
+## Secrets typed in a web page
+
+`browser_type` takes a `secret_ref` in place of `text`. The agent asks for the secret with the
+origin of the page, and the card shows that origin on each choice. The rules:
+
+- **Origin.** The secret is bound to that origin. The extension types it on no other origin. It
+  checks the tab right before the value goes to the page. A reference asked without an origin
+  cannot be typed.
+- **Field.** Only an `<input type="password">` takes it. A screenshot shows what any other field
+  holds.
+- **Turn.** A thread's agent can use it only in a running turn that no sub-agent result and no
+  background review started.
+- **One use.** A single-use reference is used up when the command goes to the extension. It stays
+  only when the extension answers that it typed nothing. A timeout, a lost connection or a call
+  that the agent cancels uses it up.
+- **Echoes.** The extension replaces the value with `{{fronde:secret}}` in every result that it
+  sends to the node: addresses, titles, snapshots, the network record, downloaded files and
+  gateway responses. It looks for the value as typed, percent-encoded, form-encoded, escaped for
+  JSON or HTML, and with either kind of line break. It keeps the values in memory until the
+  browser closes.
+
+What this does **not** cover:
+
+- The site gets the secret. The page's own JavaScript can read the field and send it anywhere.
+- A value that the page transforms is not recognised: base64, a hash, another letter case, split
+  parts, another character encoding, a compressed or binary file.
+- A screenshot shows what the page draws. A page can draw the secret as text, for example behind a
+  *show password* button.
+- An agent that can click and read a page can ask it questions about an echoed value, for
+  example with `browser_wait` and a `text`, or with a CSS selector.
+- A secret of fewer than 4 characters is replaced like any other. The placeholders then show
+  where its characters stand in ordinary text. It is not looked for in a binary file, where a few
+  bytes turn up by chance.
+- An agent with a command left running in the background can call `browser_type` during a later
+  turn that you start in the same conversation. Fronde cannot tell that call from the agent's own.
+
+Use a browser tool with a secret only on a site that you trust with it.
 
 ## Integrations set up from a card
 

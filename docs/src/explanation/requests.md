@@ -258,8 +258,8 @@ A `secret_ref` is useless outside its conversation and to another asker, and eve
 the same thing, so a guess learns nothing. Outside clients that give the same name share one
 asker (see [Security](security.md#secrets-given-in-a-card)). Starting a new conversation will
 forget its references (**planned**). `browser_type` accepts a `secret_ref` to type into a password
-or text field on an allowed browser tab (see [Tools](../reference/tools.md#user_secret)); the
-stored name is what a component uses.
+field of the origin that the card named (see [Tools](../reference/tools.md#browser)). A component
+uses the stored name.
 
 ## Restarts and retries
 
@@ -368,10 +368,11 @@ changes a few things:
 These use the same requests and cards, and are **not built yet**:
 
 - **More tools that take a `secret_ref`**: commands that read a secret from a file in threads that
-  have a shell (besides `browser_type`, which already takes one). (Integration setup from the chat takes its secrets on its own card.) Each such tool refuses a reference in
-  a turn a sub-agent's result started, or one such a turn started, as a secret card and
-  `browser_type` refuse it there (see [Wakes](threads.md#wakes)): a reference given earlier in the
-  conversation would still work in it.
+  have a shell. Today only `browser_type` takes one. Integration setup from the chat takes its
+  secrets on its own card. Each such tool must use a reference only in a running turn that no
+  sub-agent result and no background review started, as `browser_type` does (see
+  [Wakes](threads.md#wakes)): a reference given earlier in the conversation still works in such a
+  turn.
 - **Forms by URL**: an MCP server's sign-in page, sent as a URL elicitation, shown as a link on a
   card. Today such a form is cancelled.
 - **Notifications on the phone** (Web Push, step 3): a notification for each card, with *Autoriser*

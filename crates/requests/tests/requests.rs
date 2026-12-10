@@ -1525,6 +1525,7 @@ mod secrets {
             reason: "Pour lire ton agenda.".into(),
             placeholder: None,
             url: None,
+            origin: None,
             remember: remember.then(|| Remember {
                 name: "nextcloud".into(),
                 origin: "https://cloud.example".into(),
@@ -1882,6 +1883,7 @@ mod secrets {
             reason: "Pour un autre site.".into(),
             placeholder: None,
             url: None,
+            origin: None,
             remember: Some(Remember {
                 name: "nextcloud".into(),
                 origin: "https://other.example".into(),

@@ -325,6 +325,16 @@ describe("secret card", () => {
     });
   });
 
+  it("names the origin on the choices kept for this conversation", async () => {
+    const { answered } = show({ ...SECRET, remember: undefined, origin: "https://bank.example" });
+    expect(screen.getByText(/saisi seulement sur https:\/\/bank\.example/)).toBeTruthy();
+    expect(radio("Cette conversation, 1 h pour https://bank.example").checked).toBe(true);
+    await userEvent.type(box(), "hunter2");
+    await userEvent.click(radio("Aujourd'hui, 24 h pour https://bank.example"));
+    await userEvent.click(button("Enregistrer"));
+    expect(answered()).toMatchObject({ response: { type: "secret", keep: "day" } });
+  });
+
   it("offers the sealed lifetimes only where the card offers to remember", () => {
     show({ ...SECRET, remember: undefined });
     expect(screen.getAllByRole("radio")).toHaveLength(2);

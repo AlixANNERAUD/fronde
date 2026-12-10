@@ -165,6 +165,7 @@ impl Failure {
                     }
                     "too_large" => "The browser action exceeded its size limit. Use a smaller request.",
                     "invalid_request" => "Check the browser tool arguments and try again.",
+                    "tab_moved" => "The tab moved to another origin: take a new snapshot, then try again.",
                     "unsupported" => "Update the Fronde browser extension and try again.",
                     _ => "The browser action failed. Check the site in the browser before retrying.",
                 }
@@ -287,7 +288,7 @@ impl Connection {
                     .filter(|_| {
                         matches!(
                             error.code.as_str(),
-                            "failed" | "invalid_request" | "timeout"
+                            "failed" | "invalid_request" | "timeout" | "tab_moved"
                         )
                     })
                     .map(|message| {

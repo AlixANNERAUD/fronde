@@ -35,7 +35,7 @@ const MAX_CLIENT_NAME: usize = 40;
 /// Names an outside client may not take: a card headed with them would pass for Fronde's own.
 const RESERVED_CLIENT_NAMES: [&str; 2] = ["fronde", "assistant"];
 
-const SECRET_DESCRIPTION: &str = "Ask the user for one secret (password, token, key) in a private card and wait. The value never reaches you. The user picks how long it lasts: you get a secret_ref for this conversation (one use within 1 h, or reusable for 24 h), or, with remember, maybe the name it is stored under (30 days or forever). One secret per call; never ask for a secret in chat or in user_ask. Blocks up to timeout_ms (default 10 min).";
+const SECRET_DESCRIPTION: &str = "Ask the user for one secret (password, token, key) in a private card and wait. The value never reaches you. The user picks how long it lasts: you get a secret_ref for this conversation (one use within 1 h, or reusable for 24 h), or, with remember, maybe the name it is stored under (30 days or forever). To type it in a web page with browser_type, give origin. One secret per call; never ask for a secret in chat or in user_ask. Blocks up to timeout_ms (default 10 min).";
 
 const DESCRIPTION: &str = "Ask the user 1 to 4 multiple-choice questions and wait for the answers. Use when a choice is theirs, not to confirm what you can decide. Recommended option first, with recommended: true. The user can always answer in their own words. Never ask for a password or key here. Blocks up to timeout_ms (default 10 min).";
 
@@ -88,6 +88,10 @@ struct SecretArgs {
     /// The sign-in or setup page where the user finds or makes the secret: an https:// address,
     /// shown as a button.
     url: Option<String>,
+    /// The origin of the page where browser_type is to type the secret, scheme://host[:port],
+    /// such as "https://bank.example": over https, or http to this machine. The card shows it,
+    /// and the secret_ref works on it only. With remember, leave it out or give the same.
+    origin: Option<String>,
     /// Lets the owner keep the secret, for 30 days or for good, sealed, sent only to this
     /// origin, under this name; a component can then use it as a { stored = "name" }
     /// credential. Leave it out for a secret needed in this conversation only.
@@ -262,6 +266,10 @@ async fn user_secret(asking: &Asking, context: CallContext, args: SecretArgs) ->
             }
         }
     }
+    let origin = match &card {
+        Card::Secret { origin, .. } => origin.clone(),
+        _ => None,
+    };
     let ask = Ask {
         topic: context.topic.clone(),
         turn: context.turn,
@@ -298,7 +306,7 @@ async fn user_secret(asking: &Asking, context: CallContext, args: SecretArgs) ->
         return given_up();
     };
     match resolution {
-        Resolution::Saved(saved) => saved_secret(saved),
+        Resolution::Saved(saved) => saved_secret(saved, origin.as_deref()),
         Resolution::Answered(_) | Resolution::Proposal(_) => {
             ToolOutput::error("the answer is not a secret; ask again with user_secret")
         }
@@ -314,7 +322,7 @@ async fn user_secret(asking: &Asking, context: CallContext, args: SecretArgs) ->
 
 /// What the asker gets for a secret that was kept: its lifetime, and where it is, never what it
 /// is.
-fn saved_secret(saved: Saved) -> ToolOutput {
+fn saved_secret(saved: Saved, typed_on: Option<&str>) -> ToolOutput {
     let lifetime = match saved.keep() {
         Keep::Conversation => "1h",
         Keep::Day => "24h",
@@ -336,7 +344,13 @@ fn saved_secret(saved: Saved) -> ToolOutput {
                 "expires_at": expires_at,
             }))
             .with_next(format!(
-                "Kept for this conversation only, usable {uses} until expires_at. Pass secret_ref to browser_type to type it into a password or text field without reading it. For a component's credential, ask again with remember so the owner can store it."
+                "Kept for this conversation only, usable {uses} until expires_at. {} For a component's credential, ask again with remember so the owner can store it.",
+                match typed_on {
+                    Some(origin) => format!(
+                        "Pass secret_ref to browser_type to type it into a password field on {origin} without reading it."
+                    ),
+                    None => "It names no origin, so browser_type cannot type it: to type it in a page, ask again with user_secret and origin.".into(),
+                }
             ))
         }
         Saved::Stored {
@@ -404,11 +418,25 @@ fn check_secret(args: &SecretArgs) -> Result<(Card, Duration), String> {
     }
     let url = args.url.as_deref().map(check_url).transpose()?;
     let remember = args.remember.as_ref().map(check_remember).transpose()?;
+    let origin = args
+        .origin
+        .as_deref()
+        .map(|origin| check_origin("origin", origin))
+        .transpose()?;
+    if let (Some(origin), Some(remember)) = (&origin, &remember)
+        && *origin != remember.origin
+    {
+        return Err(format!(
+            "origin {origin} and remember.origin {} differ; one card asks for one origin: give the same, or leave origin out",
+            remember.origin
+        ));
+    }
     let card = Card::Secret {
         label: label.to_owned(),
         reason: reason.to_owned(),
         placeholder: placeholder.map(str::to_owned),
         url,
+        origin: origin.or_else(|| remember.as_ref().map(|remember| remember.origin.clone())),
         remember,
     };
     Ok((card, timeout))
@@ -449,19 +477,26 @@ fn check_remember(remember: &RememberArg) -> Result<Remember, String> {
             remember.name
         ));
     }
-    let origin = Origin::parse(remember.origin.trim()).map_err(|error| {
-        format!("remember.origin: {error:#}; give scheme://host[:port], such as \"https://cloud.example.com\"")
+    Ok(Remember {
+        name: remember.name.clone(),
+        origin: check_origin("remember.origin", &remember.origin)?,
+        replaces: false,
+    })
+}
+
+/// An origin that may carry a secret, canonical, or what to fix in the argument `what`.
+fn check_origin(what: &str, origin: &str) -> Result<String, String> {
+    let origin = Origin::parse(origin.trim()).map_err(|error| {
+        format!(
+            "{what}: {error:#}; give scheme://host[:port], such as \"https://cloud.example.com\""
+        )
     })?;
     if !origin.carries_credentials() {
         return Err(format!(
-            "remember.origin {origin} is plain http to another machine, where a secret would cross the network readable; use its https:// origin"
+            "{what} {origin} is plain http to another machine, where a secret would cross the network readable; use its https:// origin"
         ));
     }
-    Ok(Remember {
-        name: remember.name.clone(),
-        origin: origin.to_string(),
-        replaces: false,
-    })
+    Ok(origin.to_string())
 }
 
 pub(crate) fn check_timeout(timeout_ms: Option<u64>) -> Result<Duration, String> {

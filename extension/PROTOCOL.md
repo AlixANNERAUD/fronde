@@ -152,6 +152,7 @@ exactly one result for each `id`, except after `cancel`. Results can arrive in a
 | `no_such_tab` | The tab is closed or the extension did not open it |
 | `no_such_element` | No element matches the reference or selector |
 | `paused` | The person paused the tab. Ask them to resume it |
+| `tab_moved` | The tab left its origin before the action. The page got nothing |
 | `timeout` | The action did not finish in time |
 | `unknown_placeholder` | No recorded value for a placeholder at this origin |
 | `too_large` | The request or the result is over a size limit |
@@ -313,7 +314,7 @@ All page requests have `"type": "page"` and an `action`. A `tab` is a number tha
 gave. The extension acts only on tabs that it opened, and on tabs that those tabs opened. All of
 them are in one window, in a tab group "Fronde" where the browser has tab groups. The current
 origin of the tab must be approved. A script that finds the tab on another origin does nothing,
-and the result is `failed`.
+and the result is `tab_moved`.
 
 | `action` | Fields | Result value |
 | --- | --- | --- |
@@ -323,7 +324,7 @@ and the result is `failed`.
 | `close` | `tab` | `{}` |
 | `snapshot` | `tab`, `mode`: `text` or `accessibility` | `{"url", "title", "content", "truncated"}` |
 | `click` | `tab`, `ref` or `selector` | `{}` |
-| `type` | `tab`, `ref` or `selector`, `text`, `secret` (optional), `submit` (optional) | `{}` |
+| `type` | `tab`, `ref` or `selector`, `text`, `secret` and `origin` (optional), `submit` (optional) | `{}` |
 | `wait` | `tab`, `selector` or `text` (optional), `timeout_ms` (optional) | `{}` |
 | `screenshot` | `tab` | `{"mime": "image/png", "body"}` |
 | `download` | `tab`, and `url`, `ref` or `selector`, `timeout_ms` (optional) | `{"url", "mime", "filename", "body", "truncated"}` |
@@ -336,13 +337,9 @@ and the result is `failed`.
   shown as `value="***"`. A `text` snapshot is the visible text.
   `content` is at most 200,000 characters.
 - `type` replaces the content of the field. `submit` then submits its form, or presses Enter when
-  there is no form. When `secret` is `true`, neither the node nor the extension logs the message
-  or its value. The extension checks the tab's origin right before passing the value to the page,
-  refuses (`invalid_request`) any element other than a password input (`<input type="password">`),
-  a text input (`<input type="text">`) or a `<textarea>`, masks the field in later snapshots and
-  redacts the typed value from the network record (`{{fronde:secret}}`, not kept in the
-  placeholder vault). Protocol version 3 is required so older extensions that ignore unknown
-  fields cannot accept a secret `type` message.
+  there is no form.
+- With `secret: true`, `text` is a secret that the node must not read back, and `origin` is
+  required. Neither side logs the message or its value. See [Secrets](#secrets).
 - `wait` waits for a CSS selector to match a visible element, or for the page text to contain
   `text`. Without either, it waits for the page to load. The default time limit is 30 seconds.
 - `screenshot` captures the visible part of the tab. The first screenshot needs the person: the
@@ -355,6 +352,31 @@ and the result is `failed`.
   can be read only once. It also does not work when a script of the page, not such a link, starts
   a download of a `data:` address in Firefox, or in a page that sends no referrer.
 - Page actions reach the top frame only. Frames and closed shadow roots are not visible.
+
+### Secrets
+
+A `type` with `secret: true` follows these rules:
+
+- `origin` (`scheme://host[:port]`) is the only origin that gets the value. A tab on another
+  origin answers `invalid_request`, and the message says what to ask the person. The extension
+  checks the origin again right before the value goes to the page.
+- Only `<input type="password">` takes the value. Any other element answers `invalid_request`.
+- Later snapshots show the field as `value="***"`.
+- The codes `no_such_element`, `no_such_tab`, `paused`, `origin_not_permitted`, `invalid_request`,
+  `unsupported` and `tab_moved` prove that nothing was typed. The node uses up a single-use secret
+  on any other end, so an extension must not answer one of these codes after it typed.
+- From then on, every result that the extension sends replaces the value with
+  `{{fronde:secret}}`: strings, base64 `body` fields and error messages. It also replaces the
+  value percent-encoded, form-encoded, escaped for JSON or HTML, with either kind of line break,
+  and with runs of spaces joined as in a snapshot. A binary body is searched for forms of 4 bytes
+  or more only. The values stay in memory (`storage.session`) until the browser closes.
+- The extension does not recognise a value that the page transforms, such as base64, a hash or
+  another letter case. The page's own JavaScript can read the field.
+- A cut text ends with `…` in a snapshot line, and the start of a secret left at a cut is replaced
+  too.
+
+Protocol version 3 is required. An older extension ignores unknown fields and would type a secret
+without these rules.
 
 ### Pause
 

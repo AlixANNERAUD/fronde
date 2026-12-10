@@ -115,9 +115,9 @@ impl ThreadControl for Recording {
         false
     }
 
-    async fn is_wake_turn(&self, _: ThreadId) -> bool {
-        self.record("is_wake_turn");
-        false
+    async fn is_owner_turn(&self, _: ThreadId, _: Option<u64>) -> bool {
+        self.record("is_owner_turn");
+        true
     }
 }
 

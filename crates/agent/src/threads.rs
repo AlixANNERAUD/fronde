@@ -1147,11 +1147,11 @@ impl Threads {
         }
     }
 
-    /// Whether `thread` is running a wake or proposal-review turn.
-    pub async fn is_wake_turn(&self, thread: ThreadId) -> bool {
+    /// [`Assistant::is_owner_turn`] of `thread`'s agent; false for a thread that is not open.
+    pub async fn is_owner_turn(&self, thread: ThreadId, turn: Option<u64>) -> bool {
         let assistant = self.open.lock().await.get(&thread).cloned();
         match assistant {
-            Some(assistant) => assistant.turn_and_wake().await.1,
+            Some(assistant) => assistant.is_owner_turn(turn).await,
             None => false,
         }
     }

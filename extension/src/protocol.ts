@@ -11,6 +11,7 @@ export type ErrorCode =
   | "declined"
   | "no_such_tab"
   | "no_such_element"
+  | "tab_moved"
   | "paused"
   | "timeout"
   | "unknown_placeholder"
@@ -111,6 +112,8 @@ export interface PageRequest {
   selector?: string;
   text?: string;
   secret?: boolean;
+  /** With `secret`, the only origin the value may be typed on. */
+  origin?: string;
   submit?: boolean;
   timeout_ms?: number;
 }
@@ -169,6 +172,7 @@ const REQUESTS: Record<NodeRequest["type"], [Record<string, Kind>, Record<string
       selector: "string",
       text: "string",
       secret: "boolean",
+      origin: "string",
       submit: "boolean",
       timeout_ms: "number",
     },
