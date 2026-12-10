@@ -62,13 +62,17 @@ RUN --mount=type=cache,target=/opt/cargo/registry \
     done
 
 # The Claude and Codex ACP adapters need Node.js 22 or later, newer than Debian's. They bring
-# their own Claude Code and Codex CLI.
+# their own Claude Code and Codex CLI. OpenCode is installed with them.
 FROM node:22-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64 AS agent
 
 # The adapters and their dependencies are locked in agent/package-lock.json, as for `mise run agent`.
+# OpenCode's install script links its program from one of its platform packages, which each hold
+# about 200 MB: they go once it has.
 WORKDIR /opt/agent
 COPY agent/package.json agent/package-lock.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev \
+    && rm -rf node_modules/opencode-linux-* \
+    && node_modules/.bin/opencode --version
 
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 

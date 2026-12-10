@@ -34,7 +34,7 @@ mise run build
 mise run agent
 ```
 
-This installs the Claude and Codex ACP adapters at the versions locked in
+This installs the Claude and Codex ACP adapters and OpenCode at the versions locked in
 `agent/package-lock.json` into `agent/node_modules`. Inside the checkout, mise puts
 `agent/node_modules/.bin` on the `PATH`, so Fronde finds `claude-agent-acp` there.
 
