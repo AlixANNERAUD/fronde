@@ -1,10 +1,11 @@
 // One line or bubble of the chat.
 
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { carriesLine, type Item, type PermissionStatus, type ToolStatus } from "../model/chat";
 import type { Send } from "../page";
 import type { ThreadId, TurnOutcome } from "../protocol/generated";
 import { Check, FileText, Wrench, X } from "./icons";
+import { Markdown } from "./Markdown";
 import { PlaceLink } from "./PlaceLink";
 import { Badge, Card, CardContent, CardFooter, CardHeader, cn, Spinner } from "./primitives";
 import { RequestCard } from "./requests/RequestCard";
@@ -71,27 +72,30 @@ export function UserBubble({ text, by }: { text: string; by: string | undefined 
     <div className="flex flex-col items-end gap-1">
       {/* A sub-agent's task, written by its parent thread. */}
       {by !== undefined && <p className="text-xs text-muted-foreground">Écrit par {by}</p>}
-      <Bubble className="bg-primary text-primary-foreground">{text}</Bubble>
+      <Bubble className="bg-primary text-primary-foreground">
+        {/* The owner's words show as typed; an agent wrote the others. */}
+        {by === undefined ? <span className="whitespace-pre-wrap">{text}</span> : <Markdown text={text} />}
+      </Bubble>
     </div>
   );
 }
 
 function AssistantBubble({ text }: { text: string }) {
-  return <Bubble className="self-start bg-muted">{text}</Bubble>;
+  // Wider than the owner's bubble: a table or a code block needs the room on a phone.
+  return (
+    <Bubble className="max-w-full self-start bg-muted sm:max-w-[85%]">
+      <Markdown text={text} />
+    </Bubble>
+  );
 }
 
 function NoticeLine({ text }: { text: string }) {
   return <p className="px-4 text-center text-xs text-muted-foreground">{text}</p>;
 }
 
-function Bubble({ className, children }: { className: string; children: string }) {
+function Bubble({ className, children }: { className: string; children: ReactNode }) {
   return (
-    <div
-      className={cn(
-        "w-fit max-w-[80%] rounded-xl px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap wrap-break-word",
-        className,
-      )}
-    >
+    <div className={cn("w-fit max-w-[80%] rounded-xl px-3 py-2 text-sm leading-relaxed wrap-break-word", className)}>
       {children}
     </div>
   );

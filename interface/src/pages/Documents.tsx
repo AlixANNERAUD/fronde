@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { ArrowLeft } from "../components/icons";
+import { Markdown } from "../components/Markdown";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { MAIN_THREAD } from "../protocol/generated";
 
@@ -62,7 +61,11 @@ function Reader({ id }: { id: string | undefined }) {
           {!result && <p role="status">Chargement…</p>}
           {result && "error" in result && <p role="alert">{result.error}</p>}
           {result && "catalogue" in result && <Catalogue reports={result.catalogue} />}
-          {document && <ReportBody markdown={document.markdown} />}
+          {document && (
+            <article>
+              <Markdown text={document.markdown} report />
+            </article>
+          )}
         </div>
       </main>
     </div>
@@ -87,27 +90,5 @@ function Catalogue({ reports }: { reports: Report[] }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-function ReportBody({ markdown }: { markdown: string }) {
-  return (
-    <article className="report-markdown wrap-break-word">
-      <Markdown
-        skipHtml
-        remarkPlugins={[remarkGfm]}
-        components={{
-          table: ({ children }) => (
-            <div className="overflow-x-auto"><table>{children}</table></div>
-          ),
-          img: ({ src, alt, title }) =>
-            src?.startsWith("https://")
-              ? <img src={src} alt={alt} title={title} loading="lazy" referrerPolicy="no-referrer" />
-              : <span>{alt}</span>,
-        }}
-      >
-        {markdown}
-      </Markdown>
-    </article>
   );
 }

@@ -368,6 +368,23 @@ check it too, and with `secure_cookie` the `Origin` must also be https, so a pag
 plain http under the same name is another site. This is why a reverse proxy must forward `Host`
 as the browser sent it, port included.
 
+## Agent text in the chat
+
+The chat and the report reader render the agent's text as Markdown. The text can carry content
+from a web page or an e-mail, so the page limits what it can do:
+
+- Raw HTML is dropped.
+- Only an `http`, `https` or `mailto` address makes a link. Any other target, a relative one
+  included, shows as the text of the link.
+- A link opens in a new tab, with `rel="noopener noreferrer"`. The host, or the e-mail address,
+  shows after the text unless the text is the address itself.
+- A chat message never loads an image: the address could carry data to its server. The image
+  shows as a link with its description and its host. A report does load `https` images (see
+  [Read reports](../how-to/read-reports.md)).
+
+Your own messages show as you typed them. A message that another thread or client wrote, such
+as a sub-agent's task, is rendered as Markdown. Request cards show their text as it is.
+
 ## The agent
 
 Fronde allows Claude Code's shell, file, search, web, task list and skill tools, and the hub's

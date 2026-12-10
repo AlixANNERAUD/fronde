@@ -50,7 +50,7 @@ describe("documents", () => {
     expect(within(screen.getByRole("table")).getByRole("cell", { name: "12 €" })).toBeTruthy();
     expect(screen.getAllByRole("img")).toHaveLength(1);
     expect(screen.getByRole("img", { name: "Graphique" }).getAttribute("src")).toBe("https://example.test/chart.png");
-    expect(screen.getByText("Invalide").getAttribute("href")).not.toContain("javascript:");
+    expect(screen.getByText("Invalide").closest("a")).toBeNull();
 
     await userEvent.click(screen.getByRole("link", { name: "Retour aux documents" }));
     expect(await screen.findByRole("link", { name: /Budget de novembre/ })).toBeTruthy();

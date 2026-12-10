@@ -18,8 +18,7 @@ describe("RowView", () => {
         send={unusedSend}
       />,
     );
-    const bubble = screen.getByText("Réponse corrigée");
-    expect(bubble.className).toContain("bg-muted");
+    expect(screen.getByText("Réponse corrigée").closest(".bg-muted")).toBeTruthy();
     const status = screen.getByText("Vérifié par un second modèle");
     expect(status.tagName).toBe("P");
     expect(status.className).toContain("text-center");
