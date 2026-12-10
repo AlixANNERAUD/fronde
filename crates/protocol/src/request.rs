@@ -17,6 +17,14 @@ pub const MAX_TEXT: usize = 2000;
 /// under the chat's largest message.
 pub const MAX_SECRET: usize = 16 * 1024;
 
+/// The node's page that explains how to install the browser extension. A form card with this
+/// `url` is the install card: the page of the interface shows install and pairing buttons for it.
+/// It is the one address of a card that is not `https`, because it is a path on the node itself.
+pub const BROWSER_SETUP_PAGE: &str = "/auth/browser/setup";
+
+/// [`BROWSER_SETUP_PAGE`] of a node that has no signed package to install.
+pub const BROWSER_SETUP_PAGE_WITHOUT_PACKAGE: &str = "/auth/browser/setup?package=none";
+
 /// The longest title of a permission card, in characters.
 pub const MAX_PERMISSION_TITLE: usize = 200;
 
@@ -173,7 +181,10 @@ impl Card {
                 ..
             } => {
                 text("message", message, MAX_MESSAGE, true)?;
-                if let Some(url) = url {
+                if let Some(url) = url
+                    && url != BROWSER_SETUP_PAGE
+                    && url != BROWSER_SETUP_PAGE_WITHOUT_PACKAGE
+                {
                     text("url", url, MAX_URL, false)?;
                     let Some(rest) = url.strip_prefix("https://") else {
                         return Err("a form's url must start with https://".into());
@@ -2241,8 +2252,14 @@ mod tests {
         };
         assert_eq!(form("https://auth.openai.com/codex/device").check(), Ok(()));
         assert_eq!(form("https://example.com/a?b=c@d#e@f").check(), Ok(()));
+        // The node's own setup page is the one relative address.
+        for page in [BROWSER_SETUP_PAGE, BROWSER_SETUP_PAGE_WITHOUT_PACKAGE] {
+            assert_eq!(form(page).check(), Ok(()));
+        }
         for url in [
             "http://auth.openai.com/",
+            "/auth/browser",
+            "/auth/browser/setup/../sign-out",
             "javascript:alert(1)",
             "https://a\u{202e}b/",
             "https://auth.openai.com@evil.example/device",

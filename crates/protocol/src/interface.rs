@@ -111,6 +111,14 @@ fn typescript_types_are_current() {
         ("MAX_TITLE", MAX_TITLE.to_string()),
         ("MAX_TEXT", request::MAX_TEXT.to_string()),
         ("MAX_SECRET", request::MAX_SECRET.to_string()),
+        (
+            "BROWSER_SETUP_PAGE",
+            json!(request::BROWSER_SETUP_PAGE).to_string(),
+        ),
+        (
+            "BROWSER_SETUP_PAGE_WITHOUT_PACKAGE",
+            json!(request::BROWSER_SETUP_PAGE_WITHOUT_PACKAGE).to_string(),
+        ),
     ]
     .map(|(name, value)| format!("export const {name} = {value};\n"))
     .join("");

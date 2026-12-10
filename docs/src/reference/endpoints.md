@@ -46,6 +46,8 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `POST /auth/reports/publish` | Publishes a JSON object with `title` and `markdown`. Requires the bearer token of a thread with an active turn. Returns `201` and the path of the new document. |
 | `GET /sign-in` | The sign-in page. |
 | `GET /auth/browser` | List paired browser devices. Requires web sign-in. |
+| `GET /auth/browser/setup` | How to install the browser extension. Requires web sign-in. |
+| `GET /auth/browser/fronde.xpi` | The signed Firefox package, as `application/x-xpinstall`. Without a sign-in, `403`. Without a package, `404`. |
 | `POST /auth/browser/pair` | Issue a pairing code. Requires web sign-in and the same origin. |
 | `POST /auth/browser/<id>/revoke` | Revoke the device. Requires web sign-in and the same origin. |
 | `POST /auth/sign-in` | Form field `password`. The password of `[web] password`: sets the sign-in cookie and redirects to `/`. Anything else: a redirect to `/sign-in?error=1`, after one second. One attempt is checked at a time, that second included: another one meanwhile is redirected to `/sign-in?error=2` at once, unchecked. Only from Fronde's own pages: an `Origin` header naming another host than `Host` (or not https while `secure_cookie = true`), or none, gets `403`. |

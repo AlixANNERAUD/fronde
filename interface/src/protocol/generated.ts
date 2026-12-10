@@ -345,6 +345,8 @@ export const CLOSE_SIGNED_OUT = 4401;
 export const MAX_TITLE = 80;
 export const MAX_TEXT = 2000;
 export const MAX_SECRET = 16384;
+export const BROWSER_SETUP_PAGE = "/auth/browser/setup";
+export const BROWSER_SETUP_PAGE_WITHOUT_PACKAGE = "/auth/browser/setup?package=none";
 
 export const PERMISSION_LABELS: Record<PermissionKind, string> = {
   allow_once: "Autoriser une fois",

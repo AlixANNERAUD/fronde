@@ -4,6 +4,7 @@
 
 import type { RequestItem } from "../../model/chat";
 import type { Send } from "../../page";
+import { BrowserSetupCard, isBrowserSetup } from "./BrowserSetupCard";
 import { FormCard } from "./FormCard";
 import { PermissionCard } from "./PermissionCard";
 import { SecretCard } from "./SecretCard";
@@ -12,5 +13,6 @@ export function RequestCard({ item, open, send }: { item: RequestItem; open: boo
   const { card } = item;
   if (card.kind === "permission") return <PermissionCard item={item} card={card} open={open} send={send} />;
   if (card.kind === "secret") return <SecretCard item={item} card={card} open={open} send={send} />;
+  if (isBrowserSetup(card)) return <BrowserSetupCard item={item} card={card} open={open} send={send} />;
   return <FormCard item={item} card={card} open={open} send={send} />;
 }

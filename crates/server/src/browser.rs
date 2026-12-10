@@ -2,6 +2,8 @@
 
 mod admin;
 mod cookies;
+mod package;
+mod setup;
 mod tools;
 
 #[cfg(test)]
@@ -23,7 +25,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use subtle::ConstantTimeEq as _;
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
@@ -48,15 +50,31 @@ pub(super) const WRITE_OUTCOME_UNKNOWN: &str =
 pub(super) struct Browser {
     database: DatabaseConnection,
     state: AsyncMutex<StateData>,
+    /// What [`Browser::register`] takes from the hub.
+    setup: OnceLock<Setup>,
+}
+
+struct Setup {
+    /// Absent without the web interface, which shows the cards.
+    requests: Option<Arc<fronde_requests::Requests>>,
+    package: package::Package,
 }
 
 #[derive(Default)]
 struct StateData {
     pairing: Option<(String, Instant)>,
     connected: BTreeMap<String, Arc<Connection>>,
+    /// The install card of each topic, by request number.
+    setup_cards: HashMap<String, u64>,
 }
 
 impl StateData {
+    fn connected_any(&self) -> bool {
+        self.connected
+            .values()
+            .any(|connection| *connection.shutdown.borrow() == Shutdown::Running)
+    }
+
     fn is_current(&self, id: &str, connection: &Arc<Connection>) -> bool {
         self.connected
             .get(id)
@@ -339,7 +357,13 @@ impl Browser {
         Self {
             database,
             state: AsyncMutex::default(),
+            setup: OnceLock::new(),
         }
+    }
+
+    /// The signed Firefox package to serve, if there is one.
+    fn package(&self) -> Option<std::path::PathBuf> {
+        self.setup.get()?.package.path()
     }
 
     pub(super) fn router(self: Arc<Self>) -> Router {
@@ -611,6 +635,7 @@ async fn session(browser: Arc<Browser>, mut socket: WebSocket) {
         }
     };
     if send(&mut socket, reply).await.is_ok() {
+        browser.close_setup_cards().await;
         let idle = tokio::time::sleep(KEEPALIVE);
         tokio::pin!(idle);
         loop {

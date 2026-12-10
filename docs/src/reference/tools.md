@@ -524,4 +524,9 @@ its path. The file tools require the command-line client. Use `browser_requests`
 the network record. Use `services_connect` to show a sign-in card and `services_export_cookies`
 to request an offline cookie export.
 
+When no browser is connected, a `browser_*` tool, `services_connect` and
+`services_export_cookies` fail. The chat then shows the card **Installer l'extension Fronde**, and
+the error says to call the tool again after the card closes. Without the web interface, the error
+names `/auth/browser`.
+
 See [Browser devices](browser-devices.md) for device selection and request limits.

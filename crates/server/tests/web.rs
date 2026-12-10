@@ -1165,6 +1165,50 @@ async fn assets_are_cached_long() {
 }
 
 #[tokio::test]
+async fn browser_package_is_served_only_to_the_signed_in_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("fronde.xpi");
+    let mut config = config(dir.path(), true);
+    config.browser.firefox_package = Some(package.clone());
+    let (connector, _) = fake_connector();
+    let addr = start_with(config, connector, &site(dir.path())).await;
+    let path = "/auth/browser/fronde.xpi";
+
+    std::fs::write(&package, "signed package").unwrap();
+    for cookie in [None, Some(FORGED)] {
+        assert_eq!(get(addr, path, cookie).await.status(), 403);
+    }
+    assert_eq!(get(addr, "/auth/browser/setup", None).await.status(), 303);
+    let cookie = sign_in(addr).await;
+    let response = get(addr, path, Some(&cookie)).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()[CONTENT_TYPE], "application/x-xpinstall");
+    assert_eq!(response.text().await.unwrap(), "signed package");
+    let setup = get(addr, "/auth/browser/setup", Some(&cookie)).await;
+    let setup = setup.text().await.unwrap();
+    // Links relative to `/auth/browser/setup`.
+    assert!(setup.contains(r#"href="fronde.xpi""#) && setup.contains(r#"action="pair""#));
+    assert!(setup.contains("Chrome Web Store"));
+
+    std::fs::remove_file(&package).unwrap();
+    assert_eq!(get(addr, path, Some(&cookie)).await.status(), 404);
+    let setup = get(addr, "/auth/browser/setup", Some(&cookie)).await;
+    let setup = setup.text().await.unwrap();
+    assert!(!setup.contains("fronde.xpi") && setup.contains("about:debugging"));
+
+    // The extension reads the code and its lifetime from this element.
+    let response = client()
+        .post(format!("http://{addr}/auth/browser/pair"))
+        .header(ORIGIN, format!("http://{addr}"))
+        .header(COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    let page = response.text().await.unwrap();
+    assert!(page.contains(r#"<code id="fronde-pairing-code" data-seconds="600">"#));
+}
+
+#[tokio::test]
 async fn unknown_path_is_404() {
     let dir = tempfile::tempdir().unwrap();
     let (addr, _) = start(dir.path()).await;

@@ -9,7 +9,7 @@ shows every section.
 ## Relative paths
 
 A relative path in the file (`[data] dir`, a secret `file`, a component's `path`, `[python] dir`,
-`[secrets] master_key`) is resolved from the directory
+`[secrets] master_key`, `[browser] firefox_package`) is resolved from the directory
 containing the configuration file, whatever directory Fronde is started from, and becomes
 absolute. Earlier versions read relative secret paths from the working directory.
 
@@ -284,6 +284,20 @@ At start, Fronde checks that `python.wasm` is the CPython build it pins and comp
 takes about a second. If that fails (another build, a missing directory), the tool is left out
 with a warning and the rest of Fronde starts. `fronde check` loads it the same way and prints
 `python: approved (CPython 3.15.2)`, or the error.
+
+## `[browser]`
+
+Optional. What the node offers to the
+[browser extension](../how-to/install-the-browser-extension.md).
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `firefox_package` | path | none | The signed Firefox package (`.xpi`) that the node serves to the signed-in owner at `/auth/browser/fronde.xpi`. Without this key, the node serves the newest `.xpi` file of `FRONDE_EXTENSION_ROOT`. Without a package, the install card gives the manual steps. The node reads the file at each request. |
+
+```toml
+[browser]
+firefox_package = "fronde.xpi"
+```
 
 ## `[web]`
 
@@ -581,6 +595,7 @@ See [Scheduling](../explanation/scheduling.md).
 
 | Variable | Meaning |
 | --- | --- |
+| `FRONDE_EXTENSION_ROOT` | Directory of the signed browser extension packages. Default `extension/dist/signed`, relative to the working directory. `[browser] firefox_package` replaces it. |
 | `FRONDE_SITE_ROOT` | Directory of the built web interface. Default `interface/dist`, relative to the working directory. Build the interface with `mise run interface-build`. |
 | `RUST_LOG` | Log filter, such as `debug` or `fronde_hub=debug`. Default `info`. The WebSocket library's targets (`tungstenite`, `tokio_tungstenite`) stay off whatever it says: they would log the chat's messages, secrets typed in a card included. |
 | `FRONDE_KEYCHAIN` | `off` makes the platform's keychain absent, for tests and development (see [`[secrets]`](#secrets-1)); Fronde warns at start while it is set. |

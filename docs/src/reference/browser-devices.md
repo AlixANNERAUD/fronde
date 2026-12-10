@@ -7,6 +7,15 @@ the previous code. Fronde stores the device identifier, name, browser, extension
 and token digest in `fronde.db`. Revocation closes the connection and rejects later
 connections from that device.
 
+## Install card
+
+When a call needs the browser and none is connected, the chat shows one install card for each
+conversation. In Firefox and Zen, the card installs the
+[signed package](../how-to/publish-the-browser-extension.md#give-the-package-to-your-node). In
+other browsers, and without a package, it links to the manual steps. **Appairer ce navigateur**
+creates a code. The card closes when a browser connects. A card that you close appears again at
+the next call that needs the browser.
+
 ## Service transport
 
 A service configured with `via = "browser"` uses the browser's session. The extension asks
@@ -26,6 +35,7 @@ a same-origin `Location` header, Fronde rewrites it to a gateway path.
 If a paired browser is offline and no exported cookie matches, Fronde displays a card in
 the chat and its request tray. The card is the only notice the node sends. If there is no
 paired browser, the gateway directs you to `/auth/browser`.
+The gateway shows no install card.
 The gateway can use a matching exported cookie when the browser is offline. Requests
 that select a device or use a site Authorization header or a browser placeholder require
 a connected browser. If the site returns `401` with an exported cookie, export the cookies

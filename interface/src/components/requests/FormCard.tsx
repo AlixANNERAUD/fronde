@@ -160,7 +160,7 @@ function OpenFormCard({ item, card, open, send, title }: CardProps<"form"> & { t
   );
 }
 
-function Ended({ outcome }: { outcome: Outcome }) {
+export function Ended({ outcome }: { outcome: Outcome }) {
   switch (outcome.type) {
     case "answered":
       return outcome.summary === "" ? (

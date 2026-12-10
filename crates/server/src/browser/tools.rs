@@ -1,4 +1,4 @@
-use super::{Browser, Connection, Failure, cookies};
+use super::{Browser, Connection, Failure, Setup, cookies, package::Package};
 use fronde_db::services::{self, AllowedOrigin};
 use fronde_hub::Hub;
 use fronde_hub::config::is_valid_name;
@@ -191,6 +191,10 @@ enum Mode {
 
 impl Browser {
     pub(crate) fn register(self: &Arc<Self>, hub: &Hub) {
+        let _ = self.setup.set(Setup {
+            requests: hub.requests.clone(),
+            package: Package::new(hub.config.browser.firefox_package.clone()),
+        });
         let cards = Cards::new(hub);
         let backends = hub.config.master_key_backends().ok();
         macro_rules! action {
@@ -283,7 +287,6 @@ impl Browser {
         ];
         if let Some(backends) = backends {
             let browser = self.clone();
-            let export_cards = cards.clone();
             let export_backends = backends.clone();
             tools.push(typed_tool_with_context(
                 "services_export_cookies",
@@ -291,9 +294,8 @@ impl Browser {
                 true,
                 move |context, args| {
                     let browser = browser.clone();
-                    let cards = export_cards.clone();
                     let backends = export_backends.clone();
-                    async move { browser.export(&context, &cards, &backends, args).await }
+                    async move { browser.export(&context, &backends, args).await }
                 },
             ));
             let browser = self.clone();
@@ -320,7 +322,7 @@ impl Browser {
     ) -> ToolOutput {
         let connection = match self.connection(device).await {
             Ok(connection) => connection,
-            Err(error) => return ToolOutput::error(error.hint()),
+            Err(error) => return self.unavailable(&context.topic, error).await,
         };
         let requested = Duration::from_millis(request["timeout_ms"].as_u64().unwrap_or(30_000));
         let wait = match request["action"].as_str() {
@@ -421,14 +423,7 @@ impl Browser {
         let origins: Vec<_> = origins.into_iter().map(|origin| origin.origin).collect();
         let connection = match self.connection(args.device.as_deref()).await {
             Ok(connection) => connection,
-            Err(error) => {
-                if matches!(error, Failure::Disconnected) {
-                    cards
-                        .disconnected(thread_of(context), &args.service, false)
-                        .await;
-                }
-                return ToolOutput::error(error.hint());
-            }
+            Err(error) => return self.unavailable(&context.topic, error).await,
         };
         let transport = if switches_to_browser {
             "\n\nCe service utilise actuellement une connexion directe. Si tu confirmes, il utilisera le navigateur."
@@ -502,7 +497,6 @@ impl Browser {
     async fn export(
         &self,
         context: &CallContext,
-        cards: &Cards,
         backends: &fronde_db::master_key::Backends,
         args: Export,
     ) -> ToolOutput {
@@ -528,14 +522,7 @@ impl Browser {
         } else {
             let connection = match self.connection(args.device.as_deref()).await {
                 Ok(connection) => connection,
-                Err(error) => {
-                    if matches!(error, Failure::Disconnected) {
-                        cards
-                            .disconnected(thread_of(context), &args.service, false)
-                            .await;
-                    }
-                    return ToolOutput::error(error.hint());
-                }
+                Err(error) => return self.unavailable(&context.topic, error).await,
             };
             let request = json!({
                 "type": "export_cookies", "service": args.service,
@@ -589,12 +576,4 @@ fn parse_start(start: &str) -> Option<(Url, Origin)> {
         return None;
     }
     Some((url, origin))
-}
-
-fn thread_of(context: &CallContext) -> Option<ThreadId> {
-    if let Caller::Thread(thread) = context.caller {
-        Some(thread)
-    } else {
-        None
-    }
 }

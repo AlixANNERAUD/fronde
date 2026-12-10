@@ -849,3 +849,130 @@ async fn write_frame(socket: &mut FakeBrowser, value: Value) {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn browser_tools_show_the_install_card_until_a_browser_connects() {
+    use fronde_protocol::request::BROWSER_SETUP_PAGE_WITHOUT_PACKAGE;
+
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("fronde.toml");
+    std::fs::write(
+        &file,
+        r#"
+[server]
+token = { env = "UNUSED" }
+[data]
+dir = "data"
+timezone = "UTC"
+user = "Test"
+[memory]
+git = false
+[browser]
+firefox_package = "absent.xpi"
+"#,
+    )
+    .unwrap();
+    let configuration = fronde_hub::config::load(&file).unwrap();
+    assert_eq!(
+        configuration.browser.firefox_package,
+        Some(directory.path().join("absent.xpi"))
+    );
+    fronde_hub::private::prepare_data_dir(&configuration.data.dir).unwrap();
+    let database = fronde_db::open(&configuration.data.dir).await.unwrap();
+    let (send, mut cards) = mpsc::unbounded_channel();
+    let requests = Requests::open(database.clone(), Arc::new(TestJournal(send)))
+        .await
+        .unwrap();
+    let hub = fronde_hub::Hub::start(
+        configuration,
+        database.clone(),
+        vec![],
+        Some(requests.clone()),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let hub = Arc::new(hub);
+    let browser = Arc::new(Browser::new(database));
+    browser.register(&hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("ws://{}/ws/browser", listener.local_addr().unwrap());
+    let router = browser.clone().router();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let tabs = || async {
+        let context = CallContext {
+            caller: Caller::Mcp("test client".into()),
+            topic: fronde_hub::mcp::TOPIC.into(),
+            turn: None,
+            cancelled: tokio_util::sync::CancellationToken::new(),
+        };
+        let output = hub
+            .registry
+            .call_as(&context, "browser_tabs", json!({}))
+            .await;
+        assert!(output.is_error);
+        output.value.as_str().unwrap().to_owned()
+    };
+    let open_cards = || async { requests.pending_before(chrono::Utc::now()).await.unwrap() };
+
+    assert!(tabs().await.starts_with("No browser is paired."));
+    let (first, card) = cards.try_recv().unwrap();
+    let Card::Form {
+        url,
+        message,
+        fields,
+        ..
+    } = card
+    else {
+        panic!("Expected a form card.");
+    };
+    assert_eq!(url.as_deref(), Some(BROWSER_SETUP_PAGE_WITHOUT_PACKAGE));
+    assert!(message.contains("appaire ce navigateur") && fields.is_empty());
+    tabs().await;
+    assert!(cards.try_recv().is_err(), "an open card is not shown twice");
+    assert_eq!(open_cards().await.len(), 1);
+
+    let (mut socket, _) = connect_async(&address).await.unwrap();
+    write_frame(
+        &mut socket,
+        json!({
+            "type": "pair", "protocol": 2, "code": browser.pairing_code().await.unwrap(),
+            "device": {"name": "Fake browser", "browser": "firefox", "extension_version": "0.1.0"}
+        }),
+    )
+    .await;
+    let paired = read_frame(&mut socket).await;
+    assert_eq!(paired["type"], "paired");
+    // The node ends the card before it reads the next frame.
+    write_frame(&mut socket, json!({"type": "ping"})).await;
+    assert_eq!(read_frame(&mut socket).await["type"], "pong");
+    assert!(open_cards().await.is_empty());
+
+    socket.close(None).await.unwrap();
+    while browser.connection(None).await.is_ok() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(
+        tabs()
+            .await
+            .starts_with("The paired browser is not connected.")
+    );
+    let (second, card) = cards.try_recv().unwrap();
+    assert_ne!(first, second);
+    assert!(matches!(card, Card::Form { message, .. } if message.contains("appairé")));
+
+    let (mut socket, _) = connect_async(&address).await.unwrap();
+    write_frame(
+        &mut socket,
+        json!({"type": "hello", "protocol": 2, "device_id": paired["device_id"],
+        "device_token": paired["device_token"],
+        "device": {"name": "Fake browser", "browser": "firefox", "extension_version": "0.1.0"}}),
+    )
+    .await;
+    assert_eq!(read_frame(&mut socket).await["type"], "welcome");
+    write_frame(&mut socket, json!({"type": "ping"})).await;
+    assert_eq!(read_frame(&mut socket).await["type"], "pong");
+    assert!(open_cards().await.is_empty());
+    server.abort();
+}

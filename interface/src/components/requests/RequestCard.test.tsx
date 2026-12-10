@@ -308,3 +308,42 @@ describe("secret card", () => {
     expect(document.querySelector("input")).toBeNull();
   });
 });
+
+describe("browser install card", () => {
+  const card = (url: string): Card => ({ kind: "form", message: "Fronde a besoin de ton navigateur.", fields: [], url });
+  const agent = (value: string) => vi.spyOn(navigator, "userAgent", "get").mockReturnValue(value);
+  const link = (name: string) => screen.queryByRole("link", { name });
+  const firefox = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+
+  it("installs the package in Firefox, and pairs from a form of the node", async () => {
+    agent(firefox);
+    const { answered, container } = show(card("/auth/browser/setup"));
+    expect(link("Installer pour Firefox ou Zen")?.getAttribute("href")).toBe("/auth/browser/fronde.xpi");
+    expect(link("Voir les étapes")).toBeNull();
+    const form = container.querySelector("form");
+    expect([form?.getAttribute("method"), form?.getAttribute("action")]).toEqual(["post", "/auth/browser/pair"]);
+    expect(button("Appairer ce navigateur").getAttribute("type")).toBe("submit");
+    await userEvent.click(button("Plus tard"));
+    expect(answered()).toEqual({ type: "answer", id: 7, response: { type: "decline" } });
+  });
+
+  it("gives the manual steps in Chrome and Edge, and without a package", () => {
+    agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36");
+    const chrome = show(card("/auth/browser/setup"));
+    expect(link("Installer pour Firefox ou Zen")).toBeNull();
+    expect(screen.getByText(/pas encore publiée sur le Chrome Web Store/)).toBeTruthy();
+    expect(link("Voir les étapes")?.getAttribute("href")).toBe("/auth/browser/setup");
+    chrome.unmount();
+
+    agent(firefox);
+    show(card("/auth/browser/setup?package=none"));
+    expect(link("Installer pour Firefox ou Zen")).toBeNull();
+    expect(link("Voir les étapes")).not.toBeNull();
+  });
+
+  it("says that the browser is connected once closed", () => {
+    show(card("/auth/browser/setup"), { outcome: { type: "answered", summary: "" } });
+    expect(screen.getByText("Navigateur connecté")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});

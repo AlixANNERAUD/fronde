@@ -597,6 +597,17 @@ the history gives no reason, the entry says so.
   sends a value in range. Observed: to observe. Scope: general. Evaluation:
   `extension/test/runner.test.ts`.
 
+- 2026-12-10, commit `feat: offer the browser extension when no browser is connected`. Surface:
+  `crates/server/src/browser/setup.rs` `unavailable`, the tool errors of `browser_*`,
+  `services_connect` and `services_export_cookies`. Change: when no browser is connected, say that
+  a card in the chat installs and pairs the extension, or asks to open the paired browser, and say
+  to call the tool again after the card closes. It replaces "Pair a browser device at
+  /auth/browser, then try again." and the offline hint when a card shows. Rationale: the agent
+  cannot install the extension, and the person needs buttons, not a path. Expected: the agent asks
+  the user to follow the card, waits, and does not repeat the call at once. Observed: to observe.
+  Scope: general (no agent has read it yet). Evaluation:
+  `browser_tools_show_the_install_card_until_a_browser_connects`.
+
 ## Agent saves a skill or memory without review
 
 - 2026-12-08, `feat: review skill and memory proposals`. Surfaces: the MCP instructions,
@@ -683,7 +694,7 @@ the history gives no reason, the entry says so.
 | MCP instructions | `crates/hub/src/guide.rs` `instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-12-08 |
 | `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools` | 2026-12-08 |
 | Service tools | `crates/hub/src/services/tools.rs` | 2026-12-08 |
-| Browser tools | `crates/server/src/browser/tools.rs` | 2026-12-08 |
+| Browser tools | `crates/server/src/browser/tools.rs`, `setup.rs` | 2026-12-10 |
 | Gateway refusals and hints | `crates/server/src/gateway.rs` | 2026-12-08 |
 | Unknown tool answer | `crates/hub/src/tools.rs` `unknown_tool` | 2026-11-18 |
 | `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-12-08 |

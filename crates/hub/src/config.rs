@@ -32,6 +32,9 @@ pub struct Config {
     pub schedules: SchedulesConfig,
     /// The `code_run_python` tool; without it there is none.
     pub python: Option<PythonConfig>,
+    /// What the node offers to the browser extension.
+    #[serde(default)]
+    pub browser: BrowserConfig,
     /// Where the master key of the stored secrets is kept.
     #[serde(default)]
     pub secrets: SecretsConfig,
@@ -419,6 +422,14 @@ fn sets_sign_in(arg: &str) -> Option<(String, &'static str)> {
         }
     }
     None
+}
+
+/// `[browser]`: what the node offers to the browser extension.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserConfig {
+    /// The signed Firefox package (`.xpi`) that the node serves.
+    pub firefox_package: Option<PathBuf>,
 }
 
 /// `[secrets]`: where the master key that seals stored secrets is kept.
@@ -1325,6 +1336,9 @@ fn parse(text: &str, base: &Path, name: &str) -> anyhow::Result<Config> {
     if let Some(password) = config.web.as_mut().and_then(|web| web.password.as_mut()) {
         password.anchor(base);
         password.not_stored("web.password")?;
+    }
+    if let Some(package) = &mut config.browser.firefox_package {
+        *package = base.join(&*package);
     }
     config.check_web()?;
     check_team(&config.threads.team)?;

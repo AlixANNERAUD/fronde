@@ -35,6 +35,11 @@ master_key = { file = "/keys/master.key" }
 [python]
 dir = "/app/python"
 
+# Optional: the signed Firefox package of the browser extension, which the chat then installs
+# with one button. See docs/src/how-to/publish-the-browser-extension.md.
+# [browser]
+# firefox_package = "/config/fronde.xpi"
+
 # Where tools come from besides Fronde's own (memory, tool search), 0..n, each with a unique name.
 
 # A tool component: a .wasm file run in a sandbox, with its manifest beside it (calendar.toml)
