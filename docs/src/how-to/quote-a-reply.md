@@ -16,24 +16,38 @@ it with `…`. A selection that goes past one reply cannot be quoted.
 
 ## What the agent gets
 
-The quotes are part of the text of your message. Each passage is a Markdown blockquote, followed
-by its comment. Your message comes last:
+The quotes are part of the text of your message. The text has these parts, with a blank line
+between them:
 
-```markdown
-> The garage is 12 m².
+1. One marker for each quote, in order: `[quote-1] [quote-2]`.
+2. Your message. This part is absent when you write no message.
+3. The quotes, as a JSON array between `<quotes>` tags.
 
-Are you sure?
-
-> The door is 2 m wide.
+```text
+[quote-1] [quote-2]
 
 Measure it again.
+
+<quotes>
+[{"id":"quote-1","text":"The garage is 12 m².","comment":"Are you sure?","prefix":"","suffix":"\nThe door is 2 m wide.","seq":2},{"id":"quote-2","text":"The door is 2 m wide.","prefix":"The garage is 12 m².\n","suffix":"","seq":2}]
+</quotes>
 ```
 
-A formula is quoted as its source. Hidden characters, such as zero-width and direction
-characters, are removed from a passage.
+| Field | Content |
+| --- | --- |
+| `id` | The name in the marker of the quote. |
+| `text` | The passage. A formula is its TeX source. |
+| `comment` | Your comment. Absent when you leave it empty. |
+| `prefix` | At most 32 characters of the reply just before the passage. |
+| `suffix` | At most 32 characters of the reply just after the passage. |
+| `seq` | The number of the reply's event in the conversation log. Absent when the reply has no event number. |
 
-Your message shows each blockquote as a quote and the rest as you typed it. This also applies to
-a line you start with `>` yourself, outside a code block.
+The JSON writes each `<` as `\u003c`, so that no passage or comment can close the block.
+Hidden characters, such as zero-width and direction characters, are removed from `text`,
+`prefix` and `suffix`.
+
+Your message shows each quote and its comment above your words. The markers and the JSON do not
+show. A message that does not have this format exactly shows as you typed it.
 
 The keyboard can select text in a page only with the caret browsing of your browser (F7 in
 Firefox and Chrome).

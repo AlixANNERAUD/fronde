@@ -3,11 +3,11 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { MAX_COMMENT, quotable, rangeText, type DraftQuote, type DraftQuotes } from "../model/quote";
+import { MAX_COMMENT, quotable, quotedPassage, type DraftQuote, type DraftQuotes, type Passage } from "../model/quote";
 import { X } from "./icons";
 import { Button, Input } from "./primitives";
 
-type Target = { host: Element; text: string; top: number; left: number };
+type Target = { host: Element; passage: Passage; top: number; left: number };
 
 const WIDTH = 72;
 const HEIGHT = 44;
@@ -32,7 +32,7 @@ function place(host: Element, range: Range): { top: number; left: number } {
  * page, and the Tab that follows a selection goes to it, past the message's own links and
  * buttons.
  */
-export function QuoteButton({ onQuote }: { onQuote: (text: string) => void }) {
+export function QuoteButton({ onQuote }: { onQuote: (passage: Passage) => void }) {
   const [target, setTarget] = useState<Target>();
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -43,15 +43,15 @@ export function QuoteButton({ onQuote }: { onQuote: (text: string) => void }) {
       // A mouse selection still being drawn: the button would sit under the pointer.
       if (pressed) return;
       const found = quotable(document.getSelection());
-      const text = found && rangeText(found.range);
-      if (!found || !text) {
+      const passage = found && quotedPassage(found.root, found.range);
+      if (!found || !passage?.text) {
         timer = setTimeout(() => {
           if (document.activeElement !== button.current) setTarget(undefined);
         }, LINGER);
         return;
       }
       const host = found.root.closest("li") ?? found.root;
-      setTarget({ host, text, ...place(host, found.range) });
+      setTarget({ host, passage, ...place(host, found.range) });
     };
     const down = (event: PointerEvent) => {
       if (event.pointerType !== "mouse" || event.target === button.current) return;
@@ -99,7 +99,7 @@ export function QuoteButton({ onQuote }: { onQuote: (text: string) => void }) {
       // The selection stays while the pointer presses the button.
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => {
-        onQuote(target.text);
+        onQuote(target.passage);
         document.getSelection()?.removeAllRanges();
         setTarget(undefined);
       }}

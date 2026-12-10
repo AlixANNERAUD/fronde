@@ -215,9 +215,15 @@ export function ChatView(props: Props) {
         }}
       >
         <ol aria-label="Conversation" className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4">
-          {rows.map(({ key, item }) => (
+          {rows.map(({ key, seq, item }) => (
             // The id is where the tray scrolls to.
-            <li key={key} id={item.kind === "request" ? `request-${item.id}` : undefined} className="relative scroll-mt-4">
+            <li
+              key={key}
+              id={item.kind === "request" ? `request-${item.id}` : undefined}
+              // A quote of this row keeps its event number.
+              data-seq={seq}
+              className="relative scroll-mt-4"
+            >
               <RowView item={item} open={open} send={send} simple={simple} />
             </li>
           ))}
@@ -263,7 +269,7 @@ export function ChatView(props: Props) {
             {fresh && props.providers.length > 0 && (
               <ModelPicker providers={props.providers} choice={choice} disabled={pending !== undefined} onChange={pick} />
             )}
-            <QuoteButton onQuote={(text) => quotes.add(text)} />
+            <QuoteButton onQuote={(passage) => quotes.add(passage)} />
             <Composer
               quotes={quotes}
               running={chat.running}

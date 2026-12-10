@@ -2,7 +2,7 @@
 
 import { memo, type ReactNode } from "react";
 import { carriesLine, type Item, type PermissionStatus, type ToolStatus } from "../model/chat";
-import { splitQuotes } from "../model/quote";
+import { readQuotes } from "../model/quote";
 import type { Send } from "../page";
 import type { Attachment, ThreadId, TurnOutcome } from "../protocol/generated";
 import { SentFiles } from "./Files";
@@ -95,18 +95,20 @@ export function UserBubble({
   );
 }
 
-/** The owner's words, as typed but for the blockquotes, which show as quotes. */
+/** The owner's words, as typed; the quotes the message carries show above them. */
 function OwnerText({ text }: { text: string }) {
-  return splitQuotes(text).map((part, index) =>
-    part.quote ? (
-      <blockquote key={index} className="my-1 border-s-3 border-current/40 ps-2 whitespace-pre-wrap opacity-80">
-        {part.text}
-      </blockquote>
-    ) : (
-      <span key={index} className="whitespace-pre-wrap">
-        {part.text}
-      </span>
-    ),
+  const read = readQuotes(text);
+  if (!read) return <span className="whitespace-pre-wrap">{text}</span>;
+  return (
+    <>
+      {read.quotes.map((quote) => (
+        <div key={quote.id} className="my-1">
+          <blockquote className="border-s-3 border-current/40 ps-2 whitespace-pre-wrap">{quote.text}</blockquote>
+          {quote.comment !== undefined && <p className="ps-3 pt-1 whitespace-pre-wrap opacity-70">{quote.comment}</p>}
+        </div>
+      ))}
+      {read.message !== "" && <span className="whitespace-pre-wrap">{read.message}</span>}
+    </>
   );
 }
 

@@ -1,5 +1,6 @@
 // Passages of the agent's replies that the next message quotes. A quote travels in the message's
-// own text, as a Markdown blockquote followed by its comment, so the agent reads it as written.
+// own text: a marker per quote, the owner's words, then the quotes as JSON between `<quotes>`
+// tags, so the agent cannot take a comment for the message.
 
 import { HIDDEN, trim } from "../protocol/check";
 
@@ -9,57 +10,89 @@ export const MAX_QUOTES = 8;
 export const MAX_QUOTE = 2000;
 /** The longest comment on a quote, in UTF-16 units, as a text field counts them. */
 export const MAX_COMMENT = 1000;
+/** The most characters of the reply kept on each side of a passage, to find it again. */
+export const MAX_CONTEXT = 32;
 
-export type DraftQuote = { key: number; text: string; comment: string };
+/** A passage of a reply, with the reply's text around it and the reply's event number. */
+export type Passage = { text: string; prefix: string; suffix: string; seq?: number };
 
-/**
- * A selected passage as it is quoted: without hidden characters, which could carry words nobody
- * sees back to the agent, and cut at [`MAX_QUOTE`].
- */
-export function passage(raw: string): string {
-  const shown = Array.from(raw.replace(/\r\n?/g, "\n"))
+export type DraftQuote = Passage & { key: number; comment: string };
+
+/** One quote as the message carries it. */
+export type Quoted = Passage & { id: string; comment?: string };
+
+/** `raw` without hidden characters, which could carry words nobody sees back to the agent. */
+function visible(raw: string): string {
+  return Array.from(raw.replace(/\r\n?/g, "\n"))
     .filter((character) => character === "\n" || character === "\t" || !HIDDEN.test(character))
     .join("");
-  const text = Array.from(trim(shown.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n")));
+}
+
+/** A selected passage as it is quoted: visible, and cut at [`MAX_QUOTE`]. */
+export function passage(raw: string): string {
+  const text = Array.from(trim(visible(raw).replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n")));
   return text.length <= MAX_QUOTE ? text.join("") : `${text.slice(0, MAX_QUOTE - 1).join("")}…`;
 }
 
-/** The text to send: each quote and its comment, then the message. */
-export function quoteMessage(quotes: readonly DraftQuote[], message: string): string {
-  const blocks = quotes.flatMap(({ text, comment }) => {
-    const quoted = text
-      .split("\n")
-      .map((line) => (line === "" ? ">" : `> ${line}`))
-      .join("\n");
-    return [quoted, trim(comment)];
-  });
-  return [...blocks, message].filter((block) => block !== "").join("\n\n");
+const markers = (count: number) => Array.from({ length: count }, (_, index) => `[quote-${index + 1}]`).join(" ");
+
+function write(quotes: readonly Quoted[], message: string): string {
+  // A `<` is escaped, so that no passage or comment can close the block early.
+  const list = JSON.stringify(quotes).replace(/</g, "\\u003c");
+  const blocks = [markers(quotes.length), message, `<quotes>\n${list}\n</quotes>`];
+  return blocks.filter((block) => block !== "").join("\n\n");
 }
 
-export type Part = { quote: boolean; text: string };
+/** The text to send: the quotes' markers, the message, then the quotes. */
+export function quoteMessage(drafts: readonly DraftQuote[], message: string): string {
+  if (drafts.length === 0) return message;
+  const quotes = drafts.map(({ text, comment, prefix, suffix, seq }, index) =>
+    quoted(`quote-${index + 1}`, text, trim(comment), prefix, suffix, seq),
+  );
+  return write(quotes, message);
+}
+
+/** A quote with its fields in the order the message writes them. */
+function quoted(
+  id: string,
+  text: string,
+  comment: string,
+  prefix: string,
+  suffix: string,
+  seq: number | undefined,
+): Quoted {
+  return { id, text, ...(comment !== "" && { comment }), prefix, suffix, ...(seq !== undefined && { seq }) };
+}
+
+/** One element of the JSON list, rebuilt as [`quoteMessage`] writes it. */
+function read(value: unknown, index: number): Quoted | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { text, comment = "", prefix, suffix, seq } = value as Record<string, unknown>;
+  if (typeof text !== "string" || typeof comment !== "string") return undefined;
+  if (typeof prefix !== "string" || typeof suffix !== "string") return undefined;
+  if (seq !== undefined && typeof seq !== "number") return undefined;
+  return quoted(`quote-${index + 1}`, text, comment, prefix, suffix, seq);
+}
 
 /**
- * A message of the owner's as its bubble shows it: its blockquotes apart from the rest, which
- * stays as typed. A `>` inside a code fence is code.
+ * The quotes and the words of a message that [`quoteMessage`] wrote; `undefined` for any other
+ * text, which shows as typed.
  */
-export function splitQuotes(text: string): Part[] {
-  const parts: { quote: boolean; lines: string[] }[] = [];
-  let fenced = false;
-  for (const line of text.split("\n")) {
-    const quote = !fenced && /^>( |$)/.test(line);
-    if (!quote && /^ {0,3}(```|~~~)/.test(line)) fenced = !fenced;
-    let part = parts.at(-1);
-    if (part?.quote !== quote) {
-      part = { quote, lines: [] };
-      parts.push(part);
-    }
-    part.lines.push(quote ? line.slice(2) : line);
+export function readQuotes(text: string): { quotes: Quoted[]; message: string } | undefined {
+  const block = /\n<quotes>\n([^\n\r]*)\n<\/quotes>$/.exec(text);
+  if (!block) return undefined;
+  let list: unknown;
+  try {
+    list = JSON.parse(block[1]!);
+  } catch {
+    return undefined;
   }
-  if (!parts.some((part) => part.quote)) return [{ quote: false, text }];
-  // The blank lines around a quote only separate it.
-  return parts
-    .map(({ quote, lines }) => ({ quote, text: quote ? lines.join("\n") : lines.join("\n").replace(/^\n+|\n+$/g, "") }))
-    .filter((part) => part.quote || part.text !== "");
+  if (!Array.isArray(list) || list.length === 0) return undefined;
+  const quotes = list.map(read);
+  if (!quotes.every((quote) => quote !== undefined)) return undefined;
+  const message = text.slice(markers(quotes.length).length + 2, Math.max(block.index - 1, 0));
+  // Writing it again checks the rest: the markers, the ids, the blank lines and the escapes.
+  return write(quotes, message) === text ? { quotes, message } : undefined;
 }
 
 const element = (node: Node) => (node instanceof Element ? node : node.parentElement);
@@ -89,6 +122,10 @@ export function quotable(selection: Selection | null): { root: Element; range: R
 
 /** What a range says: formulas as their source, without the buttons of the code blocks. */
 export function rangeText(range: Range): string {
+  return passage(source(range));
+}
+
+function source(range: Range): string {
   const copy = range.cloneContents();
   for (const extra of copy.querySelectorAll("figcaption, button, [aria-live]")) extra.remove();
   for (const formula of copy.querySelectorAll(".katex")) {
@@ -98,7 +135,30 @@ export function rangeText(range: Range): string {
     const fence = display ? "$$" : "$";
     (display ?? formula).replaceWith(`${fence}${source}${fence}`);
   }
-  return passage(copy.textContent ?? "");
+  return copy.textContent ?? "";
+}
+
+/** The passage that `range` selects in the reply `root`, as a quote keeps it. */
+export function quotedPassage(root: Element, range: Range): Passage {
+  const side = (limit: (whole: Range) => void) => {
+    const whole = root.ownerDocument.createRange();
+    whole.selectNodeContents(root);
+    limit(whole);
+    return visible(source(whole));
+  };
+  const selected = visible(source(range));
+  // The blank the passage loses at its ends belongs to what surrounds it.
+  const before = side((whole) => whole.setEnd(range.startContainer, range.startOffset));
+  const after = side((whole) => whole.setStart(range.endContainer, range.endOffset));
+  const lead = /^\p{White_Space}*/u.exec(selected)![0];
+  const trail = /\p{White_Space}*$/u.exec(selected)![0];
+  const seq = root.closest<HTMLElement>("[data-seq]")?.dataset.seq;
+  return {
+    text: passage(selected),
+    prefix: Array.from(before + lead).slice(-MAX_CONTEXT).join(""),
+    suffix: Array.from(trail + after).slice(0, MAX_CONTEXT).join(""),
+    ...(seq !== undefined && { seq: Number(seq) }),
+  };
 }
 
 /** The quotes of one chat's message being written; they outlive the composer, as its files do. */
@@ -121,12 +181,12 @@ export class DraftQuotes {
 
   readonly snapshot = () => this.version;
 
-  add(text: string): void {
+  add(quoted: Passage): void {
     if (this.items.length >= MAX_QUOTES) {
       this.notice = `${MAX_QUOTES} citations au plus par message.`;
     } else {
       this.added = ++this.next;
-      this.items = [...this.items, { key: this.added, text, comment: "" }];
+      this.items = [...this.items, { ...quoted, key: this.added, comment: "" }];
     }
     this.changed();
   }

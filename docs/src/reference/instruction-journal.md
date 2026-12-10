@@ -803,6 +803,18 @@ the history gives no reason, the entry says so.
   to observe. Scope: general (no agent has read it yet). Evaluation:
   `writes each quote as a blockquote, its comment after it, then the message` and `sends the
   quotes and their comments in the message` check the text, not that an agent obeys it.
+- 2026-12-11, commit `feat(interface): send quotes as markers and a JSON block`. Surface:
+  `interface/src/model/quote.ts` `quoteMessage`. Change: the Markdown blockquotes are gone. The
+  owner's message starts with one marker for each quote (`[quote-1] [quote-2]`), then the owner's
+  words, then a JSON array between `<quotes>` tags. Each element has `id`, `text`, `comment` (when
+  there is one), `prefix` and `suffix` (the reply's text around the passage) and `seq` (the
+  reply's event). No heading or instruction is added. Rationale: the agent could take the end of
+  a comment for the message. Expected: the agent reads each comment as about its own passage and
+  answers the message, and does not repeat the markers or the JSON. A risk is that an agent reads
+  the block as pasted data and not as the owner's comments. Observed: to observe. Scope: general
+  (no agent has read it yet). Evaluation: `writes one quote as a marker, the message and the JSON
+  block` and `sends the quotes and their comments in the message` check the text, not that an
+  agent obeys it.
 
 ## Surfaces
 
@@ -829,7 +841,7 @@ the history gives no reason, the entry says so.
 | Proposal review prompt | `crates/agent/src/assistant.rs` `PROPOSAL_REVIEW` | 2026-12-08 |
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
 | Attached files note | `crates/agent/src/attachments.rs` `prompt_blocks` | 2026-12-10 |
-| Quoted passages | `interface/src/model/quote.ts` `quoteMessage` | 2026-12-10 |
+| Quoted passages | `interface/src/model/quote.ts` `quoteMessage` | 2026-12-11 |
 | Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `not_installed`, `SignInFailed::notice` | 2026-12-08 |
 | Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |
 | Antigravity instructions | `crates/agent/src/provider.rs` `SessionMeta::Antigravity`, `crates/server/src/antigravity.rs` `prepare_agent` | 2026-12-08 |

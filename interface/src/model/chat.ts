@@ -57,6 +57,7 @@ export type Item =
 export type Row = {
   /** The log's generation and the seq: seqs start again after a reset. */
   key: string;
+  seq: number;
   item: Item;
 };
 
@@ -272,12 +273,12 @@ export class Chat {
   }
 
   private push(seq: number, item: Item): void {
-    this.rows.push({ key: `${this.generation}-${seq}`, item });
+    this.rows.push({ key: `${this.generation}-${seq}`, seq, item });
   }
 
   private replace(index: number, item: Item): void {
     const row = this.rows[index];
-    if (row) this.rows[index] = { key: row.key, item };
+    if (row) this.rows[index] = { ...row, item };
   }
 
   /** The index of the newest row of the last turn that matches. */

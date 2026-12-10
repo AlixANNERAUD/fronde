@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { quoteMessage } from "./model/quote";
 import type { ServerMsg } from "./protocol/generated";
 import { assistant, ended, hello, user } from "./test-messages";
 import { FakeSocket } from "./test-socket";
@@ -95,7 +96,11 @@ describe("quoting a reply", () => {
     expect(sent().at(-1)).toEqual({
       type: "send",
       thread: 1,
-      text: "> fait 12 m².\n\nTu es sûr ?\n\n> La porte mesure 2 m.\n\nMerci",
+      text:
+        "[quote-1] [quote-2]\n\nMerci\n\n<quotes>\n" +
+        '[{"id":"quote-1","text":"fait 12 m².","comment":"Tu es sûr ?","prefix":"Le garage ","suffix":"\\nLa porte mesure 2 m.","seq":2},' +
+        '{"id":"quote-2","text":"La porte mesure 2 m.","prefix":"Le garage fait 12 m².\\n","suffix":"","seq":2}]' +
+        "\n</quotes>",
     });
     expect(chips()).toBeNull();
     expect(box().value).toBe("");
@@ -105,7 +110,9 @@ describe("quoting a reply", () => {
     await open();
     await quote("12 m².", "La porte");
     await userEvent.click(screen.getByRole("button", { name: "Envoyer" }));
-    expect(sent().at(-1)).toEqual({ type: "send", thread: 1, text: "> 12 m².\n> La porte" });
+    expect(sent().at(-1)).toMatchObject({
+      text: expect.stringContaining('[quote-1]\n\n<quotes>\n[{"id":"quote-1","text":"12 m².\\nLa porte",'),
+    });
   });
 
   it("removes a quote", async () => {
@@ -164,13 +171,30 @@ describe("quoting a reply", () => {
     expect(quoteButton()).toBeNull();
   });
 
-  it("shows the quotes of a sent message as quotes, its words as typed", async () => {
+  it("shows the quotes of a sent message above its words, without markers or JSON", async () => {
     await open();
-    await receive(user(4, "> fait **12** m²\n\nTu es sûr ?\n\nMerci *bien*"));
-    const quoted = within(conversation()).getByText("fait **12** m²");
-    expect(quoted.tagName).toBe("BLOCKQUOTE");
-    const rest = within(conversation()).getByText(/Tu es sûr \?/);
-    expect(rest.textContent).toBe("Tu es sûr ?\n\nMerci *bien*");
-    expect(rest.tagName).toBe("SPAN");
+    const quotes = [
+      { key: 1, text: "fait **12** m²", comment: "Tu es *sûr* ?", prefix: "", suffix: "", seq: 2 },
+      { key: 2, text: "La porte", comment: "", prefix: "", suffix: "" },
+    ];
+    await receive(user(4, quoteMessage(quotes, "Merci *bien*")));
+    const first = within(conversation()).getByText("fait **12** m²");
+    expect(first.tagName).toBe("BLOCKQUOTE");
+    const comment = within(conversation()).getByText("Tu es *sûr* ?");
+    const message = within(conversation()).getByText("Merci *bien*");
+    expect(first.compareDocumentPosition(comment) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(comment.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(conversation().querySelectorAll("blockquote")).toHaveLength(2);
+    expect(conversation().textContent).not.toMatch(/\[quote-|<quotes>|"id"/);
+  });
+
+  it("shows a malformed block and a typed blockquote as typed", async () => {
+    await open();
+    const broken = "[quote-1]\n\n<quotes>\n[{]\n</quotes>";
+    await receive(user(4, broken), ended(5), user(6, "> cité\n\nMerci"));
+    const shown = Array.from(conversation().querySelectorAll("span.whitespace-pre-wrap"), (node) => node.textContent);
+    expect(shown).toContain(broken);
+    expect(shown).toContain("> cité\n\nMerci");
+    expect(conversation().querySelector("blockquote")).toBeNull();
   });
 });
