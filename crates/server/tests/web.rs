@@ -40,10 +40,13 @@ fn config(dir: &Path, web: bool) -> fronde_hub::config::Config {
     fronde_hub::private::write(dir.join("token"), TOKEN).unwrap();
     fronde_hub::private::write(dir.join("password"), format!("{PASSWORD}\n")).unwrap();
     let mut toml = format!(
-        "[server]\nlisten = \"127.0.0.1:0\"\ntoken = {{ file = {:?} }}\n[data]\ndir = {:?}\ntimezone = \"Europe/Paris\"\nuser = \"Alix\"\n[memory]\ngit = false\n[secrets]\nmaster_key = {{ file = {:?} }}\n[agent]\nenv = {{ FRONDE_TEST = \"1\" }}\n",
+        "[server]\nlisten = \"127.0.0.1:0\"\ntoken = {{ file = {:?} }}\n[data]\ndir = {:?}\ntimezone = \"Europe/Paris\"\nuser = \"Alix\"\n[memory]\ngit = false\n[secrets]\nmaster_key = {{ file = {:?} }}\n[agent]\nenv = {{ FRONDE_TEST = \"1\", PATH = {:?} }}\n",
         dir.join("token").display().to_string(),
         dir.join("data").display().to_string(),
-        dir.join("master.key").display().to_string()
+        dir.join("master.key").display().to_string(),
+        // An empty directory: no test reaches a real provider program, such as a login, on the
+        // system's `PATH`. A test that needs a program puts a fake one there or sets its own.
+        dir.join("bin").display().to_string()
     );
     if web {
         toml.push_str(&format!(
