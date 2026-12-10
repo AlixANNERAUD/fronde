@@ -974,8 +974,9 @@ The central does not give each node its own origin: the pages of one node of a p
 their sign-in on the central, and act there on their other nodes
 ([ADR 0023](decisions/0023-fronde-central.md)).
 
-A route can use plain HTTP on a local network. The node token and all relayed traffic then cross
-that network in clear text. Use https, or a VPN that encrypts, when the network is not yours.
+A route uses https, so that no network reads the node token or the relayed traffic. Plain http
+is accepted only on loopback. A route that refuses the token does not get it again until the
+node restarts.
 
 ## What is out of scope
 

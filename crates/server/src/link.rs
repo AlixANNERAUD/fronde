@@ -17,7 +17,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -543,17 +543,21 @@ enum Attempt {
 
 /// Keeps a connection to `target` open, and serves `router` on it. Each time it connects, it
 /// tries the routes in order and takes the first that answers, so that it returns to an earlier
-/// route at the next connection after that route answers again. It stops when every route
-/// refuses the node token. After a rejected request it waits 30 seconds; after other failures
-/// the wait grows from 1 to 30 seconds.
+/// route at the next connection after that route answers again. A route that refuses the node
+/// token gets it no more until the node restarts, and the link stops when every route refused
+/// it. After a rejected request it waits 30 seconds; after other failures the wait grows from 1
+/// to 30 seconds.
 pub(crate) async fn run(target: Arc<Target>, router: Router, status: Status) {
     let name = &target.name;
     let mut wait = FIRST_RETRY;
+    let mut refused = HashSet::new();
     loop {
-        let mut refused = 0;
         let mut rejected = false;
         let mut connected = false;
-        for route in &target.routes {
+        for (index, route) in target.routes.iter().enumerate() {
+            if refused.contains(&index) {
+                continue;
+            }
             let shown = route_text(route);
             match connect(route, &target.token).await {
                 Ok(socket) => {
@@ -566,8 +570,11 @@ pub(crate) async fn run(target: Arc<Target>, router: Router, status: Status) {
                     break;
                 }
                 Err(Attempt::Refused(why)) => {
-                    tracing::warn!("link {name}: {shown} refused this node: {why}");
-                    refused += 1;
+                    tracing::warn!(
+                        "link {name}: {shown} refused this node: {why}; the token is not sent \
+                         there again until Fronde restarts"
+                    );
+                    refused.insert(index);
                 }
                 Err(Attempt::BadRequest(why)) => {
                     tracing::warn!("link {name}: {shown} rejected the connection: {why}");
@@ -580,12 +587,12 @@ pub(crate) async fn run(target: Arc<Target>, router: Router, status: Status) {
         }
         if connected {
             wait = FIRST_RETRY;
-        } else if refused == target.routes.len() {
+        } else if refused.len() == target.routes.len() {
             tracing::error!("link {name}: every route refused this node; link it again");
             status.set(name, None, Some(Problem::Refused));
             return;
         } else {
-            let problem = if refused > 0 {
+            let problem = if !refused.is_empty() {
                 Problem::Refused
             } else if rejected {
                 wait = LAST_RETRY;
@@ -770,6 +777,55 @@ mod tests {
         server.abort();
     }
 
+    #[tokio::test]
+    async fn a_route_that_refuses_the_token_does_not_get_it_again() {
+        use axum::extract::ws::WebSocketUpgrade;
+        use axum::http::StatusCode;
+        use axum::routing::get;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        async fn serve(router: Router) -> Url {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+            tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            url
+        }
+        let refusals = Arc::new(AtomicUsize::new(0));
+        let counted = refusals.clone();
+        let refusing = serve(Router::new().route(
+            CONNECT_PATH,
+            get(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { (StatusCode::UNAUTHORIZED, "unknown token") }
+            }),
+        ))
+        .await;
+        // Accepts, then closes at once: the node connects again after a second.
+        let (connections, mut connected) = tokio::sync::mpsc::unbounded_channel();
+        let accepting = serve(Router::new().route(
+            CONNECT_PATH,
+            get(move |upgrade: WebSocketUpgrade| {
+                let _ = connections.send(());
+                async { upgrade.on_upgrade(|socket| async { drop(socket) }) }
+            }),
+        ))
+        .await;
+        let target = Arc::new(Target {
+            name: "central".into(),
+            routes: vec![refusing, accepting],
+            token: SecretString::from("a node token"),
+        });
+        let link = tokio::spawn(run(target, Router::new(), Status::default()));
+        for _ in 0..3 {
+            tokio::time::timeout(CONNECT_TIMEOUT, connected.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        assert_eq!(refusals.load(Ordering::SeqCst), 1);
+        link.abort();
+    }
+
     fn origins(addresses: &[&str]) -> Vec<Origin> {
         addresses
             .iter()
@@ -783,14 +839,14 @@ mod tests {
         let linked = with_link(
             text,
             "desktop",
-            &origins(&["https://desktop.example", "http://192.168.1.10:8484"]),
+            &origins(&["https://desktop.example", "http://127.0.0.1:8485"]),
         )
         .unwrap();
         assert!(linked.contains("# My node"));
         assert!(linked.contains("listen = \"127.0.0.1:8484\" # here"));
         assert!(linked.contains("[links.desktop]"), "{linked}");
         assert!(
-            linked.contains("routes = [\"https://desktop.example\", \"http://192.168.1.10:8484\"]"),
+            linked.contains("routes = [\"https://desktop.example\", \"http://127.0.0.1:8485\"]"),
             "{linked}"
         );
         assert!(linked.contains("token = { stored = \"desktop\" }"));
@@ -809,13 +865,13 @@ mod tests {
         let routed = with_routes(
             text,
             "central",
-            &origins(&["https://central.example", "http://10.0.0.2:8485"]),
+            &origins(&["https://central.example", "http://localhost:8485"]),
         )
         .unwrap();
         assert!(!routed.contains("[central]"), "{routed}");
         assert!(routed.contains("[links.central]"), "{routed}");
         assert!(
-            routed.contains("routes = [\"https://central.example\", \"http://10.0.0.2:8485\"]"),
+            routed.contains("routes = [\"https://central.example\", \"http://localhost:8485\"]"),
             "{routed}"
         );
         assert!(

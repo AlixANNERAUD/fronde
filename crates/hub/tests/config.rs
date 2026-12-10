@@ -1832,7 +1832,7 @@ const WEB: &str = "[web]\npassword = { env = \"P\" }\n";
 fn a_central_table_is_still_read_as_a_link() {
     let c = load_str(&format!(
         "{MIN}{WEB}[central]\nurl = \"https://central.example\"\ntoken = {{ stored = \"central\" }}\n\
-         [links.desktop]\nroutes = [\"http://192.168.1.10:8484\", \"https://desktop.example\"]\n\
+         [links.desktop]\nroutes = [\"http://127.0.0.1:8484\", \"https://desktop.example\"]\n\
          token = {{ stored = \"desktop\" }}\n"
     ))
     .unwrap();
@@ -1845,7 +1845,7 @@ fn a_central_table_is_still_read_as_a_link() {
 }
 
 #[test]
-fn a_route_is_https_or_on_a_network_of_this_machine() {
+fn a_route_is_https_unless_it_stays_on_this_machine() {
     let link = |routes: &str| {
         load_str(&format!(
             "{MIN}{WEB}[links.a]\nroutes = [{routes}]\ntoken = {{ env = \"L\" }}\n"
@@ -1853,15 +1853,21 @@ fn a_route_is_https_or_on_a_network_of_this_machine() {
     };
     for route in [
         "\"https://fronde.example.org\"",
+        "\"https://192.168.1.10:8484\"",
         "\"http://127.0.0.1:8484\"",
-        "\"http://192.168.1.10:8484\"",
-        "\"http://100.101.102.103:8484\"",
-        "\"http://nas.local\"",
-        "\"http://desktop\"",
+        "\"http://127.1.2.3:8484\"",
+        "\"http://[::1]:8484\"",
+        "\"http://localhost:8484\"",
     ] {
         link(route).unwrap_or_else(|error| panic!("{route}: {error:#}"));
     }
     for routes in [
+        "\"http://192.168.1.10:8484\"",
+        "\"http://100.101.102.103:8484\"",
+        "\"http://nas.local\"",
+        "\"http://desktop\"",
+        "\"http://localhost.:8484\"",
+        "\"http://desktop.localhost:8484\"",
         "\"http://fronde.example.org\"",
         "\"http://93.184.216.34\"",
         "\"https://fronde.example.org/fronde\"",

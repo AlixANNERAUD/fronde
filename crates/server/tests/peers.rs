@@ -654,13 +654,13 @@ fn routes_are_added_and_removed() {
             .collect::<Vec<_>>()
     };
     let mut out = Vec::new();
-    fronde::link::add_route(&path, "central", "http://192.168.1.10:8485", &mut out).unwrap();
+    fronde::link::add_route(&path, "central", "http://127.0.0.1:8485", &mut out).unwrap();
     assert_eq!(
         routes(),
-        ["https://central.example/", "http://192.168.1.10:8485/"]
+        ["https://central.example/", "http://127.0.0.1:8485/"]
     );
     for refused in [
-        fronde::link::add_route(&path, "central", "http://192.168.1.10:8485", &mut out),
+        fronde::link::add_route(&path, "central", "http://127.0.0.1:8485", &mut out),
         fronde::link::add_route(&path, "central", "http://public.example", &mut out),
         fronde::link::add_route(&path, "other", "https://other.example", &mut out),
         fronde::link::remove_route(&path, "central", "https://other.example", &mut out),
@@ -668,8 +668,8 @@ fn routes_are_added_and_removed() {
         assert!(refused.is_err());
     }
     fronde::link::remove_route(&path, "central", "https://central.example", &mut out).unwrap();
-    assert_eq!(routes(), ["http://192.168.1.10:8485/"]);
-    let error = fronde::link::remove_route(&path, "central", "http://192.168.1.10:8485", &mut out)
+    assert_eq!(routes(), ["http://127.0.0.1:8485/"]);
+    let error = fronde::link::remove_route(&path, "central", "http://127.0.0.1:8485", &mut out)
         .unwrap_err();
     assert!(error.to_string().contains("only route"), "{error}");
 }

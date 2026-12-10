@@ -10,15 +10,15 @@ In this guide, the *desktop* accepts the link and the *laptop* connects to it. B
 > **Warning:** the desktop can act as you on the laptop. Pair the laptop only with a desktop
 > that you trust.
 
-## 1. Make the desktop reachable
+## 1. Serve the desktop over https
 
-The laptop connects to the desktop, so the desktop must accept connections from it. Set one of
-these:
+The laptop connects to the desktop over https. Put a reverse proxy with a certificate in front of
+the desktop (see [Run behind a reverse proxy](reverse-proxy.md)). The certificate must come from
+a public authority. A VPN service that serves a local port over https with such a certificate
+also works. Keep `[server] listen` on a loopback address, and set `[web] password`.
 
-- `[server] listen` on an address of your local network or VPN, such as `"192.168.1.10:8484"`.
-  `[web] password` is then required.
-- A reverse proxy that serves the desktop over https (see
-  [Run behind a reverse proxy](reverse-proxy.md)).
+Leave `[web] secure_cookie` off. With it, the desktop refuses a sign-in at `http://localhost`,
+which is where you open the laptop (step 4).
 
 ## 2. Make a pairing code
 
@@ -36,23 +36,21 @@ fronde pair code --config fronde.toml
 On the laptop, stop `fronde serve`, then run:
 
 ```sh
-fronde link http://192.168.1.10:8484 --code K7Q2-ABCD-EF12 --config fronde.toml
+fronde link https://desktop.example.org --code K7Q2-ABCD-EF12 --config fronde.toml
 ```
 
 If the desktop has several addresses, give the others with `--route`, in the order of
 preference. The laptop pairs through the first address that answers:
 
 ```sh
-fronde link http://192.168.1.10:8484 \
-  --route http://100.64.0.2:8484 \
+fronde link https://desktop.local.example.org \
+  --route https://desktop.vpn.example.org \
   --route https://desktop.example.org \
   --code K7Q2-ABCD-EF12 --config fronde.toml
 ```
 
-An address uses https. It can use http when its host is on this machine or in a local network
-(a private, link-local or shared address, a name without a dot, or a name ending in `.local` or
-`.lan`). Plain http is not encrypted: the chat, and what you type in it, are as private as that
-network.
+An address uses https. Plain http works only for this machine (`localhost`, `127.0.0.1` or
+`::1`), such as the local end of an SSH tunnel.
 
 The command writes `[links.<name>]` into `fronde.toml` and stores the token. `--link-name`
 chooses the name of the link, and `--name` the name that the desktop shows. Start
@@ -79,14 +77,15 @@ On the laptop, *Mes connexions* lists the link, its addresses, and the one in us
 
 ```sh
 fronde route add desktop https://desktop.example.org --config fronde.toml
-fronde route remove desktop http://192.168.1.10:8484 --config fronde.toml
+fronde route remove desktop https://desktop.local.example.org --config fronde.toml
 ```
 
 `desktop` is the name of the link. Restart `fronde serve` after a change.
 
 The laptop tries the first address first each time it connects. It returns to an earlier address
 at its next connection after that address answers again. It does not close a connection that
-works to try an earlier address.
+works to try an earlier address. An address that refuses the token of the laptop is not tried
+again until the laptop restarts.
 
 ## Remove a machine
 

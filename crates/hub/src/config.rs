@@ -596,14 +596,14 @@ pub struct Link {
     pub central_table: bool,
 }
 
-/// The origin of the route `address`: `https`, or plain `http` to a host of this machine or of
-/// its networks (loopback, a private, link-local or shared address, a `.local` or `.lan` name or
-/// a name without a dot), with no path.
+/// The origin of the route `address`: `https`, or plain `http` to this machine only
+/// (`127.0.0.0/8`, `::1` or `localhost`), with no path. The route carries the node token and the
+/// owner's chat, so no network may read it.
 pub fn route_origin(address: &str) -> anyhow::Result<Origin> {
     let origin = Origin::parse(address)
         .context("give an address with no path, such as https://fronde.example.org")?;
-    if !origin.is_https() && origin.locality() == Locality::Public {
-        bail!("{origin} is a public address: use https");
+    if !origin.carries_credentials() {
+        bail!("{origin}: use https, or plain http for this machine only (localhost or 127.0.0.1)");
     }
     Ok(origin)
 }

@@ -34,13 +34,13 @@ in the order of the owner. At each connection, the node tries the first route fi
 next one when a route does not answer. So the node returns to an earlier route at its next
 connection after that route answers again. The node does not close a connection that works to
 test an earlier route. A pairing code is used once, through the first route that answers. The
-token is valid on each route. A node stops a link only when each of its routes refuses the
-token: one address can belong to another machine for a time.
+token is valid on each route. A route that answers `401` to the token does not get it again until
+the node restarts. A node stops a link when each of its routes refused the token.
 
-**Plain HTTP.** A route uses HTTPS. It can use HTTP when its host is on loopback or in a local
-network: a private, link-local or shared address (such as the addresses of Tailscale), or a name
-without a dot or ending in `.local` or `.lan`. A node serves plain HTTP, and most local and VPN
-addresses have no certificate. On such a route, the traffic is private only if the network is.
+**HTTPS.** A route uses HTTPS. It can use plain HTTP only on loopback (`127.0.0.0/8`, `::1` or
+`localhost`), as in ADR 0023. This is also the rule on a local network or a VPN: the route
+carries the token and the whole chat. A node serves plain HTTP, so a node that accepts links from
+other machines needs a reverse proxy with a certificate that a public authority signed.
 
 **Open a machine.** The page *Mes connexions* lists the paired machines. Each machine has a
 browser origin of its own: `<id>.localhost`, with the identifier of the machine, on the listener
@@ -79,12 +79,14 @@ Good:
 
 - Two machines work together without a central.
 - One implementation of the pairing and the relay serves the central and the nodes.
-- A laptop reaches its target on the local network at home, and by the public address outside.
+- A laptop reaches its target at one address at home, and at another one outside.
 
 Bad:
 
-- The node that accepts must be reachable by the others: it listens on a network address, or a
-  reverse proxy is in front of it.
+- The node that accepts must be reachable by the others over https: a reverse proxy is in front
+  of it.
+- A node with `secure_cookie = true` accepts a sign-in only on an https page. It then refuses a
+  sign-in at `http://localhost`, the only address that opens a machine.
 - The route in use changes only at a new connection.
 - A change of the routes needs a restart of the node, as each change of its configuration.
 - A machine opened through a node cannot open a third machine: there is no chain of relays.

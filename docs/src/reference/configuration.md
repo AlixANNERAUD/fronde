@@ -330,7 +330,7 @@ digits, `-`, `_` or `.`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `routes` | list of URLs | required | The addresses of the target, in order of preference, each with no path, such as `https://central.example`. An address uses https, or http when its host is on loopback or in a local network (a private, link-local or shared address, a name without a dot, or a name ending in `.local` or `.lan`). |
+| `routes` | list of URLs | required | The addresses of the target, in order of preference, each with no path, such as `https://central.example`. An address uses https. It can use plain http only for this machine: `127.0.0.0/8`, `::1` or `localhost`. |
 | `token` | secret | required | The node token. `fronde link` stores it as `{ stored = "<name>" }`. An operator can supply the token from a file or environment variable. |
 
 ```toml
@@ -340,9 +340,10 @@ token = { stored = "maison" }
 ```
 
 At each connection the node tries the routes in order and takes the first that answers. It
-returns to an earlier route at its next connection after that route answers again. The node
-reads the tokens once, at start. It stops a link when every route refuses the token (the target
-removed the node); the rest of the node keeps running. Requests that come through a link skip
+returns to an earlier route at its next connection after that route answers again. A route that
+refuses the token (status `401`) does not get it again until the node restarts, and the node
+logs it. The node stops a link when every route refused the token (the target removed the node);
+the rest of the node keeps running. The node reads the tokens once, at start. Requests that come through a link skip
 `[web] password`: the target signed the owner in. The node trusts a request in this way only on
 its connections to its targets: its own listener does not accept relayed requests and keeps its
 usual sign-in.
