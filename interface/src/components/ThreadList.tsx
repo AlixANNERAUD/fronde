@@ -105,9 +105,15 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
   const { summary, depth, see } = row;
   const { id } = summary;
   const state = indicator(row, current);
-  // The open thread is seen, and so is what it gets while open.
+  // The open thread is seen, and so is what it gets while open, but only in a tab in view.
   useEffect(() => {
-    if (current) see();
+    if (!current) return;
+    const look = () => {
+      if (document.visibilityState === "visible") see();
+    };
+    look();
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
   });
   // Each level of sub-agents one step further in, before the column of the fold buttons.
   const indent = { marginInlineStart: `${1.25 * depth}rem` };

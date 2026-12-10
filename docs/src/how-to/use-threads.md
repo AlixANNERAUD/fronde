@@ -20,7 +20,7 @@ first of these that applies:
 | *En cours* | A turn runs. |
 | *En file* | A turn waits for a free agent. |
 | *Échec* | The last turn failed. |
-| A dot, *Nouveau* | A turn finished since you last opened the thread. |
+| A dot, *Nouveau* | Something new happened in the thread since you last opened it. |
 
 A row with no state has nothing to report. Your browser keeps what you have seen, so another
 browser can show a different *Nouveau* dot.

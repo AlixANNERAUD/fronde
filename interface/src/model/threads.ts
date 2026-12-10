@@ -318,14 +318,19 @@ class Seen {
 
   // Without the storage, what was seen lasts as long as the page.
   constructor() {
+    this.read();
+  }
+
+  /** Takes in what another tab of this browser saw: the later mark wins. */
+  private read(): void {
     try {
       const stored = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}") as {
         since?: unknown;
         at?: Record<string, unknown>;
       };
-      if (typeof stored.since === "number") this.since = stored.since;
+      if (typeof stored.since === "number" && this.since === undefined) this.since = stored.since;
       for (const [id, at] of Object.entries(stored.at ?? {})) {
-        if (typeof at === "number") this.at.set(Number(id), at);
+        if (typeof at === "number" && at > (this.at.get(Number(id)) ?? -Infinity)) this.at.set(Number(id), at);
       }
     } catch {
       // Unavailable or invalid.
@@ -346,6 +351,10 @@ class Seen {
 
   /** Takes in a new list of threads, `previous` being the one before. */
   update(previous: ThreadSummary[], threads: ThreadSummary[]): void {
+    this.read();
+    // A thread that left the list (deleted) needs no mark any more.
+    const listed = new Set(threads.map((thread) => thread.id));
+    for (const id of this.at.keys()) if (!listed.has(id)) this.at.delete(id);
     if (this.since === undefined && threads.length > 0) {
       this.since = Math.max(...threads.map((thread) => Date.parse(thread.updated_at)));
       this.save();
@@ -361,6 +370,8 @@ class Seen {
   }
 
   private save(): void {
+    // Another tab can have saved marks since this one read them.
+    this.read();
     try {
       localStorage.setItem(SEEN_KEY, JSON.stringify({ since: this.since, at: Object.fromEntries(this.at) }));
     } catch {

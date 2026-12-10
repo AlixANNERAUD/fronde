@@ -126,6 +126,17 @@ describe("threads", () => {
     expect(threads.rows()[0]).toMatchObject({ unseen: true });
   });
 
+  it("keeps what each tab of the browser saw", () => {
+    const first = listed(done(1, "09:00"), done(2, "08:00"), done(3, "08:00"));
+    const second = listed(done(1, "09:00"), done(2, "08:00"), done(3, "08:00"));
+    list(first, done(1, "09:00"), done(2, "10:00"), done(3, "10:00"));
+    list(second, done(1, "09:00"), done(2, "10:00"), done(3, "10:00"));
+    first.rows().find((row) => row.summary.id === 2)!.see();
+    second.rows().find((row) => row.summary.id === 3)!.see();
+    const reloaded = listed(done(1, "09:00"), done(2, "10:00"), done(3, "10:00"));
+    expect(states(reloaded)).toEqual([[3, undefined], [2, undefined], [1, undefined]]);
+  });
+
   it("holds a lone thread as seen", () => {
     const threads = listed(done(1, "09:00"));
     list(threads, done(1, "10:00"));
