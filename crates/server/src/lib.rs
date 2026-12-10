@@ -507,13 +507,12 @@ pub async fn start_node(
     helper: &Path,
     site_root: &Path,
 ) -> anyhow::Result<node::Node> {
+    // The confinement that the start log describes once the node listens.
+    let mut confined = None;
     let connector = match &config.web {
         Some(_) => {
             let mut confine = agent_confine(&config, helper)?;
-            match sandbox_line(&confine, config.server.listen.port()) {
-                (line, true) => tracing::info!("agent sandbox: {line}"),
-                (line, false) => tracing::error!("agent sandbox: {line}; the agent cannot start"),
-            }
+            confined = Some(confine.clone());
             confine.scope = start_scope(&config, std::env::var_os("PATH").as_deref()).await;
             tracing::info!(
                 "agent limits: {}",
@@ -539,7 +538,15 @@ pub async fn start_node(
         } else {
             None
         };
-    start_with_stdio(config, connector, site_root, launcher, helper).await
+    let node = start_with_stdio(config, connector, site_root, launcher, helper).await?;
+    // After the bind: the configuration may name port 0, for any free one.
+    if let Some(confine) = &confined {
+        match sandbox_line(confine, node.address().port()) {
+            (line, true) => tracing::info!("agent sandbox: {line}"),
+            (line, false) => tracing::error!("agent sandbox: {line}; the agent cannot start"),
+        }
+    }
+    Ok(node)
 }
 
 /// How agents are started through `helper`, the `fronde` binary: each in its thread's
