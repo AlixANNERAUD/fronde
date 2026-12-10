@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowLeft } from "../components/icons";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import type { ThreadId } from "../protocol/generated";
+import { Machines } from "./Machines";
 
 type Service = { name: string; origins: string[] };
 
@@ -57,6 +58,7 @@ export function Connections({ thread }: { thread: ThreadId }) {
               ))}
             </ul>
           )}
+          <Machines />
         </div>
       </main>
     </div>

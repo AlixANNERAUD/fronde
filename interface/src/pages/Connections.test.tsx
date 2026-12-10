@@ -9,9 +9,11 @@ describe("connections", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("lists configured services from the simple conversation", async () => {
-    const load = vi.fn(async () => Response.json([
-      { name: "calendar", origins: ["https://calendar.example.test"] },
-    ]));
+    const load = vi.fn(async (path: string) =>
+      path === "/auth/services"
+        ? Response.json([{ name: "calendar", origins: ["https://calendar.example.test"] }])
+        : Response.json({ peers: [], links: [], can_open: true }),
+    );
     vi.stubGlobal("fetch", load);
     history.pushState(null, "", "/");
     render(<App />);
@@ -30,7 +32,12 @@ describe("connections", () => {
   });
 
   it("says when no services are configured", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json([])));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) =>
+        Response.json(path === "/auth/services" ? [] : { peers: [], links: [], can_open: true }),
+      ),
+    );
     history.pushState(null, "", "/connections");
     render(<App />);
     expect(await screen.findByText("Aucun service configuré.")).toBeTruthy();

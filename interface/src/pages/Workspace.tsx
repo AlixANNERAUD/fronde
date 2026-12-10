@@ -4,6 +4,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowLeft } from "../components/icons";
+import { PeerFrame } from "../components/PeerFrame";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Refusal } from "../components/Refusal";
 import { ThreadList } from "../components/ThreadList";
@@ -30,7 +31,11 @@ export function SignedIn({ place }: { place: Place }) {
       }),
   );
   useEffect(() => session.start(), [session]);
-  return <Workspace place={place} session={session} />;
+  return (
+    <PeerFrame>
+      <Workspace place={place} session={session} />
+    </PeerFrame>
+  );
 }
 
 export function Workspace({ place, session }: { place: Place; session: Session }) {
