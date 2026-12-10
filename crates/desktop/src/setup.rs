@@ -14,6 +14,34 @@ pub fn directory(data: &Path) -> PathBuf {
     data.with_file_name("fronde-desktop")
 }
 
+/// Makes `path` a directory of its owner alone: created with mode 0700, tightened when it was open
+/// to others, and refused when it is a link, which would put its files elsewhere.
+pub fn private_directory(path: &Path) -> anyhow::Result<()> {
+    let created = fronde_hub::private::create_dir_all(path);
+    ensure!(
+        !fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_dir()),
+        "{} is a link or a file, not a directory: remove it, then start Fronde again",
+        path.display()
+    );
+    created.with_context(|| format!("cannot create {}", path.display()))?;
+    fronde_hub::private::tighten_dir(path)
+        .with_context(|| format!("cannot restrict {}", path.display()))
+}
+
+/// Closes to others `default`, the directory where Tauri puts the storage of a window that has
+/// none of its own: the error's window writes there, and an earlier build left in it the cookies
+/// that signed the window in, which are removed.
+pub fn close_default_storage(default: &Path) -> anyhow::Result<()> {
+    private_directory(default)?;
+    let cookies = default.join("cookies");
+    match fs::remove_file(&cookies) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(error).with_context(|| format!("cannot remove {}", cookies.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The node's configuration in `directory`, written as `fronde init` writes it on the first
 /// launch, with the data in the platform's data directory. A later launch keeps it as it is.
 pub fn configuration(directory: &Path, user: &str, timezone: &str) -> anyhow::Result<PathBuf> {
@@ -98,8 +126,8 @@ pub fn copy_components(from: &Path, to: &Path) -> anyhow::Result<()> {
 #[cfg(unix)]
 pub fn install_command(directory: &Path, executable: &Path) -> anyhow::Result<PathBuf> {
     let programs = directory.join("bin");
-    fronde_hub::private::create_dir_all(&programs)
-        .with_context(|| format!("cannot create {}", programs.display()))?;
+    // Agents run what it holds.
+    private_directory(&programs)?;
     let link = programs.join("fronde");
     match fs::remove_file(&link) {
         Ok(()) => {}
@@ -225,6 +253,64 @@ mod tests {
         fs::write(to.join("echo.wasm"), "old").unwrap();
         copy_components(&from, &to).unwrap();
         assert_eq!(fs::read_to_string(to.join("echo.wasm")).unwrap(), "new");
+    }
+
+    #[cfg(unix)]
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_directory_is_its_owners_alone() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let open = |path: &Path| {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let path = dir.path().join("application/webview");
+        private_directory(&path).unwrap();
+        assert_eq!(mode(&path), 0o700);
+        open(&path);
+        private_directory(&path).unwrap();
+        assert_eq!(mode(&path), 0o700);
+
+        // A link is refused, and what it points to is left as it was.
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        open(&elsewhere);
+        for (name, target) in [
+            ("linked", &elsewhere),
+            ("dangling", &dir.path().join("none")),
+        ] {
+            let link = dir.path().join(name);
+            symlink(target, &link).unwrap();
+            let error = private_directory(&link).unwrap_err().to_string();
+            assert!(error.contains("is a link"), "{error}");
+        }
+        assert_eq!(mode(&elsewhere), 0o755);
+
+        // The command's directory is refused in the same way.
+        symlink(&elsewhere, dir.path().join("bin")).unwrap();
+        assert!(install_command(dir.path(), Path::new("/fronde-desktop")).is_err());
+        assert!(!elsewhere.join("fronde").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_default_storage_is_closed_and_forgets_its_cookies() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let default = dir.path().join("fr.example");
+        // Made before Tauri makes it, which would leave it open.
+        close_default_storage(&default).unwrap();
+        assert_eq!(mode(&default), 0o700);
+        fs::set_permissions(&default, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(default.join("cookies"), "session").unwrap();
+        close_default_storage(&default).unwrap();
+        assert_eq!(mode(&default), 0o700);
+        assert!(!default.join("cookies").exists());
     }
 
     #[cfg(unix)]

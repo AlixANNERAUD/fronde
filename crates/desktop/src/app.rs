@@ -112,9 +112,18 @@ pub fn run(hidden: bool, quit: bool) -> ExitCode {
 fn start(app: &tauri::App, hidden: bool) -> anyhow::Result<()> {
     let data = fronde_hub::config::default_data_dir()
         .context("cannot work out the data directory: there is no home directory")?;
+    // Before anything can fail and show the error's window, which writes in this directory.
+    if let Ok(default) = app.path().app_local_data_dir()
+        && let Err(error) = setup::close_default_storage(&default)
+    {
+        tracing::warn!("{error:#}");
+    }
     let directory = setup::directory(&data);
-    fronde_hub::private::create_dir_all(&directory)
-        .with_context(|| format!("cannot create {}", directory.display()))?;
+    setup::private_directory(&directory)?;
+    // The web view writes its cookies, the signed-in one among them, with the user's umask: only
+    // a directory closed to others keeps them private.
+    let storage = directory.join("webview");
+    setup::private_directory(&storage)?;
     let resources = app
         .path()
         .resource_dir()
@@ -170,7 +179,7 @@ fn start(app: &tauri::App, hidden: bool) -> anyhow::Result<()> {
         node: format!("http://{address}/").parse()?,
         session: node.session(),
     };
-    open_window(app, &shown, hidden)?;
+    open_window(app, &shown, storage, hidden)?;
     app.manage(shown);
     let notices = runtime
         .spawn(notify(app.handle().clone(), node.requests()))
@@ -216,11 +225,17 @@ fn stop(app: &AppHandle) {
 
 /// The window on the node's interface, signed in. The node's sign-in stays for every other
 /// client.
-fn open_window(app: &tauri::App, shown: &Shown, hidden: bool) -> anyhow::Result<()> {
+fn open_window(
+    app: &tauri::App,
+    shown: &Shown,
+    storage: PathBuf,
+    hidden: bool,
+) -> anyhow::Result<()> {
     let (navigated, opened) = (shown.node.clone(), shown.node.clone());
     let window =
         WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External("about:blank".parse()?))
             .title("Fronde")
+            .data_directory(storage)
             .inner_size(1200.0, 800.0)
             .min_inner_size(360.0, 480.0)
             .visible(!hidden)
@@ -409,6 +424,8 @@ fn show_error(app: &tauri::App, error: &anyhow::Error) -> anyhow::Result<()> {
     WebviewWindowBuilder::new(app, "error", WebviewUrl::App("error.html".into()))
         .title("Fronde")
         .inner_size(640.0, 400.0)
+        // The private storage may be what failed, and this page keeps nothing.
+        .incognito(true)
         .initialization_script(format!(
             "addEventListener('DOMContentLoaded', () => {{ \
              document.getElementById('error').textContent = {message}; }});"

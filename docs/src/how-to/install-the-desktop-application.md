@@ -63,7 +63,7 @@ node:
 
 | Path | Content |
 | --- | --- |
-| `~/.local/share/fronde-desktop/` | The configuration `fronde.toml`, its secrets and the master key |
+| `~/.local/share/fronde-desktop/` | The configuration `fronde.toml`, its secrets, the master key and, in `webview/`, what the window stores |
 | `~/.local/share/fronde/` | The data: memory, conversations and the agents' directories |
 
 `XDG_DATA_HOME` replaces `~/.local/share` when it is set. The window opens on the chat, already

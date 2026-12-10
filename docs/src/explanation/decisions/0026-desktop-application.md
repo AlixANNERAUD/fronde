@@ -44,6 +44,13 @@ the node serves on `<id>.localhost` ([ADR 0025](0025-node-pairing.md)). Every ot
 in the system's browser. So does the pairing of the browser extension: an extension cannot live
 in the window.
 
+**Web view storage.** WebKitGTK writes its cookies in a text file, with the permissions of the
+user's umask, and the sign-in cookie lasts 30 days. The web view thus stores everything in
+`fronde-desktop/webview`, in a directory that only its owner can open. The application refuses a
+link in place of this directory, of `fronde-desktop` or of `fronde-desktop/bin`. It also closes
+to others `fr.anneraud.fronde`, where Tauri puts the storage of a window that has none of its
+own, as the window of a failed start does.
+
 **First launch.** The application writes the configuration and its secrets as `fronde init` does.
 They go in `fronde-desktop`, in the platform's data directory. The data goes in the default data
 directory of a node, beside it. The master key file of the stored secrets is thus out of the
