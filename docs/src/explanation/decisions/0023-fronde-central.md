@@ -70,6 +70,17 @@ worker of a node would answer pages from its cache and hide the central's redire
 **Offline node.** A request to a node that is not connected gets `503` at once. The central
 queues nothing.
 
+**What a node cannot do in a browser.** The pages of every node of a person share the origin of
+the central. So the central removes `Set-Cookie` and `Service-Worker-Allowed` from each relayed
+response, and answers `404` to a request for the script of a service worker.
+
+**Open point.** The origin is still shared. The pages of one node can use the sign-in of the
+person on the central: choose another node with `/central/open` and act there as the person, or
+pair and remove nodes. A person must therefore trust each of their nodes as much as the others.
+A paired node does not have this limit: it opens each machine on an origin of its own
+([ADR 0025](0025-node-pairing.md)). The same needs a host name for each node on the central,
+with wildcard DNS and TLS.
+
 **Removal.** When a person removes a node, the central deletes its row, closes its
 connection and closes the browser sockets that relay to it. At its next connection the node gets `401`, logs that it must be linked again, and
 stops trying.

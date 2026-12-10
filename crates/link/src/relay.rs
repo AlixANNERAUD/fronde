@@ -73,8 +73,8 @@ pub async fn signed_out(request: Request) -> Response {
     }
 }
 
-/// Sends `request` to the node and gives its answer back as it comes. `private` names the
-/// cookies that the node must not get.
+/// Sends `request` to the node and gives its answer back as it comes, without its cookies.
+/// `private` names the cookies that the node must not get.
 pub async fn forward(
     sender: SendRequest<Body>,
     request: Request,
@@ -203,11 +203,80 @@ pub fn for_node(parts: &mut Parts, private: &[&str]) {
     parts.extensions = Extensions::new();
 }
 
+/// Sends `request` to the node. The node's pages share a browser with the side that relays, so
+/// the node sets no cookie there and installs no service worker.
 async fn send(
     mut sender: SendRequest<Body>,
     request: axum::http::Request<Body>,
 ) -> Result<Response, hyper::Error> {
+    // A browser marks the fetch of a service worker's script with this header, whatever its
+    // path.
+    if request.headers().contains_key("service-worker") {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
     sender.ready().await?;
-    let response = sender.send_request(request).await?;
+    let mut response = sender.send_request(request).await?;
+    let headers = response.headers_mut();
+    headers.remove(header::SET_COOKIE);
+    headers.remove("service-worker-allowed");
     Ok(response.map(Body::new))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyper_util::rt::TokioExecutor;
+
+    /// A node that tries to set a cookie and to widen a service worker.
+    async fn node() -> SendRequest<Body> {
+        let (near, far) = tokio::io::duplex(64 * 1024);
+        let service = hyper::service::service_fn(|_| async {
+            let response = axum::http::Response::builder()
+                .header(header::SET_COOKIE, "fronde_session=planted")
+                .header(header::SET_COOKIE, "other=planted")
+                .header("service-worker-allowed", "/")
+                .header("x-kept", "1")
+                .body(Body::from("page"))
+                .unwrap();
+            Ok::<_, std::convert::Infallible>(response)
+        });
+        tokio::spawn(
+            hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+                .serve_connection(TokioIo::new(far), service),
+        );
+        let (sender, connection) =
+            hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(near))
+                .await
+                .unwrap();
+        tokio::spawn(connection);
+        sender
+    }
+
+    fn request(name: &str, value: &str) -> Request {
+        axum::http::Request::builder()
+            .uri("/evil.js")
+            .header(header::HOST, "node.example")
+            .header(name, value)
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_relayed_answer_sets_no_cookie() {
+        let response = forward(node().await, request("accept", "*/*"), &[])
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["x-kept"], "1");
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+        assert!(!response.headers().contains_key("service-worker-allowed"));
+    }
+
+    #[tokio::test]
+    async fn the_script_of_a_service_worker_is_not_relayed() {
+        let response = forward(node().await, request("service-worker", "script"), &[])
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
 }
