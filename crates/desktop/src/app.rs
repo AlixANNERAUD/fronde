@@ -1,12 +1,12 @@
 //! The application: the node in this process, the window that shows it, the tray icon and the
 //! notifications.
 
-use crate::{autostart, notices, setup};
+use crate::{autostart, navigation, notices, setup};
 use anyhow::Context as _;
 use fronde_requests::Requests;
 use secrecy::ExposeSecret as _;
 use std::collections::HashSet;
-use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -15,7 +15,8 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::webview::{Cookie, NewWindowResponse};
 use tauri::{
-    AppHandle, Manager as _, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Manager as _, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
 };
 use tauri_plugin_notification::NotificationExt as _;
 use tracing_subscriber::layer::{Layer as _, SubscriberExt as _};
@@ -29,6 +30,12 @@ const SHUTDOWN: Duration = Duration::from_secs(3);
 
 /// The node while it runs, kept as Tauri's state.
 struct Running(Mutex<Option<Serving>>);
+
+/// What the window shows, kept as Tauri's state: the node and the chat's sign-in.
+struct Shown {
+    node: Url,
+    session: Option<fronde::node::Session>,
+}
 
 struct Serving {
     runtime: tokio::runtime::Runtime,
@@ -159,7 +166,12 @@ fn start(app: &tauri::App, hidden: bool) -> anyhow::Result<()> {
         tracing::warn!("cannot save the port: {error}");
     }
 
-    open_window(app, address, node.session(), hidden)?;
+    let shown = Shown {
+        node: format!("http://{address}/").parse()?,
+        session: node.session(),
+    };
+    open_window(app, &shown, hidden)?;
+    app.manage(shown);
     let notices = runtime
         .spawn(notify(app.handle().clone(), node.requests()))
         .abort_handle();
@@ -202,45 +214,44 @@ fn stop(app: &AppHandle) {
     serving.runtime.shutdown_timeout(SHUTDOWN);
 }
 
-/// The window on the node's interface, signed in with `cookie`. The node's sign-in stays for
-/// every other client.
-fn open_window(
-    app: &tauri::App,
-    address: SocketAddr,
-    session: Option<fronde::node::Session>,
-    hidden: bool,
-) -> anyhow::Result<()> {
-    let node: Url = format!("http://{address}/").parse()?;
-    let origin = node.origin();
+/// The window on the node's interface, signed in. The node's sign-in stays for every other
+/// client.
+fn open_window(app: &tauri::App, shown: &Shown, hidden: bool) -> anyhow::Result<()> {
+    let (navigated, opened) = (shown.node.clone(), shown.node.clone());
     let window =
         WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External("about:blank".parse()?))
             .title("Fronde")
             .inner_size(1200.0, 800.0)
             .min_inner_size(360.0, 480.0)
             .visible(!hidden)
-            // The window shows the node only: any other address opens in the browser.
             .on_navigation(move |target| {
-                let stays = target.scheme() == "about" || target.origin() == origin;
+                let stays = navigation::stays(&navigated, target);
                 if !stays {
                     open_outside(target);
                 }
                 stays
             })
-            .on_new_window(|target, _| {
-                open_outside(&target);
+            .on_new_window(move |target, _| {
+                open_outside(&navigation::outside(&opened, &target));
                 NewWindowResponse::Deny
             })
             .build()?;
-    if let Some(session) = session {
+    sign_in(&window, shown)?;
+    Ok(())
+}
+
+/// Gives the window the cookie of the current password, then loads the chat.
+fn sign_in(window: &WebviewWindow, shown: &Shown) -> anyhow::Result<()> {
+    if let (Some(session), Some(host)) = (&shown.session, shown.node.host_str()) {
         let (name, value) = session.cookie();
         let cookie = Cookie::build((name, value.expose_secret().to_owned()))
-            .domain(address.ip().to_string())
+            .domain(host.to_owned())
             .path("/")
             .http_only(true)
             .build();
         window.set_cookie(cookie)?;
     }
-    window.navigate(node)?;
+    window.navigate(shown.node.clone())?;
     Ok(())
 }
 
@@ -258,12 +269,22 @@ fn show(app: &AppHandle) {
     let Some(window) = app.get_webview_window(WINDOW) else {
         return;
     };
-    let shown = window
+    let raised = window
         .show()
         .and_then(|()| window.unminimize())
         .and_then(|()| window.set_focus());
-    if let Err(error) = shown {
+    if let Err(error) = raised {
         tracing::warn!("cannot show the window: {error}");
+    }
+    // Signed out meanwhile, by a new password from another browser or by the owner: the
+    // application does not ask for the password, so it signs its window in again.
+    if let Some(shown) = app.try_state::<Shown>()
+        && window
+            .url()
+            .is_ok_and(|url| navigation::signed_out(&shown.node, &url))
+        && let Err(error) = sign_in(&window, &shown)
+    {
+        tracing::warn!("cannot sign the window in again: {error:#}");
     }
 }
 

@@ -7,6 +7,7 @@
 #[cfg(feature = "app")]
 pub mod app;
 pub mod autostart;
+pub mod navigation;
 pub mod notices;
 pub mod setup;
 

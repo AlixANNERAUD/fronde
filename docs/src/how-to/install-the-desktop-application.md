@@ -101,7 +101,10 @@ env = { PATH = "/home/you/.local/bin:/usr/local/bin:/usr/bin:/bin" }
   application then starts with its session, without a window.
 - When a request card waits and the window is hidden, a system notification says so.
 - Starting Fronde again opens the window of the one that runs.
-- If you sign out in the window, quit and start Fronde again to sign back in.
+- If you sign out in the window, close it and open Fronde again to sign back in. The same applies
+  after another browser changes the password on the [settings page](use-the-settings-page.md).
+- A paired machine opens in the window from **Mes connexions**
+  ([Pair two machines](pair-two-machines.md)).
 
 ### GNOME has no tray
 
@@ -113,6 +116,14 @@ the icon. Without it, start Fronde again to open the window, and stop it from a 
 fronde-desktop --quit    # or the AppImage's path, with --quit
 ```
 
+## Connect your browser
+
+The [browser extension](install-the-browser-extension.md) lives in your browser, not in the
+application. In that browser, open `http://127.0.0.1:<port>/auth/browser` (the file
+`fronde-desktop/port` holds the port), sign in with the password in `fronde_password`, open that
+address again, and create a code. **Appairer ce navigateur** on a card of the window opens the
+same page.
+
 ## Use the command line
 
 The application binary also is the `fronde` command line: every argument other than `--hidden`
@@ -122,8 +133,11 @@ and `--quit` goes to it.
 fronde-desktop check --config ~/.local/share/fronde-desktop/fronde.toml
 ```
 
-To reach this computer from another one, link the node to a
-[central](set-up-a-central.md): quit the application, then run `link` this way.
+To reach this computer from another one, link its node to a [central](set-up-a-central.md) or to
+a node that [accepts links](pair-two-machines.md). Quit the application, then run `link` this
+way. The application's own node listens on loopback only, so link out from it rather than to it:
+a code that its page **Mes connexions** makes works only for a machine that reaches this one
+through a reverse proxy on this computer.
 
 ## A node that already runs on this computer
 

@@ -34,6 +34,16 @@ the sign-in cookie and gives it to its own web view. The node keeps its sign-in 
 client. We rejected `[web] auth = "none"`: any local user or process could then use the chat and
 answer its cards.
 
+The settings page can change the password, which changes the cookie. The window gets the new
+cookie with the answer when the change comes from the window. When it comes from another browser,
+the window goes to the sign-in page. It also goes there when the person signs out. The
+application signs its window in again when it next shows it.
+
+**The window.** The window shows the node's own pages and the pages of a paired machine, which
+the node serves on `<id>.localhost` ([ADR 0025](0025-node-pairing.md)). Every other address opens
+in the system's browser. So does the pairing of the browser extension: an extension cannot live
+in the window.
+
 **First launch.** The application writes the configuration and its secrets as `fronde init` does.
 They go in `fronde-desktop`, in the platform's data directory. The data goes in the default data
 directory of a node, beside it. The master key file of the stored secrets is thus out of the
