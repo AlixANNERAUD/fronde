@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { activity, archive, rename, STATUS_LABELS, type ListRow } from "../model/threads";
 import { focusSoon, type Send } from "../page";
 import type { ThreadId, ThreadStatus } from "../protocol/generated";
-import { Archive, ArchiveRestore, Check, EllipsisVertical, Pencil, Plus, X } from "./icons";
+import { Archive, ArchiveRestore, Check, ChevronRight, EllipsisVertical, Pencil, Plus, X } from "./icons";
 import { PlaceLink } from "./PlaceLink";
 import { Badge, Button, buttonClass, cn, Input } from "./primitives";
 
@@ -29,29 +29,30 @@ type Props = {
   /** The socket is open, so actions can be sent. */
   open: boolean;
   send: Send;
+  onFold: (id: ThreadId, folded: boolean) => void;
 };
 
-export function ThreadList({ rows, archived, current, open, send }: Props) {
+export function ThreadList({ rows, archived, current, open, send, onFold }: Props) {
   return (
     <nav aria-label="Conversations" className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
       <PlaceLink place={{ view: "new" }} id="thread-new" className={buttonClass({ variant: "outline" })}>
         <Plus />
         Nouvelle
       </PlaceLink>
-      <Rows rows={rows} current={current} open={open} send={send} />
+      <Rows rows={rows} current={current} open={open} send={send} onFold={onFold} />
       {archived.length > 0 && (
         <details className="mt-2">
           <summary className="flex min-h-11 cursor-pointer items-center rounded-md px-3 text-sm font-medium text-muted-foreground hover:bg-accent">
             Archivées ({archived.length})
           </summary>
-          <Rows rows={archived} current={current} open={open} send={send} />
+          <Rows rows={archived} current={current} open={open} send={send} onFold={onFold} />
         </details>
       )}
     </nav>
   );
 }
 
-function Rows({ rows, current, open, send }: Omit<Props, "archived">) {
+function Rows({ rows, current, open, send, onFold }: Omit<Props, "archived">) {
   return (
     <ul className="flex flex-col gap-0.5">
       {rows.map((row, index) => (
@@ -63,6 +64,7 @@ function Rows({ rows, current, open, send }: Omit<Props, "archived">) {
           next={rows[index + 1]?.summary.id}
           open={open}
           send={send}
+          onFold={onFold}
         />
       ))}
     </ul>
@@ -76,15 +78,16 @@ type RowProps = {
   next: ThreadId | undefined;
   open: boolean;
   send: Send;
+  onFold: Props["onFold"];
 };
 
-/** One thread: title, badge, status, last activity; arrow keys move to the next or previous. */
-function ThreadRow({ row, current, previous, next, open, send }: RowProps) {
+/** One thread: title, badges, status, last activity; arrow keys move to the next or previous. */
+function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProps) {
   const [renaming, setRenaming] = useState(false);
   const { summary, depth, waiting } = row;
   const { id } = summary;
-  // Each level of sub-agents one step further in.
-  const indent = { paddingInlineStart: `${0.75 + 1.25 * depth}rem` };
+  // Each level of sub-agents one step further in, before the column of the fold buttons.
+  const indent = { marginInlineStart: `${1.25 * depth}rem` };
   const move = (event: KeyboardEvent) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
@@ -94,7 +97,7 @@ function ThreadRow({ row, current, previous, next, open, send }: RowProps) {
   if (renaming) {
     return (
       <li className="flex items-center gap-1">
-        <div className="min-w-0 flex-1" style={indent}>
+        <div className="min-w-0 flex-1 pl-7" style={indent}>
           <Renamer
             fieldId={`tl-${id}-title`}
             id={id}
@@ -112,17 +115,37 @@ function ThreadRow({ row, current, previous, next, open, send }: RowProps) {
   }
   return (
     <li className="flex items-center gap-1">
+      <span className="flex w-6 shrink-0" style={indent}>
+        {row.descendants > 0 && (
+          <Button
+            variant="ghost"
+            size="small"
+            className="w-6 px-0 md:h-11"
+            aria-label={row.folded ? "Afficher les sous-agents" : "Masquer les sous-agents"}
+            aria-expanded={!row.folded}
+            disabled={row.holdsCurrent}
+            onClick={() => onFold(id, !row.folded)}
+          >
+            <ChevronRight className={row.folded ? undefined : "rotate-90"} />
+          </Button>
+        )}
+      </span>
       <PlaceLink
         place={{ view: "thread", id }}
         id={linkId(id)}
         aria-current={current ? "page" : undefined}
-        style={indent}
         onKeyDown={move}
-        className="flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md py-2 pr-2 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=page]:bg-accent"
+        className="flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md py-2 pr-2 pl-1 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=page]:bg-accent"
       >
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-medium">{summary.title}</span>
           {waiting && <Badge>attend ta réponse</Badge>}
+          {row.folded && (
+            <Badge variant="muted">
+              <span aria-hidden="true">{row.descendants}</span>
+              <span className="sr-only">{`${row.descendants} sous-agent${row.descendants > 1 ? "s" : ""}`}</span>
+            </Badge>
+          )}
         </span>
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <span className={cn("size-2 shrink-0 rounded-full", STATUS_DOTS[summary.status])} aria-hidden="true" />

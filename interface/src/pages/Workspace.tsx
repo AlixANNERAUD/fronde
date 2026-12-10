@@ -62,7 +62,16 @@ export function Workspace({ place, session }: { place: Place; session: Session }
     document.title = title;
   }, [title]);
 
-  const list = <ThreadList rows={rows} archived={archived} current={id} open={status === "open"} send={send} />;
+  const list = (
+    <ThreadList
+      rows={rows}
+      archived={archived}
+      current={id}
+      open={status === "open"}
+      send={send}
+      onFold={session.setFolded}
+    />
+  );
   const refusal = threads.refusal?.reason;
 
   if (redirected) return null;

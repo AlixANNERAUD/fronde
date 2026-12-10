@@ -1,10 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ThreadSummary } from "../protocol/generated";
 import { hello as helloMessage, summary, user } from "../test-messages";
 import { activity, archive, hello, rename, Threads } from "./threads";
 
 const ids = (rows: ReturnType<Threads["rows"]>) => rows.map((row) => [row.summary.id, row.depth]);
 
 describe("threads", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
   it("lists the most recent first, each sub-agent under its parent", () => {
     const threads = new Threads();
     threads.apply({
@@ -21,9 +27,72 @@ describe("threads", () => {
         summary(8, "h", "07:30", { parent: 5 }),
       ],
     });
+    threads.setFolded(2, false);
+    threads.setFolded(5, false);
     expect(ids(threads.rows())).toEqual([[2, 0], [5, 1], [8, 2], [3, 1], [4, 0], [1, 0], [7, 0]]);
     expect(ids(threads.archivedRows())).toEqual([[6, 0]]);
     expect(threads.rows().filter((row) => row.waiting).map((row) => row.summary.id)).toEqual([2]);
+  });
+
+  const listed = (...threads: ThreadSummary[]) => {
+    const model = new Threads();
+    model.apply({ type: "threads", threads });
+    return model;
+  };
+
+  it("folds the sub-agents unless one at any depth runs or waits", () => {
+    const tree = (more: Partial<ThreadSummary>) =>
+      listed(
+        summary(1, "Parent", "12:00"),
+        summary(2, "Child", "11:00", { parent: 1 }),
+        summary(3, "Grandchild", "10:00", { parent: 2, ...more }),
+      );
+    const quiet = tree({ status: "done" }).rows();
+    expect(ids(quiet)).toEqual([[1, 0]]);
+    expect(quiet[0]).toMatchObject({ descendants: 2, folded: true, waiting: false });
+    expect(ids(tree({ status: "running" }).rows())).toEqual([[1, 0], [2, 1], [3, 2]]);
+    expect(ids(tree({ open_requests: 1 }).rows())).toEqual([[1, 0], [2, 1], [3, 2]]);
+  });
+
+  it("keeps the waiting signal of a sub-agent through a fold", () => {
+    const threads = listed(
+      summary(1, "Parent", "12:00"),
+      summary(2, "Child", "11:00", { parent: 1, open_requests: 1 }),
+    );
+    expect(threads.rows().map((row) => row.waiting)).toEqual([false, true]);
+    threads.setFolded(1, true);
+    expect(ids(threads.rows())).toEqual([[1, 0]]);
+    expect(threads.rows()[0]).toMatchObject({ folded: true, waiting: true });
+  });
+
+  it("unfolds the ancestors of the shown thread while it is shown", () => {
+    const threads = listed(
+      summary(1, "Parent", "12:00"),
+      summary(2, "Child", "11:00", { parent: 1 }),
+      summary(3, "Grandchild", "10:00", { parent: 2 }),
+    );
+    threads.setFolded(1, true);
+    threads.open(3);
+    expect(ids(threads.rows())).toEqual([[1, 0], [2, 1], [3, 2]]);
+    expect(threads.rows().map((row) => row.holdsCurrent)).toEqual([true, true, false]);
+    threads.open(1);
+    expect(ids(threads.rows())).toEqual([[1, 0]]);
+  });
+
+  it("keeps the choice of a fold across page loads, and does without storage", () => {
+    const parent = [summary(1, "Parent"), summary(2, "Child", "09:00", { parent: 1 })];
+    listed(...parent).setFolded(1, false);
+    expect(listed(...parent).rows()).toHaveLength(2);
+
+    const refuse = () => {
+      throw new Error("storage refused");
+    };
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(refuse);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(refuse);
+    const threads = listed(...parent);
+    expect(threads.rows()).toHaveLength(1);
+    threads.setFolded(1, false);
+    expect(threads.rows()).toHaveLength(2);
   });
 
   it("keeps each thread's chat, and names the thread in its hello", () => {

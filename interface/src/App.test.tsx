@@ -30,7 +30,7 @@ const SEVERAL: ServerMsg = {
   threads: [
     summary(1, "Fronde", "09:00"),
     summary(2, "Garage", "11:00", { status: "running", open_requests: 1 }),
-    summary(3, "Mesurer la porte", "10:30", { parent: 2, status: "queued" }),
+    summary(3, "Mesurer la porte", "10:30", { parent: 2, status: "running" }),
     summary(4, "Impôts", "10:00", { status: "failed" }),
     summary(5, "Vacances", "08:00", { archived: true, status: "done" }),
   ],
@@ -91,7 +91,7 @@ describe("the interface", () => {
       "/t/5",
     ]);
     expect(links[1]?.textContent).toContain("attend ta réponse");
-    expect(links[2]?.style.paddingInlineStart).toBe("2rem");
+    expect((links[2]?.previousElementSibling as HTMLElement).style.marginInlineStart).toBe("1.25rem");
     expect(links[2]?.textContent).toContain("sous-agent");
     expect(links[3]?.textContent).toContain("Échec");
     expect(within(list).getByText("Archivées (1)")).toBeTruthy();

@@ -20,8 +20,14 @@ export type ListRow = {
   summary: ThreadSummary;
   /** 0 for a thread the user started, 1 for its sub-agent's thread, and so on. */
   depth: number;
-  /** It has cards waiting for an answer: « attend ta réponse ». */
+  /** It has cards waiting for an answer, or a sub-agent it hides has: « attend ta réponse ». */
   waiting: boolean;
+  /** The number of sub-agents below this thread, at every depth. */
+  descendants: number;
+  /** The list hides these sub-agents. */
+  folded: boolean;
+  /** The shown thread is one of these sub-agents, so they cannot be folded. */
+  holdsCurrent: boolean;
 };
 
 /** A thread message the server refused, for the page to say why. */
@@ -49,6 +55,8 @@ export class Threads {
    */
   private streamed: ThreadId | undefined;
   private readonly chats = new Map<ThreadId, Chat>();
+  /** The user's choices: `true` folds that thread's sub-agents. */
+  private readonly folds = loadFolds();
   /** The thread being made, until the server says which it is. */
   private creating: ({ clientId: string; text: string } & Choice) | undefined;
 
@@ -100,6 +108,12 @@ export class Threads {
     return this.ordered(true);
   }
 
+  /** Hides or shows the sub-agents of thread `id`, as the user chose. */
+  setFolded(id: ThreadId, folded: boolean): void {
+    this.folds.set(id, folded);
+    saveFolds(this.folds);
+  }
+
   private ordered(archived: boolean): ListRow[] {
     const threads = this.list.filter((thread) => (thread.archived ?? false) === archived);
     const ids = new Set(threads.map((thread) => thread.id));
@@ -112,13 +126,29 @@ export class Threads {
             : thread.parent === parent,
         )
         .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id);
+    const below = (parent: ThreadId): ThreadSummary[] =>
+      children(parent).flatMap((child) => [child, ...below(child.id)]);
     const rows: ListRow[] = [];
     const seen = new Set<ThreadId>();
     const visit = (summary: ThreadSummary, depth: number) => {
       if (seen.has(summary.id)) return;
       seen.add(summary.id);
-      rows.push({ summary, depth, waiting: summary.open_requests > 0 });
-      for (const child of children(summary.id)) visit(child, depth + 1);
+      const descendants = below(summary.id);
+      const holdsCurrent = descendants.some((thread) => thread.id === this.current);
+      // Without a choice of the user, only sub-agents that work or wait show.
+      const quiet = !descendants.some((thread) => thread.status === "running" || thread.open_requests > 0);
+      const folded = descendants.length > 0 && !holdsCurrent && (this.folds.get(summary.id) ?? quiet);
+      rows.push({
+        summary,
+        depth,
+        waiting: summary.open_requests > 0 || (folded && descendants.some((thread) => thread.open_requests > 0)),
+        descendants: descendants.length,
+        folded,
+        holdsCurrent,
+      });
+      if (!folded) {
+        for (const child of children(summary.id)) visit(child, depth + 1);
+      }
     };
     for (const thread of children(undefined)) visit(thread, 0);
     return rows;
@@ -196,6 +226,30 @@ export class Threads {
       this.chats.set(id, chat);
     }
     return chat;
+  }
+}
+
+const FOLDS_KEY = "fronde-thread-folds";
+
+// The storage only keeps the choices across page loads: the list works without it.
+function loadFolds(): Map<ThreadId, boolean> {
+  const folds = new Map<ThreadId, boolean>();
+  try {
+    const stored = JSON.parse(localStorage.getItem(FOLDS_KEY) ?? "{}") as Record<string, unknown>;
+    for (const [id, folded] of Object.entries(stored)) {
+      if (typeof folded === "boolean") folds.set(Number(id), folded);
+    }
+  } catch {
+    // Unavailable or invalid.
+  }
+  return folds;
+}
+
+function saveFolds(folds: Map<ThreadId, boolean>): void {
+  try {
+    localStorage.setItem(FOLDS_KEY, JSON.stringify(Object.fromEntries(folds)));
+  } catch {
+    // Unavailable or full.
   }
 }
 

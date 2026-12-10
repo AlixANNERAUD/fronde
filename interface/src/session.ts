@@ -97,6 +97,11 @@ export class Session {
     this.draw();
   };
 
+  readonly setFolded = (id: ThreadId, folded: boolean): void => {
+    this.threads.setFolded(id, folded);
+    this.draw();
+  };
+
   private connect(): void {
     const socket = new WebSocket(this.options.url);
     this.socket = socket;

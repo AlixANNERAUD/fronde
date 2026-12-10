@@ -39,6 +39,7 @@ export const ArchiveRestore = icon(
 export const ArrowLeft = icon("m12 19-7-7 7-7", "M19 12H5");
 export const ArrowUp = icon("m5 12 7-7 7 7", "M12 19V5");
 export const Check = icon("M20 6 9 17l-5-5");
+export const ChevronRight = icon("m9 18 6-6-6-6");
 // Lucide draws its three dots as circles of radius 1.
 export const EllipsisVertical = icon(
   "M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0z",

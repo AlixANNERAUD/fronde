@@ -69,8 +69,12 @@ When Fronde refuses an action, the reason shows above the chat, with a button to
 
 ## See a sub-agent's work
 
-When an agent hands a task to a sub-agent, the sub-agent's thread appears indented under its
-parent's, marked *sous-agent*. Open it to follow the work. Its first message is the task, marked
+When an agent hands a task to a sub-agent, the sub-agent's thread belongs under its parent's,
+indented and marked *sous-agent*. The arrow before the parent's row shows or hides its sub-agents.
+They are hidden until one of them runs or waits for your answer. A hidden group shows its number
+of threads on the parent's row, and *attend ta réponse* if one of them waits. Your browser keeps
+what you chose for each thread. The list always shows the thread you have open: you cannot hide
+it. Open a sub-agent's thread to follow the work. Its first message is the task, marked
 *Écrit par* followed by the parent thread's title, since the parent wrote it, not you. A card the
 sub-agent asks shows in its own thread, and its row says *attend ta réponse*. What you write in a
 sub-agent's thread is read by its parent agent too, with `threads_read` (see
