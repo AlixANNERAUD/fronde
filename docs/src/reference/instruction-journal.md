@@ -608,6 +608,15 @@ the history gives no reason, the entry says so.
   Scope: general (no agent has read it yet). Evaluation:
   `browser_tools_show_the_install_card_until_a_browser_connects`.
 
+- 2026-12-10, commit `feat: show and pause what the extension does in its tabs`. Surface:
+  `extension/src/tabs.ts` `PAUSED` and `pages.ts` `screenshot`. Change: a command on a paused tab
+  fails with "The owner paused this tab. Ask them to resume it with "Reprendre" on the page or in
+  the extension popup, then try again." A screenshot can fail with "Another tab came to the front:
+  take the screenshot again." Rationale: the owner stops the agent on one tab, and the agent must
+  not retry or work around it. Expected: the agent asks the user to resume the tab and waits.
+  Observed: to observe. Scope: general (no agent has read it yet). Evaluation:
+  `extension/test/indicator.test.ts`.
+
 ## Agent saves a skill or memory without review
 
 - 2026-12-08, `feat: review skill and memory proposals`. Surfaces: the MCP instructions,
@@ -711,6 +720,6 @@ the history gives no reason, the entry says so.
 | Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `not_installed`, `SignInFailed::notice` | 2026-12-08 |
 | Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |
 | Antigravity instructions | `crates/agent/src/provider.rs` `SessionMeta::Antigravity`, `crates/server/src/antigravity.rs` `prepare_agent` | 2026-12-08 |
-| Browser extension errors | `extension/src` `RequestError` messages | 2026-12-08 |
+| Browser extension errors | `extension/src` `RequestError` messages | 2026-12-10 |
 | `fronde report` help and refusals | `crates/server/src/client.rs` `Command::Report`, `publish_report` | 2026-12-09 |
 | Report publish refusals | `crates/server/src/reports.rs` `publish` | 2026-12-09 |

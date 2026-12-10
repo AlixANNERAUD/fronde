@@ -24,6 +24,31 @@ switches it to the browser. To add an API origin to the service, run this comman
 fronde services add <service> --origin <url> --credential none
 ```
 
+## See and pause what Fronde does
+
+Each tab that Fronde opened shows a small pill in a corner of the page:
+
+| Pill | Meaning | Badge of the toolbar icon |
+| --- | --- | --- |
+| **Fronde observe** | Fronde records the network requests of the tab. | Blue `●` |
+| **Fronde agit** | Fronde clicks, types or navigates in the tab. | Orange `▶` |
+| **En pause** | You paused the tab. | Grey `II` |
+
+A tab that Fronde neither observes nor drives has no pill, for example a sign-in tab before you
+confirm. The pill does not show on a site that you did not allow. While a request waits for
+you, the badge shows the number of requests instead of the symbol.
+
+To stop Fronde on one tab:
+
+1. Select **Pause** on the pill, or next to the tab in the extension popup.
+2. Do what you want in the tab. Fronde records nothing and refuses all commands for it. It
+   tells the agent to ask you to resume.
+3. Select **Reprendre** to let Fronde continue.
+
+A pause does not stop requests that the node sends through the gateway, or other tabs. Select
+**⇄** to move the pill to the other corner. If a page covers the pill or blocks its buttons, use
+the popup.
+
 ## Give the node access when the browser is closed
 
 Run `fronde services export-cookies inventory` and approve the export in the extension.

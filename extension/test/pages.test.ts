@@ -35,7 +35,10 @@ const browser = vi.hoisted(() => {
 const bank = "https://bank.example";
 const dependencies = {
   gate: memoryGate([bank]),
-  tabs: { get: async () => ({ id: 1, url: `${bank}/accounts` }) },
+  tabs: {
+    get: async () => ({ id: 1, url: `${bank}/accounts` }),
+    act: (_id: number, run: () => unknown) => run(),
+  },
 } as unknown as PageDependencies;
 const click = () => runPage({ type: "page", id: "1", action: "click", tab: 1, selector: "button" }, dependencies);
 

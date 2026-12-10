@@ -3,6 +3,7 @@ import type { Pending } from "../../approvals.ts";
 import { browser } from "../../browser.ts";
 import { hostPattern } from "../../gate.ts";
 import { isPairingAddress, offerFrom, readPairingPage } from "../../hand_over.ts";
+import { LABELS } from "../../marks.ts";
 import type { PopupMessage, PopupState } from "../../popup_messages.ts";
 
 const element = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -115,6 +116,20 @@ function render(state: PopupState): void {
         button(label, () => accept(pending)),
         button("Refuser", () => void send({ kind: "answer", id: pending.id, accepted: false }), true),
       );
+      return item;
+    }),
+  );
+  element("tabs").replaceChildren(
+    ...state.tabs.map((tab) => {
+      const item = document.createElement("li");
+      const label = document.createElement("span");
+      label.textContent = `${tab.title} : ${tab.mark ? LABELS[tab.mark] : "Inactif"}`;
+      const toggle = button(
+        tab.paused ? "Reprendre" : "Pause",
+        () => void send({ kind: "pause", tab: tab.id, paused: !tab.paused }),
+        true,
+      );
+      item.append(label, toggle);
       return item;
     }),
   );

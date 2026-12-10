@@ -11,6 +11,9 @@ See [Browser devices](browser-devices.md) for pairing and tool use.
 After the installation, the extension opens its first page, which leads to pairing. In Firefox and
 Zen, its button starts in the toolbar.
 
+Each tab that the extension opened shows its state, and you can pause it. See
+[See and pause what Fronde does](../how-to/connect-a-service-in-the-browser.md#see-and-pause-what-fronde-does).
+
 ## Browsers
 
 | Browser | Minimum version | Package |
@@ -27,7 +30,7 @@ Zen, its button starts in the toolbar.
 | `storage` | The node's address, the device token, the allowed origins. |
 | `alarms` | Reconnects after the browser stopped the background page. |
 | `notifications` | Says that a request waits for the person. |
-| `scripting` | Page driving and the response record, in the extension's own tabs. |
+| `scripting` | Page driving, the response record and the state pill, in the extension's own tabs. |
 | `webRequest`, `webNavigation` | The request record of the extension's own tabs. |
 | `declarativeNetRequest` | Sets `Origin` and `Referer` on the gateway's requests, and blocks their redirects to sites that are not allowed. The browser says at installation that the extension can block content on any page. |
 | `cookies` | The cookie export that the person confirms. |
@@ -39,7 +42,8 @@ Zen, its button starts in the toolbar.
 | Where | Content | Lifetime |
 | --- | --- | --- |
 | `storage.local` | Node address, device identifier and token, allowed origins | Until unpaired |
-| `storage.session` | Owned tabs, the secret values behind placeholders | Until the browser closes |
+| `storage.local` | The corner of the state pill | Until the extension is removed |
+| `storage.session` | Owned tabs and their pause, the secret values behind placeholders | Until the browser closes |
 | Memory | The network record (last 500 requests, at most 16 Mi characters) | Until the browser stops the extension |
 
 ## Checks in Firefox and Zen

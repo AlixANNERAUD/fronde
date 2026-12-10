@@ -65,6 +65,7 @@ async function wait(request: PageRequest, dependencies: PageDependencies) {
   if (!request.selector && !request.text) {
     const tab = await allowedTab(request, dependencies);
     if (!(await dependencies.tabs.loaded(tab.id, timeout))) throw late;
+    await dependencies.tabs.get(tab.id);
     return {};
   }
   for (;;) {
@@ -93,6 +94,9 @@ async function screenshot(request: PageRequest, dependencies: PageDependencies) 
   await browser.tabs.update(tab.id, { active: true });
   await delay(300);
   const image = await browser.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  // The picture can be of a tab that the owner selected meanwhile, a paused one included.
+  const [front] = await browser.tabs.query({ active: true, windowId: tab.windowId });
+  if (front?.id !== tab.id) throw new RequestError("failed", "Another tab came to the front: take the screenshot again.");
   // The tab may show another site by now.
   await allowedTab(request, dependencies);
   const body = image.slice(image.indexOf(",") + 1);
@@ -181,7 +185,11 @@ async function download(request: PageRequest, dependencies: PageDependencies) {
     const href = String((await inPage(tab, { ...command, action: "link" }))["href"] ?? "");
     url = /^(data|blob):/.test(href)
       ? href
-      : await downloadStarted(tab.url, () => inPage(tab, command), request.timeout_ms ?? DEFAULT_TIMEOUT_MS);
+      : await dependencies.tabs.act(tab.id, () =>
+          downloadStarted(tab.url, () => inPage(tab, command), request.timeout_ms ?? DEFAULT_TIMEOUT_MS),
+        );
+    // The owner can have paused the tab during the click.
+    await dependencies.tabs.get(tab.id);
   }
   if (url.startsWith("blob:") || url.startsWith("data:")) {
     return { url: url.slice(0, 200), filename: "download", ...(await readInPage(tab, url)) };
@@ -196,18 +204,21 @@ export async function runPage(request: PageRequest, dependencies: PageDependenci
   const { tabs, gate } = dependencies;
   switch (request.action) {
     case "tabs":
-      return { tabs: (await tabs.list()).map(({ id, url, title }) => ({ tab: id, url, title: title ?? "" })) };
+      return { tabs: await tabs.list() };
     case "open": {
       const url = required(request.url, "url");
       await gate.require(originOf(url));
-      return landed(await tabs.open(url, { focus: false, recorded: true }), dependencies);
+      const id = await tabs.open(url, { focus: false, recorded: true });
+      return tabs.act(id, () => landed(id, dependencies));
     }
     case "navigate": {
       const url = required(request.url, "url");
       await gate.require(originOf(url));
       const tab = await tabs.get(request.tab);
-      await browser.tabs.update(tab.id, { url });
-      return landed(tab.id, dependencies);
+      return tabs.act(tab.id, async () => {
+        await browser.tabs.update(tab.id, { url });
+        return landed(tab.id, dependencies);
+      });
     }
     case "close":
       await browser.tabs.remove((await tabs.get(request.tab)).id);
@@ -231,7 +242,7 @@ export async function runPage(request: PageRequest, dependencies: PageDependenci
         command.text = request.text;
         command.submit = request.submit === true;
       }
-      return inPage(tab, command);
+      return request.action === "snapshot" ? inPage(tab, command) : tabs.act(tab.id, () => inPage(tab, command));
     }
     default:
       throw new RequestError("unsupported", `Unknown page action "${request.action}": update the extension.`);

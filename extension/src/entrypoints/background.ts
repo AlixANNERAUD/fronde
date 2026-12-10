@@ -8,6 +8,7 @@ import { Connection, type Socket } from "../connection.ts";
 import { exportCookies } from "../cookies.ts";
 import { clearRules, forceHeaders } from "../force_headers.ts";
 import { Gate, hostPattern } from "../gate.ts";
+import type { PillMessage } from "../marks.ts";
 import type { PopupMessage, PopupState } from "../popup_messages.ts";
 import { Vault } from "../placeholders.ts";
 import { runPage } from "../pages.ts";
@@ -17,6 +18,7 @@ import { RecordStore } from "../records.ts";
 import { enforceOrigins, watchRedirects } from "../redirects.ts";
 import { handleRequest, type RequestDependencies } from "../requests.ts";
 import type { RunnerDependencies } from "../runner.ts";
+import { BADGE_COLOR, Signals } from "../signals.ts";
 import { Tabs } from "../tabs.ts";
 
 const DEFAULT_NODE_URL = "http://127.0.0.1:8484";
@@ -41,8 +43,18 @@ export default defineBackground(() => {
 
   const approvals = new Approvals((added) => {
     void browser.action.setBadgeText({ text: approvals.list().length ? String(approvals.list().length) : "" });
+    void signals.showAll();
     if (added) notify(added);
   });
+
+  const signals = new Signals({ tabs, gate, pending: () => approvals.list().length });
+  tabs.changed = (id) => void ready.then(() => signals.show(id));
+
+  function setPaused(id: number, paused: boolean): void {
+    const tab = tabs.pause(id, paused);
+    // A page that loaded during the pause has no recorder yet.
+    if (!paused && tab && tabs.recorded(id) && gate.holds(tab.url)) inject(id);
+  }
 
   function notify(pending: Pending): void {
     const messages: Record<Pending["kind"], string> = {
@@ -100,6 +112,7 @@ export default defineBackground(() => {
       if (gate.holds(tab.url)) inject(id);
       return { tab: id, url: tab.url };
     },
+    refusePaused: (id) => tabs.refusePaused(id),
   };
 
   async function device(): Promise<Device> {
@@ -124,6 +137,7 @@ export default defineBackground(() => {
     const origins = screenshots ? [...patterns, "<all_urls>"] : patterns;
     if (origins.length) await browser.permissions.remove({ origins }).catch(() => undefined);
     await gate.clear();
+    await signals.showAll();
     vault.clear();
     records.clear();
     await browser.storage.local.remove("credentials");
@@ -153,8 +167,9 @@ export default defineBackground(() => {
     approvals.answer(id, granted);
   }
 
-  browser.permissions.onAdded.addListener(() => void gate.sync());
-  browser.permissions.onRemoved.addListener(() => void gate.sync());
+  const permissionsChanged = (): void => void gate.sync().then(() => signals.showAll());
+  browser.permissions.onAdded.addListener(permissionsChanged);
+  browser.permissions.onRemoved.addListener(permissionsChanged);
 
   // The popup may close when the browser shows its permission prompt, before it can answer.
   const approving = new Set<string>();
@@ -171,6 +186,7 @@ export default defineBackground(() => {
   });
 
   async function state(): Promise<PopupState> {
+    await ready;
     const { nodeUrl, credentials } = await stored();
     const result: PopupState = {
       nodeUrl,
@@ -178,6 +194,11 @@ export default defineBackground(() => {
       status: connection.status,
       pending: approvals.list(),
       origins: await gate.approved(),
+      tabs: (await tabs.overview()).map(({ id, url, title, paused }) => {
+        const mark = tabs.mark(id, (address) => gate.holds(address));
+        const entry = { id, title: title || url, paused: paused === true };
+        return mark ? { ...entry, mark } : entry;
+      }),
     };
     if (connection.error) result.error = connection.error;
     return result;
@@ -202,6 +223,10 @@ export default defineBackground(() => {
         break;
       case "forget_origin":
         await gate.forget(message.origin);
+        await signals.showAll();
+        break;
+      case "pause":
+        setPaused(message.tab, message.paused);
         break;
       case "state":
         void connection.start();
@@ -210,7 +235,14 @@ export default defineBackground(() => {
     return state();
   }
 
-  browser.runtime.onMessage.addListener((message: PopupMessage | { kind: "record"; report: unknown }, sender, respond) => {
+  type Message = PopupMessage | PillMessage | { kind: "record"; report: unknown };
+  browser.runtime.onMessage.addListener((message: Message, sender, respond) => {
+    // The pill of an owned tab. A page cannot send messages, and the pill takes only trusted clicks.
+    if (message.kind === "pill") {
+      const tab = sender.tab?.id;
+      if (tab !== undefined && sender.frameId === 0) void ready.then(() => setPaused(tab, message.paused === true));
+      return false;
+    }
     if (message.kind === "record") {
       const tab = sender.tab?.id;
       const report = pageReport(message.report);
@@ -233,6 +265,10 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(({ reason }) => {
     if (reason === "install") void browser.tabs.create({ url: browser.runtime.getURL("popup.html#welcome") });
   });
+
+  void browser.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
+  // A stopped background page lost what its tabs showed.
+  void ready.then(() => signals.showAll());
 
   tabs.listen();
   listen(records, { tab: (id) => tabs.recorded(id), url: (url) => gate.holds(url) }, ready);

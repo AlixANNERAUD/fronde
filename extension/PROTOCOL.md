@@ -151,6 +151,7 @@ exactly one result for each `id`, except after `cancel`. Results can arrive in a
 | `declined` | The person refused in the extension |
 | `no_such_tab` | The tab is closed or the extension did not open it |
 | `no_such_element` | No element matches the reference or selector |
+| `paused` | The person paused the tab. Ask them to resume it |
 | `timeout` | The action did not finish in time |
 | `unknown_placeholder` | No recorded value for a placeholder at this origin |
 | `too_large` | The request or the result is over a size limit |
@@ -316,7 +317,7 @@ and the result is `failed`.
 
 | `action` | Fields | Result value |
 | --- | --- | --- |
-| `tabs` | none | `{"tabs": [{"tab", "url", "title"}]}` |
+| `tabs` | none | `{"tabs": [{"tab", "url", "title", "paused"}]}` |
 | `open` | `url` | `{"tab", "url", "title"}` |
 | `navigate` | `tab`, `url` | `{"tab", "url", "title"}` |
 | `close` | `tab` | `{}` |
@@ -327,6 +328,7 @@ and the result is `failed`.
 | `screenshot` | `tab` | `{"mime": "image/png", "body"}` |
 | `download` | `tab`, and `url`, `ref` or `selector`, `timeout_ms` (optional) | `{"url", "mime", "filename", "body", "truncated"}` |
 
+- `paused` is present, and `true`, only for a paused tab. Its `url` and `title` are then empty.
 - `open` and `navigate` wait until the page has loaded, at most 30 seconds.
 - An `accessibility` snapshot has one line per element: role, name, state and, for elements that
   accept input, a reference such as `[e7]`. A reference stays valid until the page changes. Use it
@@ -346,6 +348,24 @@ and the result is `failed`.
   can be read only once. It also does not work when a script of the page, not such a link, starts
   a download of a `data:` address in Firefox, or in a page that sends no referrer.
 - Page actions reach the top frame only. Frames and closed shadow roots are not visible.
+
+### Pause
+
+The person can pause each tab that the extension opened. This uses no message with the node.
+
+- Every `page` action on a paused tab returns `paused`. So does `requests` with its `tab`.
+- The extension records nothing from a paused tab. A `requests` answer for all tabs still holds
+  what was recorded before the pause.
+- The pause stays when the tab navigates. A tab that a paused tab opens is paused too. The pause
+  ends when the person resumes the tab or closes it.
+- A command that already runs can finish. A `wait` and a `download` check the pause again.
+- The pause applies to tabs only. It does not stop `fetch` or `export_cookies`, and the node can
+  open another tab.
+
+The person sees the state of each tab in a pill on the page (`Fronde observe`, `Fronde agit`,
+`En pause`), on the toolbar icon and in the popup. The pill is in a closed shadow root, and its
+buttons take trusted clicks only. The page cannot read the pill or resume a tab. It can block the
+click, or cover the pill with a modal dialog or a full-screen element. The popup then still works.
 
 ## Network record
 

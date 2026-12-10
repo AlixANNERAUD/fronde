@@ -1,15 +1,22 @@
 // The tabs that the extension opened. It acts on no other tab. They share one window, in a tab
 // group "Fronde" where the browser has tab groups.
 import { browser, isFirefox } from "./browser.ts";
+import { type Mark, markOf } from "./marks.ts";
 import { RequestError } from "./protocol.ts";
 
 const LOAD_TIMEOUT_MS = 30_000;
+/** A click takes a few milliseconds: the owner must still see it. */
+export const ACT_SHOWN_MS = 1_500;
+const PAUSED =
+  "The owner paused this tab. Ask them to resume it with \"Reprendre\" on the page or in the extension popup, then try again.";
 
 export interface OwnedTab {
   /** False while the person signs in: nothing is recorded then. */
   recorded: boolean;
   /** The last address that the tab committed. The browser hides it for origins without permission. */
   url: string;
+  /** The owner stopped Fronde on this tab. Nothing is recorded and no command runs. */
+  paused?: boolean;
 }
 
 interface Stored {
@@ -23,6 +30,9 @@ export const delay = (milliseconds: number): Promise<void> =>
 export class Tabs {
   private window: number | undefined;
   private readonly owned = new Map<number, OwnedTab>();
+  private readonly acting = new Map<number, number>();
+  /** Called each time the state of a tab can have changed. */
+  changed: (id: number) => void = () => undefined;
   // Two tabs asked at once must not open two windows.
   private opening: Promise<unknown> = Promise.resolve();
   readonly ready: Promise<void>;
@@ -41,12 +51,14 @@ export class Tabs {
       void this.ready.then(() => {
         const opener = tab.openerTabId === undefined ? undefined : this.owned.get(tab.openerTabId);
         // A sign-in pop-up or a link in a new tab stays under the same rules as its opener.
-        if (opener && tab.id !== undefined) this.set(tab.id, { recorded: opener.recorded, url: "" });
+        if (opener && tab.id !== undefined) this.set(tab.id, { ...opener, url: "" });
       });
     });
     browser.tabs.onRemoved.addListener((id) => {
       void this.ready.then(() => {
-        if (this.owned.delete(id)) this.save();
+        if (!this.owned.delete(id)) return;
+        this.save();
+        this.changed(id);
       });
     });
     browser.webNavigation.onCommitted.addListener((details) => {
@@ -58,12 +70,50 @@ export class Tabs {
   }
 
   recorded(id: number): boolean {
-    return this.owned.get(id)?.recorded === true;
+    const tab = this.owned.get(id);
+    return tab?.recorded === true && !tab.paused;
   }
 
   record(id: number): void {
     const tab = this.owned.get(id);
     if (tab) this.set(id, { ...tab, recorded: true });
+  }
+
+  /** Pauses or resumes an owned tab, and gives it back. A tab that is not owned stays so. */
+  pause(id: number, paused: boolean): OwnedTab | undefined {
+    const tab = this.owned.get(id);
+    if (tab) this.set(id, { ...tab, paused });
+    return this.owned.get(id);
+  }
+
+  refusePaused(id: number): void {
+    if (this.owned.get(id)?.paused) throw new RequestError("paused", PAUSED);
+  }
+
+  ids(): number[] {
+    return [...this.owned.keys()];
+  }
+
+  /** What the owner sees of the tab. `allowed` tells whether the person allowed an address. */
+  mark(id: number, allowed: (url: string) => boolean): Mark | undefined {
+    const tab = this.owned.get(id);
+    return tab && markOf(tab, this.acting.has(id), allowed(tab.url));
+  }
+
+  /** Shows the tab as acted on while `run` runs, and for a moment after. */
+  async act<T>(id: number, run: () => Promise<T>): Promise<T> {
+    this.acting.set(id, (this.acting.get(id) ?? 0) + 1);
+    this.changed(id);
+    try {
+      return await run();
+    } finally {
+      setTimeout(() => {
+        const left = this.acting.get(id)! - 1;
+        if (left) this.acting.set(id, left);
+        else this.acting.delete(id);
+        this.changed(id);
+      }, ACT_SHOWN_MS);
+    }
   }
 
   /** The tab, or an error: the node may only name tabs that the extension opened. */
@@ -74,12 +124,30 @@ export class Tabs {
     if (!owned || !tab) {
       throw new RequestError("no_such_tab", 'No such tab: open one with the "open" action, or list them with "tabs".');
     }
+    this.refusePaused(id!);
     return { ...tab, id: id!, url: tab.url || owned.url };
   }
 
-  async list(): Promise<(chrome.tabs.Tab & { id: number; url: string })[]> {
+  /** The tabs that the node can name. A paused tab shows no address and no title. */
+  async list(): Promise<{ tab: number; url: string; title: string; paused?: true }[]> {
+    const tabs = await this.overview();
+    return tabs.flatMap(({ id, url, title, paused }) => {
+      if (!this.owned.get(id)?.recorded) return [];
+      return [paused ? { tab: id, url: "", title: "", paused } : { tab: id, url, title }];
+    });
+  }
+
+  /** Every owned tab that is still open, for the owner. */
+  async overview(): Promise<{ id: number; url: string; title: string; paused?: true }[]> {
     await this.ready;
-    const tabs = await Promise.all([...this.owned.keys()].map((id) => this.get(id).catch(() => undefined)));
+    const tabs = await Promise.all(
+      [...this.owned].map(async ([id, owned]) => {
+        const tab = await browser.tabs.get(id).catch(() => undefined);
+        if (!tab) return undefined;
+        const entry = { id, url: tab.url || owned.url, title: tab.title ?? "" };
+        return owned.paused ? { ...entry, paused: true as const } : entry;
+      }),
+    );
     return tabs.filter((tab) => tab !== undefined);
   }
 
@@ -145,6 +213,7 @@ export class Tabs {
   private set(id: number, tab: OwnedTab): void {
     this.owned.set(id, tab);
     this.save();
+    this.changed(id);
   }
 
   private save(): void {

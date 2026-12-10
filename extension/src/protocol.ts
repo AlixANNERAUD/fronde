@@ -11,6 +11,7 @@ export type ErrorCode =
   | "declined"
   | "no_such_tab"
   | "no_such_element"
+  | "paused"
   | "timeout"
   | "unknown_placeholder"
   | "too_large"

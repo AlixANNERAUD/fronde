@@ -17,6 +17,8 @@ export interface RequestDependencies {
   /** Opens the sign-in page in the Fronde window, without recording it. */
   openSignIn(url: string): Promise<number>;
   signedIn(tab: number): Promise<{ tab: number; url: string }>;
+  /** Throws for a tab that the owner paused. */
+  refusePaused(tab: number): void;
 }
 
 const declined = (): RequestError => new RequestError("declined", "The person refused. Do not ask again unless they want it.");
@@ -65,6 +67,7 @@ export async function handleRequest(
     case "page":
       return dependencies.page(request);
     case "requests":
+      if (request.tab !== undefined) dependencies.refusePaused(request.tab);
       return dependencies.records.query(request.tab, request.after ?? 0, request.limit ?? 100);
   }
 }

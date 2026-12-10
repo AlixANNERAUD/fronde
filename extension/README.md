@@ -63,6 +63,7 @@ package: see [Publish the browser extension](../docs/src/how-to/publish-the-brow
 | `src/gate.ts` | The origins that the person allowed |
 | `src/runner.ts`, `src/force_headers.ts`, `src/redirects.ts` | The gateway `fetch`, kept on the allowed origins |
 | `src/pages.ts`, `src/tabs.ts`, `src/entrypoints/page.ts` | Page driving, in the extension's own tabs |
+| `src/marks.ts`, `src/signals.ts`, `src/entrypoints/indicator.ts` | The state of each tab: the pill, the badge and the pause |
 | `src/records.ts`, `src/recorder.ts`, `src/entrypoints/wrapper.ts`, `src/entrypoints/relay.ts` | The network record |
 | `src/placeholders.ts` | Replaces secrets, and puts them back for the same origin |
 | `src/hand_over.ts` | Reads the pairing code on the node's page |

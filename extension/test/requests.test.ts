@@ -26,6 +26,7 @@ function dependencies(approved: string[] = []) {
     page: vi.fn(),
     openSignIn: vi.fn(async () => 5),
     signedIn: vi.fn(async (tab: number) => ({ tab, url: `${bank}/home` })),
+    refusePaused: () => undefined,
   };
   return { result, approvals };
 }
