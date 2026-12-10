@@ -135,7 +135,10 @@ pub(crate) fn peer_host(headers: &HeaderMap, uri: &Uri) -> Option<String> {
 /// this node. `None` unless the page of this node is on loopback, where `<id>.localhost` names
 /// this same node.
 pub(super) fn entry_address(headers: &HeaderMap, id: &str, token: &str) -> Option<String> {
-    if !for_loopback_host(headers) {
+    // The identifier becomes a host name: only the canonical form, whatever the database holds.
+    if !for_loopback_host(headers)
+        || !uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
+    {
         return None;
     }
     let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
@@ -232,7 +235,10 @@ async fn enter(machines: &Machines, id: &str, request: Request) -> Response {
         Ok(None) => return closed_page(&request.headers),
         Err(error) => return failed(error),
     };
-    let secure = if home.starts_with("https:") {
+    let secure = if home
+        .get(..6)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https:"))
+    {
         "; Secure"
     } else {
         ""
