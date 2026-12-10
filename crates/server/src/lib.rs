@@ -4,6 +4,8 @@ mod agent_home;
 mod antigravity;
 mod browser;
 pub mod check;
+pub mod cli;
+mod client;
 pub mod codex;
 pub mod config_edit;
 mod gateway;

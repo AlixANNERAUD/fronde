@@ -437,7 +437,7 @@ impl Command {
             }
             Self::PythonModule => {
                 let mut output = io::stdout();
-                output.write_all(fronde::PYTHON_MODULE)?;
+                output.write_all(crate::PYTHON_MODULE)?;
                 output.flush()?;
                 return Ok(());
             }
@@ -848,7 +848,7 @@ async fn publish_report(options: &CallOptions, file: &std::path::Path, title: &s
 }
 
 fn read_report_markdown(file: &std::path::Path) -> Result<String> {
-    let limit = fronde::reports::MAX_MARKDOWN;
+    let limit = crate::reports::MAX_MARKDOWN;
     let mut bytes = Vec::new();
     std::fs::File::open(file)
         .context("open a Markdown file to publish")?
@@ -1364,7 +1364,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let large = dir.path().join("large.md");
         // Place a 2-byte UTF-8 character across the 1 MiB + 1 read boundary.
-        let mut bytes = vec![b'a'; fronde::reports::MAX_MARKDOWN];
+        let mut bytes = vec![b'a'; crate::reports::MAX_MARKDOWN];
         bytes.extend_from_slice("é".as_bytes());
         std::fs::write(&large, &bytes).unwrap();
         let error = read_report_markdown(&large).unwrap_err();
