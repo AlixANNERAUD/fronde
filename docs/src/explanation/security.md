@@ -39,8 +39,8 @@ stored by name, is sealed in the database. A secret stored by name is sealed eve
 within 24 hours, because another process reads it.
 
 A sealed secret may expire (`fronde secret set --expires`, or the card's 30-day choice). Fronde
-never opens an expired secret, and does not list it. It deletes the row when it starts, once an
-hour, and when a lookup finds it expired. It keeps only the name and the expiry time, so that the
+never opens an expired secret, and does not list it: every lookup refuses it. It deletes the row
+when it starts, once an hour, and when the store lists or loads its secrets. It keeps only the name and the expiry time, so that the
 error can say that the secret expired. Deletion is a normal SQLite delete: the encrypted value may
 stay in free pages of the database file until SQLite reuses them. A component that already runs
 keeps the value that it read, also after the secret expires.
