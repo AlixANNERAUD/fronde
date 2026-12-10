@@ -30,7 +30,7 @@ const SEVERAL: ServerMsg = {
   threads: [
     summary(1, "Fronde", "09:00"),
     summary(2, "Garage", "11:00", { status: "running", open_requests: 1 }),
-    summary(3, "Mesurer la porte", "10:30", { parent: 2, status: "running" }),
+    summary(3, "Mesurer la porte", "10:30", { parent: 2, status: "queued" }),
     summary(4, "Impôts", "10:00", { status: "failed" }),
     summary(5, "Vacances", "08:00", { archived: true, status: "done" }),
   ],

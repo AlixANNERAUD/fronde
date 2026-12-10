@@ -128,8 +128,11 @@ export class Threads {
             : thread.parent === parent,
         )
         .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id);
-    const below = (parent: ThreadId): ThreadSummary[] =>
-      children(parent).flatMap((child) => [child, ...below(child.id)]);
+    // The guard stops a cycle in the parents, which only malformed data can make.
+    const below = (parent: ThreadId, met = new Set<ThreadId>([parent])): ThreadSummary[] =>
+      children(parent)
+        .filter((child) => !met.has(child.id) && met.add(child.id))
+        .flatMap((child) => [child, ...below(child.id, met)]);
     const rows: ListRow[] = [];
     const seen = new Set<ThreadId>();
     const visit = (summary: ThreadSummary, depth: number) => {
@@ -137,8 +140,10 @@ export class Threads {
       seen.add(summary.id);
       const descendants = below(summary.id);
       const holdsCurrent = descendants.some((thread) => thread.id === this.current);
-      // Without a choice of the user, only sub-agents that work or wait show.
-      const quiet = !descendants.some((thread) => thread.status === "running" || thread.open_requests > 0);
+      // Without a choice of the user, only sub-agents that work, wait for a turn or wait for an answer show.
+      const quiet = !descendants.some(
+        (thread) => thread.status === "running" || thread.status === "queued" || thread.open_requests > 0,
+      );
       const folded = descendants.length > 0 && !holdsCurrent && (this.folds.get(summary.id) ?? quiet);
       rows.push({
         summary,

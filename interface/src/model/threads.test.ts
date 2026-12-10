@@ -40,7 +40,7 @@ describe("threads", () => {
     return model;
   };
 
-  it("folds the sub-agents unless one at any depth runs or waits", () => {
+  it("folds the sub-agents unless one at any depth runs, is queued or waits", () => {
     const tree = (more: Partial<ThreadSummary>) =>
       listed(
         summary(1, "Parent", "12:00"),
@@ -51,7 +51,19 @@ describe("threads", () => {
     expect(ids(quiet)).toEqual([[1, 0]]);
     expect(quiet[0]).toMatchObject({ descendants: 2, folded: true, waiting: false });
     expect(ids(tree({ status: "running" }).rows())).toEqual([[1, 0], [2, 1], [3, 2]]);
+    expect(ids(tree({ status: "queued" }).rows())).toEqual([[1, 0], [2, 1], [3, 2]]);
     expect(ids(tree({ open_requests: 1 }).rows())).toEqual([[1, 0], [2, 1], [3, 2]]);
+  });
+
+  it("survives a cycle in the parents", () => {
+    // The same id twice, once as its own parent, and two threads that are each other's parent.
+    const rows = listed(
+      summary(1, "Top", "12:00"),
+      summary(1, "Self", "12:00", { parent: 1 }),
+      summary(2, "A", "11:00", { parent: 3 }),
+      summary(3, "B", "10:00", { parent: 2 }),
+    ).rows();
+    expect(ids(rows)).toEqual([[1, 0]]);
   });
 
   it("keeps the waiting signal of a sub-agent through a fold", () => {
