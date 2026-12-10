@@ -73,6 +73,10 @@ ul {
   margin-bottom: 12px;
 }
 
+#offer {
+  overflow-wrap: anywhere;
+}
+
 #error {
   color: #dc2626;
 }

@@ -8,6 +8,9 @@ network record.
 The extension connects to `/ws/browser` on the node. Both must support protocol version 2.
 See [Browser devices](browser-devices.md) for pairing and tool use.
 
+After the installation, the extension opens its first page, which leads to pairing. In Firefox and
+Zen, its button starts in the toolbar.
+
 ## Browsers
 
 | Browser | Minimum version | Package |
@@ -20,6 +23,7 @@ See [Browser devices](browser-devices.md) for pairing and tool use.
 | Permission | Use |
 | --- | --- |
 | Optional host permissions | Asked for one site at a time. All sites only for screenshots. |
+| `activeTab` | Reads the pairing code on the tab on which the person opens the extension. |
 | `storage` | The node's address, the device token, the allowed origins. |
 | `alarms` | Reconnects after the browser stopped the background page. |
 | `notifications` | Says that a request waits for the person. |

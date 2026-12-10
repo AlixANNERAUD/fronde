@@ -32,6 +32,28 @@ The node sends `confirm_sign_in` only after a person confirms on its card. The e
 the tab out of recordings and page commands until the person confirms on either interface.
 It ignores a node confirmation that arrives before the extension offers confirmation.
 
+### Install and pairing from the chat
+
+Added on 2026-12-10.
+
+The node serves a signed Firefox package that the owner gives it. The node signs nothing. A signing
+key on a node would let the node change the code that runs in the browser.
+
+The extension takes the pairing code from the node's page with `activeTab`: the person opens the
+extension on that page, checks the address and confirms. The other ways need more:
+
+- A content script or `externally_connectable` needs the address of the node at build time, or a
+  host permission that the person has not given yet. Firefox has no `externally_connectable` for
+  web pages.
+- The `webNavigation` permission shows the extension the addresses that the person visits, but
+  reading the page then needs a permission prompt for the host.
+
+The address of the node is the address of the tab. So a page can only offer to pair with its own
+origin. A paired extension takes no code from a page.
+
+The cost is one click on the toolbar icon. Chrome and Edge keep the manual installation until the
+extension is in the Chrome Web Store.
+
 ### A gate in two parts
 
 The extension acts on an origin only when both conditions are true:

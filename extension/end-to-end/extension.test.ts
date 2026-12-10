@@ -177,6 +177,12 @@ describe.skipIf(!executable)("the extension in Chromium", { timeout: LIMIT }, ()
     await rm(work, { recursive: true, force: true });
   }, LIMIT);
 
+  test("opens its first-run page after the installation", async () => {
+    await vi.waitFor(() => {
+      expect(context.pages().map((page) => page.url())).toContainEqual(expect.stringMatching(/popup\.html#welcome$/));
+    }, PATIENT);
+  });
+
   test("pairs with the code", async () => {
     await popup.getByLabel("Adresse de ton nœud").fill(node.url);
     await popup.getByLabel("Code d'appairage").fill("K7QF-2MXD");

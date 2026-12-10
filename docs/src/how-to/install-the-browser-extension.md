@@ -4,7 +4,33 @@ The extension lets your node use a site from your own browser: with your session
 computer, for the sites that you allow. It works in Chrome and Edge (116 or later), Firefox (140
 or later) and Zen.
 
-## Build it
+## From the chat, in Firefox and Zen
+
+This path needs a [signed package](publish-the-browser-extension.md#give-the-package-to-your-node)
+on your node.
+
+When your node needs the browser and none is connected, the chat shows the card **Installer
+l'extension Fronde**.
+
+1. On the card, select **Installer pour Firefox ou Zen**, and accept the browser's prompt. The
+   extension opens its first page.
+2. Go back to Fronde and select **Appairer ce navigateur**. A tab shows a pairing code.
+3. On that tab, select the Fronde icon in the toolbar. The extension fills in the address of your
+   node and the code. Check the address, then select **Appairer**.
+
+The card closes when the browser is connected.
+
+Without a card, open `/auth/browser/setup` on your node.
+
+If Zen or Firefox shows no icon in the toolbar, select the extensions button, then **Fronde**.
+A tab in a container can fail to download the package. Use a tab without a container.
+
+## By hand
+
+Use this path for Chrome and Edge, or for a node without a signed package. The extension is not
+in the Chrome Web Store yet.
+
+### Build it
 
 In a checkout of the repository:
 
@@ -16,7 +42,7 @@ mise run extension-build
 The result is `extension/dist/chromium` (Chrome, Edge) and `extension/dist/firefox` (Firefox,
 Zen).
 
-## Load it
+### Load it
 
 | Browser | Steps |
 | --- | --- |
@@ -27,18 +53,23 @@ Zen).
 Firefox and Zen remove a temporary add-on when they close. For a permanent installation, sign the
 package: [Publish the browser extension](publish-the-browser-extension.md).
 
-## Pair it with your node
+### Pair it with your node
 
-Pairing needs the node side of the protocol, which is not implemented yet (see
-[Browser extension](../reference/browser-extension.md)).
+1. Open `/auth/browser` on your node and select **Créer un code**. The code works once, for ten
+   minutes.
+2. On that tab, open the extension from the browser's toolbar. It fills in the address of your
+   node and the code. Select **Appairer**.
 
-1. Get a pairing code from your node. The code works once.
-2. Open the extension from the browser's toolbar.
-3. Enter the address of your node (`http://127.0.0.1:8484` for a node on this computer) and the
-   code. Select **Appairer**.
+You can also type both: the address of your node (`http://127.0.0.1:8484` for a node on this
+computer) and the code.
 
 An address other than this computer must use `https`. Behind a
 [reverse proxy](reverse-proxy.md), the proxy must pass WebSocket upgrades on `/ws/browser`.
+Through a [central](../reference/central.md), type the address of your node: the extension does
+not connect to a central.
+
+An extension that is already paired takes no code from a page. Select **Dissocier ce navigateur**
+first.
 
 ## Answer its requests
 

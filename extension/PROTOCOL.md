@@ -60,6 +60,34 @@ An extension that is already paired keeps its pairing until the new node sends `
 deletes the earlier token, the site permissions, the placeholder values and the record. The
 earlier node keeps the device until the person removes it there.
 
+### Take the code from the node's page
+
+This hand-over uses no message. It fills the pairing form, and the person confirms it.
+
+The node's page at `<node URL>/auth/browser/pair` holds the code in this element:
+
+```html
+<code id="fronde-pairing-code" data-seconds="600">KMQF-TPWD-AJNH-RGCW</code>
+```
+
+`data-seconds` is the lifetime of the code from the load of the page.
+
+When the person opens the extension on a tab, the browser gives the extension access to that tab
+only (`activeTab`). The extension reads the element when all of these are true:
+
+- the extension is not paired;
+- the path of the tab ends with `/auth/browser/pair`.
+
+The node URL is the address of the tab without that suffix. The page cannot name another address.
+The extension refuses a page that changed since the click, a plain `http` address outside this
+computer, an expired code and a text that is not a code.
+
+Any site can show such a page. Pairing with it pairs with that site, never with the node of the
+person. The popup shows the address, and the person confirms it.
+
+A page that a [central](https://github.com/AlixANNERAUD/fronde/blob/main/docs/src/reference/central.md)
+relays holds no such element.
+
 ### Hello
 
 On each later connection, the extension sends:

@@ -63,6 +63,7 @@ package: see [Publish the browser extension](../docs/src/how-to/publish-the-brow
 | `src/pages.ts`, `src/tabs.ts`, `src/content/page.ts` | Page driving, in the extension's own tabs |
 | `src/records.ts`, `src/recorder.ts`, `src/content/wrapper.ts`, `src/content/relay.ts` | The network record |
 | `src/placeholders.ts` | Replaces secrets, and puts them back for the same origin |
+| `src/hand_over.ts` | Reads the pairing code on the node's page |
 | `src/popup/` | The popup, in French like the rest of the interface |
 | `manifest.ts`, `build.ts` | The two manifests and the build |
 | `stand_in_node.ts` | A stand-in for the node, for checks by hand |

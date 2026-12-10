@@ -2,10 +2,13 @@
 import type { Pending } from "../approvals.ts";
 import { browser } from "../browser.ts";
 import { hostPattern } from "../gate.ts";
+import { isPairingAddress, offerFrom, readPairingPage } from "../hand_over.ts";
 import type { PopupMessage, PopupState } from "../popup_messages.ts";
 
 const element = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 let shown = "";
+// The extension opens this page in a tab after the installation.
+const firstRun = location.hash === "#welcome";
 
 function send(message: PopupMessage): Promise<void> {
   return browser.runtime.sendMessage<PopupMessage, PopupState>(message).then(render);
@@ -58,6 +61,24 @@ function accept(pending: Pending): void {
     .then((granted) => send({ kind: "answer", id: pending.id, accepted: granted }));
 }
 
+/** Fills the form from the node's pairing page, if the person opened the extension on it. */
+async function offer(): Promise<void> {
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id === undefined || !tab.url || !isPairingAddress(tab.url)) return;
+  const [read] = await browser.scripting.executeScript({ target: { tabId: tab.id }, func: readPairingPage });
+  const note = element("offer");
+  try {
+    const found = offerFrom(tab.url, read?.result ?? null);
+    if (!found) return;
+    element<HTMLInputElement>("node-url").value = found.nodeUrl;
+    element<HTMLInputElement>("code").value = found.code;
+    note.textContent = `Code lu sur la page ouverte. Vérifie que ${found.nodeUrl} est bien ton nœud, puis appaire.`;
+  } catch (error) {
+    note.textContent = (error as Error).message;
+  }
+  note.hidden = false;
+}
+
 function render(state: PopupState): void {
   // The same state again would take the focus away from a button.
   const next = JSON.stringify(state);
@@ -73,6 +94,7 @@ function render(state: PopupState): void {
   element("error").textContent = state.error ?? "";
   element("error").hidden = !state.error;
   element("pairing").hidden = state.paired;
+  element("welcome").hidden = state.paired || !firstRun;
   element("paired").hidden = !state.paired;
   const nodeUrl = element<HTMLInputElement>("node-url");
   if (!nodeUrl.value) nodeUrl.value = state.nodeUrl;
@@ -121,5 +143,9 @@ element("pairing").addEventListener("submit", (event) => {
 });
 element("unpair").addEventListener("click", () => void send({ kind: "unpair" }));
 
-void send({ kind: "state" });
+void browser.runtime.sendMessage<PopupMessage, PopupState>({ kind: "state" }).then((state) => {
+  render(state);
+  // A paired extension never takes the code of a page: the person unpairs first.
+  if (!state.paired) return offer();
+});
 setInterval(() => void send({ kind: "state" }), 1000);

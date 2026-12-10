@@ -11,8 +11,13 @@
       <p id="status" role="status"></p>
     </header>
     <p id="error" role="alert" hidden></p>
+    <p id="welcome" hidden>
+      Extension installée. Retourne sur Fronde et choisis « Appairer ce navigateur ». Sur la page du code, clique sur
+      l'icône Fronde dans la barre d'outils.
+    </p>
 
     <form id="pairing" hidden>
+      <p id="offer" role="status" hidden></p>
       <label>Adresse de ton nœud <input id="node-url" type="url" required /></label>
       <label>Code d'appairage <input id="code" autocomplete="off" required /></label>
       <button type="submit">Appairer</button>

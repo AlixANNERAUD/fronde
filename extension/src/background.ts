@@ -226,6 +226,11 @@ browser.runtime.onMessage.addListener((message: PopupMessage | { kind: "record";
   return true;
 });
 
+// The first run leads the person to pairing.
+browser.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === "install") void browser.tabs.create({ url: browser.runtime.getURL("popup.html#welcome") });
+});
+
 tabs.listen();
 listen(records, { tab: (id) => tabs.recorded(id), url: (url) => gate.holds(url) }, ready);
 

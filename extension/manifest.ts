@@ -9,6 +9,8 @@ export function manifest(family: "chromium" | "firefox", version: string): Recor
     icons,
     action: { default_title: "Fronde", default_popup: "popup.html", default_icon: icons },
     permissions: [
+      // The one tab on which the person opens the extension: it reads the pairing code there.
+      "activeTab",
       "alarms",
       "cookies",
       // Not "WithHostAccess": the extension also blocks redirects to hosts that it cannot access.
@@ -36,6 +38,8 @@ export function manifest(family: "chromium" | "firefox", version: string): Recor
   }
   return {
     ...common,
+    // In sight after the installation, not in the extensions menu: pairing needs a click on it.
+    action: { ...common.action, default_area: "navbar" },
     background: { scripts: ["background.js"] },
     browser_specific_settings: {
       gecko: {
