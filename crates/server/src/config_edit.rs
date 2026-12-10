@@ -436,7 +436,9 @@ pub fn add_account(
         ));
     }
     if !PROVIDERS.contains(&provider) {
-        return Err(refused("Choisis un fournisseur : claude, codex ou agy."));
+        return Err(refused(
+            "Choisis un fournisseur : claude, codex, agy ou opencode.",
+        ));
     }
     edit_accounts(path, base, write, |document, current| {
         let legacy = current.accounts.is_empty();
@@ -473,6 +475,91 @@ pub fn add_account(
         }
         entry.decor_mut().set_prefix(format!("\n{ADDED_ACCOUNT}\n"));
         accounts.insert(name, Item::Table(entry));
+        Ok(())
+    })
+}
+
+/// Connects the model provider `id` to the OpenCode account `name` in `path`: with the API key
+/// stored under `stored`, or with OpenCode's sign-in when `None`. Connecting it again the same
+/// way changes nothing.
+pub fn connect_model_provider(
+    path: &Path,
+    base: &Path,
+    name: &str,
+    id: &str,
+    stored: Option<&str>,
+    write: Write,
+) -> Result<(), AccountEdit> {
+    if !fronde_hub::opencode::is_model_provider(id) {
+        return Err(refused(
+            "L'identifiant d'un fournisseur de modèles est celui d'OpenCode, comme openrouter.",
+        ));
+    }
+    if stored.is_none() && fronde_hub::opencode::sign_in(id).is_none() {
+        return Err(refused(
+            "OpenCode n'a pas de connexion pour ce fournisseur : saisis une clé d'API.",
+        ));
+    }
+    edit_accounts(path, base, write, |document, current| {
+        let Some(account) = current.accounts.get(name) else {
+            return Err(refused(format!(
+                "Aucun compte « {name} » dans fronde.toml."
+            )));
+        };
+        if account.provider != fronde_hub::opencode::PROVIDER {
+            return Err(refused(
+                "Seul un compte OpenCode a des fournisseurs de modèles.",
+            ));
+        }
+        let key = account.api_keys.get(id);
+        let signs_in = account.sign_in.iter().any(|known| known == id);
+        match (stored, key) {
+            (Some(stored), Some(Secret::Stored { stored: known })) if stored == known => {
+                return Ok(());
+            }
+            (_, Some(Secret::File { .. } | Secret::Env { .. })) => {
+                return Err(refused(format!(
+                    "La clé de {id} vient d'un fichier ou d'une variable : change-la là."
+                )));
+            }
+            (_, Some(Secret::Stored { .. })) => {
+                return Err(refused(format!(
+                    "{id} a déjà une clé sous un autre nom : retire-la de fronde.toml d'abord."
+                )));
+            }
+            (None, None) if signs_in => return Ok(()),
+            (Some(_), None) if signs_in => {
+                return Err(refused(format!(
+                    "{id} se connecte déjà avec OpenCode : retire-le de sign_in dans \
+                     fronde.toml d'abord."
+                )));
+            }
+            _ => {}
+        }
+        let entry = accounts_table(document)?
+            .get_mut(name)
+            .and_then(Item::as_table_like_mut)
+            .ok_or_else(|| refused("Écris ce compte en section [accounts.<nom>]."))?;
+        let unexpected = || refused("fronde.toml écrit ce compte d'une forme inattendue.");
+        match stored {
+            Some(stored) => {
+                let keys = entry
+                    .entry("api_keys")
+                    .or_insert_with(|| value(InlineTable::new()))
+                    .as_table_like_mut()
+                    .ok_or_else(unexpected)?;
+                let secret = secret(&Secret::Stored {
+                    stored: stored.to_owned(),
+                });
+                keys.insert(id, value(secret));
+            }
+            None => entry
+                .entry("sign_in")
+                .or_insert_with(|| value(Array::new()))
+                .as_array_mut()
+                .ok_or_else(unexpected)?
+                .push(id),
+        }
         Ok(())
     })
 }
@@ -551,6 +638,47 @@ mod tests {
                 }),
                 bearer: None,
             }],
+        }
+    }
+
+    /// A model provider joins an OpenCode account with its stored key or its sign-in, once, and
+    /// a key the owner manages stays theirs.
+    #[test]
+    fn connects_a_model_provider_to_an_opencode_account() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("fronde.toml");
+        let base = format!(
+            "[server]\ntoken = {{ env = \"HUB\" }}\n[data]\ndir = {:?}\n\
+             timezone = \"Europe/Paris\"\n\
+             [accounts.work]\nprovider = \"opencode\" # kept\n\
+             [accounts.work.api_keys]\nmistral = {{ env = \"MY_KEY\" }}\n",
+            directory.path().join("data").display().to_string()
+        );
+        std::fs::write(&path, &base).unwrap();
+        let connect = |id: &str, stored: Option<&str>| {
+            connect_model_provider(&path, directory.path(), "work", id, stored, write_atomic)
+        };
+        connect("openrouter", Some("opencode_work_openrouter")).unwrap();
+        connect("openrouter", Some("opencode_work_openrouter")).unwrap();
+        connect("github-copilot", None).unwrap();
+        connect("github-copilot", None).unwrap();
+        let config = fronde_hub::config::load(&path).unwrap();
+        let account = &config.accounts["work"];
+        assert_eq!(account.sign_in, ["github-copilot"]);
+        assert_eq!(account.api_keys.len(), 2);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("# kept"));
+        for (id, stored) in [
+            ("mistral", Some("opencode_work_mistral")),
+            ("github-copilot", Some("copilot")),
+            ("openrouter", Some("another")),
+            ("anthropic", None),
+            ("Open Router", Some("x")),
+        ] {
+            let refused = connect(id, stored).unwrap_err();
+            assert!(
+                matches!(refused, AccountEdit::Refused(_)),
+                "{id}: {refused:?}"
+            );
         }
     }
 

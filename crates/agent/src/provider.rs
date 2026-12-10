@@ -4,8 +4,9 @@
 //! may offer, where its program is installed for the sandbox to grant, and where its agent says
 //! how much of the subscription is used.
 //!
-//! Claude ([`Provider::CLAUDE`], through `@agentclientprotocol/claude-agent-acp`) and Codex
-//! ([`Provider::CODEX`]) and Antigravity ([`Provider::AGY`]) each have a profile.
+//! Claude ([`Provider::CLAUDE`], through `@agentclientprotocol/claude-agent-acp`), Codex
+//! ([`Provider::CODEX`]), Antigravity ([`Provider::AGY`]) and OpenCode ([`Provider::OPENCODE`])
+//! each have a profile.
 //! `[agent]` holds the settings they share and Claude's command.
 
 use crate::usage::UsageSource;
@@ -21,6 +22,10 @@ pub const ASK_USER_QUESTION: &str = "AskUserQuestion";
 pub const CODEX_COMMAND: &str = "codex-acp";
 
 pub const ANTIGRAVITY_COMMAND: &str = "agy";
+
+/// OpenCode's program, which speaks ACP with `opencode acp`: `mise run agent` and the container
+/// image put it on the agent's `PATH`.
+pub const OPENCODE_COMMAND: &str = "opencode";
 
 /// One provider's profile. Data, not a trait: a provider differs from another in what it is told
 /// and what Fronde accepts from it, not in how the ACP client works.
@@ -56,6 +61,10 @@ pub struct Provider {
     pub usage: UsageSource,
     /// Whether work can start without an owner message.
     pub background_turns: bool,
+    /// The agent serves HTTP on a loopback TCP port for itself, with the password in this
+    /// variable. Fronde sets a new password at each start, and the sandbox gives the agent one
+    /// port to listen on.
+    pub server_password_env: Option<&'static str>,
 }
 
 /// What Fronde writes for a thread's agent at each start: the instructions (the persona,
@@ -83,6 +92,9 @@ pub enum Instructions {
     /// an account's threads share; its adapter turns the system prompt into the session's
     /// developer instructions, which are the thread's own.
     SystemPrompt,
+    /// A file in the thread's home that holds the system prompt too, named in the agent's
+    /// configuration: OpenCode takes no system prompt over ACP.
+    PromptFile(&'static str),
 }
 
 /// How a spawned agent receives the hub token in its session's MCP header.
@@ -232,6 +244,7 @@ impl Provider {
         }),
         usage: UsageSource::ClaudeRateLimitMeta,
         background_turns: true,
+        server_password_env: None,
     };
 
     /// Codex through `@agentclientprotocol/codex-acp` (2.13.0, with `@openai/codex` 0.172.0,
@@ -264,6 +277,7 @@ impl Provider {
         }),
         usage: UsageSource::CodexAppServer,
         background_turns: true,
+        server_password_env: None,
     };
 
     pub const AGY: Self = Self {
@@ -296,6 +310,36 @@ impl Provider {
         }),
         usage: UsageSource::None,
         background_turns: false,
+        server_password_env: None,
+    };
+
+    /// OpenCode (`opencode-ai` 1.19.6, locked in `agent/package-lock.json`) through its own
+    /// `opencode acp`, on the model providers of its account: API keys or OpenCode's sign-ins.
+    pub const OPENCODE: Self = Self {
+        id: "opencode",
+        name: "OpenCode",
+        // Fronde's configuration declares the hub and reads the token from the environment.
+        hub_header: HubHeader::Configured,
+        session_meta: SessionMeta::None,
+        // OpenCode's modes are its agents: `build` runs tools, `plan` refuses edits. A resumed
+        // session may come back in another one.
+        mode_after_open: Some("build"),
+        sign_in_env: None,
+        // Its keys have the names of each model provider: its configuration reads only those of
+        // the account's, and enables no other model provider.
+        sign_in_vars: &[],
+        sign_in_prefixes: &["OPENCODE_"],
+        // `once` and `reject`: the reach of its `always` is not read.
+        permissions: PermissionRules::NONE,
+        install: Install::NodeModules,
+        home_files: Some(HomeFiles {
+            instructions: Instructions::PromptFile(".fronde/instructions.md"),
+            skills: Skills::ThreadHome(".agents/skills"),
+            settings_to_remove: &[],
+        }),
+        usage: UsageSource::None,
+        background_turns: true,
+        server_password_env: Some("OPENCODE_SERVER_PASSWORD"),
     };
 
     /// A provider Fronde knows nothing of yet, the start of a new profile: no `_meta`, no mode
@@ -316,11 +360,13 @@ impl Provider {
             home_files: None,
             usage: UsageSource::None,
             background_turns: false,
+            server_password_env: None,
         }
     }
 
     /// The providers a thread may run on.
-    pub const ALL: [&'static Provider; 3] = [&Self::CLAUDE, &Self::CODEX, &Self::AGY];
+    pub const ALL: [&'static Provider; 4] =
+        [&Self::CLAUDE, &Self::CODEX, &Self::AGY, &Self::OPENCODE];
 
     /// The configured provider named `id`.
     pub fn named(id: &str) -> Option<&'static Provider> {
@@ -506,9 +552,36 @@ mod tests {
         assert_eq!(Provider::named("claude"), Some(&Provider::CLAUDE));
         assert_eq!(Provider::named("codex"), Some(&Provider::CODEX));
         assert_eq!(Provider::named("agy"), Some(&Provider::AGY));
+        assert_eq!(Provider::named("opencode"), Some(&Provider::OPENCODE));
         for id in ["gemini", "antigravity", "", "Claude", "Codex"] {
             assert_eq!(Provider::named(id), None, "{id}");
         }
+    }
+
+    /// OpenCode: the hub and the instructions in its configuration, its `build` mode, nothing
+    /// lasting, no usage reading, a loopback server with a password.
+    #[test]
+    fn opencode_profile() {
+        let opencode = &Provider::OPENCODE;
+        assert_eq!(opencode.hub_header.value("FRONDE_HUB_TOKEN", ""), None);
+        assert_eq!(opencode.session_meta.build(""), None);
+        assert_eq!(opencode.mode_after_open, Some("build"));
+        assert_eq!(opencode.sign_in_env, None);
+        assert_eq!(opencode.permissions, PermissionRules::NONE);
+        assert!(!opencode.permissions.lasting.allows(Some("bash"), "always"));
+        assert_eq!(opencode.install, Install::NodeModules);
+        assert_eq!(opencode.usage, UsageSource::None);
+        assert!(opencode.background_turns);
+        assert_eq!(
+            opencode.server_password_env,
+            Some("OPENCODE_SERVER_PASSWORD")
+        );
+        let files = opencode.home_files.unwrap();
+        assert_eq!(
+            files.instructions,
+            Instructions::PromptFile(".fronde/instructions.md")
+        );
+        assert_eq!(files.skills, Skills::ThreadHome(".agents/skills"));
     }
 
     /// Codex: the hub in its own configuration, no `_meta`, its sandbox off, no sign-in

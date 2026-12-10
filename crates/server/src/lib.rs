@@ -9,12 +9,15 @@ pub mod cli;
 mod client;
 pub mod codex;
 pub mod config_edit;
+#[cfg(target_os = "linux")]
+mod dir_ops;
 mod gateway;
 pub use fronde_db::hardening;
 pub mod init;
 pub mod integrations;
 pub mod link;
 pub mod node;
+mod opencode;
 pub mod peers;
 pub mod reports;
 mod scheduler;
@@ -875,7 +878,7 @@ pub(crate) fn agent_path(config: &Config) -> Option<std::ffi::OsString> {
 }
 
 /// The providers with an account and their commands. The main thread and new threads from the
-/// chat use the first provider available in this order: Claude, Codex, Antigravity.
+/// chat use the first provider available in this order: Claude, Codex, Antigravity, OpenCode.
 fn configured_providers(config: &Config) -> Vec<(&'static Provider, Vec<String>)> {
     let accounts = config.accounts();
     Provider::ALL
@@ -892,6 +895,10 @@ fn configured_providers(config: &Config) -> Vec<(&'static Provider, Vec<String>)
                     fronde_agent::provider::ANTIGRAVITY_COMMAND.to_owned(),
                     "acp".to_owned(),
                 ],
+                "opencode" => vec![
+                    fronde_agent::provider::OPENCODE_COMMAND.to_owned(),
+                    "acp".to_owned(),
+                ],
                 _ => config.agent.command.clone(),
             };
             (provider, command)
@@ -900,8 +907,8 @@ fn configured_providers(config: &Config) -> Vec<(&'static Provider, Vec<String>)
 }
 
 /// What is missing to start the agent of each provider with an account, one line each: Claude's
-/// `[agent] command`, the Codex adapter and CLI, or the Antigravity CLI. Returns no warnings
-/// when web chat is disabled.
+/// `[agent] command`, the Codex adapter and CLI, the Antigravity CLI or OpenCode. Returns no
+/// warnings when web chat is disabled.
 pub fn missing_agent_programs(config: &Config) -> Vec<String> {
     if config.web.is_none() {
         return Vec::new();
@@ -933,6 +940,14 @@ pub fn missing_agent_programs(config: &Config) -> Vec<String> {
                 missing.push(
                     "agy was not found on PATH: Antigravity accounts cannot start or sign in; run \
                      `mise run agent-antigravity` and add its installation directory to the agent's PATH"
+                        .to_owned(),
+                );
+            }
+        } else if provider.id == Provider::OPENCODE.id {
+            if opencode::find_cli(agent_path(config).as_deref()).is_none() {
+                missing.push(
+                    "opencode was not found on PATH: OpenCode accounts cannot start or sign in; \
+                     run `mise run agent` in the Fronde checkout, or install opencode-ai"
                         .to_owned(),
                 );
             }
@@ -1054,6 +1069,7 @@ fn agent_sandbox(config: &Config, executable: &Path) -> anyhow::Result<Sandbox> 
         write: granted.write,
         connect_ports,
         bind_ephemeral_ports: false,
+        bind_ports: Vec::new(),
     })
 }
 
@@ -1079,16 +1095,101 @@ fn drop_env(config: &Config) -> Vec<String> {
     dropped
 }
 
-/// The stored names of the accounts' tokens: no card may keep, replace or remove them.
+/// The stored names of the accounts' tokens and API keys: no card may keep, replace or remove
+/// them.
 fn account_secrets(config: &Config) -> Vec<String> {
     config
         .accounts()
         .into_iter()
-        .filter_map(|account| match account.token {
-            Some(fronde_hub::config::Secret::Stored { stored }) => Some(stored),
+        .flat_map(|account| {
+            account
+                .token
+                .into_iter()
+                .chain(account.api_keys.into_values())
+        })
+        .filter_map(|secret| match secret {
+            fronde_hub::config::Secret::Stored { stored } => Some(stored),
             _ => None,
         })
         .collect()
+}
+
+/// The origin of OpenCode accounts' stored API keys, canonical as a card's: no card keeps a
+/// secret for it.
+fn opencode_origin() -> anyhow::Result<String> {
+    Ok(fronde_hub::origin::Origin::parse(fronde_hub::opencode::ORIGIN)?.to_string())
+}
+
+/// What each OpenCode account's agents get: its sign-ins, and its API keys, each read at each
+/// start of an agent.
+fn opencode_accounts(
+    config: &Config,
+    db: &fronde_db::DatabaseConnection,
+    backends: &fronde_db::master_key::Backends,
+) -> std::collections::BTreeMap<String, opencode::AgentAccount> {
+    config
+        .accounts()
+        .into_iter()
+        .filter(|account| account.provider == fronde_hub::opencode::PROVIDER)
+        .map(|account| {
+            let keys = account
+                .api_keys
+                .into_iter()
+                .map(|(id, key)| {
+                    let name = account.name.clone();
+                    let read = opencode_key(name, key, db.clone(), backends.clone());
+                    (id, read)
+                })
+                .collect();
+            let sign_in = account.sign_in;
+            (account.name, opencode::AgentAccount { keys, sign_in })
+        })
+        .collect()
+}
+
+/// An API key of the OpenCode account `account`, read at each start of an agent: a file or a
+/// variable as any secret, or a secret stored for OpenCode, opened with the master key.
+fn opencode_key(
+    account: String,
+    key: fronde_hub::config::Secret,
+    db: fronde_db::DatabaseConnection,
+    backends: fronde_db::master_key::Backends,
+) -> fronde_agent::acp::OauthToken {
+    fronde_agent::acp::oauth_token(move || {
+        let (account, key, db, backends) =
+            (account.clone(), key.clone(), db.clone(), backends.clone());
+        async move {
+            let key = match key {
+                fronde_hub::config::Secret::Stored { stored } => {
+                    open_account_secret(
+                        &account,
+                        &stored,
+                        fronde_hub::opencode::ORIGIN,
+                        &db,
+                        &backends,
+                    )
+                    .await
+                }
+                key => key.resolve(),
+            }?;
+            opencode_key_value(key)
+        }
+    })
+}
+
+/// An API key as OpenCode may have it: one word, and not a Claude subscription's token.
+pub(crate) fn opencode_key_value(key: SecretString) -> anyhow::Result<SecretString> {
+    let text = key.expose_secret();
+    if text.is_empty() || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        anyhow::bail!("an API key is empty or holds spaces or line breaks");
+    }
+    if fronde_hub::opencode::is_claude_subscription_token(text) {
+        anyhow::bail!(
+            "an API key of an OpenCode account is a Claude subscription token: use a claude \
+             account for it, or an API key of the Anthropic Console"
+        );
+    }
+    Ok(key)
 }
 
 /// Claude's sign-in origin, canonical as a card's: no card keeps a secret for it.
@@ -1111,7 +1212,8 @@ pub fn account_token(
         async move {
             let token = match token {
                 fronde_hub::config::Secret::Stored { stored } => {
-                    open_claude_token(&account, &stored, &db, &backends).await
+                    let origin = fronde_hub::config::CLAUDE_ORIGIN;
+                    open_account_secret(&account, &stored, origin, &db, &backends).await
                 }
                 token => token.resolve(),
             }?;
@@ -1133,16 +1235,22 @@ pub(crate) fn one_line(token: SecretString) -> anyhow::Result<SecretString> {
     Ok(token)
 }
 
-async fn open_claude_token(
+/// The secret `name` of the account `account`, stored for `origin`.
+async fn open_account_secret(
     account: &str,
     name: &str,
+    origin: &str,
     db: &fronde_db::DatabaseConnection,
     backends: &fronde_db::master_key::Backends,
 ) -> anyhow::Result<SecretString> {
-    use fronde_hub::config::CLAUDE_ORIGIN;
+    let (value, owner) = if origin == fronde_hub::config::CLAUDE_ORIGIN {
+        ("`claude setup-token`'s output", "Claude's API")
+    } else {
+        ("the API key", origin)
+    };
     let set = format!(
-        "store it with `claude setup-token`'s output on standard input: `fronde secret set \
-         {name} --origin {CLAUDE_ORIGIN} --config <your fronde.toml>`"
+        "store it with {value} on standard input: `fronde secret set {name} --origin {origin} \
+         --config <your fronde.toml>`"
     );
     fronde_db::secrets::purge_expired(db).await?;
     let sealed = fronde_db::secrets::load_sealed(db, fronde_db::secrets::SOURCES).await?;
@@ -1151,14 +1259,14 @@ async fn open_claude_token(
         return Err(fronde_agent::acp::SignInMissing {
             account: account.to_owned(),
             stored: name.to_owned(),
-            origin: CLAUDE_ORIGIN.to_owned(),
+            origin: origin.to_owned(),
             expired: expired.map(|expired| expired.expired_at),
         }
         .into());
     };
-    if sealed.origin != CLAUDE_ORIGIN {
+    if sealed.origin != origin {
         anyhow::bail!(
-            "the stored secret {name} is for {}, not Claude's API; {set}",
+            "the stored secret {name} is for {}, not {owner}; {set}",
             sealed.origin
         );
     }
@@ -1411,6 +1519,7 @@ async fn start_with_stdio(
                 hub_token: SecretString::from(String::new()),
                 // Each thread's is its account's: see `Threads::open_accounts`.
                 oauth_token: None,
+                secret_env: Vec::new(),
                 system_prompt: system_prompt(&user),
                 // The latest usage reading per account, from every agent process.
                 usage: Some(fronde_agent::usage::UsageBook::load(db.clone(), &accounts).await),
@@ -1437,8 +1546,15 @@ async fn start_with_stdio(
                 data: data_dir.clone(),
                 path: path.clone(),
                 env: codex::login_environment(&config),
+                opencode: codex::Logins::opencode_accounts(&config),
             }));
-            let connector = agent_home::connector(connector, data_dir.clone(), executable, path)?;
+            let connector = agent_home::connector(
+                connector,
+                data_dir.clone(),
+                executable,
+                path,
+                opencode_accounts(&config, &db, &backends),
+            )?;
             let threads = Threads::open_accounts_with_team(
                 db.clone(),
                 &data_dir,
@@ -1449,8 +1565,10 @@ async fn start_with_stdio(
                 config.threads.team.clone(),
             )
             .await?;
-            let cards = CardSecrets::new(secrets.clone())
-                .reserving(account_secrets(&config), [claude_origin()?]);
+            let cards = CardSecrets::new(secrets.clone()).reserving(
+                account_secrets(&config),
+                [claude_origin()?, opencode_origin()?],
+            );
             let requests = Requests::open_with(db.clone(), threads.clone(), Some(cards)).await?;
             threads.set_requests(&requests).await;
             Some((

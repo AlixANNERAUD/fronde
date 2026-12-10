@@ -154,6 +154,7 @@ async fn bench_with(script: FakeScript, child: Option<FakeScript>, budget: Budge
         hub_url: "http://127.0.0.1:1/mcp".into(),
         hub_token: SecretString::from(String::new()),
         oauth_token: None,
+        secret_env: Vec::new(),
         system_prompt: String::new(),
         usage: Some(usage.clone()),
         account: Some("claude".into()),
@@ -1640,7 +1641,7 @@ async fn threads_list_shows_children_and_models() {
         ),
         (
             json!({"task": TASK, "provider": "mistral"}),
-            "use claude or codex",
+            "use claude, codex or opencode",
         ),
         (
             json!({"task": TASK, "provider": "gemini"}),

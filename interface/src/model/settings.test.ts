@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   accountNameProblem,
+  modelProviderName,
+  modelProviderProblem,
   passwordProblem,
   providerName,
   signingIn,
@@ -60,5 +62,13 @@ describe("the settings model", () => {
     expect(passwordProblem("long enough passphrase", "long enough passphrase")).toBeUndefined();
     expect(providerName("agy")).toBe("Antigravity");
     expect(providerName("other")).toBe("other");
+    expect(providerName("opencode")).toBe("OpenCode");
+    expect(modelProviderName({ id: "openai", method: "device" })).toBe("ChatGPT");
+    expect(modelProviderName({ id: "openai", method: "env" })).toBe("OpenAI");
+    expect(modelProviderName({ id: "togetherai", method: "token" })).toBe("togetherai");
+    expect(modelProviderProblem("fireworks-ai")).toBeUndefined();
+    for (const id of ["", "-x", "Open Router", "a/b"]) {
+      expect(modelProviderProblem(id), id).toBeDefined();
+    }
   });
 });

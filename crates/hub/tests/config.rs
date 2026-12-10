@@ -1202,13 +1202,16 @@ fn agent_limits_refuse_bad_values() {
 #[test]
 fn configured_providers_use_their_identifiers() {
     use fronde_hub::config::{PROVIDERS, check_provider};
-    assert_eq!(PROVIDERS, ["claude", "codex", "agy"]);
+    assert_eq!(PROVIDERS, ["claude", "codex", "agy", "opencode"]);
     for provider in PROVIDERS {
         check_provider(provider).unwrap();
     }
     for name in ["gemini", "antigravity", "Gemini", "mistral"] {
         let error = check_provider(name).unwrap_err().to_string();
-        assert!(error.contains("use claude, codex or agy"), "{error}");
+        assert!(
+            error.contains("use claude, codex, agy or opencode"),
+            "{error}"
+        );
     }
     let e = refused(&format!(
         "{MIN}\n[providers.codex]\ncommand = [\"codex-acp\"]\n"
@@ -1808,7 +1811,7 @@ fn team_policy_rejects_invalid_settings_with_a_fix() {
         ),
         (
             "hard = [[{ provider = \"unknown\", model = \"opus\" }]]",
-            "set provider to claude or codex",
+            "set provider to claude, codex or opencode",
         ),
         (
             "lookup = [[{ provider = \"agy\", model = \"flash\" }]]",

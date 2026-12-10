@@ -572,6 +572,7 @@ async fn every_threads_token_never_appears() {
         hub_url: "http://127.0.0.1:1/mcp".into(),
         hub_token: SecretString::from(String::new()),
         oauth_token: None,
+        secret_env: Vec::new(),
         system_prompt: String::new(),
         usage: None,
         account: Some("claude".into()),

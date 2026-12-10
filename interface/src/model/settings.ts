@@ -20,10 +20,22 @@ export type Account = {
   provider: string;
   default: boolean;
   signed_in: boolean;
-  /** `file` and `env` are tokens that the owner manages outside the page. */
-  method: "device" | "paste" | "token" | "file" | "env" | "none";
+  /**
+   * `file` and `env` are tokens that the owner manages outside the page; `opencode` has model
+   * providers.
+   */
+  method: "device" | "paste" | "token" | "file" | "env" | "opencode" | "none";
+  /** An OpenCode account's model providers. */
+  model_providers?: ModelProvider[];
   windows: AccountWindow[];
   sign_in?: SignIn;
+};
+
+export type ModelProvider = {
+  id: string;
+  /** A key stored from the page (`token`), a file or a variable, or OpenCode's sign-in. */
+  method: "token" | "file" | "env" | "device";
+  connected: boolean;
 };
 
 export type Schedule = {
@@ -48,7 +60,41 @@ export const PROVIDERS = [
   { id: "claude", name: "Claude" },
   { id: "codex", name: "Codex" },
   { id: "agy", name: "Antigravity" },
+  { id: "opencode", name: "OpenCode" },
 ];
+
+/** How a model provider joins an OpenCode account: OpenCode's own sign-in, or an API key. */
+export type Connection = { id: string; name: string; method: "device" | "token" };
+
+/**
+ * What the page offers to connect, the server's sign-ins first (`fronde_hub::opencode`). A
+ * Claude subscription is none of them: it goes through a Claude account. Any other model
+ * provider of OpenCode joins with its id and an API key.
+ */
+export const CONNECTIONS: Connection[] = [
+  { id: "github-copilot", name: "GitHub Copilot", method: "device" },
+  { id: "openai", name: "ChatGPT", method: "device" },
+  { id: "xai", name: "SuperGrok", method: "device" },
+  { id: "anthropic", name: "Anthropic", method: "token" },
+  { id: "openai", name: "OpenAI", method: "token" },
+  { id: "openrouter", name: "OpenRouter", method: "token" },
+  { id: "google", name: "Google", method: "token" },
+  { id: "mistral", name: "Mistral", method: "token" },
+  { id: "groq", name: "Groq", method: "token" },
+  { id: "deepseek", name: "DeepSeek", method: "token" },
+  { id: "xai", name: "xAI", method: "token" },
+];
+
+export function modelProviderName({ id, method }: Pick<ModelProvider, "id" | "method">): string {
+  const known = CONNECTIONS.filter((connection) => connection.id === id);
+  const same = known.find((connection) => (connection.method === "device") === (method === "device"));
+  return (same ?? known[0])?.name ?? id;
+}
+
+export function modelProviderProblem(id: string): string | undefined {
+  if (/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)) return undefined;
+  return "L'identifiant est celui d'OpenCode, en minuscules, comme togetherai.";
+}
 
 export function providerName(id: string): string {
   return PROVIDERS.find((provider) => provider.id === id)?.name ?? id;

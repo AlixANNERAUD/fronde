@@ -406,6 +406,7 @@ fn bound_spec(
         read: vec![thread_dirs(data_dir, id).attachments],
         system_prompt,
         oauth_token: None,
+        secret_env: Vec::new(),
         account: None,
         ..base.clone()
     }
@@ -456,6 +457,13 @@ impl Signer {
     /// The account's name, when the thread has one now.
     pub(crate) fn account(&self) -> Option<String> {
         self.binding().ok().map(|binding| binding.account)
+    }
+
+    /// Whether the thread runs on its provider's default account.
+    pub(crate) fn on_default(&self) -> bool {
+        self.accounts
+            .default_of(&self.provider)
+            .is_some_and(|default| Some(&default.account) == self.account().as_ref())
     }
 
     /// The thread's pick changed to `chosen`.
@@ -831,6 +839,7 @@ impl Threads {
         let spec = AgentSpec {
             thread: ThreadId::MAIN,
             oauth_token: None,
+            secret_env: Vec::new(),
             account: None,
             ..spec
         };

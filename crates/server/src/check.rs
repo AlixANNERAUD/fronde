@@ -160,6 +160,9 @@ fn account_line(
     let default = if account.default { ", default" } else { "" };
     let head = format!("account {name} ({}{default})", account.provider);
     let place = || format!("account {name}: oauth_token");
+    if account.provider == fronde_agent::provider::Provider::OPENCODE.id {
+        return opencode_account_line(&head, account, stored, data);
+    }
     let legacy = match account.form {
         AccountForm::Declared => "",
         AccountForm::AgentToken => " ([agent] oauth_token, legacy form)",
@@ -221,6 +224,65 @@ fn account_line(
     };
     crate::one_line(token.resolve().with_context(place)?).with_context(place)?;
     Ok(format!("{head}: token from {source}, read{legacy}"))
+}
+
+/// An OpenCode account's line: each model provider's key, whether it reads, never its value, and
+/// each sign-in, whether OpenCode holds it. As for Claude, a stored key not stored yet of an
+/// account that is not the default is a warning.
+fn opencode_account_line(
+    head: &str,
+    account: &fronde_hub::config::Account,
+    stored: &fronde_wasm::StoredSecrets,
+    data: &std::path::Path,
+) -> anyhow::Result<String> {
+    let name = &account.name;
+    let mut parts = Vec::new();
+    for (id, key) in &account.api_keys {
+        let place = || format!("account {name}: api_keys.{id}");
+        let read = || {
+            let value = key.resolve().with_context(place)?;
+            crate::opencode_key_value(value).with_context(place)?;
+            Ok::<_, anyhow::Error>(())
+        };
+        let part = match key {
+            Secret::Stored { stored: secret } => {
+                let origin = fronde_hub::origin::Origin::parse(fronde_hub::opencode::ORIGIN)?;
+                match stored.open(secret, &origin) {
+                    Ok(value) => {
+                        crate::opencode_key_value(value).with_context(place)?;
+                        format!("stored secret {secret} opens")
+                    }
+                    Err(error) if !stored.is_stored(secret) && !account.default => {
+                        format!("warning: {error:#}")
+                    }
+                    Err(error) => return Err(error.context(place())),
+                }
+            }
+            Secret::File { file } => {
+                read()?;
+                format!("key from the file {}, read", file.display())
+            }
+            Secret::Env { env } => {
+                read()?;
+                format!("key from the environment variable {env}, read")
+            }
+        };
+        parts.push(format!("{id}: {part}"));
+    }
+    let signed = crate::opencode::signed_in(data, name);
+    for id in &account.sign_in {
+        parts.push(if signed.contains(id) {
+            format!("{id}: signed in")
+        } else {
+            format!("{id}: not signed in, run `fronde account login {name}`")
+        });
+    }
+    if parts.is_empty() {
+        return Ok(format!(
+            "{head}: no model provider: add one on the settings page, or with api_keys or sign_in"
+        ));
+    }
+    Ok(format!("{head}: {}", parts.join("; ")))
 }
 
 /// A Codex account's line: whether its Codex home holds a sign-in, never what it holds.

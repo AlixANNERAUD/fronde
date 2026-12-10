@@ -1974,6 +1974,10 @@ impl Assistant {
             error.context(failed(kind))
         })?;
         let paste = matches!(login, Login::Paste(_));
+        let service = match &login {
+            Login::Device(login) => login.service,
+            Login::Paste(_) => None,
+        };
         let (codes, mut code) = mpsc::unbounded_channel();
         let (submit, input) = tokio::sync::oneshot::channel();
         let mut submit = Some(submit);
@@ -1991,7 +1995,7 @@ impl Assistant {
                     ended = &mut login => break Some(ended),
                     Some(shown) = code.recv(), if card.is_none() => {
                         let waiter = self
-                            .ask_sign_in(provider, &account, shown)
+                            .ask_sign_in(provider, &account, service, shown)
                             .await
                             .context(failed(SignInKind::NotStarted))?;
                         card = Some(waiter.id());
@@ -2076,6 +2080,7 @@ impl Assistant {
         &self,
         provider: &'static Provider,
         account: &str,
+        service: Option<&'static str>,
         shown: Challenge,
     ) -> anyhow::Result<Waiter> {
         let requests = self
@@ -2084,9 +2089,11 @@ impl Assistant {
         let card = match shown {
             Challenge::Device(shown) => Card::Form {
                 message: format!(
-                    "Connecter le compte {} « {account} »\n\nOuvre la page, connecte-toi à ton \
+                    "Connecter le compte {} « {account} »{}\n\nOuvre la page, connecte-toi à ton \
                      abonnement et saisis ce code, valable 15 minutes :\n\n{}",
-                    provider.name, shown.code
+                    provider.name,
+                    service.map(|name| format!(" à {name}")).unwrap_or_default(),
+                    shown.code
                 ),
                 fields: Vec::new(),
                 submit: Some("J'ai saisi le code".into()),
@@ -2312,7 +2319,11 @@ impl Assistant {
     ) -> anyhow::Result<()> {
         let provider = self.spec.provider.id;
         let models = client.models();
+        // Each OpenCode account has the models of its own model providers: the choice shown for
+        // the provider is its default account's.
+        let shown = self.spec.provider.id != Provider::OPENCODE.id || self.signer.on_default();
         if !models.is_empty()
+            && shown
             && let Err(error) = threads::cache_models(&self.db, provider, &models).await
         {
             tracing::warn!("cannot remember the models of {provider}: {error:#}");
@@ -2724,6 +2735,12 @@ pub fn no_account(provider: &Provider) -> String {
 /// without one, a device code sign-in to run.
 pub fn not_connected(provider: &Provider, account: &str) -> String {
     let name = provider.name;
+    if provider.id == Provider::OPENCODE.id {
+        return format!(
+            "Une clé du compte {name} « {account} » n'est pas enregistrée : saisis-la dans les \
+             réglages. Le journal du serveur dit laquelle."
+        );
+    }
     match provider.sign_in_env {
         Some(_) => format!(
             "Ton abonnement {name} n'est pas encore connecté : enregistre son jeton avec « fronde \
@@ -2745,6 +2762,11 @@ pub fn not_installed(provider: &Provider) -> String {
             crate::provider::CODEX_COMMAND
         );
     }
+    if provider.id == Provider::OPENCODE.id {
+        return "Impossible de démarrer l'agent OpenCode : `opencode` est absent. Lance `mise run \
+                agent` ou installe `opencode-ai`."
+            .into();
+    }
     if provider.id == Provider::AGY.id {
         return "Impossible de trouver agy : lance `mise run agent-antigravity` et ajoute son dossier au PATH de l'agent.".into();
     }
@@ -2757,6 +2779,12 @@ pub fn not_installed(provider: &Provider) -> String {
 pub fn signed_out(provider: &Provider, account: &str) -> String {
     if provider.id == Provider::CLAUDE.id {
         return "L'agent n'est pas connecté à Claude : voir le README (claude setup-token).".into();
+    }
+    if provider.id == Provider::OPENCODE.id {
+        return format!(
+            "OpenCode n'est pas connecté à son fournisseur de modèles : vérifie le compte \
+             « {account} » dans les réglages."
+        );
     }
     format!(
         "L'agent n'est pas connecté à ton abonnement {} : lance « fronde account login {account} ».",
@@ -2784,6 +2812,16 @@ fn notice_for(error: &anyhow::Error, provider: &Provider, account: Option<&str>)
         .any(|cause| cause.is::<crate::acp::NoAccount>())
     {
         return no_account(provider);
+    }
+    if error
+        .chain()
+        .any(|cause| cause.is::<crate::acp::NoModelProvider>())
+    {
+        return format!(
+            "Le compte {} « {account} » n'a aucun fournisseur de modèles : ajoutes-en un dans les \
+             réglages.",
+            provider.name
+        );
     }
     if let Some(missing) = error
         .chain()

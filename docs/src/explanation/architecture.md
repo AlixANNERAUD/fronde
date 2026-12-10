@@ -75,13 +75,19 @@ options a card may offer (the lasting ones Fronde knows and those allowed on a m
 run (the adapter's `node_modules`), and where its agent says how much of the subscription is used
 (Claude's: the rate limit in a `usage_update`'s `_meta`, see
 [Usage and quotas](subscriptions.md#usage-and-quotas)), and where the thread's instructions and
-skills go. Claude, Codex and Antigravity each have a profile. `[agent]` holds shared settings
+skills go. Claude, Codex, Antigravity and OpenCode each have a profile. `[agent]` holds shared settings
 and Claude's command. Codex's differs in each point: no `_meta`, the mode `agent-full-access`, no
 sign-in variable (its sign-in is a file in the account's Codex home, made by device code), no MCP
 server in the session (the account's `config.toml` declares the hub), no lasting permission
-option, no usage reading, and the instructions sent as the session's system prompt. Each thread
+option, no usage reading, and the instructions sent as the session's system prompt. OpenCode,
+through its own `opencode acp`, takes its settings from `OPENCODE_CONFIG_CONTENT`: the hub, the
+model providers of its account and the instructions file in the thread's home. Its mode is
+`build`, it has no lasting permission option and no usage reading, and it serves itself on a
+loopback port that Fronde picks (see
+[Connect an OpenCode account](../how-to/connect-an-opencode-account.md) and
+[decision 0027](decisions/0027-opencode-provider.md)). Each thread
 keeps its provider in its row. The threads you start use the first configured provider in this
-order: Claude, Codex, Antigravity. The main conversation keeps its provider while that provider
+order: Claude, Codex, Antigravity, OpenCode. The main conversation keeps its provider while that provider
 has an account. Otherwise it moves to the default provider at the next start of Fronde, in a new
 session. A sub-agent runs on its parent's provider or on the one `threads_start` names.
 Antigravity runs only on turns you start. See [Why subscriptions and ACP](subscriptions.md#other-providers).

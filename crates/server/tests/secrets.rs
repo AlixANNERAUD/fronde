@@ -143,8 +143,9 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// purpose and reviewed (AGENTS.md).
 const ALLOWED: &[(&str, usize)] = &[
     // The hub token goes in the agent's environment and in literal ACP headers.
-    // Claude's sign-in token goes in its environment.
-    ("crates/agent/src/acp.rs", 3),
+    // The hub token for the session's header and the environment, Claude's sign-in token and an
+    // OpenCode account's API keys, in the agent's environment.
+    ("crates/agent/src/acp.rs", 4),
     // Send the authorization code from the secret card to the login program's input.
     ("crates/agent/src/sign_in.rs", 1),
     // The master key: its bytes given to the cipher, and its one line written to the new key
@@ -170,9 +171,9 @@ const ALLOWED: &[(&str, usize)] = &[
     // The command-line client gives the hub token to the MCP transport.
     ("crates/server/src/client.rs", 2),
     // `check_token`'s length, `check_password`'s length and compare with the token,
-    // `same_secret`'s digest, which compares the `/mcp` token in constant time, and
-    // `one_line`'s check of an account token.
-    ("crates/server/src/lib.rs", 4),
+    // `same_secret`'s digest, which compares the `/mcp` token in constant time, `one_line`'s
+    // check of an account token and `opencode_key_value`'s check of an API key.
+    ("crates/server/src/lib.rs", 5),
     // A command source's declared variables, passed to the confinement helper.
     ("crates/server/src/stdio.rs", 1),
     // The web sign-in: the cookie's value, made once from the password at start (the password is
@@ -347,6 +348,7 @@ fn no_secret_in_debug() {
         hub_url: "http://127.0.0.1:8484/mcp".into(),
         hub_token: agent_canary.into(),
         oauth_token: None,
+        secret_env: Vec::new(),
         system_prompt: "You are Fronde.".into(),
         usage: None,
         account: Some("claude".into()),

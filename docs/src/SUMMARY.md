@@ -23,6 +23,7 @@
 - [Connect a Codex account](how-to/connect-a-codex-account.md)
 - [Test a Codex sign-in live](how-to/test-a-codex-sign-in-live.md)
 - [Connect an Antigravity account](how-to/connect-an-antigravity-account.md)
+- [Connect an OpenCode account](how-to/connect-an-opencode-account.md)
 - [Connect an agent over MCP](how-to/connect-an-agent-over-mcp.md)
 - [Add upstream MCP servers](how-to/add-upstream-mcp-servers.md)
 - [Configure the calendar](how-to/configure-calendar.md)
@@ -94,3 +95,4 @@
   - [0024. Team policy for delegated tasks](explanation/decisions/0024-team-policy.md)
   - [0025. Pairing between two nodes](explanation/decisions/0025-node-pairing.md)
   - [0026. Desktop application](explanation/decisions/0026-desktop-application.md)
+  - [0027. OpenCode runs on the model providers you connect](explanation/decisions/0027-opencode-provider.md)

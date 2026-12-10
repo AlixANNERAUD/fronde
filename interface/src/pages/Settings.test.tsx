@@ -137,6 +137,51 @@ describe("the settings page", () => {
     ]);
   });
 
+  it("lists an OpenCode account's model providers, and connects one by key or sign-in", async () => {
+    const sent = node(() =>
+      view({
+        accounts: [
+          account("router", {
+            provider: "opencode",
+            method: "opencode",
+            model_providers: [
+              { id: "openrouter", method: "token", connected: true },
+              { id: "github-copilot", method: "device", connected: false },
+            ],
+          }),
+        ],
+      }),
+    );
+    await open();
+    const router = row("router");
+    expect(router.getByText("OpenCode")).toBeDefined();
+    const copilot = within(router.getByRole("listitem", { name: "GitHub Copilot" }));
+    await userEvent.click(copilot.getByRole("button", { name: "Se connecter" }));
+    const openrouter = within(router.getByRole("listitem", { name: "OpenRouter" }));
+    await userEvent.click(openrouter.getByRole("button", { name: "Changer la clé" }));
+    const field = openrouter.getByLabelText("Clé d'API OpenRouter");
+    expect(field.getAttribute("type")).toBe("password");
+    await userEvent.type(field, "fake-key");
+    await userEvent.click(openrouter.getByRole("button", { name: "Enregistrer" }));
+
+    await userEvent.click(router.getByRole("button", { name: "Ajouter un fournisseur de modèles" }));
+    const choice = router.getByLabelText("Fournisseur de modèles");
+    const options = within(choice).getAllByRole("option").map((option) => option.textContent);
+    expect(options.filter((option) => /claude/i.test(option ?? ""))).toEqual([]);
+    expect(options).not.toContain("Anthropic (connexion)");
+    await userEvent.selectOptions(choice, "Autre (clé d'API)");
+    await userEvent.type(router.getByLabelText("Identifiant OpenCode"), "togetherai");
+    await userEvent.type(router.getByLabelText("Clé d'API"), "another-key");
+    await userEvent.click(router.getByRole("button", { name: "Enregistrer" }));
+
+    const root = "/auth/settings/accounts/router/providers";
+    expect(sent).toEqual([
+      { method: "POST", path: `${root}/github-copilot/sign-in`, body: undefined },
+      { method: "POST", path: `${root}/openrouter/key`, body: { token: "fake-key" } },
+      { method: "POST", path: `${root}/togetherai/key`, body: { token: "another-key" } },
+    ]);
+  });
+
   it("removes an account only after a confirmation", async () => {
     const sent = node(view, () => Response.json({ error: "C'est le seul compte." }, { status: 400 }));
     await open();

@@ -137,7 +137,7 @@ impl Threads {
         // the node changes with its configuration.
         if check_background_provider(&schedule.provider).is_err() {
             return Some(Hold::Skip(
-                "exécution ignorée. Antigravity ne lance aucune exécution planifiée. Recrée le planning avec claude ou codex.",
+                "exécution ignorée. Antigravity ne lance aucune exécution planifiée. Recrée le planning avec claude, codex ou opencode.",
             ));
         }
         if self.pool.others.is_none() {

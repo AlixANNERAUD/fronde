@@ -30,6 +30,11 @@ pub struct DeviceLogin {
     /// A locked file that keeps every other process from signing the account in while this
     /// login runs. Dropping the login unlocks it.
     pub lock: Option<std::fs::File>,
+    /// Typed on its input once it starts: its answers to what it asks before the code.
+    pub input: Option<&'static str>,
+    /// What the login signs in to, when the provider has several: an OpenCode account's model
+    /// provider. The card names it.
+    pub service: Option<&'static str>,
 }
 
 /// Another login of the account runs: in this process, or in another one, such as `fronde
@@ -112,6 +117,19 @@ impl PasteLogin {
 }
 
 impl DeviceLogin {
+    /// Runs the login on the owner's terminal, which answers what it asks.
+    pub async fn run_in_terminal(&self) -> anyhow::Result<()> {
+        let mut child = self
+            .command()
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("cannot start {}", self.program.display()))?;
+        let status = tokio::time::timeout(CODE_LIFETIME, child.wait())
+            .await
+            .context("the sign-in expired; start it again")??;
+        check_status(status).context(LoginFailure::NotCompleted)
+    }
+
     fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command
@@ -181,7 +199,11 @@ async fn run_within(
 ) -> anyhow::Result<()> {
     let mut child = login
         .command()
-        .stdin(Stdio::null())
+        .stdin(if login.input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
@@ -189,6 +211,13 @@ async fn run_within(
         .with_context(|| format!("cannot start {}", login.program.display()))
         .context(LoginFailure::NotStarted)?;
     let mut lines = output(&mut child).context(LoginFailure::NotStarted)?;
+    // Held open until the program ends: some programs stop when their input closes.
+    let mut typed = child.stdin.take();
+    if let (Some(typed), Some(input)) = (typed.as_mut(), login.input)
+        && let Err(error) = typed.write_all(input.as_bytes()).await
+    {
+        tracing::debug!("the login program takes no input: {error}");
+    }
     let mut parser = Parser::default();
     let mut shown = false;
     let ended = tokio::time::timeout(limit, async {
@@ -333,7 +362,12 @@ impl Parser {
             self.url = page(&line, "https://");
             return None;
         };
-        let code = line.trim();
+        // Alone on its line (Codex), or after "code:" (OpenCode), which draws a gutter before
+        // each line, the next one of a wrapped sentence included.
+        let code = match line.rsplit_once("code:") {
+            Some((_, after)) => after.trim(),
+            None => line.trim_start_matches(['│', '●', ' ']).trim_end(),
+        };
         is_code(code).then(|| DeviceCode {
             url: url.clone(),
             code: code.to_owned(),
@@ -412,6 +446,27 @@ mod tests {
         assert!(!format!("{code:?}").contains("ABCD"));
     }
 
+    /// What `opencode auth login` 1.19.6 prints for a device sign-in, its prompt's drawing
+    /// before the page.
+    #[test]
+    fn reads_opencode_output() {
+        let output = "\u{1b}[90m│\u{1b}[39m\n\
+            \u{1b}[36m◆\u{1b}[39m  Select GitHub deployment type\n\
+            \u{1b}[34m●\u{1b}[39m  Go to: https://github.com/login/device\n\
+            \u{1b}[90m│\u{1b}[39m\n\
+            \u{1b}[34m●\u{1b}[39m  Enter code: ABCD-1234\n";
+        let code = parse(output).unwrap();
+        assert_eq!(code.url, "https://github.com/login/device");
+        assert_eq!(code.code, "ABCD-1234");
+        let xai = "●  Go to: https://accounts.x.ai/device?user_code=WXYZ-9999\n\
+            ●  Open https://accounts.x.ai/device on any device and enter code: WXYZ-9999\n";
+        assert_eq!(parse(xai).unwrap().code, "WXYZ-9999");
+        let wrapped = "●  Go to: https://accounts.x.ai/device\n\
+            ●  Open https://accounts.x.ai/device on any device and enter code:\n\
+            │  WXYZ-8888\n";
+        assert_eq!(parse(wrapped).unwrap().code, "WXYZ-8888");
+    }
+
     #[test]
     fn needs_an_https_page_before_the_code() {
         assert_eq!(parse("ABCD-EFGH\nhttps://example.com/device\n"), None);
@@ -450,6 +505,8 @@ mod tests {
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             cwd: dir.to_path_buf(),
             lock: None,
+            input: None,
+            service: None,
         }
     }
 
@@ -504,6 +561,21 @@ mod tests {
             error.downcast_ref::<LoginFailure>(),
             Some(&LoginFailure::NotStarted)
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn types_the_answers_a_login_asks_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut login = script(
+            dir.path(),
+            "echo 'Select a deployment'\ntest \"$(head -c1 | od -An -c | tr -d ' ')\" = '\\r' || exit 4\n\
+             echo 'Go to: https://auth.example.com/device'\necho 'Enter code: WXYZ-1234'\n",
+        );
+        login.input = Some("\r");
+        let mut codes = Vec::new();
+        run(&login, |code| codes.push(code)).await.unwrap();
+        assert_eq!(codes[0].code, "WXYZ-1234");
     }
 
     /// A login that runs past its limit is stopped: before its code, it did not start; after,

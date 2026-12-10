@@ -191,7 +191,7 @@ enum SecretCommand {
 
 #[derive(Subcommand)]
 enum AccountCommand {
-    /// Sign in to a Codex or Antigravity account.
+    /// Sign in to a Codex, Antigravity or OpenCode account.
     Login {
         /// The account's name, as in [accounts.<name>].
         name: String,

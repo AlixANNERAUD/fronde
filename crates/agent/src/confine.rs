@@ -100,6 +100,9 @@ pub struct Sandbox {
     /// Whether the process can ask the kernel to choose a TCP port to bind.
     #[serde(default)]
     pub bind_ephemeral_ports: bool,
+    /// TCP ports it may listen on, on any address: Landlock does not tell them apart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bind_ports: Vec<u16>,
 }
 
 impl Policy {
@@ -293,6 +296,17 @@ impl Confine {
                 sandbox.connect_ports.push(port);
             }
         }
+        // The agent's own server: Fronde picks its port, the only one the agent may listen on,
+        // since Landlock allows ports, not addresses.
+        let mut server_port = None;
+        if spec.provider.server_password_env.is_some()
+            && let Some(sandbox) = &mut policy.sandbox
+        {
+            let port = free_loopback_port()?;
+            sandbox.bind_ports.push(port);
+            sandbox.connect_ports.push(port);
+            server_port = Some(port);
+        }
         let mut helper_args = vec![
             SUBCOMMAND.to_owned(),
             "--policy".to_owned(),
@@ -301,6 +315,10 @@ impl Confine {
             program.clone(),
         ];
         helper_args.extend(args.iter().cloned());
+        if let Some(port) = server_port {
+            helper_args.extend(["--hostname", "127.0.0.1", "--port"].map(str::to_owned));
+            helper_args.push(port.to_string());
+        }
         if spec.provider.id == Provider::AGY.id && policy.sandbox.is_some() {
             helper_args.push("--dangerously-skip-permissions".to_owned());
         }
@@ -326,6 +344,14 @@ impl Confine {
             unit: Some(unit),
         })
     }
+}
+
+/// A TCP port no process listens on now, for the agent's own server. Another process may take it
+/// before the agent does: the agent then does not start, and its next start gets another one.
+fn free_loopback_port() -> anyhow::Result<u16> {
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .context("cannot find a free port on the loopback address")?;
+    Ok(listener.local_addr()?.port())
 }
 
 fn path_string(path: &Path) -> anyhow::Result<String> {
@@ -874,6 +900,9 @@ mod landlock_rules {
         if sandbox.bind_ephemeral_ports {
             ruleset = ruleset.add_rule(NetPort::new(0, AccessNet::BindTcp))?;
         }
+        for port in &sandbox.bind_ports {
+            ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::BindTcp))?;
+        }
         let status = ruleset
             .restrict_self()
             .context("cannot confine the agent")?;
@@ -1075,6 +1104,7 @@ mod tests {
             hub_url: "http://127.0.0.1:8484/mcp".into(),
             hub_token: SecretString::from("token-value-never-on-the-command-line"),
             oauth_token: None,
+            secret_env: Vec::new(),
             system_prompt: String::new(),
             usage: None,
             account: Some("claude".into()),
@@ -1096,6 +1126,7 @@ mod tests {
                     write: vec!["/dev/null".into()],
                     connect_ports: CONNECT_PORTS.to_vec(),
                     bind_ephemeral_ports: false,
+                    bind_ports: Vec::new(),
                 }),
             },
             protected: Vec::new(),
@@ -1186,6 +1217,44 @@ mod tests {
         specification.provider = &Provider::CLAUDE;
         let command = confine(true).command(&specification).unwrap();
         assert!(!command.policy.sandbox.unwrap().bind_ephemeral_ports);
+    }
+
+    /// OpenCode serves itself on one loopback port: the sandbox lets it listen there and
+    /// connect there, and its command gets it.
+    #[test]
+    fn an_agent_with_its_own_server_gets_one_port() {
+        let data = data();
+        let mut specification = spec(&data, Vec::new());
+        specification.provider = &Provider::OPENCODE;
+        specification.command = vec!["opencode".into(), "acp".into()];
+        let command = confine(true).command(&specification).unwrap();
+        let sandbox = command.policy.sandbox.clone().unwrap();
+        let [port] = sandbox.bind_ports[..] else {
+            panic!("one port to listen on, got {:?}", sandbox.bind_ports);
+        };
+        assert!(sandbox.connect_ports.contains(&port));
+        assert!(!sandbox.bind_ephemeral_ports);
+        let port = port.to_string();
+        assert_eq!(
+            &command.args[3..],
+            [
+                "--",
+                "opencode",
+                "acp",
+                "--hostname",
+                "127.0.0.1",
+                "--port",
+                &port
+            ]
+        );
+
+        // Unconfined, it picks its port itself.
+        let command = confine(false).command(&specification).unwrap();
+        assert_eq!(&command.args[3..], ["--", "opencode", "acp"]);
+
+        specification.provider = &Provider::CLAUDE;
+        let command = confine(true).command(&specification).unwrap();
+        assert!(command.policy.sandbox.unwrap().bind_ports.is_empty());
     }
 
     #[test]

@@ -34,6 +34,13 @@ impl fmt::Debug for Tokens {
     }
 }
 
+/// 256 random bits, in hexadecimal.
+pub(crate) fn random_hex() -> anyhow::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| anyhow!("no randomness available: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 impl Tokens {
     pub fn new() -> Self {
         Self::default()
@@ -42,9 +49,7 @@ impl Tokens {
     /// A new token for an agent process of `thread`: 256 random bits, valid until the lease is
     /// dropped.
     pub fn issue(&self, thread: ThreadId) -> anyhow::Result<TokenLease> {
-        let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).map_err(|e| anyhow!("no randomness available: {e}"))?;
-        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let token = random_hex()?;
         let digest = digest(token.as_bytes());
         let lease = {
             let mut live = self.live();

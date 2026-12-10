@@ -100,7 +100,8 @@ in this order: minute, hour, day of month, month and day of week. The rule uses 
 node's time zone. Leave the provider out to use the default provider (see
 [Configuration](configuration.md)). Use a provider that has an account. Leave the account
 out to use that provider's default. Keep secrets out of the task. A schedule cannot use
-Antigravity (`agy`), also as the default provider: set the provider to `claude` or `codex`.
+Antigravity (`agy`), also as the default provider: set the provider to `claude`, `codex` or
+`opencode`.
 
 Proposal and removal calls wait up to ten minutes for approval. The card closes when
 the call or the turn ends, so give a shell command a timeout of ten minutes. A call that
@@ -472,9 +473,9 @@ start sub-agents and follow them; see [Threads and sub-agents](../explanation/th
   messages.
 - **Provider and model.** A call without `kind` uses the parent's provider and account and the
   provider's default model unless it specifies a provider, account or model. `provider` is
-  `claude` or `codex`, each when an account of it is configured; another is refused with the
-  list. Antigravity runs only on turns the owner starts: from an Antigravity thread, set
-  `provider` to `claude` or `codex`, or set `kind`. `model` is one of the models the provider's
+  `claude`, `codex` or `opencode`, each when an account of it is configured; another is refused
+  with the list. Antigravity runs only on turns the owner starts: from an Antigravity thread, set
+  `provider` to `claude`, `codex` or `opencode`, or set `kind`. `model` is one of the models the provider's
   agent offered, as `threads_list` shows them; another is refused with the list. These calls do
   not use the team policy.
 - **Account.** Without `kind`, use an `account` of the selected provider from `threads_list`. If

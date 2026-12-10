@@ -1,15 +1,20 @@
 # Why subscriptions and ACP
 
 Fronde uses the Claude subscription you already pay for, through the same Claude Code you use in a
-terminal. It does not call the Anthropic API with a key.
+terminal. It does not call the Anthropic API with a key for it.
+
+The one exception to subscriptions is an [OpenCode account](../how-to/connect-an-opencode-account.md),
+which runs on the model providers you give it, with an API key or a sign-in of theirs (see
+[decision 0027](decisions/0027-opencode-provider.md)). You choose it for a conversation; Claude,
+Codex and Antigravity still use their subscriptions only.
 
 ## Why not an API key
 
 - **Cost.** An assistant that reads your calendar and memory on every message is cheap on a
   subscription you already have, and adds up quickly when billed per token.
 - **One account.** Your usage stays in one place, under the limits you know.
-- **No key to guard.** Fronde never stores a model provider's secret. The sign-in belongs to
-  Claude Code, which keeps it in `~/.claude` or receives it as `CLAUDE_CODE_OAUTH_TOKEN`.
+- **No key to guard.** For a subscription, the sign-in belongs to the official program: Claude
+  Code receives its token as `CLAUDE_CODE_OAUTH_TOKEN`.
 
 ## Why ACP
 
@@ -21,10 +26,11 @@ requests. Claude Code speaks it through its
 
 - Fronde runs the official client on its official sign-in, not an imitation of it.
 - Fronde gets the agent's own loop: tool use, context management, web search, resumable sessions.
-- The same client code drives Claude, Codex and Antigravity. Antigravity speaks ACP directly.
+- The same client code drives Claude, Codex, Antigravity and OpenCode. Antigravity and OpenCode
+  speak ACP directly.
 
-The adapters are locked in `agent/package-lock.json` and installed with `mise run agent`, or into
-the container image, so an update of an adapter is a reviewed change.
+The adapters and OpenCode are locked in `agent/package-lock.json` and installed with
+`mise run agent`, or into the container image, so an update of one is a reviewed change.
 
 ## Other providers
 
@@ -57,6 +63,11 @@ that an agent planted there would act outside the sandbox too (see
   directory. Fronde sends the thread's instructions with the session's system prompt and
   declares the hub as an MCP server over ACP. Antigravity runs only on turns the owner starts.
   See [Connect an Antigravity account](../how-to/connect-an-antigravity-account.md).
+- **OpenCode** (`opencode-ai` 1.19.6, MIT) runs through `opencode acp`. Each account lists its
+  model providers: API keys, which reach it in its environment, and sign-ins that it runs itself
+  (GitHub Copilot, ChatGPT, SuperGrok), in a staging directory that no agent can write. A Claude
+  subscription is not offered. It lists the models of its account's providers as a config option
+  of category `model`. See [Connect an OpenCode account](../how-to/connect-an-opencode-account.md).
 
 Until a provider's permission options are read, its profile offers no lasting option and none on
 a mode switch: a new provider never inherits Claude's lists.

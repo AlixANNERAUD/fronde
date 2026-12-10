@@ -100,6 +100,7 @@ impl Setup {
             hub_url: format!("http://127.0.0.1:{hub_port}/mcp"),
             hub_token: SecretString::from("unused"),
             oauth_token: None,
+            secret_env: Vec::new(),
             system_prompt: String::new(),
             usage: None,
             account: Some("claude".into()),

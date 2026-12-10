@@ -123,7 +123,9 @@ file …, read ([agent] oauth_token, legacy form)`, `… token from Fronde's env
 CLAUDE_CODE_OAUTH_TOKEN, read (legacy form)` or `…: no token: the agent starts unsigned (legacy
 form)`; for a Codex account, `account chatgpt (codex, default): signed in (<data>/accounts/chatgpt/codex/auth.json
 exists)` or `…: not signed in yet: run fronde account login chatgpt …`, which is not an error
-(Fronde checks that the file exists and never reads it). A token that does not read, or holds spaces or
+(Fronde checks that the file exists and never reads it); for an OpenCode account, each API key and
+sign-in, such as `account router (opencode, default): openrouter: stored secret openrouter opens;
+github-copilot: signed in`. A token that does not read, or holds spaces or
 line breaks, fails the check, and so does the default account's stored token not stored yet;
 another account's not stored yet is a warning, `warning: stored secret claude_work not stored
 yet: store it with fronde secret set …`. An expired stored secret fails the check as a missing
@@ -232,7 +234,11 @@ the page it prints and paste the authorization code or complete callback address
 prompt. A successful sign-in replaces the account's credential file. See
 [Connect an Antigravity account](../how-to/connect-an-antigravity-account.md).
 
-Use the name of a Codex or Antigravity account in `[accounts]`. The command fails when the
+For OpenCode, the command runs `opencode auth login` for each `sign_in` id of the account that
+has no sign-in yet, or for each one when all have one. OpenCode asks its questions on the
+terminal. See [Connect an OpenCode account](../how-to/connect-an-opencode-account.md).
+
+Use the name of a Codex, Antigravity or OpenCode account in `[accounts]`. The command fails when the
 code expires or is refused, or when another sign-in of the account holds
 `<data>/accounts/<name>/login.lock`. Fronde may run at the same time. Agents read the new
 sign-in at their next start.

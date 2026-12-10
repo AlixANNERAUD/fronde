@@ -20,7 +20,11 @@ comments included. A Claude account gets `oauth_token = { stored = "<name>" }`. 
 provider had one account, that account gets `default = true`, so that the same subscription
 still pays. A file with no `[accounts]` section gets one for the account it had.
 
-**Restart Fronde** to run conversations on the new account. You can sign it in before the restart.
+An OpenCode account starts with no model provider. Select *Ajouter un fournisseur de modèles* on
+it, then choose a sign-in, or an API key and paste it.
+
+**Restart Fronde** to run conversations on the new account or on a new model provider. You can
+sign it in before the restart.
 
 ### Sign an account in
 
@@ -33,15 +37,19 @@ Select *Se connecter* on the account:
 - **Claude**: paste the token that `claude setup-token` prints. Fronde stores it in `fronde.db`,
   sealed for Claude's API, and never shows it again.
 
+- **OpenCode**: each model provider has its own button. A sign-in shows a button to the
+  provider's page and the code to type there. *Changer la clé* stores a new API key.
+
 A Claude account whose token comes from a file or an environment variable has no button: change
-the token there.
+the token there. The same applies to an API key of an OpenCode account.
 
 ### Remove an account
 
 Select *Retirer*, then *Retirer le compte*. Fronde removes the section from `fronde.toml`, and
 deletes the account's sign-in: the stored token of a Claude account (unless another account reads
-it), or the credential file of a Codex or Antigravity account. A token in a file or a variable
-stays. Restart Fronde to stop using the account.
+it), the credential file of a Codex or Antigravity account, or the sign-ins and the stored API
+keys of an OpenCode account. A token in a file or a variable stays. Restart Fronde to stop using
+the account.
 
 Fronde refuses to remove the only account, or the default account of a provider that has two
 other accounts or more. For the latter, set `default = true` on another account in `fronde.toml`

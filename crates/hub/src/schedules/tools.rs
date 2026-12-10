@@ -135,7 +135,7 @@ impl Schedules {
         }
         if !runs_background_turns(provider) {
             return ToolOutput::error(
-                "Antigravity only runs turns started by the owner. Set provider to claude or codex.",
+                "Antigravity only runs turns started by the owner. Set provider to claude, codex or opencode.",
             );
         }
         if !self.accounts.iter().any(|(_, on)| on == provider) {
@@ -396,8 +396,7 @@ mod tests {
 
     #[tokio::test]
     async fn proposal_refuses_an_owner_only_provider() {
-        const REFUSAL: &str =
-            "Antigravity only runs turns started by the owner. Set provider to claude or codex.";
+        const REFUSAL: &str = "Antigravity only runs turns started by the owner. Set provider to claude, codex or opencode.";
         for (accounts, provider) in [
             ("", Some("agy")),
             // The default provider, which a proposal without `provider` takes.

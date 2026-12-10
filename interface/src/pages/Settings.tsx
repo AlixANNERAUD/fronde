@@ -5,13 +5,17 @@ import { Badge, Button, buttonClass, Input, Select, Spinner } from "../component
 import {
   accountNameProblem,
   change,
+  CONNECTIONS,
   loadSettings,
+  modelProviderName,
+  modelProviderProblem,
   passwordProblem,
   providerName,
   PROVIDERS,
   signingIn,
   usageLine,
   type Account,
+  type ModelProvider,
   type Schedule,
   type Settings as Data,
 } from "../model/settings";
@@ -185,18 +189,148 @@ function AccountRow({ account, act }: { account: Account; act: Act }) {
       </div>
       {tokenForm && (
         <TokenForm
-          path={path}
+          target={`${path}/token`}
+          label="Jeton affiché par « claude setup-token »"
           act={act}
           done={() => setTokenForm(false)}
         />
       )}
+      {method === "opencode" && <ModelProviders path={path} account={account} act={act} />}
       {sign_in && <SignInPanel path={path} account={account} act={act} />}
       <Problem text={problem} />
     </li>
   );
 }
 
-function TokenForm({ path, act, done }: { path: string; act: Act; done: () => void }) {
+function ModelProviders({ path, account, act }: { path: string; account: Account; act: Act }) {
+  const providers = account.model_providers ?? [];
+  const running = account.sign_in?.state === "starting" || account.sign_in?.state === "waiting";
+  return (
+    <div className="flex flex-col gap-2">
+      {providers.length === 0 && <p className="text-sm">Aucun fournisseur de modèles.</p>}
+      {providers.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {providers.map((provider) => (
+            <ModelProviderRow key={provider.id} path={path} provider={provider} running={running} act={act} />
+          ))}
+        </ul>
+      )}
+      <ConnectModelProvider path={path} running={running} act={act} />
+    </div>
+  );
+}
+
+function ModelProviderRow({ path, provider, running, act }: { path: string; provider: ModelProvider; running: boolean; act: Act }) {
+  const [keyForm, setKeyForm] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const name = modelProviderName(provider);
+  const target = `${path}/providers/${provider.id}`;
+  return (
+    <li className="flex flex-col gap-2" aria-label={name}>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="wrap-break-word">{name}</span>
+        <Badge variant={provider.connected ? "default" : "destructive"}>
+          {provider.connected ? "connecté" : "non connecté"}
+        </Badge>
+        {provider.method === "file" && <span className="text-muted-foreground">Clé lue dans un fichier.</span>}
+        {provider.method === "env" && <span className="text-muted-foreground">Clé lue dans une variable d'environnement.</span>}
+        {provider.method === "device" && !running && (
+          <Button variant="outline" size="small" onClick={() => void act("POST", `${target}/sign-in`).then(setProblem)}>
+            {provider.connected ? "Se reconnecter" : "Se connecter"}
+          </Button>
+        )}
+        {provider.method === "token" && !keyForm && (
+          <Button variant="outline" size="small" onClick={() => setKeyForm(true)}>
+            Changer la clé
+          </Button>
+        )}
+      </div>
+      {keyForm && <TokenForm target={`${target}/key`} label={`Clé d'API ${name}`} act={act} done={() => setKeyForm(false)} />}
+      <Problem text={problem} />
+    </li>
+  );
+}
+
+/** The value of the option for a model provider that the list does not name. */
+const OTHER = "other";
+
+function ConnectModelProvider({ path, running, act }: { path: string; running: boolean; act: Act }) {
+  const [open, setOpen] = useState(false);
+  const [choice, setChoice] = useState("0");
+  const [other, setOther] = useState("");
+  const [key, setKey] = useState("");
+  const [problem, setProblem] = useState<string>();
+  if (!open) {
+    return (
+      <Button variant="outline" size="small" className="w-fit" onClick={() => setOpen(true)}>
+        Ajouter un fournisseur de modèles
+      </Button>
+    );
+  }
+  const connection = choice === OTHER ? undefined : CONNECTIONS[Number(choice)];
+  const device = connection?.method === "device";
+  const id = connection?.id ?? other;
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const invalid = modelProviderProblem(id);
+    if (invalid) {
+      setProblem(invalid);
+      return;
+    }
+    const value = key;
+    // The key leaves the page's state as soon as it is sent.
+    setKey("");
+    const error = device
+      ? await act("POST", `${path}/providers/${id}/sign-in`)
+      : await act("POST", `${path}/providers/${id}/key`, { token: value });
+    setProblem(error);
+    if (!error) {
+      setOther("");
+      setOpen(false);
+    }
+  };
+  return (
+    <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-2 rounded-lg border p-3">
+      <label className="flex flex-col gap-1 text-sm">
+        Fournisseur de modèles
+        <Select value={choice} onChange={(event) => setChoice(event.target.value)}>
+          {CONNECTIONS.map(({ name, method }, index) => (
+            <option key={`${method}-${name}`} value={String(index)}>
+              {name} ({method === "device" ? "connexion" : "clé d'API"})
+            </option>
+          ))}
+          <option value={OTHER}>Autre (clé d'API)</option>
+        </Select>
+      </label>
+      {choice === OTHER && (
+        <label className="flex flex-col gap-1 text-sm">
+          Identifiant OpenCode
+          <Input value={other} autoCapitalize="none" onChange={(event) => setOther(event.target.value)} />
+        </label>
+      )}
+      {connection?.id === "anthropic" && (
+        <p className="text-sm text-muted-foreground">
+          Une clé de la console Anthropic. Un abonnement Claude va dans un compte Claude.
+        </p>
+      )}
+      {!device && (
+        <label className="flex flex-col gap-1 text-sm">
+          Clé d'API
+          <Input type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} />
+        </label>
+      )}
+      <div className="flex gap-2">
+        <Button type="submit" size="small" disabled={device ? running : key.trim() === ""}>
+          {device ? "Se connecter" : "Enregistrer"}
+        </Button>
+        <Button variant="ghost" size="small" onClick={() => setOpen(false)}>Annuler</Button>
+      </div>
+      <Problem text={problem} />
+    </form>
+  );
+}
+
+function TokenForm({ target, label, act, done }: { target: string; label: string; act: Act; done: () => void }) {
   const [token, setToken] = useState("");
   const [problem, setProblem] = useState<string>();
   const submit = async (event: FormEvent) => {
@@ -204,14 +338,14 @@ function TokenForm({ path, act, done }: { path: string; act: Act; done: () => vo
     const value = token;
     // The token leaves the page's state as soon as it is sent.
     setToken("");
-    const error = await act("POST", `${path}/token`, { token: value });
+    const error = await act("POST", target, { token: value });
     setProblem(error);
     if (!error) done();
   };
   return (
     <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-2">
       <label className="flex flex-col gap-1 text-sm">
-        Jeton affiché par « claude setup-token »
+        {label}
         <Input type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} />
       </label>
       <div className="flex gap-2">

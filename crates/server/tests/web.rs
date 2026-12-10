@@ -868,6 +868,153 @@ async fn a_codex_thread_signs_in_on_a_card() {
     );
 }
 
+/// A thread on an OpenCode account: the missing sign-in runs OpenCode's login in a staging
+/// directory and shows its page and code on a card, then the agent starts with the account's data
+/// directory, a configuration of its thread's own, the hub and its instructions in OpenCode's
+/// settings, and its API key as a secret variable.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_opencode_thread_signs_in_on_a_card_and_gets_its_keys() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    fs::write(
+        bin.join("opencode"),
+        "#!/bin/sh\n\
+         echo \"$*\" > \"$HOME/arguments\"\n\
+         env | cut -d= -f1 | sort > \"$HOME/names\"\n\
+         echo '●  Go to: https://github.com/login/device'\n\
+         echo '●  Enter code: WXYZ-1234'\n\
+         while [ ! -e \"$HOME/go\" ]; do sleep 0.05; done\n\
+         mkdir -p \"$XDG_DATA_HOME/opencode\"\n\
+         echo '{\"github-copilot\":{\"type\":\"oauth\",\"refresh\":\"fake\"}}' \\\n\
+         > \"$XDG_DATA_HOME/opencode/auth.json\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(bin.join("opencode"), fs::Permissions::from_mode(0o700)).unwrap();
+    let key = dir.path().join("openrouter_key");
+    fronde_hub::private::write(&key, "fake-router-key\n").unwrap();
+    let mut configuration = config(dir.path(), true);
+    configuration.accounts.insert(
+        "router".into(),
+        toml::from_str(&format!(
+            "provider = \"opencode\"\nsign_in = [\"github-copilot\"]\n\
+             api_keys = {{ openrouter = {{ file = {:?} }} }}",
+            key.display().to_string()
+        ))
+        .unwrap(),
+    );
+    configuration
+        .agent
+        .env
+        .insert("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()));
+    let data = configuration.data.dir.clone();
+    let (connector, seen) = fake_connector();
+    let address = start_with(configuration, connector, &site(dir.path())).await;
+    let cookie = sign_in(address).await;
+    let mut socket = open_chat(address, &cookie).await;
+    hello_thread(&mut socket, ThreadId::MAIN, 0, None).await;
+    say(
+        &mut socket,
+        ClientMsg::Send {
+            text: "Bonjour".into(),
+            thread: Some(ThreadId::MAIN),
+            attachments: Vec::new(),
+        },
+    )
+    .await;
+    let card = loop {
+        if let Event::Request { card, .. } = next_entry(&mut socket).await.event {
+            break card;
+        }
+    };
+    let fronde_protocol::Card::Form { message, url, .. } = card else {
+        panic!("not a form: {card:?}")
+    };
+    assert_eq!(url.as_deref(), Some("https://github.com/login/device"));
+    assert!(
+        message.contains("OpenCode « router » à GitHub Copilot") && message.contains("WXYZ-1234"),
+        "{message}"
+    );
+    assert!(seen.lock().unwrap().is_none(), "the agent started first");
+
+    let account = data.join("accounts/router/opencode");
+    let staging = account.join("login");
+    assert_eq!(
+        fs::read_to_string(staging.join("arguments"))
+            .unwrap()
+            .trim(),
+        "auth login --provider github-copilot --method Login with GitHub Copilot"
+    );
+    let names = fs::read_to_string(staging.join("names")).unwrap();
+    for name in ["HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "OPENCODE_PURE"] {
+        assert!(names.lines().any(|line| line == name), "{name}: {names}");
+    }
+    for name in ["FRONDE_HUB_TOKEN", "OPENROUTER_API_KEY"] {
+        assert!(!names.lines().any(|line| line == name), "{name}: {names}");
+    }
+    fs::write(staging.join("go"), "").unwrap();
+    let entries = until_turn_ended(&mut socket).await;
+    assert!(
+        entries.iter().any(|entry| matches!(
+            &entry.event,
+            Event::Notice { text } if text == "Compte OpenCode « router » connecté."
+        )),
+        "{entries:?}"
+    );
+
+    let spec = seen.lock().unwrap().clone().unwrap();
+    assert_eq!(spec.provider.id, "opencode");
+    assert_eq!(spec.command, ["opencode", "acp"]);
+    assert_eq!(spec.account.as_deref(), Some("router"));
+    let thread = account.join("threads").join(ThreadId::MAIN.0.to_string());
+    assert_eq!(spec.write, [account.join("data"), thread.clone()]);
+    assert!(account.join("data/opencode/auth.json").is_file());
+    assert!(!staging.exists());
+    let variable = |name: &str| {
+        spec.env
+            .iter()
+            .find(|(set, _)| set == name)
+            .map(|(_, value)| value.clone())
+    };
+    assert_eq!(
+        variable("XDG_DATA_HOME"),
+        Some(account.join("data").display().to_string())
+    );
+    assert_eq!(
+        variable("XDG_CONFIG_HOME"),
+        Some(thread.join("config").display().to_string())
+    );
+    assert_eq!(variable("OPENROUTER_API_KEY"), None, "a key stays secret");
+    let names: Vec<&str> = spec.secret_env.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(names, ["OPENROUTER_API_KEY"]);
+    let value = (spec.secret_env[0].1)().await.unwrap();
+    assert_eq!(
+        secrecy::ExposeSecret::expose_secret(&value),
+        "fake-router-key"
+    );
+    let settings: serde_json::Value =
+        serde_json::from_str(&variable("OPENCODE_CONFIG_CONTENT").unwrap()).unwrap();
+    assert_eq!(
+        settings["enabled_providers"],
+        serde_json::json!(["openrouter", "github-copilot"])
+    );
+    assert_eq!(settings["mcp"]["fronde"]["url"], spec.hub_url.as_str());
+    let instructions = spec.home.join(".fronde/instructions.md");
+    assert_eq!(
+        settings["instructions"],
+        serde_json::json!([instructions.display().to_string()])
+    );
+    let text = fs::read_to_string(&instructions).unwrap();
+    assert!(
+        text.starts_with(spec.system_prompt.trim_end()) && text.contains("fronde search"),
+        "{text}"
+    );
+}
+
 #[tokio::test]
 async fn ws_hello_replays_then_streams() {
     let dir = tempfile::tempdir().unwrap();

@@ -41,6 +41,7 @@ fn spec() -> AgentSpec {
         hub_url: "http://127.0.0.1:7878/mcp".into(),
         hub_token: "hub-token".into(),
         oauth_token: None,
+        secret_env: Vec::new(),
         system_prompt: "You are Fronde.".into(),
         usage: None,
         account: Some("claude".into()),

@@ -479,6 +479,15 @@ and Fronde's confinement already bounds what the agent reaches; capability comes
 here (see [decision 0005](decisions/0005-priorities.md)). Its form questions still open cards.
 Its permission options are not read yet: a card on a Codex thread offers no lasting option.
 
+An OpenCode agent keeps OpenCode's shell, file, search and web tools. Fronde's configuration
+denies its native sub-agent tool (`task`) and lets it read outside its working directory without a
+card, since Fronde's sandbox bounds what it reaches. Fronde opens its session in the `build`
+mode. A card offers *allow once* and *reject*: the reach of OpenCode's *always* is not read.
+Fronde turns off the configuration files of the working directory (an `opencode.json` there could
+add servers or plugins), outside plugins, Claude Code's files, sharing, updates and downloads of
+language servers. The agent's configuration and cache are its thread's own, so one thread cannot
+plant a program that another thread of the account runs from them.
+
 Antigravity uses Fronde's sandbox on Linux. Inside it, Antigravity skips tool permission
 prompts. Outside it, Fronde leaves Antigravity's permission prompts on. Fronde installs
 a provider hook that returns a denial for native delegation, workflow and scheduling tools.
@@ -527,12 +536,18 @@ Fronde sets `FRONDE_URL` to the node's loopback address, adds the directory with
 `fronde.py` to the start of `PYTHONPATH`, and adds the executable's directory to the end of
 `PATH`.
 
+No agent inherits an `OPENCODE_*` variable, which would change what OpenCode runs. An OpenCode
+agent also gets, from Fronde, the `XDG_*` variables that point at its account's data directory and
+at its thread's configuration, cache and state, and `OPENCODE_CONFIG_CONTENT`, which holds no
+secret.
+
 On a Codex account the agent never inherits Codex's sign-in variables either: `OPENAI_*` (an API
 key, another address), `CODEX_*` and the adapter's `DEFAULT_AUTH_REQUEST`, `MODEL_PROVIDER` and
 `APP_SERVER_LOGS`. Fronde sets `CODEX_HOME` to the account's Codex home, `NO_BROWSER=1` and
 `INITIAL_AGENT_MODE`.
 
-Two secrets reach the agent through its environment:
+Besides the API keys of an OpenCode account, each in the variable of its model provider, and the
+password of OpenCode's own server, two secrets reach the agent through its environment:
 
 - its account's token (see [`[accounts.<name>]`](../reference/configuration.md#accountsname)),
   its Claude sign-in, as `CLAUDE_CODE_OAUTH_TOKEN`, read again at each start. A Codex account has
@@ -543,11 +558,33 @@ Two secrets reach the agent through its environment:
   Fronde sends holds only `Bearer ${FRONDE_HUB_TOKEN}`, which Claude Code expands from its
   environment. A Codex session declares no MCP server: the account's `config.toml` declares the
   hub with `bearer_token_env_var = "FRONDE_HUB_TOKEN"`, so that Codex reads the token from its
-  environment and the token never travels in an ACP message. Antigravity receives a literal bearer
+  environment and the token never travels in an ACP message. OpenCode declares the hub in its
+  configuration as `Bearer {env:FRONDE_HUB_TOKEN}`, which it expands from its environment.
+  Antigravity receives a literal bearer
   token in the ACP session's MCP declaration because it sends the header as given.
   Fronde replaces the full literal hub token with `<hub token>` in agent errors. The error of a
   failed agent process carries the last 64 KiB of its standard error: if that limit cuts through
   the token, the end of the token stays in the error.
+
+An OpenCode agent reads and writes its account's data directory,
+`<data>/accounts/<name>/opencode/data`, and no other account's. OpenCode keeps there the sign-ins
+that it ran, in `auth.json` (mode 0600), and its session database. The API keys of the account are
+never written there: they reach OpenCode in its environment. The agent can read both. Every thread
+on the account shares that directory, so a thread can change what the others read from it. Each
+thread also has `<data>/accounts/<name>/opencode/threads/<thread>`, for OpenCode's configuration,
+cache and state.
+
+A sign-in runs outside the sandbox, in `<data>/accounts/<name>/opencode/login`, which Fronde makes
+again, empty, for each sign-in, and which no agent can write. When it completes, Fronde reads the
+new `auth.json` and adds its sign-ins to the account's one. It opens the account's file through
+directory descriptors without following symbolic links, so a link that an agent planted there
+leads nowhere. Fronde keeps only the sign-ins it offers, none of them a Claude subscription, and
+refuses a Claude subscription token as an API key.
+
+OpenCode serves its HTTP API on a loopback port, which any user of the machine can reach. Fronde
+sets a new password for it at each start. The agent knows that password: through that API, its
+shell can drive its own OpenCode, such as answer its own permission requests. The sandbox still
+bounds what it reaches.
 
 Antigravity reads and writes its account's Gemini directory. The credential carries the Google
 `cloud-platform` scope, and the account's processes can read it. Fronde uses a fresh directory
@@ -579,8 +616,8 @@ second one, since each sign-in makes the staging home again. The login's environ
 an agent's: `PATH`, the locale, the time zone, and the proxy and certificate variables, from
 `[agent] env` else Fronde's environment, never an `{ env = "…" }` secret's variable (see [Connect a Codex account](../how-to/connect-a-codex-account.md)).
 
-The shell can read both `CLAUDE_CODE_OAUTH_TOKEN` and `FRONDE_HUB_TOKEN`, and a Codex agent's
-shell can read `auth.json`. Text that steers the agent can cause it to read these tokens and send
+The shell can read both `CLAUDE_CODE_OAUTH_TOKEN` and `FRONDE_HUB_TOKEN`, a Codex agent's shell
+can read `auth.json`, and an OpenCode agent's shell can read its account's API keys and sign-ins. Text that steers the agent can cause it to read these tokens and send
 them out through its web tools.
 
 The agent has its own home rather than yours, so that it never reads or writes your
@@ -641,13 +678,14 @@ thread's first message, with its own directories, its own sandbox and its own hu
   resolved again at each start, before anything starts: when there is no account for the
   provider, or the account's stored token is not stored yet, no
   hub token is made, no process starts, the thread says why and the turn fails. A legacy Claude
-  account can start signed out. Codex and Antigravity use the credential files described above.
+  account can start signed out. Codex, Antigravity and OpenCode use the credential files described
+  above.
   The agent never inherits a sign-in variable from Fronde's environment. Fronde sets
   `CLAUDE_CODE_OAUTH_TOKEN` from the account it selected. See
   [The agent's environment](#the-agents-environment). Usage readings, the reserve and the daily counts of
   sub-agents are kept per account; a reading from an agent without an account is kept nowhere.
-  Each thread has its own home and working directory. Codex and Antigravity threads on the same
-  account also share its account directory.
+  Each thread has its own home and working directory. Codex, Antigravity and OpenCode threads on
+  the same account also share its account directory.
 - **Unconfined agents.** `[agent] sandbox = false` is refused with a second account: an
   unconfined agent signed in with one could read the other's token.
 - **Unknown askers.** A request whose stored asker this version does not know (neither a thread,
@@ -712,7 +750,7 @@ The agent may:
 
 - read and run files under the system's directories (`/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`,
   `/lib64`, `/etc`, `/proc`, `/sys`), each directory on its `PATH`, the adapter's install
-  (for the Claude and Codex npm adapters, the topmost `node_modules` above the program, or else its directory;
+  (for the Claude and Codex npm adapters and OpenCode, the topmost `node_modules` above the program, or else its directory;
   for a native program, its directory), and `[agent] read`;
 - read `/dev/zero`, `/dev/random` and `/dev/urandom`, and write `/dev/null` and `/dev/full`: no
   other device, so no terminal (`/dev/tty`, `/dev/pts`) and no shared memory (`/dev/shm`);
@@ -725,13 +763,17 @@ The agent may:
   and run access to that working directory. On a Codex account, it can also use that
   account's Codex home, `<data>/accounts/<name>/codex`, and no other account's. An
   Antigravity process can also read and write its account's Gemini directory,
-  `<data>/accounts/<name>/gemini`, and no other account's;
+  `<data>/accounts/<name>/gemini`, and no other account's. An OpenCode process can also read and
+  write its account's data directory and its thread's directory under
+  `<data>/accounts/<name>/opencode`;
 - connect over TCP to ports 443 (https: Claude's API, `chatgpt.com` and `auth.openai.com` for
-  Codex, and `WebFetch`), 53 (DNS over TCP), the
+  Codex, the model providers of OpenCode accounts, and `WebFetch`), 53 (DNS over TCP), the
   hub's own port, for `/mcp`, and the port of an `HTTPS_PROXY` or `HTTP_PROXY` it is given.
-  Only Antigravity processes can bind TCP sockets. Antigravity needs two ephemeral ports
-  for its loopback listeners. Landlock grants bind on port zero and cannot restrict the
-  bind to loopback. Code run by Antigravity can also request an ephemeral port on other interfaces;
+  Only Antigravity and OpenCode processes can bind TCP sockets. Antigravity needs two ephemeral
+  ports for its loopback listeners. Landlock grants bind on port zero and cannot restrict the
+  bind to loopback. Code run by Antigravity can also request an ephemeral port on other
+  interfaces. OpenCode needs one port for its own server: Fronde picks a free one at each start,
+  and the sandbox lets the process listen on it and connect to it, on any address;
 - open IPv4, IPv6 and netlink route sockets (read-only for your user: glibc reads the network
   interfaces through them when it resolves a name), and connected pairs of Unix stream sockets,
   which reach nothing but each other and carry the standard streams of the processes Node

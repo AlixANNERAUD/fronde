@@ -320,6 +320,7 @@ mod linux {
             }
             Ok(Sandbox {
                 bind_ephemeral_ports: false,
+                bind_ports: Vec::new(),
                 read: grants.read,
                 write: grants.write,
                 connect_ports: cfg

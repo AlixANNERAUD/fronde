@@ -27,8 +27,8 @@ short answer that stands on its own. It sees neither its parent's conversation n
 a secret its parent was given "for this conversation" does not work in the sub-agent's thread.
 So the task must say everything the sub-agent needs, and never a password, token or key.
 
-It runs on its parent's provider unless the call names another one with an account (`claude` or
-`codex`), and on the model the call names, among those the provider's agent offered when it last
+It runs on its parent's provider unless the call names another one with an account (`claude`,
+`codex` or `opencode`), and on the model the call names, among those the provider's agent offered when it last
 started, or else on the provider's default. On another provider than its parent's, it runs on
 that provider's default account. The usage reading for that account sets its background limits
 (see [Usage and quotas](subscriptions.md#usage-and-quotas)).

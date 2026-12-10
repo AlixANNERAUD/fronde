@@ -9,6 +9,7 @@ pub mod guide;
 pub mod integrations;
 pub mod mcp;
 pub mod memory;
+pub mod opencode;
 pub mod origin;
 pub mod private;
 pub mod schedules;

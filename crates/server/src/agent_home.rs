@@ -1,11 +1,13 @@
 //! Files Fronde installs before it starts a thread's agent: its instructions and skills, the
-//! Python module, and the shared directories of Codex and Antigravity accounts.
+//! Python module, and the directories of Codex, Antigravity and OpenCode accounts.
 
+use crate::opencode::AgentAccount;
 use anyhow::{Context, ensure};
 use fronde_agent::acp::AgentSpec;
 use fronde_agent::assistant::Connector;
 use fronde_agent::provider::{Instructions, Provider, Skills};
 use fronde_hub::memory::Core;
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::fs;
@@ -22,18 +24,21 @@ pub(crate) fn connector(
     data: PathBuf,
     executable: &Path,
     path: Option<OsString>,
+    opencode: BTreeMap<String, AgentAccount>,
 ) -> anyhow::Result<Connector> {
     let directory = executable
         .parent()
         .context("the fronde executable has no directory")?;
     let previous = path.as_deref().into_iter().flat_map(std::env::split_paths);
     let path = join_paths("PATH", previous.chain([directory.to_path_buf()]))?;
+    let opencode = Arc::new(opencode);
     Ok(Arc::new(move |spec, resume, events| {
         let (start, data, mut spec, path) =
             (start.clone(), data.clone(), spec.clone(), path.clone());
+        let opencode = opencode.clone();
         Box::pin(async move {
             let spec = tokio::task::spawn_blocking(move || {
-                prepare(&mut spec, &data, path).with_context(|| {
+                prepare(&mut spec, &data, path, &opencode).with_context(|| {
                     format!("cannot prepare the agent's home {}", spec.home.display())
                 })?;
                 Ok::<_, anyhow::Error>(spec)
@@ -44,7 +49,12 @@ pub(crate) fn connector(
     }))
 }
 
-fn prepare(spec: &mut AgentSpec, data: &Path, path: String) -> anyhow::Result<()> {
+fn prepare(
+    spec: &mut AgentSpec,
+    data: &Path,
+    path: String,
+    opencode: &BTreeMap<String, AgentAccount>,
+) -> anyhow::Result<()> {
     if spec.provider.id == Provider::AGY.id {
         let account = spec
             .account
@@ -69,6 +79,16 @@ fn prepare(spec: &mut AgentSpec, data: &Path, path: String) -> anyhow::Result<()
             .retain(|(name, _)| !env.iter().any(|(set, _)| set == name));
         spec.env.extend(env);
         spec.write.push(home);
+    }
+    if spec.provider.id == Provider::OPENCODE.id {
+        let account = spec
+            .account
+            .clone()
+            .context("an OpenCode agent starts on an account")?;
+        let model_providers = opencode
+            .get(&account)
+            .with_context(|| format!("no OpenCode account {account} in [accounts]"))?;
+        crate::opencode::prepare_agent(spec, data, &account, model_providers)?;
     }
     let python = spec.home.join(".fronde");
     private_directory(&python)?;
@@ -128,9 +148,12 @@ fn prepare_provider_files(
         }
     }
 
-    // The system prompt holds the persona: Codex gets the rest appended to it, Claude in a file.
+    // The system prompt holds the persona: Codex gets the rest appended to it, Claude in a
+    // file, and OpenCode both in a file.
     let mut text = match files.instructions {
-        Instructions::SystemPrompt => format!("{}\n\n", spec.system_prompt.trim_end()),
+        Instructions::SystemPrompt | Instructions::PromptFile(_) => {
+            format!("{}\n\n", spec.system_prompt.trim_end())
+        }
         Instructions::File(_) => String::new(),
     };
     let core = Core::read(&data.join("memory"));
@@ -152,7 +175,7 @@ fn prepare_provider_files(
         "To give the person a document, write a Markdown file and run `fronde report <file> --title <title>`; it appears in the chat and in Documents."
     )?;
     match files.instructions {
-        Instructions::File(file) => {
+        Instructions::File(file) | Instructions::PromptFile(file) => {
             let instructions = spec.home.join(file);
             private_directory(instructions.parent().expect("instructions are in the home"))?;
             fronde_fs::write_atomic(&instructions, text)

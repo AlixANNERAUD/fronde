@@ -81,16 +81,43 @@ impl fmt::Display for SignInMissing {
             ),
             None => format!("no secret named {stored} is stored"),
         };
+        let value = if origin == CLAUDE_ORIGIN {
+            "`claude setup-token`'s output"
+        } else {
+            "the key"
+        };
         write!(
             f,
-            "the account {account} is not connected: {why}; store it with `claude \
-             setup-token`'s output on standard input: `fronde secret set {stored} --origin \
-             {origin} --config <your fronde.toml>`"
+            "the account {account} is not connected: {why}; store it with {value} on standard \
+             input: `fronde secret set {stored} --origin {origin} --config <your fronde.toml>`"
         )
     }
 }
 
 impl std::error::Error for SignInMissing {}
+
+/// Claude's API, whose tokens `claude setup-token` prints (`fronde_hub::config::CLAUDE_ORIGIN`).
+const CLAUDE_ORIGIN: &str = "https://api.anthropic.com";
+
+/// The account's agent has no model provider to run on: an OpenCode account that connects
+/// none. No agent starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoModelProvider {
+    pub account: String,
+}
+
+impl fmt::Display for NoModelProvider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the account {} connects no model provider: add one on the settings page, or in \
+             [accounts.{}] api_keys or sign_in",
+            self.account, self.account
+        )
+    }
+}
+
+impl std::error::Error for NoModelProvider {}
 
 /// No account is configured for the thread's provider: no agent starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +165,9 @@ pub struct AgentSpec {
     /// Given to the agent in its provider's sign-in variable (`CLAUDE_CODE_OAUTH_TOKEN`) when
     /// set.
     pub oauth_token: Option<OauthToken>,
+    /// More secrets for the agent's environment, each in its variable, read at each start: an
+    /// OpenCode account's API keys.
+    pub secret_env: Vec<(String, OauthToken)>,
     pub system_prompt: String,
     /// Where the provider's usage readings go, read with its
     /// [`UsageSource`](crate::usage::UsageSource): the server's one book. `None` drops them.
@@ -164,6 +194,15 @@ impl fmt::Debug for AgentSpec {
             .field(
                 "oauth_token",
                 &self.oauth_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            // Their names only.
+            .field(
+                "secret_env",
+                &self
+                    .secret_env
+                    .iter()
+                    .map(|(name, _)| name)
+                    .collect::<Vec<_>>(),
             )
             .field("system_prompt", &self.system_prompt)
             .field("usage", &self.usage)
@@ -468,6 +507,16 @@ impl AgentClient {
             })?;
             let token = read().await.context("[agent] oauth_token")?;
             secrets.push((var.to_owned(), token.expose_secret().to_owned()));
+        }
+        for (var, read) in &spec.secret_env {
+            let value = read()
+                .await
+                .with_context(|| format!("cannot read the secret for {var}"))?;
+            secrets.push((var.clone(), value.expose_secret().to_owned()));
+        }
+        // Any local user can reach a loopback port: the agent's own server asks for this.
+        if let Some(var) = spec.provider.server_password_env {
+            secrets.push((var.to_owned(), crate::tokens::random_hex()?));
         }
         let mut scope = None;
         let mut usage = Capture::of(spec);

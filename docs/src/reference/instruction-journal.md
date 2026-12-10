@@ -816,6 +816,22 @@ the history gives no reason, the entry says so.
   block` and `sends the quotes and their comments in the message` check the text, not that an
   agent obeys it.
 
+## OpenCode joins the providers
+
+- 2026-12-10, the OpenCode provider. Surface: `threads.rs` `start`, `children.rs` `Delegation`,
+  `schedules/tools.rs` `propose`, `antigravity.rs` delegation hook. Change: each refusal that
+  names the providers to use says "claude, codex or opencode". Rationale: an agent must know
+  that it can delegate to OpenCode. Expected: after a refusal, the agent may choose `opencode`.
+  Observed: to observe. Scope: general. Evaluation: the refusal tests check the text.
+- 2026-12-10, the OpenCode provider. Surface: `crates/server/src/agent_home.rs`
+  `prepare_provider_files` (`Instructions::PromptFile`). Change: an OpenCode thread gets the
+  persona, `USER.md`, `MEMORY.md` and the home sentences in one file that OpenCode's
+  `instructions` setting names, since OpenCode takes no system prompt over ACP. Rationale:
+  the same instructions as on the other providers. Expected: the agent follows the persona and
+  uses Fronde's tools. Observed: a run of OpenCode 1.19.6 against a local fake model showed the
+  file's text in its system message. Scope: OpenCode. Evaluation:
+  `an_opencode_thread_signs_in_on_a_card_and_gets_its_keys` checks the file.
+
 ## Surfaces
 
 | Surface | File and symbol | Last journal entry |
@@ -831,10 +847,10 @@ the history gives no reason, the entry says so.
 | Unknown tool answer | `crates/hub/src/tools.rs` `unknown_tool` | 2026-11-18 |
 | `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-12-08 |
 | `memory_propose`, `skill_propose` | `crates/hub/src/memory/proposal.rs` | 2026-12-08 |
-| `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-09 |
+| `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-10 |
 | `user_ask` | `crates/hub/src/user.rs` `DESCRIPTION` | 2026-11-17 |
 | `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-12-10 |
-| `schedules_*` | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-09 |
+| `schedules_*` | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-10 |
 | `integrations_request_setup` | `crates/hub/src/integrations.rs` `DESCRIPTION` | 2026-11-17 |
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
@@ -843,7 +859,10 @@ the history gives no reason, the entry says so.
 | Attached files note | `crates/agent/src/attachments.rs` `prompt_blocks` | 2026-12-10 |
 | Quoted passages | `interface/src/model/quote.ts` `quoteMessage` | 2026-12-11 |
 | Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `not_installed`, `SignInFailed::notice` | 2026-12-08 |
+| Quoted passages | `interface/src/model/quote.ts` `quoteMessage` | 2026-12-10 |
+| Turn start notices | `crates/agent/src/assistant.rs` `no_account`, `not_connected`, `signed_out`, `not_installed`, `notice_for`, `SignInFailed::notice` | 2026-12-10 |
 | Codex instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::SystemPrompt`) | 2026-12-08 |
+| OpenCode instructions | `crates/server/src/agent_home.rs` `prepare_provider_files` (`Instructions::PromptFile`), `crates/server/src/opencode.rs` `config` | 2026-12-10 |
 | Antigravity instructions | `crates/agent/src/provider.rs` `SessionMeta::Antigravity`, `crates/server/src/antigravity.rs` `prepare_agent` | 2026-12-08 |
 | `browser_*` descriptions, refusals and hints | `crates/server/src/browser/tools.rs`, `crates/server/src/browser.rs` `Failure::hint` | 2026-12-10 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-10 |

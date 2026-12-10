@@ -10,6 +10,7 @@ use anyhow::{Context, ensure};
 use fronde_agent::confine::KEEP_ENV;
 use fronde_agent::provider::{CODEX_MODE, Provider};
 use fronde_agent::sign_in::{DeviceLogin, Login, SignIn};
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -90,7 +91,7 @@ fn private_directory(dir: &Path) -> anyhow::Result<()> {
 }
 
 /// Removes `path`, a file, a link (never what it points to) or a directory, if it exists.
-fn remove(path: &Path) -> anyhow::Result<()> {
+pub(crate) fn remove(path: &Path) -> anyhow::Result<()> {
     let removed = match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => Err(error),
@@ -247,6 +248,8 @@ pub(crate) fn device_login(
         env,
         cwd: staging,
         lock: Some(lock),
+        input: None,
+        service: None,
     })
 }
 
@@ -275,13 +278,15 @@ pub(crate) fn keep_sign_in(data: &Path, account: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// How the server signs in Codex and Antigravity accounts that need a credential.
+/// How the server signs in Codex, Antigravity and OpenCode accounts that need a credential.
 pub(crate) struct Logins {
     pub(crate) data: PathBuf,
     /// The agent's `PATH`, where the provider's executable is.
     pub(crate) path: Option<OsString>,
     /// What the login takes from the agent's environment: [`login_environment`].
     pub(crate) env: Vec<(String, String)>,
+    /// Each OpenCode account's sign-ins, as `[accounts]` lists them.
+    pub(crate) opencode: BTreeMap<String, Vec<String>>,
 }
 
 impl SignIn for Logins {
@@ -291,6 +296,13 @@ impl SignIn for Logins {
         account: &str,
         again: bool,
     ) -> anyhow::Result<bool> {
+        if provider.id == Provider::OPENCODE.id {
+            let wanted = self.opencode_sign_ins(account);
+            let missing = crate::opencode::missing_sign_ins(&self.data, account, wanted);
+            // A refusal does not say which model provider refused: sign in again only when
+            // there is one.
+            return Ok(!missing.is_empty() || (again && wanted.len() == 1));
+        }
         let signed_in = match provider.id {
             "codex" => signed_in(&home(&self.data, account)),
             "agy" => crate::antigravity::signed_in(&crate::antigravity::home(&self.data, account)),
@@ -300,6 +312,23 @@ impl SignIn for Logins {
     }
 
     fn login(&self, provider: &'static Provider, account: &str) -> anyhow::Result<Login> {
+        if provider.id == Provider::OPENCODE.id {
+            // One sign-in at a time: the next start of an agent asks for the next one.
+            let wanted = self.opencode_sign_ins(account);
+            let id = crate::opencode::missing_sign_ins(&self.data, account, wanted)
+                .into_iter()
+                .next()
+                .or_else(|| wanted.first().cloned())
+                .with_context(|| format!("the account {account} lists no sign_in"))?;
+            return crate::opencode::device_login(
+                &self.data,
+                account,
+                &id,
+                self.path.as_deref(),
+                &self.env,
+            )
+            .map(Login::Device);
+        }
         match provider.id {
             "codex" => device_login(&self.data, account, self.path.as_deref(), &self.env)
                 .map(Login::Device),
@@ -311,12 +340,34 @@ impl SignIn for Logins {
         }
     }
 
-    fn keep(&self, _provider: &'static Provider, account: &str) -> anyhow::Result<()> {
+    fn keep(&self, provider: &'static Provider, account: &str) -> anyhow::Result<()> {
+        if provider.id == Provider::OPENCODE.id {
+            return crate::opencode::keep_sign_in(&self.data, account);
+        }
         keep_sign_in(&self.data, account)
     }
 }
 
-/// `fronde account login <name>`: sign in to a Codex or Antigravity account in a terminal.
+impl Logins {
+    fn opencode_sign_ins(&self, account: &str) -> &[String] {
+        self.opencode.get(account).map_or(&[], Vec::as_slice)
+    }
+
+    /// What `config` has of each OpenCode account's sign-ins.
+    pub(crate) fn opencode_accounts(
+        config: &fronde_hub::config::Config,
+    ) -> BTreeMap<String, Vec<String>> {
+        config
+            .accounts()
+            .into_iter()
+            .filter(|account| account.provider == Provider::OPENCODE.id)
+            .map(|account| (account.name, account.sign_in))
+            .collect()
+    }
+}
+
+/// `fronde account login <name>`: sign in to a Codex, Antigravity or OpenCode account in a
+/// terminal.
 pub async fn login_in_terminal(
     config: &fronde_hub::config::Config,
     name: &str,
@@ -336,10 +387,13 @@ pub async fn login_in_terminal(
         writeln!(out, "The Antigravity account {name} is signed in.")?;
         return Ok(());
     }
+    if account.provider == Provider::OPENCODE.id {
+        return login_opencode(config, name, &account.sign_in, out).await;
+    }
     ensure!(
         account.provider == Provider::CODEX.id,
         "the account {name} is on {}, which does not sign in by device code; use this command \
-         for Codex or Antigravity accounts",
+         for Codex, Antigravity or OpenCode accounts",
         account.provider
     );
     // No hub yet: `fronde serve` adds it at each start of an agent.
@@ -358,6 +412,40 @@ pub async fn login_in_terminal(
     shown?;
     keep_sign_in(data, name)?;
     writeln!(out, "The Codex account {name} is signed in.")?;
+    Ok(())
+}
+
+/// Runs OpenCode's login of each sign-in the account lists and does not hold, all of them when
+/// it holds each: the terminal answers what OpenCode asks.
+async fn login_opencode(
+    config: &fronde_hub::config::Config,
+    name: &str,
+    wanted: &[String],
+    out: &mut (impl std::io::Write + Send),
+) -> anyhow::Result<()> {
+    ensure!(
+        !wanted.is_empty(),
+        "the account {name} lists no sign_in: add one to [accounts.{name}] sign_in, or give it \
+         API keys"
+    );
+    let data = &config.data.dir;
+    let path = crate::agent_path(config);
+    let mut ids = crate::opencode::missing_sign_ins(data, name, wanted);
+    if ids.is_empty() {
+        ids = wanted.to_vec();
+    }
+    for id in ids {
+        let login = crate::opencode::device_login(
+            data,
+            name,
+            &id,
+            path.as_deref(),
+            &login_environment(config),
+        )?;
+        login.run_in_terminal().await?;
+        crate::opencode::keep_sign_in(data, name)?;
+        writeln!(out, "The OpenCode account {name} is signed in to {id}.")?;
+    }
     Ok(())
 }
 

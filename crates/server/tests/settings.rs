@@ -227,13 +227,21 @@ fn program(node_dir: &Path, name: &str, body: &str) {
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
-const CHANGES: [(&str, &str); 8] = [
+const CHANGES: [(&str, &str); 10] = [
     ("POST", "/auth/settings/accounts"),
     ("DELETE", "/auth/settings/accounts/claude"),
     ("POST", "/auth/settings/accounts/claude/sign-in"),
     ("DELETE", "/auth/settings/accounts/claude/sign-in"),
     ("POST", "/auth/settings/accounts/claude/code"),
     ("POST", "/auth/settings/accounts/claude/token"),
+    (
+        "POST",
+        "/auth/settings/accounts/claude/providers/openai/key",
+    ),
+    (
+        "POST",
+        "/auth/settings/accounts/claude/providers/openai/sign-in",
+    ),
     ("DELETE", "/auth/settings/schedules/1"),
     ("POST", "/auth/settings/password"),
 ];
@@ -495,6 +503,120 @@ async fn an_antigravity_account_takes_the_code_pasted_in_the_page() {
     assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
     let account = node.sign_in_state(&cookie, "personal", "done").await;
     assert_eq!(account["signed_in"], true);
+}
+
+/// An OpenCode account added from the page: a key sealed for OpenCode that never comes back,
+/// never a Claude subscription, and a sign-in through OpenCode's own login. Removing the account
+/// deletes both.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_opencode_account_connects_model_providers_by_key_and_sign_in() {
+    const KEY: &str = "fake-router-key-7c1e";
+    let node =
+        start("[accounts.claude]\nprovider = \"claude\"\noauth_token = { stored = \"claude\" }\n")
+            .await;
+    program(
+        node.dir.path(),
+        "opencode",
+        "echo '●  Go to: https://github.com/login/device'\n\
+         echo '●  Enter code: WXYZ-1234'\n\
+         while [ ! -e \"$HOME/go\" ]; do /bin/sleep 0.05; done\n\
+         /bin/mkdir -p \"$XDG_DATA_HOME/opencode\"\n\
+         echo '{\"github-copilot\":{\"type\":\"oauth\",\"refresh\":\"fake\"}}' \\\n\
+         > \"$XDG_DATA_HOME/opencode/auth.json\"\n",
+    );
+    let cookie = node.sign_in().await;
+    let body = json!({"provider": "opencode", "name": "router"});
+    let (status, text) = node.post("/auth/settings/accounts", &cookie, body).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
+    let account = node.account(&cookie, "router").await;
+    assert_eq!(account["method"], "opencode");
+    assert_eq!(account["signed_in"], false);
+
+    let root = "/auth/settings/accounts/router/providers";
+    for (path, token) in [
+        (format!("{root}/anthropic/key"), "sk-ant-oat01-subscription"),
+        (format!("{root}/openrouter/key"), "two words"),
+        (format!("{root}/Not%20an%20id/key"), KEY),
+        (format!("{root}/Open/key"), KEY),
+        (
+            "/auth/settings/accounts/claude/providers/openrouter/key".into(),
+            KEY,
+        ),
+    ] {
+        let (status, text) = node.post(&path, &cookie, json!({"token": token})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {text}");
+        assert!(!text.contains(token), "{text}");
+    }
+    let (status, text) = node
+        .post(
+            &format!("{root}/openrouter/key"),
+            &cookie,
+            json!({"token": KEY}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
+    let text = node.config_text();
+    assert!(
+        text.contains("openrouter = { stored = \"opencode_router_openrouter\" }"),
+        "{text}"
+    );
+    assert!(!text.contains(KEY), "{text}");
+    assert!(!node.settings(&cookie).await.to_string().contains(KEY));
+    let db = fronde_db::open(&node.data()).await.unwrap();
+    let stored = fronde_db::secrets::list(&db, fronde_db::secrets::SOURCES)
+        .await
+        .unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].name, "opencode_router_openrouter");
+    assert_eq!(stored[0].origin, "https://opencode.ai");
+
+    for (path, expected) in [
+        (format!("{root}/anthropic/sign-in"), "clé d'API"),
+        (format!("{root}/openrouter/sign-in"), "clé d'API"),
+        ("/auth/settings/accounts/router/sign-in".into(), "à part"),
+    ] {
+        let (status, text) = node.change(Method::POST, &path, &cookie, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {text}");
+        assert!(text.contains(expected), "{path}: {text}");
+    }
+    let path = format!("{root}/github-copilot/sign-in");
+    let (status, text) = node.change(Method::POST, &path, &cookie, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
+    let account = node.sign_in_state(&cookie, "router", "waiting").await;
+    assert_eq!(account["sign_in"]["url"], "https://github.com/login/device");
+    assert_eq!(account["sign_in"]["code"], "WXYZ-1234");
+    let home = node.data().join("accounts/router/opencode");
+    std::fs::write(home.join("login/go"), "").unwrap();
+    let account = node.sign_in_state(&cookie, "router", "done").await;
+    assert_eq!(account["signed_in"], true, "{account}");
+    assert_eq!(
+        account["model_providers"],
+        json!([
+            {"id": "openrouter", "method": "token", "connected": true},
+            {"id": "github-copilot", "method": "device", "connected": true},
+        ])
+    );
+    assert!(
+        node.config_text()
+            .contains("sign_in = [\"github-copilot\"]")
+    );
+    assert_eq!(node.settings(&cookie).await["restart_needed"], true);
+
+    let (status, text) = node
+        .change(
+            Method::DELETE,
+            "/auth/settings/accounts/router",
+            &cookie,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
+    assert!(!home.join("data/opencode/auth.json").exists());
+    let stored = fronde_db::secrets::list(&db, fronde_db::secrets::SOURCES)
+        .await
+        .unwrap();
+    assert_eq!(stored, []);
 }
 
 #[tokio::test]

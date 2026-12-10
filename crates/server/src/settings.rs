@@ -94,6 +94,7 @@ impl Settings {
             data: config.data.dir.clone(),
             path: crate::agent_path(&config),
             env: crate::codex::login_environment(&config),
+            opencode: crate::codex::Logins::opencode_accounts(&config),
         };
         Self {
             config,
@@ -209,6 +210,14 @@ pub(crate) fn routes() -> Router<Arc<Web>> {
             "/auth/settings/accounts/{name}/sign-in",
             post(start_sign_in).delete(stop_sign_in),
         )
+        .route(
+            "/auth/settings/accounts/{name}/providers/{id}/key",
+            post(set_key),
+        )
+        .route(
+            "/auth/settings/accounts/{name}/providers/{id}/sign-in",
+            post(start_provider_sign_in),
+        )
         .route("/auth/settings/accounts/{name}/code", post(send_code))
         .route("/auth/settings/accounts/{name}/token", post(set_token))
         .route("/auth/settings/schedules/{id}", delete(remove_schedule))
@@ -234,11 +243,24 @@ struct AccountView {
     default: bool,
     signed_in: bool,
     /// How it signs in: `device` or `paste` from the page, a `token` stored from the page, or a
-    /// token from a `file` or a variable (`env`) that the owner manages.
+    /// token from a `file` or a variable (`env`) that the owner manages; `opencode` for the
+    /// model providers of an OpenCode account.
     method: &'static str,
+    /// An OpenCode account's model providers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    model_providers: Vec<ModelProviderView>,
     windows: Vec<AccountWindow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sign_in: Option<SignInView>,
+}
+
+#[derive(Serialize)]
+struct ModelProviderView {
+    id: String,
+    /// As `AccountView::method`: a key stored from the page (`token`), a `file` or an `env`
+    /// variable, or OpenCode's own sign-in (`device`).
+    method: &'static str,
+    connected: bool,
 }
 
 #[derive(Serialize)]
@@ -295,7 +317,17 @@ async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
         .iter()
         .map(|account| {
             let name = &account.name;
+            let model_providers = if account.provider == Provider::OPENCODE.id {
+                model_providers(account, data, &stored)
+            } else {
+                Vec::new()
+            };
             let (method, signed_in) = match account.provider.as_str() {
+                id if id == Provider::OPENCODE.id => (
+                    "opencode",
+                    !model_providers.is_empty()
+                        && model_providers.iter().all(|provider| provider.connected),
+                ),
                 id if id == Provider::CODEX.id => (
                     "device",
                     crate::codex::signed_in(&crate::codex::home(data, name)),
@@ -322,6 +354,7 @@ async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
                 default: account.default,
                 signed_in,
                 method,
+                model_providers,
                 windows: windows.remove(name).unwrap_or_default(),
                 sign_in: lock(&settings.sign_ins)
                     .get(name)
@@ -329,10 +362,16 @@ async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
             }
         })
         .collect();
-    let declared = |accounts: Vec<Account>| -> HashSet<(String, String, bool)> {
+    // What a running node read of each account: a change needs a restart.
+    let declared = |accounts: Vec<Account>| -> HashSet<(String, String, bool, Vec<String>)> {
         accounts
             .into_iter()
-            .map(|a| (a.name, a.provider, a.default))
+            .map(|a| {
+                let mut model_providers: Vec<String> =
+                    a.api_keys.into_keys().chain(a.sign_in).collect();
+                model_providers.sort();
+                (a.name, a.provider, a.default, model_providers)
+            })
             .collect()
     };
     let restart_needed = declared(accounts) != declared(settings.config.accounts());
@@ -369,6 +408,41 @@ async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
         password,
     };
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(view)).into_response())
+}
+
+/// What each model provider of the OpenCode account `account` signs in with, and whether it
+/// can.
+fn model_providers(
+    account: &Account,
+    data: &std::path::Path,
+    stored: &[secrets::Listed],
+) -> Vec<ModelProviderView> {
+    let origin = fronde_hub::origin::Origin::parse(fronde_hub::opencode::ORIGIN)
+        .map(|origin| origin.to_string());
+    let keys = account.api_keys.iter().map(|(id, key)| {
+        let (method, connected) = match key {
+            Secret::Stored { stored: name } => (
+                "token",
+                stored.iter().any(|listed| {
+                    listed.name == *name && origin.as_ref().is_ok_and(|o| listed.origin == *o)
+                }),
+            ),
+            key @ Secret::File { .. } => ("file", key.resolve().is_ok()),
+            key @ Secret::Env { .. } => ("env", key.resolve().is_ok()),
+        };
+        ModelProviderView {
+            id: id.clone(),
+            method,
+            connected,
+        }
+    });
+    let signed = crate::opencode::signed_in(data, &account.name);
+    let sign_ins = account.sign_in.iter().map(|id| ModelProviderView {
+        id: id.clone(),
+        method: "device",
+        connected: signed.contains(id),
+    });
+    keys.chain(sign_ins).collect()
 }
 
 #[derive(Deserialize)]
@@ -429,11 +503,19 @@ async fn remove_account(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Deletes the token of an account that left the file: Codex's and Antigravity's credential
-/// file, or Claude's stored secret that no other account reads. A token in a file or a variable
-/// is the owner's.
+/// Deletes the sign-in of an account that left the file: Codex's and Antigravity's credential
+/// file, OpenCode's sign-ins, and each stored token or API key that no other account reads. A
+/// token in a file or a variable is the owner's.
 async fn forget_sign_in(web: &Web, account: &Account) -> anyhow::Result<()> {
     let data = &web.settings.config.data.dir;
+    if account.provider == Provider::OPENCODE.id {
+        crate::opencode::forget_sign_ins(data, &account.name)?;
+        let origin = fronde_hub::origin::Origin::parse(fronde_hub::opencode::ORIGIN)?.to_string();
+        for key in account.api_keys.values() {
+            forget_stored(web, key, &origin).await?;
+        }
+        return Ok(());
+    }
     let credential = match account.provider.as_str() {
         id if id == Provider::CODEX.id => {
             // Only through real directories: the account's agents write its home, and could
@@ -475,18 +557,29 @@ async fn forget_sign_in(web: &Web, account: &Account) -> anyhow::Result<()> {
         }
         return Ok(());
     }
-    let Some(Secret::Stored { stored }) = &account.token else {
+    match &account.token {
+        Some(token) => forget_stored(web, token, &crate::claude_origin()?).await,
+        None => Ok(()),
+    }
+}
+
+/// Removes the secret `secret` names, stored for `origin`, unless another account reads it.
+async fn forget_stored(web: &Web, secret: &Secret, origin: &str) -> anyhow::Result<()> {
+    let Secret::Stored { stored } = secret else {
         return Ok(());
     };
-    let shared = web.settings.current().0.accounts().iter().any(
-        |other| matches!(&other.token, Some(Secret::Stored { stored: name }) if name == stored),
-    );
-    let claude = crate::claude_origin()?;
+    let shared = web.settings.current().0.accounts().iter().any(|other| {
+        other
+            .token
+            .iter()
+            .chain(other.api_keys.values())
+            .any(|secret| matches!(secret, Secret::Stored { stored: name } if name == stored))
+    });
     let listed = secrets::list(&web.database, secrets::SOURCES).await?;
     if !shared
         && listed
             .iter()
-            .any(|s| s.name == *stored && s.origin == claude)
+            .any(|s| s.name == *stored && s.origin == origin)
     {
         secrets::remove(&web.database, secrets::SOURCES, stored).await?;
     }
@@ -504,6 +597,55 @@ async fn start_sign_in(
         .into_iter()
         .find(|p| p.id == account.provider && p.id != Provider::CLAUDE.id)
         .ok_or_else(|| refused("Un compte Claude se connecte avec son jeton."))?;
+    if provider.id == Provider::OPENCODE.id {
+        return Err(refused(
+            "Un compte OpenCode connecte chacun de ses fournisseurs de modèles à part.",
+        ));
+    }
+    begin_sign_in(settings, name.clone(), provider, || {
+        settings.logins.login(provider, &name)
+    })
+}
+
+/// Adds OpenCode's sign-in of a model provider to the account, if it is not there yet, and
+/// starts it.
+async fn start_provider_sign_in(
+    State(web): State<Arc<Web>>,
+    Path((name, id)): Path<(String, String)>,
+) -> Result<StatusCode, Failure> {
+    let settings = &web.settings;
+    {
+        let _writes = settings.writes.lock().await;
+        let (path, base) = settings.file()?;
+        config_edit::connect_model_provider(
+            path,
+            base,
+            &name,
+            &id,
+            None,
+            config_edit::write_atomic,
+        )?;
+    }
+    begin_sign_in(settings, name.clone(), &Provider::OPENCODE, || {
+        let logins = &settings.logins;
+        crate::opencode::device_login(
+            &logins.data,
+            &name,
+            &id,
+            logins.path.as_deref(),
+            &logins.env,
+        )
+        .map(Login::Device)
+    })
+}
+
+/// Runs `login` of the account `name` unless one of it runs already, and shows it in the page.
+fn begin_sign_in(
+    settings: &Settings,
+    name: String,
+    provider: &'static Provider,
+    login: impl FnOnce() -> anyhow::Result<Login>,
+) -> Result<StatusCode, Failure> {
     let mut sign_ins = lock(&settings.sign_ins);
     if sign_ins
         .get(&name)
@@ -511,7 +653,7 @@ async fn start_sign_in(
     {
         return Ok(StatusCode::NO_CONTENT);
     }
-    let login = settings.logins.login(provider, &name).map_err(|error| {
+    let login = login().map_err(|error| {
         if error.is::<LoginBusy>() {
             refused("Une autre connexion de ce compte est en cours : termine-la, puis réessaie.")
         } else {
@@ -536,6 +678,7 @@ async fn start_sign_in(
         data: settings.logins.data.clone(),
         path: settings.logins.path.clone(),
         env: settings.logins.env.clone(),
+        opencode: settings.logins.opencode.clone(),
     };
     let task = tokio::spawn(run_sign_in(
         login,
@@ -659,6 +802,72 @@ async fn send_code(
 #[serde(deny_unknown_fields)]
 struct Token {
     token: Zeroizing<String>,
+}
+
+/// Stores the API key of a model provider of an OpenCode account, sealed for OpenCode, and
+/// names it in the account.
+async fn set_key(
+    State(web): State<Arc<Web>>,
+    Path((name, id)): Path<(String, String)>,
+    bytes: Bytes,
+) -> Result<StatusCode, Failure> {
+    let sent: Token = body(&bytes)?;
+    let value = pasted(&sent.token, "la clé d'API")?;
+    let value = crate::opencode_key_value(value).map_err(|_| {
+        refused(
+            "C'est le jeton d'un abonnement Claude : il va dans un compte Claude, pas dans \
+             OpenCode. Colle une clé d'API.",
+        )
+    })?;
+    if !fronde_hub::opencode::is_model_provider(&id) {
+        return Err(refused(
+            "L'identifiant d'un fournisseur de modèles est celui d'OpenCode, comme openrouter.",
+        ));
+    }
+    let settings = &web.settings;
+    let _writes = settings.writes.lock().await;
+    let (path, base) = settings.file()?;
+    let stored = match settings.account(&name)?.api_keys.get(&id) {
+        Some(Secret::Stored { stored }) => stored.clone(),
+        _ => format!("opencode_{name}_{id}"),
+    };
+    fronde_db::secrets::check_name(&stored).map_err(|_| {
+        refused(
+            "Ce nom de compte est trop long pour enregistrer sa clé : nomme la clé dans \
+             fronde.toml, avec api_keys.",
+        )
+    })?;
+    let origin = fronde_hub::origin::Origin::parse(fronde_hub::opencode::ORIGIN)?.to_string();
+    let taken = secrets::list(&web.database, secrets::SOURCES)
+        .await?
+        .into_iter()
+        .any(|secret| secret.name == stored && secret.origin != origin);
+    if taken {
+        return Err(refused(format!(
+            "Le secret « {stored} » est enregistré pour un autre service : change le nom dans \
+             fronde.toml."
+        )));
+    }
+    config_edit::connect_model_provider(
+        path,
+        base,
+        &name,
+        &id,
+        Some(&stored),
+        config_edit::write_atomic,
+    )?;
+    let backends = settings.config.master_key_backends()?;
+    secrets::store(
+        &web.database,
+        &backends,
+        secrets::SOURCES,
+        &stored,
+        &origin,
+        &value,
+    )
+    .await?;
+    tracing::info!("the settings page stored the key of {id} for the account {name}");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Stores the token `claude setup-token` printed, sealed for Claude's API.

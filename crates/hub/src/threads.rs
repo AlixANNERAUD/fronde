@@ -812,7 +812,7 @@ fn check_start(args: &StartArgs) -> Result<NewChild, String> {
         Some(provider) => {
             if check_provider(provider).is_err() {
                 return Err(format!(
-                    "provider: unknown provider {provider:?}; use claude or codex"
+                    "provider: unknown provider {provider:?}; use claude, codex or opencode"
                 ));
             }
             Some(provider.to_owned())

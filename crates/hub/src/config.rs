@@ -1,5 +1,6 @@
 //! Configuration: one strict TOML file, secrets referenced by file or environment variable.
 
+use crate::opencode;
 use crate::origin::{Locality, Origin};
 use anyhow::{Context, bail};
 use secrecy::SecretString;
@@ -112,7 +113,7 @@ impl Config {
         let accounts = self
             .accounts
             .values()
-            .filter_map(|account| account.oauth_token.as_ref());
+            .flat_map(|account| account.oauth_token.iter().chain(account.api_keys.values()));
         std::iter::once(&self.server.token)
             .chain(self.web.as_ref().and_then(|web| web.password.as_ref()))
             .chain(self.secrets.master_key.as_ref())
@@ -202,6 +203,8 @@ impl Config {
                             .count()
                             == 1,
                     token: account.oauth_token.clone(),
+                    api_keys: account.api_keys.clone(),
+                    sign_in: account.sign_in.clone(),
                     form: AccountForm::Declared,
                 })
                 .collect();
@@ -221,6 +224,8 @@ impl Config {
             provider: "claude".to_owned(),
             default: true,
             token,
+            api_keys: BTreeMap::new(),
+            sign_in: Vec::new(),
             form,
         }]
     }
@@ -311,6 +316,14 @@ pub struct AccountConfig {
     /// The token `claude setup-token` printed; a stored one is stored for [`CLAUDE_ORIGIN`].
     /// Required for Claude. Codex and Antigravity use `fronde account login`.
     pub oauth_token: Option<Secret>,
+    /// OpenCode only: the API key of each model provider, by OpenCode's id; a stored one is
+    /// stored for [`crate::opencode::ORIGIN`].
+    #[serde(default)]
+    pub api_keys: BTreeMap<String, Secret>,
+    /// OpenCode only: the model providers that OpenCode signs in itself
+    /// ([`crate::opencode::SIGN_INS`]).
+    #[serde(default)]
+    pub sign_in: Vec<String>,
 }
 
 /// The name of the one account the legacy form stands for.
@@ -331,6 +344,9 @@ pub struct Account {
     pub default: bool,
     /// Where its token comes from. Codex and Antigravity keep credentials in account files.
     pub token: Option<Secret>,
+    /// An OpenCode account's API keys and sign-ins.
+    pub api_keys: BTreeMap<String, Secret>,
+    pub sign_in: Vec<String>,
     /// Which part of the file it was read from.
     pub form: AccountForm,
 }
@@ -365,6 +381,7 @@ pub fn sign_in_vars(provider: &str) -> &'static [&'static str] {
             "GOOGLE_API_KEY",
             "GOOGLE_APPLICATION_CREDENTIALS",
         ],
+        // OpenCode's keys come from its account only: `enabled_providers` in its configuration.
         _ => &[],
     }
 }
@@ -399,6 +416,7 @@ pub fn sign_in_prefixes(provider: &str) -> &'static [&'static str] {
             "MODEL_PROVIDER",
             "APP_SERVER_LOGS",
         ],
+        "opencode" => &["OPENCODE_"],
         _ => &[],
     }
 }
@@ -987,14 +1005,14 @@ fn tasks_limit<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D:
 pub const CLAUDE_ORIGIN: &str = "https://api.anthropic.com";
 
 /// The providers a thread may run on. `[agent]` holds their shared settings and Claude's command.
-pub const PROVIDERS: [&str; 3] = ["claude", "codex", "agy"];
+pub const PROVIDERS: [&str; 4] = ["claude", "codex", "agy", opencode::PROVIDER];
 
 /// Checks that a thread may run on `provider`: one of [`PROVIDERS`].
 pub fn check_provider(provider: &str) -> anyhow::Result<()> {
     if PROVIDERS.contains(&provider) {
         return Ok(());
     }
-    bail!("unknown provider {provider:?}; use claude, codex or agy");
+    bail!("unknown provider {provider:?}; use claude, codex, agy or opencode");
 }
 
 /// Whether work can start on `provider` without an owner message.
@@ -1513,7 +1531,11 @@ fn parse(text: &str, base: &Path, name: &str) -> anyhow::Result<Config> {
         }
     }
     for account in config.accounts.values_mut() {
-        if let Some(token) = &mut account.oauth_token {
+        for token in account
+            .oauth_token
+            .iter_mut()
+            .chain(account.api_keys.values_mut())
+        {
             token.anchor(base);
         }
     }
@@ -1639,6 +1661,13 @@ fn check_shared_secrets(config: &Config) -> anyhow::Result<()> {
                 true,
             ));
         }
+        for (id, key) in &account.api_keys {
+            named.push((
+                format!("[accounts.{name}] api_keys.{id}"),
+                key.clone(),
+                true,
+            ));
+        }
     }
     if let Some(file) = &config.secrets.master_key_file {
         named.push((
@@ -1754,12 +1783,13 @@ fn check_team(team: &fronde_protocol::team::TeamPolicy) -> anyhow::Result<()> {
             if choice.provider == "agy" {
                 bail!(
                     "[threads.team] {name}: agy runs only on turns the owner starts, never on a \
-                     delegated task; set provider to claude or codex"
+                     delegated task; set provider to claude, codex or opencode"
                 );
             }
             if !PROVIDERS.contains(&choice.provider.as_str()) {
                 bail!(
-                    "[threads.team] {name}: unknown provider {:?}; set provider to claude or codex",
+                    "[threads.team] {name}: unknown provider {:?}; set provider to claude, codex or \
+                     opencode",
                     choice.provider
                 );
             }
@@ -1789,6 +1819,18 @@ fn check_accounts(config: &Config) -> anyhow::Result<()> {
         }
         check_provider(&account.provider)
             .with_context(|| format!("[accounts.{name}] provider = {:?}", account.provider))?;
+        if account.provider != opencode::PROVIDER
+            && (!account.api_keys.is_empty() || !account.sign_in.is_empty())
+        {
+            bail!(
+                "[accounts.{name}]: api_keys and sign_in are for opencode accounts only; remove \
+                 them"
+            );
+        }
+        if account.provider == opencode::PROVIDER {
+            check_opencode_account(name, account)?;
+            continue;
+        }
         if account.provider != LEGACY_PROVIDER {
             if account.oauth_token.is_some() {
                 bail!(
@@ -1811,6 +1853,46 @@ fn check_accounts(config: &Config) -> anyhow::Result<()> {
         }
     }
     check_defaults(config)
+}
+
+/// An OpenCode account's model providers: each connected one way, and no Claude subscription.
+fn check_opencode_account(name: &str, account: &AccountConfig) -> anyhow::Result<()> {
+    if account.oauth_token.is_some() {
+        bail!(
+            "[accounts.{name}] takes no oauth_token for opencode: a Claude subscription goes \
+             through a claude account; for an API key, set api_keys.<model provider>"
+        );
+    }
+    for (id, key) in &account.api_keys {
+        if !opencode::is_model_provider(id) {
+            bail!(
+                "[accounts.{name}] api_keys.{id:?}: use the model provider's id as OpenCode lists \
+                 it, such as openrouter"
+            );
+        }
+        if let Secret::Stored { stored } = key {
+            fronde_db::secrets::check_name(stored)
+                .with_context(|| format!("[accounts.{name}] api_keys.{id}"))?;
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for id in &account.sign_in {
+        if opencode::sign_in(id).is_none() {
+            let offered: Vec<&str> = opencode::SIGN_INS.iter().map(|method| method.id).collect();
+            bail!(
+                "[accounts.{name}] sign_in {id:?}: Fronde offers {}; connect another model \
+                 provider with api_keys.{id}. A Claude subscription goes through a claude account",
+                offered.join(", ")
+            );
+        }
+        if !seen.insert(id) {
+            bail!("[accounts.{name}] sign_in lists {id} twice");
+        }
+        if account.api_keys.contains_key(id) {
+            bail!("[accounts.{name}] connects {id} twice: keep either sign_in or api_keys.{id}");
+        }
+    }
+    Ok(())
 }
 
 /// A provider with several accounts has exactly one default: Fronde never picks which

@@ -619,7 +619,7 @@ impl std::fmt::Display for Delegation {
             Self::TeamFollowUp => write!(f, "This thread records a team follow-up. Send the message to the original task thread."),
             Self::OwnerOnly { provider } => write!(
                 f,
-                "{provider} only runs turns started by the owner. Set provider to claude or codex, or do the task yourself."
+                "{provider} only runs turns started by the owner. Set provider to claude, codex or opencode, or do the task yourself."
             ),
             Self::NoSuchThread => f.write_str(
                 "no such thread among the sub-agents you started; threads_list shows them",

@@ -139,6 +139,7 @@ mod tests {
                 hub_url: "http://127.0.0.1:1/mcp".into(),
                 hub_token: SecretString::from(String::new()),
                 oauth_token: None,
+                secret_env: Vec::new(),
                 system_prompt: String::new(),
                 usage: Some(usage.clone()),
                 account: Some("subscription".into()),
