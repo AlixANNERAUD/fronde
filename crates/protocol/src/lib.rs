@@ -123,6 +123,8 @@ pub enum Event {
     Notice {
         text: String,
     },
+    /// A document that a thread published, in a log of an earlier version: kept so that old logs
+    /// replay, never written any more.
     Report {
         id: String,
         title: String,
@@ -254,6 +256,45 @@ pub const INLINE_IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif
 
 /// The most files one message carries.
 pub const MAX_ATTACHMENTS: usize = 10;
+
+/// What an entry of a thread's working folder is. `Link` is a symbolic link or a file with more
+/// than one name (a hard link): the interface shows it and does not open it. `Other` is a FIFO,
+/// a socket, a device or a name that is not UTF-8.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum FileKind {
+    Folder,
+    File,
+    Link,
+    Other,
+}
+
+/// One entry of a folder, as `GET /ws/files/<thread>` lists it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct FileEntry {
+    pub name: String,
+    pub kind: FileKind,
+    /// In bytes; 0 for what is not a file.
+    pub size: u64,
+    pub modified: Option<DateTime<Utc>>,
+}
+
+/// A folder of a thread's working folder: folders first, then by name.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct FolderListing {
+    /// The path of the thread's working folder on the node, to read an absolute path that a
+    /// message names.
+    pub root: String,
+    pub entries: Vec<FileEntry>,
+    /// The folder holds more entries than the node lists.
+    pub truncated: bool,
+}
+
+/// The largest file that the interface shows. A larger one is a download.
+pub const MAX_VIEWED_SIZE: u64 = 10 * 1024 * 1024;
 
 /// A numbered, timestamped event of the conversation log.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]

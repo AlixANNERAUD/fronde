@@ -11,7 +11,7 @@ and, separately, a key file.
 | `memory/MEMORY.md` | Facts, preferences and decisions, capped by `memory_limit`. |
 | `memory/journal/YYYY-MM-DD.md` | One file a day, one timed line per entry, append-only. |
 | `memory/.git` | The memory's history, when `[memory] git = true`. |
-| `fronde.db` | The database: one SQLite file, created at the first start and updated to the running version's schema at each start, all of an update or none of it. It holds the conversations, one thread each (see below), the component approvals you gave (see [Configuration](configuration.md#kind--component)), the secrets you stored, encrypted (see [Store a secret](../how-to/store-a-secret.md)), the requests agents made to you, with who answered what and when (see [Requests and cards](../explanation/requests.md)), the memory's search index, rebuilt from the memory files at each start, and small values in a key-value table: the list of published reports (`reports`), each provider's model list (`provider/<id>`, `models`), the node's identifier for its links (`central`, `node_id`: a UUID made by the first `fronde link` or pairing), and each account's latest usage reading (`account/<name>`, `usage`: the subscription's windows, see [Usage and quotas](../explanation/subscriptions.md#usage-and-quotas); a reading an earlier version kept under `provider/<name>` is moved there at start, the later of the two kept when both exist, and removed when no account has that name), kept across restarts. Expired entries are deleted at start and every hour. |
+| `fronde.db` | The database: one SQLite file, created at the first start and updated to the running version's schema at each start, all of an update or none of it. It holds the conversations, one thread each (see below), the component approvals you gave (see [Configuration](configuration.md#kind--component)), the secrets you stored, encrypted (see [Store a secret](../how-to/store-a-secret.md)), the requests agents made to you, with who answered what and when (see [Requests and cards](../explanation/requests.md)), the memory's search index, rebuilt from the memory files at each start, and small values in a key-value table: each provider's model list (`provider/<id>`, `models`), the node's identifier for its links (`central`, `node_id`: a UUID made by the first `fronde link` or pairing), and each account's latest usage reading (`account/<name>`, `usage`: the subscription's windows, see [Usage and quotas](../explanation/subscriptions.md#usage-and-quotas); a reading an earlier version kept under `provider/<name>` is moved there at start, the later of the two kept when both exist, and removed when no account has that name), kept across restarts. Expired entries are deleted at start and every hour. |
 | `fronde.db-wal`, `fronde.db-shm` | SQLite's write-ahead log and its index, beside the database while Fronde runs (`fronde check` does not create them when Fronde is not running). The log holds the latest changes: never delete `fronde.db` without it, and see below for backups. |
 | `master.key` | Only from an earlier version, which kept the master key here. Fronde moves it to its place beside the configuration (or to `[secrets] master_key`) at the next start or `fronde secret` command, and logs it. If both places hold a key and they differ, Fronde refuses to start: keep the one that opens the stored secrets (`fronde check` says) and move the other away. |
 | `fronde.lock` | Locked by `fronde serve` while it runs, and by `fronde secret rotate-key` and `move-key`, so that none of them runs beside another on this data directory; it holds the process id and command of the last one. The system releases the lock when the process ends, crash included; deleting the file while nothing runs is harmless. |
@@ -33,7 +33,7 @@ and, separately, a key file.
 | `accounts/<name>/gemini/` | The Antigravity account's private Gemini directory. It holds sessions, settings and `config/skills/`. Antigravity stores the credential at `antigravity-cli/antigravity-oauth-token`. Fronde checks for the file and does not read it. |
 | `accounts/<name>/antigravity-sign-in-*/` | A private staging directory for one Antigravity sign-in. Fronde removes it when sign-in ends, or removes stale directories from a crashed sign-in when the next sign-in starts. |
 | `threads/<id>.old-<time>/` | A thread directory a new thread found already there (from a database restored from a backup, or made anew), moved aside so that the new thread starts clean. Fronde never reads it: keep it or delete it. |
-| `reports/<id>.md` | Published Markdown reports. The list of reports is in `fronde.db` (`reports` in the key-value table); Fronde does not serve a file that has no entry there. |
+| `reports/<id>.md` | Only from an earlier version: the Markdown reports that agents published. Fronde does not read, serve or delete them. Their titles are in the conversations, and their list is in `fronde.db` (`reports` in the key-value table). |
 
 Earlier versions kept the memory's search index in `index.sqlite`: Fronde deletes it at start.
 
@@ -69,11 +69,10 @@ Its previous threads and their logs remain.
 To start a new conversation, stop Fronde, delete `fronde.db`, `fronde.db-wal` and `fronde.db-shm`,
 and start it again. This also drops the memory's search index, rebuilt at the start, signs every
 browser out, forgets the component approvals stored there (hashes in the configuration stay),
-drops the list of published reports, the schedules and
-the stored secrets: set them again afterwards (the master key can stay). Deleting
-`fronde.db` leaves the `reports/<id>.md` files on disk as orphans; Fronde neither reads nor
-deletes them. To remove them, delete the `reports/` directory while Fronde is stopped
-(`rm -rf reports`). Fronde deletes the files of `attachments/` that the new database does not
+drops the schedules and
+the stored secrets: set them again afterwards (the master key can stay). A `reports/`
+directory that an earlier version made stays on disk. To remove it, delete it while Fronde is
+stopped (`rm -rf reports`). Fronde deletes the files of `attachments/` that the new database does not
 name once they are 24 hours old. To remove the main thread's linked files, also delete
 `agent-attachments/`. A command that starts a new conversation without touching the rest is planned.
 

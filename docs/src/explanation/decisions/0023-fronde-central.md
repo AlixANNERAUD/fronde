@@ -53,7 +53,7 @@ HTTP/2 server:
 We chose this transport over the frame protocol for these reasons:
 
 - HTTP/2 already has streams, flow control and pings. No frame type is new code.
-- The node router answers relayed requests without a change, so files, reports and the browser
+- The node router answers relayed requests without a change, so the chat, files and the browser
   extension's socket need no new frame type.
 - Each node serves its own interface files. The central has no interface files, so the
   interface and the node always have the same version.

@@ -1,17 +1,72 @@
-// Markdown that an agent wrote: chat messages and reports. Raw HTML is dropped.
+// Markdown that an agent wrote: chat messages and the files of its working folder. Raw HTML is
+// dropped.
 
 import type { Element, ElementContent } from "hast";
-import { createContext, memo, useContext, useEffect, useState } from "react";
+import { createContext, memo, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { fileUrl } from "../model/folder";
 import { imageHost, linkTarget, mayHaveMath } from "../model/markdown";
+import { hrefPath, looksLikeFile, withoutLine, workPath } from "../model/paths";
 import { CodeBlock } from "./CodeBlock";
+import { FilesContext } from "./FilesContext";
 import { cn } from "./primitives";
 
 const OUTSIDE = { target: "_blank", rel: "noopener noreferrer" };
 
-/** An image in a link must not make a link of its own. */
+/** An image or inline code in a link must not make a link of its own. */
 const InLink = createContext(false);
+
+/** The directory that relative paths start from, in the working folder. */
+const Base = createContext("");
+
+const noSubscription = () => () => {};
+
+/** The file of the working folder that `candidate` names, once the node says it exists. */
+function useFile(candidate: string | undefined): { path: string; open: () => void } | undefined {
+  const files = useContext(FilesContext);
+  const base = useContext(Base);
+  const version = useSyncExternalStore(
+    files?.folder.subscribe ?? noSubscription,
+    () => files?.folder.version ?? 0,
+  );
+  const [found, setFound] = useState<{ candidate: string; path: string }>();
+  useEffect(() => {
+    if (!files || candidate === undefined) return;
+    let current = true;
+    void files.folder.find(candidate, base).then((path) => {
+      if (current) setFound(path === undefined ? undefined : { candidate, path });
+    });
+    return () => {
+      current = false;
+    };
+  }, [files, candidate, base, version]);
+  if (!files || found === undefined || found.candidate !== candidate) return undefined;
+  return { path: found.path, open: () => files.open(found.path) };
+}
+
+function FileButton({ file, children }: { file: { path: string; open: () => void }; children: ReactNode }) {
+  return (
+    <button type="button" className="markdown-file" title={file.path} onClick={file.open}>
+      <InLink value>{children}</InLink>
+    </button>
+  );
+}
+
+/** A link that is no web address: the file it names, else its text only. */
+function PathLink({ href, children }: { href: string | undefined; children: ReactNode }) {
+  const file = useFile(href ? hrefPath(href) : undefined);
+  return file ? <FileButton file={file}>{children}</FileButton> : children;
+}
+
+/** Inline code that is exactly a file's path opens it. */
+function InlineCode({ text, children }: { text: string; children: ReactNode }) {
+  const inLink = useContext(InLink);
+  const path = withoutLine(text);
+  const file = useFile(!inLink && looksLikeFile(path) ? path : undefined);
+  const code = <code>{children}</code>;
+  return file ? <FileButton file={file}>{code}</FileButton> : code;
+}
 
 function textOf(node: ElementContent | undefined): string {
   if (!node) return "";
@@ -53,7 +108,7 @@ function ImageLink({ src, alt }: { src?: string | Blob; alt?: string }) {
 const SHARED: Components = {
   a: ({ node, href, children }) => {
     const target = linkTarget(href, textOf(node));
-    if (!target) return children;
+    if (!target) return <PathLink href={href}>{children}</PathLink>;
     return (
       <>
         <a href={href} title={href} {...OUTSIDE}>
@@ -68,6 +123,9 @@ const SHARED: Components = {
       </>
     );
   },
+  // A fenced block is `pre`'s: it reads the node, and never shows this element.
+  code: ({ node, children, className }) =>
+    className ? <code className={className}>{children}</code> : <InlineCode text={textOf(node)}>{children}</InlineCode>,
   pre: Fence,
   table: ({ children }) => (
     <div className="markdown-table">
@@ -78,15 +136,20 @@ const SHARED: Components = {
 
 const CHAT: Components = { ...SHARED, img: ImageLink };
 
-const REPORT: Components = {
-  ...SHARED,
-  img: ({ src, alt, title }) =>
-    typeof src === "string" && src.startsWith("https://") ? (
-      <img src={src} alt={alt} title={title} loading="lazy" referrerPolicy="no-referrer" />
-    ) : (
-      <span>{alt}</span>
-    ),
-};
+/** An image of the working folder loads through the node; any other is a link, as in the chat. */
+function LocalImage({ src, alt }: { src?: string | Blob; alt?: string }) {
+  const files = useContext(FilesContext);
+  const base = useContext(Base);
+  const address = typeof src === "string" ? src : undefined;
+  if (!files || address === undefined || imageHost(address) !== undefined) {
+    return <ImageLink src={address} alt={alt} />;
+  }
+  const named = hrefPath(address);
+  const path = named === undefined ? undefined : workPath(named, files.folder.root, base);
+  return path === undefined ? alt : <img src={fileUrl(files.folder.thread, path)} alt={alt} loading="lazy" />;
+}
+
+const FILE: Components = { ...SHARED, img: LocalImage };
 
 const PLUGINS = [remarkGfm];
 
@@ -116,19 +179,25 @@ function useMath(needed: boolean): Math | undefined {
   return needed ? loaded : undefined;
 }
 
-/** Memoized: only the message that is arriving is parsed again. */
-export const Markdown = memo(function Markdown({ text, report = false }: { text: string; report?: boolean }) {
+/**
+ * `base` is set for a file of the working folder: the directory its relative paths start from.
+ * Memoized: only the message that is arriving is parsed again.
+ */
+export const Markdown = memo(function Markdown({ text, base }: { text: string; base?: string }) {
+  const file = base !== undefined;
   const plugins = useMath(mayHaveMath(text));
   return (
-    <div className={cn("markdown wrap-break-word", !report && "markdown-chat")}>
-      <ReactMarkdown
-        skipHtml
-        remarkPlugins={plugins?.remarkPlugins ?? PLUGINS}
-        rehypePlugins={plugins?.rehypePlugins}
-        components={report ? REPORT : CHAT}
-      >
-        {text}
-      </ReactMarkdown>
+    <div className={cn("markdown wrap-break-word", !file && "markdown-chat")}>
+      <Base value={base ?? ""}>
+        <ReactMarkdown
+          skipHtml
+          remarkPlugins={plugins?.remarkPlugins ?? PLUGINS}
+          rehypePlugins={plugins?.rehypePlugins}
+          components={file ? FILE : CHAT}
+        >
+          {text}
+        </ReactMarkdown>
+      </Base>
     </div>
   );
 });

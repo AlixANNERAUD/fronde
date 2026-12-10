@@ -6,6 +6,10 @@ import { defineConfig } from "vitest/config";
 // The server of `mise run dev`.
 const NODE = "http://127.0.0.1:8484";
 
+// The file viewer's editor, its languages and its CSV parser. The page loads them when a file
+// needs them, so the service worker does not fetch them all in advance.
+const VIEWER = /node_modules\/(@codemirror|@lezer|papaparse)\/|components\/files\/(CodeViewer|CsvTable)/;
+
 export default defineConfig({
   plugins: [
     react(),
@@ -37,16 +41,25 @@ export default defineConfig({
       workbox: {
         // The page's own files, so that it opens at once; the conversation comes over `/ws`.
         globPatterns: ["**/*.{js,css,html,svg,png}"],
+        globIgnores: ["assets/viewer/**"],
         // Drop the cached files of earlier builds.
         cleanupOutdatedCaches: true,
         dontCacheBustURLsMatching: /^assets\//,
         navigateFallback: "index.html",
         // Only the pages the node serves with it: anything else goes to the node. `/sign-in`
         // goes there too: a central answers it when the session ended.
-        navigateFallbackAllowlist: [/^\/(?:threads|new|t\/\d+|connections|settings|documents(?:\/[0-9a-f]{32})?)?(?:\?.*)?$/],
+        navigateFallbackAllowlist: [/^\/(?:threads|new|t\/\d+|connections|settings)?(?:\?.*)?$/],
       },
     }),
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        chunkFileNames: (chunk) =>
+          chunk.moduleIds.some((id) => VIEWER.test(id)) ? "assets/viewer/[name]-[hash].js" : "assets/[name]-[hash].js",
+      },
+    },
+  },
   server: {
     host: "127.0.0.1",
     port: 5173,

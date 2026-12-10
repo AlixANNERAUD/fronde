@@ -643,7 +643,7 @@ async fn thread_home_refreshes_at_agent_start() {
     }
     assert!(
         installed.contains(
-            "To give the person a document, write a Markdown file and run `fronde report <file> --title <title>`; it appears in the chat and in Documents."
+            "The person can open any file in your working directory from the chat. To give them a document or another result, write it as a file there and name its path in your reply, relative to that directory, in backticks."
         ),
         "{installed}"
     );
@@ -3800,159 +3800,231 @@ async fn behind_https_only_https_pages_are_same_origin() {
         .unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test]
-async fn report_publishes_to_the_thread_and_requires_sign_in_to_read() {
+async fn the_owner_browses_a_thread_folder_and_nothing_else() {
+    use std::os::unix::fs::symlink;
+
     let dir = tempfile::tempdir().unwrap();
-    let gate = Arc::new(Notify::new());
-    let paused = Arc::new(tokio::sync::Semaphore::new(0));
-    let (connector, seen) = fake_connector_with(FakeScript {
-        updates: vec![
-            text_chunk("Je prépare le rapport."),
-            text_chunk(" Il est prêt."),
-        ],
-        pause: Some((1, gate.clone())),
-        paused: Some(paused.clone()),
-        ..FakeScript::default()
-    });
-    let config = config(dir.path(), true);
-    let addr = start_with(config.clone(), connector, &site(dir.path())).await;
-    let cookie = sign_in(addr).await;
-    let mut socket = open_chat(addr, &cookie).await;
-    hello(&mut socket, 0, None).await;
+    let (address, _) = start(dir.path()).await;
+    let cookie = sign_in(address).await;
+    let data = dir.path().join("data");
+    let work = data.join("agent");
+    std::fs::create_dir_all(work.join("notes")).unwrap();
+    std::fs::write(work.join("notes/été & co.md"), "# Bonjour\n").unwrap();
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    std::fs::write(work.join("chart.txt"), png).unwrap();
+    std::fs::write(work.join("page.html"), "<script>x()</script>").unwrap();
+    std::fs::write(work.join("drawing.svg"), "<svg onload=\"x()\"/>").unwrap();
+    std::fs::write(work.join("doc.pdf"), "%PDF-1.7").unwrap();
+    std::fs::write(work.join("data.bin"), [0, 1, 2]).unwrap();
+    std::fs::write(work.join("empty"), "").unwrap();
 
-    let response = client()
-        .post(format!("http://{addr}/auth/reports/publish"))
-        .bearer_auth(TOKEN)
-        .json(&serde_json::json!({"title": "Budget", "markdown": "October"}))
-        .send()
-        .await
+    // Outside the folder, and every way to reach it from inside.
+    let outside = dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("secret"), "secret").unwrap();
+    symlink(outside.join("secret"), work.join("link")).unwrap();
+    symlink(&outside, work.join("linked")).unwrap();
+    symlink("../../token", work.join("notes/up")).unwrap();
+    symlink("chart.txt", work.join("alias")).unwrap();
+    symlink("notes", work.join("inside")).unwrap();
+    symlink(".", work.join("loop")).unwrap();
+    symlink("self", work.join("self")).unwrap();
+    std::fs::hard_link(outside.join("secret"), work.join("hard")).unwrap();
+    let fifo = std::process::Command::new("mkfifo")
+        .arg(work.join("pipe"))
+        .status()
         .unwrap();
-    assert_eq!(response.status(), 403);
+    assert!(fifo.success());
 
-    say(
-        &mut socket,
-        ClientMsg::Send {
-            text: "Mon budget".into(),
-            thread: None,
-            attachments: Vec::new(),
-        },
+    let url = |thread: i64, raw: bool, path: &str| {
+        let path = percent_encoding::utf8_percent_encode(path, percent_encoding::NON_ALPHANUMERIC);
+        let raw = if raw { "/raw" } else { "" };
+        format!("/ws/files/{thread}{raw}?path={path}")
+    };
+
+    let listing = get(address, "/ws/files/1", Some(&cookie)).await;
+    assert_eq!(listing.status(), 200);
+    assert_eq!(listing.headers()[CACHE_CONTROL], "no-store");
+    let listing: fronde_protocol::FolderListing = listing.json().await.unwrap();
+    assert_eq!(
+        listing.root,
+        work.canonicalize().unwrap().display().to_string()
+    );
+    assert!(!listing.truncated);
+    use fronde_protocol::FileKind::{File, Folder, Link, Other};
+    let kinds: Vec<_> = listing
+        .entries
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.kind, entry.size))
+        .collect();
+    // A link shows as what it leads to inside the folder, and as a link otherwise.
+    assert_eq!(
+        kinds,
+        [
+            ("inside", Folder, 0),
+            ("loop", Folder, 0),
+            ("notes", Folder, 0),
+            ("alias", File, png.len() as u64),
+            ("chart.txt", File, png.len() as u64),
+            ("data.bin", File, 3),
+            ("doc.pdf", File, 8),
+            ("drawing.svg", File, 19),
+            ("empty", File, 0),
+            ("hard", Link, 0),
+            ("link", Link, 0),
+            ("linked", Link, 0),
+            ("page.html", File, 20),
+            ("pipe", Other, 0),
+            ("self", Link, 0),
+        ]
+    );
+    assert!(listing.entries.iter().any(|entry| entry.modified.is_some()));
+
+    let read = async |path: &str| get(address, &url(1, true, path), Some(&cookie)).await;
+    // The type comes from the bytes; HTML and SVG are text, never a page or a picture.
+    for (path, media_type, shown) in [
+        ("notes/été & co.md", "text/plain; charset=utf-8", "inline"),
+        ("chart.txt", "image/png", "inline"),
+        ("page.html", "text/plain; charset=utf-8", "inline"),
+        ("drawing.svg", "text/plain; charset=utf-8", "inline"),
+        ("empty", "text/plain; charset=utf-8", "inline"),
+        ("doc.pdf", "application/octet-stream", "attachment"),
+        ("data.bin", "application/octet-stream", "attachment"),
+    ] {
+        let file = read(path).await;
+        assert_eq!(file.status(), 200, "{path}");
+        let headers = file.headers();
+        assert_eq!(headers[CONTENT_TYPE], media_type, "{path}");
+        assert!(
+            headers["content-disposition"]
+                .to_str()
+                .unwrap()
+                .starts_with(&format!("{shown}; filename*=UTF-8''")),
+            "{path}"
+        );
+        assert_eq!(headers["x-content-type-options"], "nosniff", "{path}");
+        assert_eq!(
+            headers["content-security-policy"], "default-src 'none'; frame-ancestors 'none'",
+            "{path}"
+        );
+        assert_eq!(headers["cross-origin-resource-policy"], "same-origin");
+        assert_eq!(headers[CACHE_CONTROL], "no-store", "{path}");
+        assert_eq!(
+            file.bytes().await.unwrap(),
+            std::fs::read(work.join(path)).unwrap(),
+            "{path}"
+        );
+    }
+
+    for path in [
+        "..",
+        "../password",
+        "notes/../../password",
+        "/etc/passwd",
+        "notes//x",
+        "./empty",
+        "a\0b",
+    ] {
+        for raw in [false, true] {
+            let refused = get(address, &url(1, raw, path), Some(&cookie)).await;
+            assert_eq!(refused.status(), 400, "{path:?} {raw}");
+        }
+    }
+    // An encoded separator is a separator once, and a part of a name twice.
+    for (query, status) in [
+        ("..%2Fpassword", 400),
+        ("%2e%2e%2fpassword", 400),
+        ("%252e%252e%252fpassword", 404),
+        ("notes%5C..%5Cpassword", 404),
+    ] {
+        let path = format!("/ws/files/1/raw?path={query}");
+        let refused = get(address, &path, Some(&cookie)).await;
+        assert_eq!(refused.status(), status, "{query}");
+    }
+    // A link that leads outside, as the file or on the way to it; a hard link; a FIFO, which
+    // must not block.
+    for (path, status) in [
+        ("link", 403),
+        ("linked/secret", 403),
+        ("notes/up", 403),
+        ("hard", 403),
+        ("pipe", 403),
+        ("notes", 403),
+        ("self", 404),
+        ("missing", 404),
+        ("empty/below", 404),
+    ] {
+        for suffix in ["", "&download=1"] {
+            let refused = get(
+                address,
+                &format!("{}{suffix}", url(1, true, path)),
+                Some(&cookie),
+            )
+            .await;
+            assert_eq!(refused.status(), status, "{path}{suffix}");
+        }
+    }
+    for (path, status) in [
+        ("linked", 403),
+        ("self", 404),
+        ("empty", 404),
+        ("missing", 404),
+    ] {
+        let refused = get(address, &url(1, false, path), Some(&cookie)).await;
+        assert_eq!(refused.status(), status, "{path}");
+    }
+    // A link that stays inside the folder is followed.
+    assert_eq!(read("alias").await.bytes().await.unwrap(), &png[..]);
+    for path in ["inside/été & co.md", "loop/loop/notes/été & co.md"] {
+        assert_eq!(read(path).await.status(), 200, "{path}");
+    }
+
+    // A file too large to show is a download.
+    let large = std::fs::File::create(work.join("large.txt")).unwrap();
+    large.set_len(fronde_protocol::MAX_VIEWED_SIZE + 1).unwrap();
+    assert_eq!(read("large.txt").await.status(), 413);
+    let download = get(
+        address,
+        &format!("{}&download=1", url(1, true, "large.txt")),
+        Some(&cookie),
     )
     .await;
-    timeout(WAIT, paused.acquire())
-        .await
-        .unwrap()
-        .unwrap()
-        .forget();
+    assert_eq!(download.status(), 200);
+    assert_eq!(download.headers()[CONTENT_TYPE], "application/octet-stream");
     assert_eq!(
-        next_entry(&mut socket).await.event,
-        Event::User {
-            text: "Mon budget".into(),
-            by: None,
-            attachments: Vec::new(),
-        }
-    );
-    assert!(matches!(
-        next_entry(&mut socket).await.event,
-        Event::Assistant { .. }
-    ));
-    let spec = seen.lock().unwrap().clone().unwrap();
-    let token = secrecy::ExposeSecret::expose_secret(&spec.hub_token);
-    let markdown = "## Octobre\n\n| Montant |\n| --- |\n| 12 € |\n";
-    let file = dir.path().join("budget.md");
-    std::fs::write(&file, markdown).unwrap();
-    let output = timeout(
-        WAIT,
-        tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"))
-            .arg("report")
-            .arg(&file)
-            .args(["--title", "Budget"])
-            .env("FRONDE_URL", format!("http://{addr}"))
-            .env("FRONDE_HUB_TOKEN", token)
-            .output(),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let page = stdout.trim();
-    let id = page.strip_prefix("/documents/").unwrap();
-    assert_eq!(
-        next_entry(&mut socket).await.event,
-        Event::Report {
-            id: id.into(),
-            title: "Budget".into()
-        }
+        download.bytes().await.unwrap().len() as u64,
+        fronde_protocol::MAX_VIEWED_SIZE + 1
     );
 
-    let read = format!("/auth/reports/{id}");
-    for path in ["/documents", page, "/auth/reports", &read] {
-        assert_eq!(get(addr, path, None).await.status(), 303, "{path}");
-        assert_eq!(get(addr, path, Some(&cookie)).await.status(), 200, "{path}");
+    // The signed-in owner only, from Fronde's own pages.
+    for path in ["/ws/files/1".to_owned(), url(1, true, "empty")] {
+        assert_eq!(get(address, &path, None).await.status(), 401);
+        assert_eq!(get(address, &path, Some(FORGED)).await.status(), 401);
+        let foreign = client()
+            .get(format!("http://{address}{path}"))
+            .header(COOKIE, &cookie)
+            .header("origin", "http://evil.example")
+            .send();
+        assert_eq!(timeout(WAIT, foreign).await.unwrap().unwrap().status(), 403);
     }
-    let report = get(addr, &read, Some(&cookie)).await;
-    assert_eq!(report.headers()[CACHE_CONTROL], "no-store");
-    let report: serde_json::Value = report.json().await.unwrap();
-    assert_eq!(report["report"]["title"], "Budget");
-    assert_eq!(report["markdown"], markdown);
     assert_eq!(
-        std::fs::read_to_string(config.data.dir.join("reports").join(format!("{id}.md"))).unwrap(),
-        markdown
-    );
-    let catalogue: serde_json::Value = get(addr, "/auth/reports", Some(&cookie))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(catalogue[0]["id"], id);
-    assert_eq!(
-        get(addr, "/auth/reports/unknown", Some(&cookie))
-            .await
-            .status(),
+        get(address, "/ws/files/99", Some(&cookie)).await.status(),
         404
     );
 
-    gate.notify_one();
-    assert!(matches!(
-        next_entry(&mut socket).await.event,
-        Event::Assistant { .. }
-    ));
-    assert!(matches!(
-        next_entry(&mut socket).await.event,
-        Event::TurnEnded { .. }
-    ));
-    let response = client()
-        .post(format!("http://{addr}/auth/reports/publish"))
-        .bearer_auth(token)
-        .json(&serde_json::json!({"title": "Budget", "markdown": "October"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 403);
-
-    let unauthorized = timeout(
-        WAIT,
-        tokio::process::Command::new(env!("CARGO_BIN_EXE_fronde"))
-            .arg("report")
-            .arg(&file)
-            .args(["--title", "Budget"])
-            .env("FRONDE_URL", format!("http://{addr}"))
-            .env("FRONDE_HUB_TOKEN", "wrong-token")
-            .output(),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert!(!unauthorized.status.success());
-    let stderr = String::from_utf8_lossy(&unauthorized.stderr);
-    assert!(
-        stderr.contains("401") && stderr.contains("FRONDE_HUB_TOKEN"),
-        "{stderr}"
+    // A link in place of the folder itself leads nowhere.
+    std::fs::remove_dir_all(&work).unwrap();
+    let empty = get(address, "/ws/files/1", Some(&cookie)).await;
+    let empty: fronde_protocol::FolderListing = empty.json().await.unwrap();
+    assert!(empty.entries.is_empty());
+    symlink(&outside, &work).unwrap();
+    assert_eq!(
+        get(address, "/ws/files/1", Some(&cookie)).await.status(),
+        404
     );
+    assert_eq!(read("secret").await.status(), 404);
 }
 
 #[tokio::test]

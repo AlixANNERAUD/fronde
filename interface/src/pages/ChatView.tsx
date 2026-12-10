@@ -2,8 +2,10 @@
 // simple mode the home thread is the one conversation. Another thread is open only to answer its
 // cards, and the tool and sub-agent lines do not show.
 
-import { useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, FileText, Gear, KeyRound, LogOut, Menu, Plus } from "../components/icons";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FilesContext } from "../components/FilesContext";
+import { FilesTab } from "../components/files/FilesTab";
+import { ArrowLeft, Folder as FolderIcon, Gear, KeyRound, LogOut, Menu, Plus } from "../components/icons";
 import { Composer } from "../components/Composer";
 import { ModelPicker } from "../components/ModelPicker";
 import { QuoteButton } from "../components/Quotes";
@@ -11,11 +13,13 @@ import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Button, cn, Spinner } from "../components/primitives";
 import { Refusal } from "../components/Refusal";
 import { RowView, UserBubble } from "../components/Rows";
+import { SidePanel } from "../components/SidePanel";
 import { Renamer, ThreadMenu } from "../components/ThreadList";
 import { UsageMeter } from "../components/UsageMeter";
 import type { Chat } from "../model/chat";
 import { DraftFiles } from "../model/files";
 import { DraftQuotes } from "../model/quote";
+import { Folder } from "../model/folder";
 import { agentLabel, chosen, type Choice } from "../model/choice";
 import { trayCount, trayHeading, type Tray } from "../model/tray";
 import type { Usage } from "../model/usage";
@@ -40,6 +44,10 @@ export type Kept = {
   /** The quotes of each chat's draft. */
   quotes: Map<ThreadId | undefined, DraftQuotes>;
   scrolls: Map<ThreadId, number>;
+  /** The side panel's open tab, which stays from one conversation to the next. */
+  panel?: string;
+  /** The file that each conversation's panel shows. */
+  shown: Map<ThreadId, string>;
   /** What the new thread being written is to run on. */
   choice?: Choice;
 };
@@ -115,6 +123,39 @@ export function ChatView(props: Props) {
   const last = chat.rows.at(-1)?.item;
   const asked = last?.kind === "request" && last.outcome === null;
   const working = simple && chat.running && !asked;
+  const [folder] = useState(() => (id === undefined ? undefined : new Folder(id)));
+  const [panel, setPanel] = useState(kept.panel);
+  const [file, setFile] = useState(() => (id === undefined ? undefined : kept.shown.get(id)));
+  const openPanel = (tab: string | undefined) => {
+    kept.panel = tab;
+    setPanel(tab);
+  };
+  const showFile = (path: string | undefined) => {
+    if (id === undefined) return;
+    if (path === undefined) kept.shown.delete(id);
+    else kept.shown.set(id, path);
+    setFile(path);
+  };
+  const shownFiles = useMemo(
+    () =>
+      folder && {
+        folder,
+        open: (path: string) => {
+          kept.panel = "files";
+          kept.shown.set(folder.thread, path);
+          setPanel("files");
+          setFile(path);
+        },
+      },
+    [folder, kept],
+  );
+  // A turn that ends may have written files that its messages name.
+  const settled = useRef(chat.rows.length);
+  useEffect(() => {
+    if (chat.running || settled.current === chat.rows.length) return;
+    settled.current = chat.rows.length;
+    folder?.forget();
+  }, [chat.running, chat.rows.length, folder]);
   const view = useRef<HTMLDivElement>(null);
   // A thread opens where it was left.
   useLayoutEffect(() => {
@@ -123,179 +164,206 @@ export function ChatView(props: Props) {
   }, [id, kept]);
 
   return (
-    <div className="flex h-dvh min-w-0 flex-1 flex-col">
-      <header className="shrink-0 border-b pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex h-12 max-w-3xl items-center gap-1 px-4">
-          {developer && (
-            <PlaceLink
-              place={{ view: "list" }}
-              aria-label="Conversations"
-              className={cn(ICON_LINK, props.sidebar && "md:hidden")}
-            >
-              <Menu />
-            </PlaceLink>
-          )}
-          {aside && (
-            <PlaceLink place={HOME} aria-label="Retour à la conversation" className={ICON_LINK}>
-              <ArrowLeft />
-            </PlaceLink>
-          )}
-          {simple ? (
-            <h1 className="min-w-0 truncate font-semibold">{(aside && summary?.title) || "Fronde"}</h1>
-          ) : fresh ? (
-            <h1 className="min-w-0 truncate font-semibold">Nouvelle conversation</h1>
-          ) : !developer || !summary ? (
-            <span className="font-semibold">Fronde</span>
-          ) : renaming ? (
-            <Renamer
-              fieldId={`th-${summary.id}-title`}
-              id={summary.id}
-              title={summary.title}
-              open={open}
-              send={send}
-              onDone={() => setRenaming(false)}
-            />
-          ) : (
-            <>
-              <div className="min-w-0">
-                <h1 className="truncate font-semibold">{summary.title}</h1>
-                <p className="truncate text-xs text-muted-foreground">{agentLabel(props.providers, summary)}</p>
-              </div>
-              <ThreadMenu
-                prefix={`th-${summary.id}`}
+    <FilesContext value={shownFiles}>
+      <div className="flex h-dvh min-w-0 flex-1 flex-col">
+        <header className="shrink-0 border-b pt-[env(safe-area-inset-top)]">
+          <div className="mx-auto flex h-12 max-w-3xl items-center gap-1 px-4">
+            {developer && (
+              <PlaceLink
+                place={{ view: "list" }}
+                aria-label="Conversations"
+                className={cn(ICON_LINK, props.sidebar && "md:hidden")}
+              >
+                <Menu />
+              </PlaceLink>
+            )}
+            {aside && (
+              <PlaceLink place={HOME} aria-label="Retour à la conversation" className={ICON_LINK}>
+                <ArrowLeft />
+              </PlaceLink>
+            )}
+            {simple ? (
+              <h1 className="min-w-0 truncate font-semibold">{(aside && summary?.title) || "Fronde"}</h1>
+            ) : fresh ? (
+              <h1 className="min-w-0 truncate font-semibold">Nouvelle conversation</h1>
+            ) : !developer || !summary ? (
+              <span className="font-semibold">Fronde</span>
+            ) : renaming ? (
+              <Renamer
+                fieldId={`th-${summary.id}-title`}
                 id={summary.id}
                 title={summary.title}
-                archived={archived}
                 open={open}
                 send={send}
-                onRename={() => setRenaming(true)}
+                onDone={() => setRenaming(false)}
+              />
+            ) : (
+              <>
+                <div className="min-w-0">
+                  <h1 className="truncate font-semibold">{summary.title}</h1>
+                  <p className="truncate text-xs text-muted-foreground">{agentLabel(props.providers, summary)}</p>
+                </div>
+                <ThreadMenu
+                  prefix={`th-${summary.id}`}
+                  id={summary.id}
+                  title={summary.title}
+                  archived={archived}
+                  open={open}
+                  send={send}
+                  onRename={() => setRenaming(true)}
+                />
+              </>
+            )}
+            <div className="ml-auto flex items-center gap-1">
+              {(developer || (simple && !aside)) && (
+                <>
+                  {folder && (
+                    <button
+                      type="button"
+                      aria-label="Fichiers"
+                      aria-pressed={panel === "files"}
+                      className={ICON_LINK}
+                      onClick={() => {
+                        folder.forget();
+                        openPanel(panel === "files" ? undefined : "files");
+                      }}
+                    >
+                      <FolderIcon />
+                    </button>
+                  )}
+                  <PlaceLink place={{ view: "connections" }} aria-label="Mes connexions" className={ICON_LINK}>
+                    <KeyRound />
+                  </PlaceLink>
+                  <PlaceLink place={{ view: "settings" }} aria-label="Réglages" className={ICON_LINK}>
+                    <Gear />
+                  </PlaceLink>
+                </>
+              )}
+              {developer && props.usage && <UsageMeter usage={props.usage} />}
+              {developer && !fresh && (
+                <PlaceLink place={{ view: "new" }} aria-label="Nouvelle conversation" className={ICON_LINK}>
+                  <Plus />
+                </PlaceLink>
+              )}
+              {!props.noSignIn && (
+                <form method="post" action="/auth/sign-out">
+                  <Button variant="ghost" size="small" type="submit" aria-label="Se déconnecter">
+                    <LogOut />
+                    <span className="max-sm:hidden">Se déconnecter</span>
+                  </Button>
+                </form>
+              )}
+            </div>
+          </div>
+        </header>
+        {props.refusal && <Refusal reason={props.refusal} onDismiss={props.onDismiss} />}
+        {/* Reversed, so the view starts at the end and stays there as the chat grows. */}
+        <div
+          ref={view}
+          // The quote button keeps within it.
+          data-quote-view
+          className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto"
+          onScroll={(event) => {
+            if (id !== undefined) kept.scrolls.set(id, event.currentTarget.scrollTop);
+          }}
+        >
+          <ol aria-label="Conversation" className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4">
+            {rows.map(({ key, seq, item }) => (
+              // The id is where the tray scrolls to.
+              <li
+                key={key}
+                id={item.kind === "request" ? `request-${item.id}` : undefined}
+                // A quote of this row keeps its event number.
+                data-seq={seq}
+                className="relative scroll-mt-4"
+              >
+                <RowView item={item} open={open} send={send} simple={simple} />
+              </li>
+            ))}
+            {working && (
+              <li key="working">
+                <p role="status" className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
+                  <Spinner />
+                  Fronde travaille…
+                </p>
+              </li>
+            )}
+            {pending !== undefined && (
+              <li key="pending" className="flex flex-col gap-1">
+                <UserBubble text={pending} by={undefined} attachments={props.creatingFiles} />
+                <p role="status" className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
+                  <Spinner className="size-3" />
+                  Création de la conversation…
+                </p>
+              </li>
+            )}
+          </ol>
+        </div>
+        <div className="shrink-0 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          {trayCount(tray) > 0 && <RequestTray tray={tray} />}
+          {aside ? (
+            <p className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
+              Pour écrire,{" "}
+              <PlaceLink place={HOME} className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                reviens à la conversation
+              </PlaceLink>
+              .
+            </p>
+          ) : props.simple === undefined && id !== MAIN_THREAD ? (
+            <p role="status" className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
+              Connexion à Fronde…
+            </p>
+          ) : archived ? (
+            <p role="status" className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
+              Conversation archivée : désarchive-la pour lui écrire.
+            </p>
+          ) : (
+            <>
+              {fresh && props.providers.length > 0 && (
+                <ModelPicker providers={props.providers} choice={choice} disabled={pending !== undefined} onChange={pick} />
+              )}
+              <QuoteButton onQuote={(passage) => quotes.add(passage)} />
+              <Composer
+                quotes={quotes}
+                running={chat.running}
+                status={status}
+                creating={pending !== undefined}
+                placeholder={fresh ? "Écris le premier message…" : "Écris à Fronde…"}
+                draft={kept.drafts.get(id) ?? ""}
+                onDraft={(text) => kept.drafts.set(id, text)}
+                files={files}
+                fileLimit={props.fileLimit}
+                onSubmit={(text, attached) =>
+                  fresh
+                    ? start(text, attached)
+                    : send({
+                        type: "send",
+                        text,
+                        thread: id,
+                        ...(attached.length > 0 && { attachments: attached.map((file) => file.id) }),
+                      })
+                }
+                onStop={() => send({ type: "cancel", thread: id })}
               />
             </>
           )}
-          <div className="ml-auto flex items-center gap-1">
-            {(developer || (simple && !aside)) && (
-              <>
-                <PlaceLink place={{ view: "documents" }} aria-label="Documents" className={ICON_LINK}>
-                  <FileText />
-                </PlaceLink>
-                <PlaceLink place={{ view: "connections" }} aria-label="Mes connexions" className={ICON_LINK}>
-                  <KeyRound />
-                </PlaceLink>
-                <PlaceLink place={{ view: "settings" }} aria-label="Réglages" className={ICON_LINK}>
-                  <Gear />
-                </PlaceLink>
-              </>
-            )}
-            {developer && props.usage && <UsageMeter usage={props.usage} />}
-            {developer && !fresh && (
-              <PlaceLink place={{ view: "new" }} aria-label="Nouvelle conversation" className={ICON_LINK}>
-                <Plus />
-              </PlaceLink>
-            )}
-            {!props.noSignIn && (
-              <form method="post" action="/auth/sign-out">
-                <Button variant="ghost" size="small" type="submit" aria-label="Se déconnecter">
-                  <LogOut />
-                  <span className="max-sm:hidden">Se déconnecter</span>
-                </Button>
-              </form>
-            )}
-          </div>
         </div>
-      </header>
-      {props.refusal && <Refusal reason={props.refusal} onDismiss={props.onDismiss} />}
-      {/* Reversed, so the view starts at the end and stays there as the chat grows. */}
-      <div
-        ref={view}
-        // The quote button keeps within it.
-        data-quote-view
-        className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto"
-        onScroll={(event) => {
-          if (id !== undefined) kept.scrolls.set(id, event.currentTarget.scrollTop);
-        }}
-      >
-        <ol aria-label="Conversation" className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4">
-          {rows.map(({ key, seq, item }) => (
-            // The id is where the tray scrolls to.
-            <li
-              key={key}
-              id={item.kind === "request" ? `request-${item.id}` : undefined}
-              // A quote of this row keeps its event number.
-              data-seq={seq}
-              className="relative scroll-mt-4"
-            >
-              <RowView item={item} open={open} send={send} simple={simple} />
-            </li>
-          ))}
-          {working && (
-            <li key="working">
-              <p role="status" className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
-                <Spinner />
-                Fronde travaille…
-              </p>
-            </li>
-          )}
-          {pending !== undefined && (
-            <li key="pending" className="flex flex-col gap-1">
-              <UserBubble text={pending} by={undefined} attachments={props.creatingFiles} />
-              <p role="status" className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
-                <Spinner className="size-3" />
-                Création de la conversation…
-              </p>
-            </li>
-          )}
-        </ol>
       </div>
-      <div className="shrink-0 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        {trayCount(tray) > 0 && <RequestTray tray={tray} />}
-        {aside ? (
-          <p className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
-            Pour écrire,{" "}
-            <PlaceLink place={HOME} className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
-              reviens à la conversation
-            </PlaceLink>
-            .
-          </p>
-        ) : props.simple === undefined && id !== MAIN_THREAD ? (
-          <p role="status" className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
-            Connexion à Fronde…
-          </p>
-        ) : archived ? (
-          <p role="status" className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
-            Conversation archivée : désarchive-la pour lui écrire.
-          </p>
-        ) : (
-          <>
-            {fresh && props.providers.length > 0 && (
-              <ModelPicker providers={props.providers} choice={choice} disabled={pending !== undefined} onChange={pick} />
-            )}
-            <QuoteButton onQuote={(passage) => quotes.add(passage)} />
-            <Composer
-              quotes={quotes}
-              running={chat.running}
-              status={status}
-              creating={pending !== undefined}
-              placeholder={fresh ? "Écris le premier message…" : "Écris à Fronde…"}
-              draft={kept.drafts.get(id) ?? ""}
-              onDraft={(text) => kept.drafts.set(id, text)}
-              files={files}
-              fileLimit={props.fileLimit}
-              onSubmit={(text, attached) =>
-                fresh
-                  ? start(text, attached)
-                  : send({
-                      type: "send",
-                      text,
-                      thread: id,
-                      ...(attached.length > 0 && { attachments: attached.map((file) => file.id) }),
-                    })
-              }
-              onStop={() => send({ type: "cancel", thread: id })}
-            />
-          </>
-        )}
-      </div>
-    </div>
+      {panel !== undefined && folder && (
+        <SidePanel
+          tabs={[
+            {
+              id: "files",
+              label: "Fichiers",
+              content: <FilesTab folder={folder} file={file} onOpen={showFile} />,
+            },
+          ]}
+          active={panel}
+          onSelect={openPanel}
+          onClose={() => openPanel(undefined)}
+        />
+      )}
+    </FilesContext>
   );
 }
 

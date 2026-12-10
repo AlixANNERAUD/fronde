@@ -6,7 +6,7 @@ import { readQuotes } from "../model/quote";
 import type { Send } from "../page";
 import type { Attachment, ThreadId, TurnOutcome } from "../protocol/generated";
 import { SentFiles } from "./Files";
-import { Check, FileText, Wrench, X } from "./icons";
+import { Check, Wrench, X } from "./icons";
 import { Markdown } from "./Markdown";
 import { PlaceLink } from "./PlaceLink";
 import { Badge, Card, CardContent, CardFooter, CardHeader, cn, Spinner } from "./primitives";
@@ -41,16 +41,6 @@ export const RowView = memo(function RowView({ item, open, send, simple = false 
       );
     case "child_ended":
       return <ChildEndedLine thread={item.thread} title={item.title} outcome={item.outcome} />;
-    case "report":
-      return (
-        <PlaceLink
-          place={{ view: "documents", id: item.id }}
-          className="flex w-fit max-w-full items-center gap-2 rounded-md border px-3 py-2 text-sm underline-offset-2 hover:underline"
-        >
-          <FileText />
-          <span className="wrap-break-word">{item.title}</span>
-        </PlaceLink>
-      );
     case "request":
       return (
         <div className="flex flex-col gap-1">

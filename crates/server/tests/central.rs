@@ -121,8 +121,6 @@ async fn the_owner_chats_with_their_node_through_the_central() {
     assert_eq!(response.headers()[LOCATION], "/sign-in");
     let response = get(central, "/mcp", Some(&cookie)).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let response = post(central, "/auth/reports/publish", "", &cookie).await;
-    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
 
     // The chat's WebSocket, relayed.
     let mut socket = open_chat(central, Some(&cookie)).await;
@@ -186,6 +184,10 @@ async fn the_owner_chats_with_their_node_through_the_central() {
     let back = get(central, &path, Some(&cookie)).await;
     assert_eq!(back.status(), StatusCode::OK);
     assert_eq!(back.bytes().await.unwrap(), bytes);
+
+    // The node serves the thread's folder through the central too.
+    let listing = get(central, "/ws/files/1?path=", Some(&cookie)).await;
+    assert_eq!(listing.status(), StatusCode::OK);
 
     // Without the central's cookie: no page, and the socket is told to sign in.
     let response = get(central, "/", None).await;

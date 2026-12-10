@@ -6,7 +6,7 @@
 use crate::web::{Web, same_origin};
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -113,27 +113,41 @@ async fn download(
         Some(media_type) => (*media_type, "inline"),
         None => ("application/octet-stream", "attachment"),
     };
-    let disposition = format!(
-        "{shown}; filename*=UTF-8''{}",
-        utf8_percent_encode(&file.name, NON_ALPHANUMERIC)
-    );
-    let disposition = HeaderValue::from_str(&disposition).expect("a percent-encoded name is ASCII");
     (
-        [
-            (header::CONTENT_TYPE, HeaderValue::from_static(media_type)),
-            (header::CONTENT_LENGTH, HeaderValue::from(file.size)),
-            (header::CONTENT_DISPOSITION, disposition),
-            (header::CONTENT_SECURITY_POLICY, NOTHING),
-            (
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            ),
-            (
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("private, max-age=86400"),
-            ),
-        ],
+        file_headers(
+            media_type,
+            shown,
+            &file.name,
+            file.size,
+            "private, max-age=86400",
+        ),
         Body::from_stream(ReaderStream::new(bytes)),
     )
         .into_response()
+}
+
+/// The headers of a file's bytes: `shown` is `inline` or `attachment`.
+pub(crate) fn file_headers(
+    media_type: &'static str,
+    shown: &str,
+    name: &str,
+    size: u64,
+    cache: &'static str,
+) -> [(HeaderName, HeaderValue); 6] {
+    let disposition = format!(
+        "{shown}; filename*=UTF-8''{}",
+        utf8_percent_encode(name, NON_ALPHANUMERIC)
+    );
+    let disposition = HeaderValue::from_str(&disposition).expect("a percent-encoded name is ASCII");
+    [
+        (header::CONTENT_TYPE, HeaderValue::from_static(media_type)),
+        (header::CONTENT_LENGTH, HeaderValue::from(size)),
+        (header::CONTENT_DISPOSITION, disposition),
+        (header::CONTENT_SECURITY_POLICY, NOTHING),
+        (
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ),
+        (header::CACHE_CONTROL, HeaderValue::from_static(cache)),
+    ]
 }

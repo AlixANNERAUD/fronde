@@ -54,7 +54,6 @@ pub struct Web {
     pub simple: bool,
     /// `[web] attachment_size`: the most bytes one file sent with a message may have.
     pub attachment_size: u64,
-    pub reports: crate::reports::Reports,
     pub database: fronde_db::DatabaseConnection,
     /// The settings page's accounts, schedules and password.
     pub settings: Arc<crate::settings::Settings>,
@@ -236,7 +235,6 @@ pub(crate) fn router(
     let assets = Router::new()
         .nest_service("/assets", static_files(&site_root.join("assets")))
         .route_layer(middleware::map_response(cache_forever));
-    let reads = web.reports.read_routes();
     let web = Arc::new(web);
     let signed_in =
         get(page.clone()).route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in));
@@ -259,8 +257,6 @@ pub(crate) fn router(
         .route("/t/{id}", signed_in.clone())
         .route("/threads", signed_in.clone())
         .route("/new", signed_in.clone())
-        .route("/documents", signed_in.clone())
-        .route("/documents/{id}", signed_in.clone())
         .route("/connections", signed_in)
         .route("/sign-in", get(page))
         // The forms post under `/auth`, apart from the pages, so that in development Vite serves
@@ -270,9 +266,9 @@ pub(crate) fn router(
         .route("/auth/services", services)
         .route("/ws", get(ws::upgrade).connect(ws::upgrade))
         .merge(crate::attachments::routes())
+        .merge(crate::files::routes())
         .merge(settings)
         .with_state(web.clone())
-        .merge(reads.route_layer(middleware::from_fn_with_state(web.clone(), require_sign_in)))
         .merge(assets)
         .fallback_service(static_files(site_root))
         .layer(middleware::from_fn_with_state(web, require_loopback_host))

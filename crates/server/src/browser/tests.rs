@@ -254,7 +254,7 @@ master_key = { file = "master.key" }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let token = "test-gateway-token";
-    let app = crate::router_with_browser(hub.clone(), token.into(), None, None, browser.clone())
+    let app = crate::router_with_browser(hub.clone(), token.into(), None, browser.clone())
         .merge(browser.router());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 

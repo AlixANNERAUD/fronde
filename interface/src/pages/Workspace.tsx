@@ -15,7 +15,6 @@ import { navigate, type Place } from "../router";
 import { Session, socketUrl } from "../session";
 import { ChatView, type Kept } from "./ChatView";
 import { Connections } from "./Connections";
-import { Documents } from "./Documents";
 import { Settings } from "./Settings";
 
 /** The signed-in pages share one session, which moving between them keeps. */
@@ -45,6 +44,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
     files: new Map(),
     quotes: new Map(),
     scrolls: new Map(),
+    shown: new Map(),
   }));
   const { threads, status, send } = session;
   const developmentPage = place.view === "list" || place.view === "new";
@@ -84,7 +84,6 @@ export function Workspace({ place, session }: { place: Place; session: Session }
     return <p role="status" className="p-4 text-sm text-muted-foreground">Connexion à Fronde…</p>;
   }
 
-  if (place.view === "documents") return <Documents id={place.id} />;
   if (place.view === "connections") return <Connections thread={threads.current} />;
   if (place.view === "settings") return <Settings thread={threads.current} />;
 

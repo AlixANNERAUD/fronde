@@ -4479,6 +4479,12 @@ async fn team_escalates_after_two_rejections_and_delivers_one_result() {
                 .is_err()
         );
     }
+    // A follow-up's folder is its original task's, which the file viewer then shows.
+    for (id, folder) in [(1, "agent"), (2, "threads/2/work"), (3, "threads/2/work")] {
+        let (data, below) = threads.working_folder(ThreadId(id)).await.unwrap().unwrap();
+        assert_eq!((data.as_path(), below), (directory.path(), folder.into()));
+    }
+    assert_eq!(threads.working_folder(ThreadId(99)).await.unwrap(), None);
 }
 
 #[tokio::test]

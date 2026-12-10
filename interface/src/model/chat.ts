@@ -45,7 +45,6 @@ export type Item =
   | { kind: "permission"; id: number; title: string; status: PermissionStatus }
   /** `plain`: what the simple mode says instead. */
   | { kind: "notice"; text: string; plain?: string }
-  | { kind: "report"; id: string; title: string }
   | { kind: "team_result"; status: string; replacement: string | undefined }
   | RequestItem
   | { kind: "child_ended"; thread: ThreadId; title: string; outcome: TurnOutcome };
@@ -229,7 +228,8 @@ export class Chat {
         this.push(seq, { kind: "notice", text: event.text });
         break;
       case "report":
-        this.push(seq, { kind: "report", id: event.id, title: event.title });
+        // An earlier version published documents apart from the working folder.
+        this.push(seq, { kind: "notice", text: `Document publié : ${event.title}` });
         break;
       case "team_follow_up":
         break;

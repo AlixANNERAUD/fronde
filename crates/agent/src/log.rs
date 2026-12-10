@@ -224,30 +224,8 @@ async fn save(db: &DatabaseConnection, topic: &str, entry: &Entry) -> anyhow::Re
     stream_entries::Entity::insert(row)
         .exec(&transaction)
         .await?;
-    if let Event::Report { id, title } = &entry.event {
-        // A report appears in the catalogue and in its thread in the same commit.
-        fronde_db::kv::set(
-            &transaction,
-            "reports",
-            id,
-            serde_json::to_vec(&Report {
-                id: id.clone(),
-                title: title.clone(),
-                at: entry.at,
-            })?,
-            None,
-        )
-        .await?;
-    }
     transaction.commit().await?;
     Ok(())
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Report {
-    pub id: String,
-    pub title: String,
-    pub at: DateTime<Utc>,
 }
 
 #[cfg(test)]
@@ -350,6 +328,36 @@ mod tests {
         let log = open(dir.path()).await;
         assert_ne!(log.log_id(), id);
         assert_eq!(log.last_seq(), 0);
+    }
+
+    /// The node writes no report any more: an old log still opens with the ones it holds.
+    #[tokio::test]
+    async fn a_report_of_an_earlier_version_still_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db(dir.path()).await;
+        drop(ConversationLog::open(&db, TOPIC).await.unwrap());
+        stream_entries::Entity::insert(stream_entries::ActiveModel {
+            topic: Set(TOPIC.to_owned()),
+            seq: Set(1),
+            at: Set(Utc::now()),
+            event: Set(serde_json::json!({
+                "type": "report",
+                "id": "8393baf3b14e48a4a8f291a112a1940b",
+                "title": "Budget",
+            })),
+        })
+        .exec(&db)
+        .await
+        .unwrap();
+
+        let log = ConversationLog::open(&db, TOPIC).await.unwrap();
+        assert_eq!(
+            log.since(0)[0].event,
+            Event::Report {
+                id: "8393baf3b14e48a4a8f291a112a1940b".into(),
+                title: "Budget".into(),
+            }
+        );
     }
 
     #[tokio::test]

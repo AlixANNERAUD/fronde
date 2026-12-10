@@ -130,14 +130,6 @@ pub enum Command {
     },
     #[command(skip)]
     Service(ServiceCommand),
-    /// Publish a Markdown document in the current conversation.
-    Report {
-        #[command(flatten)]
-        options: CallOptions,
-        file: PathBuf,
-        #[arg(long)]
-        title: String,
-    },
     /// Propose changes to the shared skills.
     Skill {
         #[command(flatten)]
@@ -434,13 +426,6 @@ impl Command {
                 | ServiceCommand::Connect(BrowserConnect { connection, .. })
                 | ServiceCommand::ExportCookies { connection, .. },
             ) => (connection, None),
-            Self::Report {
-                options,
-                file,
-                title,
-            } => {
-                return publish_report(options, file, title).await;
-            }
             Self::PythonModule => {
                 let mut output = io::stdout();
                 output.write_all(crate::PYTHON_MODULE)?;
@@ -779,7 +764,7 @@ impl Command {
                 write_json(out, &result)?;
                 next
             }
-            Self::Report { .. } | Self::PythonModule => {
+            Self::PythonModule => {
                 unreachable!("handled before connecting to MCP")
             }
         };
@@ -843,58 +828,6 @@ fn write_account(out: &mut impl Write, account: AccountStatus) -> io::Result<()>
         ", background {}, {} running, {} idle, {} queued",
         account.background, account.running, account.idle, account.queued,
     )
-}
-
-async fn publish_report(options: &CallOptions, file: &std::path::Path, title: &str) -> Result<()> {
-    let title = fronde_protocol::check_title(title).map_err(anyhow::Error::msg)?;
-    let markdown = read_report_markdown(file)?;
-    let (http, url, token) = connection(
-        options.connection.url.as_deref(),
-        &["auth", "reports", "publish"],
-    )?;
-    let response = http
-        .post(url)
-        .bearer_auth(token.expose_secret())
-        .timeout(Duration::from_secs(options.timeout.into()))
-        .json(&json!({"title": title, "markdown": markdown}))
-        .send()
-        .await
-        .context("check that the node is running and FRONDE_URL is correct")?;
-    let status = response.status();
-    let text = response.text().await?;
-    if status != reqwest::StatusCode::CREATED {
-        bail!("{}", report_refusal(status, &text));
-    }
-    println!("{text}");
-    Ok(())
-}
-
-fn read_report_markdown(file: &std::path::Path) -> Result<String> {
-    let limit = crate::reports::MAX_MARKDOWN;
-    let mut bytes = Vec::new();
-    std::fs::File::open(file)
-        .context("open a Markdown file to publish")?
-        .take((limit + 1) as u64)
-        .read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() <= limit,
-        "use a non-empty Markdown file of at most 1 MiB"
-    );
-    let markdown = String::from_utf8(bytes).context("use a UTF-8 Markdown file")?;
-    ensure!(
-        !markdown.trim().is_empty(),
-        "use a non-empty Markdown file of at most 1 MiB"
-    );
-    Ok(markdown)
-}
-
-fn report_refusal(status: reqwest::StatusCode, text: &str) -> String {
-    if status == reqwest::StatusCode::UNAUTHORIZED && text.trim().is_empty() {
-        return format!(
-            "report refused ({status}): run fronde report inside a thread's turn with its FRONDE_HUB_TOKEN."
-        );
-    }
-    format!("report refused ({status}): {text}")
 }
 
 fn connection(
@@ -1379,37 +1312,5 @@ mod tests {
             String::from_utf8(out).unwrap(),
             "calendar/\n  └── calendar_find_events\nmemory/\n  ├── memory_add\n  └── memory_search\nstatus/\n  └── status\n"
         );
-    }
-
-    #[test]
-    fn report_file_checks_size_before_utf8() {
-        let dir = tempfile::tempdir().unwrap();
-        let large = dir.path().join("large.md");
-        // Place a 2-byte UTF-8 character across the 1 MiB + 1 read boundary.
-        let mut bytes = vec![b'a'; crate::reports::MAX_MARKDOWN];
-        bytes.extend_from_slice("é".as_bytes());
-        std::fs::write(&large, &bytes).unwrap();
-        let error = read_report_markdown(&large).unwrap_err();
-        assert!(error.to_string().contains("1 MiB"), "{error}");
-
-        let invalid = dir.path().join("invalid.md");
-        std::fs::write(&invalid, [0xff, 0xfe]).unwrap();
-        let error = read_report_markdown(&invalid).unwrap_err();
-        assert!(error.to_string().contains("UTF-8"), "{error}");
-
-        let blank = dir.path().join("blank.md");
-        std::fs::write(&blank, "  \n").unwrap();
-        let error = read_report_markdown(&blank).unwrap_err();
-        assert!(error.to_string().contains("1 MiB"), "{error}");
-    }
-
-    #[test]
-    fn report_401_without_body_gives_a_turn_hint() {
-        let message = report_refusal(reqwest::StatusCode::UNAUTHORIZED, "");
-        assert!(message.contains("thread's turn"), "{message}");
-        assert!(message.contains("FRONDE_HUB_TOKEN"), "{message}");
-
-        let message = report_refusal(reqwest::StatusCode::BAD_REQUEST, "bad title");
-        assert!(message.ends_with("bad title"), "{message}");
     }
 }

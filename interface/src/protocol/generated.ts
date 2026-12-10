@@ -21,6 +21,25 @@ media_type: string,
  */
 size: number, };
 
+export type FileKind = "folder" | "file" | "link" | "other";
+
+export type FileEntry = { name: string, kind: FileKind, 
+/**
+ * In bytes; 0 for what is not a file.
+ */
+size: number, modified: string | null, };
+
+export type FolderListing = { 
+/**
+ * The path of the thread's working folder on the node, to read an absolute path that a
+ * message names.
+ */
+root: string, entries: Array<FileEntry>, 
+/**
+ * The folder holds more entries than the node lists.
+ */
+truncated: boolean, };
+
 export type Entry = { seq: number, at: string, event: Event, };
 
 export type Event = { "type": "user", text: string, by?: string, 
@@ -388,6 +407,7 @@ export const CLOSE_SIGNED_OUT = 4401;
 export const MAX_TITLE = 80;
 export const MAX_ATTACHMENTS = 10;
 export const INLINE_IMAGE_TYPES = ["image/png","image/jpeg","image/gif","image/webp"];
+export const MAX_VIEWED_SIZE = 10485760;
 export const MAX_TEXT = 2000;
 export const MAX_SECRET = 16384;
 export const BROWSER_SETUP_PAGE = "/auth/browser/setup";

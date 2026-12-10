@@ -169,7 +169,7 @@ const ALLOWED: &[(&str, usize)] = &[
     // another node.
     ("crates/server/src/link.rs", 1),
     // The command-line client gives the hub token to the MCP transport.
-    ("crates/server/src/client.rs", 2),
+    ("crates/server/src/client.rs", 1),
     // `check_token`'s length, `check_password`'s length and compare with the token,
     // `same_secret`'s digest, which compares the `/mcp` token in constant time, `one_line`'s
     // check of an account token and `opencode_key_value`'s check of an API key.

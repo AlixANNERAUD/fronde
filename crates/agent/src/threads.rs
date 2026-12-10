@@ -1134,6 +1134,19 @@ impl Threads {
         ))
     }
 
+    /// Where the working directory of thread `id` is, as the data directory and the path below
+    /// it, so that a reader can refuse a link in each part of that path. A team follow-up's is
+    /// its original task's. `None` when no thread has that id. The directory exists only once the
+    /// thread's agent started.
+    pub async fn working_folder(&self, id: ThreadId) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
+        let Some(row) = self.get(id).await? else {
+            return Ok(None);
+        };
+        let work = thread_dirs(&self.data_dir, row.team_workspace.unwrap_or(row.id)).work;
+        let below = work.strip_prefix(&self.data_dir)?.to_path_buf();
+        Ok(Some((self.data_dir.clone(), below)))
+    }
+
     /// The providers a thread may run on: the base spec's first, then the others added.
     pub fn providers(&self) -> Vec<&'static str> {
         let mut providers = vec![self.spec.provider.id];

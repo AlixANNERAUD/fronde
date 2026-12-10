@@ -468,7 +468,7 @@ fn clean_name(name: &str) -> String {
 
 /// The media type of a file of `size` bytes that starts with `head`, whatever its name says.
 /// Only [`INLINE_IMAGE_TYPES`] are images: SVG, which can carry script, is a file.
-fn sniff(head: &[u8], size: u64) -> &'static str {
+pub fn sniff(head: &[u8], size: u64) -> &'static str {
     if head.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
     } else if head.starts_with(b"\xff\xd8\xff") {

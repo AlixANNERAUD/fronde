@@ -120,14 +120,15 @@ export function quotable(selection: Selection | null): { root: Element; range: R
   return { root, range };
 }
 
-/** What a range says: formulas as their source, without the buttons of the code blocks. */
+/** What a range says: formulas as their source, without the buttons of the code blocks. A file's
+ * path is a button too, and stays. */
 export function rangeText(range: Range): string {
   return passage(source(range));
 }
 
 function source(range: Range): string {
   const copy = range.cloneContents();
-  for (const extra of copy.querySelectorAll("figcaption, button, [aria-live]")) extra.remove();
+  for (const extra of copy.querySelectorAll("figcaption, button:not(.markdown-file), [aria-live]")) extra.remove();
   for (const formula of copy.querySelectorAll(".katex")) {
     const source = formula.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
     if (source === undefined || source === null) continue;

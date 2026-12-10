@@ -105,7 +105,7 @@
   }
 }
 
-/* Markdown that an agent wrote (`components/Markdown.tsx`): reports and chat messages. */
+/* Markdown that an agent wrote (`components/Markdown.tsx`): chat messages and files. */
 .markdown {
   line-height: 1.65;
 }
@@ -211,3 +211,57 @@
 .markdown-code .hljs-deletion { color: var(--destructive); }
 .markdown-code .hljs-emphasis { font-style: italic; }
 .markdown-code .hljs-strong { font-weight: 600; }
+
+/* A path of the thread's working folder that opens it. */
+.markdown-file {
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-align: start;
+}
+
+/* CodeMirror (`components/files/CodeViewer.tsx`) in the page's own colours. Three classes, to
+   come before the editor's own theme. */
+.file-code .cm-editor {
+  height: 100%;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 0.8125rem;
+}
+
+.file-code .cm-editor .cm-scroller {
+  line-height: 1.5;
+  overflow: auto;
+}
+
+.file-code .cm-editor .cm-gutters {
+  background: var(--background);
+  color: var(--muted-foreground);
+  border-inline-end: 1px solid var(--border);
+}
+
+.file-code .cm-editor .cm-panels {
+  background: var(--card);
+  color: var(--card-foreground);
+  border-color: var(--border);
+}
+
+.file-code .cm-editor :is(.cm-textfield, .cm-button) {
+  background: var(--background);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+}
+
+.file-code .cm-editor .cm-searchMatch { background: color-mix(in oklab, var(--code-value) 25%, transparent); }
+.file-code .cm-editor .cm-searchMatch-selected { background: color-mix(in oklab, var(--code-value) 50%, transparent); }
+
+.file-code .tok-comment, .file-code .tok-meta { color: var(--muted-foreground); }
+.file-code .tok-keyword { color: var(--code-keyword); }
+.file-code .tok-string, .file-code .tok-string2, .file-code .tok-inserted { color: var(--code-string); }
+.file-code .tok-number, .file-code .tok-bool, .file-code .tok-atom, .file-code .tok-literal { color: var(--code-value); }
+.file-code .tok-typeName, .file-code .tok-className, .file-code .tok-namespace, .file-code .tok-macroName,
+.file-code .tok-variableName.tok-definition, .file-code .tok-heading { color: var(--code-name); }
+.file-code .tok-deleted, .file-code .tok-invalid { color: var(--destructive); }
+.file-code .tok-heading, .file-code .tok-strong { font-weight: 600; }
+.file-code .tok-emphasis { font-style: italic; }
+.file-code .tok-link { text-decoration: underline; }

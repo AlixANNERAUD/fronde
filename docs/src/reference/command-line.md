@@ -399,16 +399,6 @@ fronde journal <service> [--since <timestamp>]
   inclusive RFC 3339 timestamp with a time zone. `journal`, `services ls` and
   `services schema` also accept `--timeout`.
 
-## `fronde report`
-
-Run `fronde report FILE --title TITLE` during an active turn to publish a report to that
-conversation. Use a UTF-8 Markdown file of at most 1 MiB. Use a title of 1 to 80 visible characters on one line.
-The command prints the document's path. The file is copied to the node's data directory.
-
-The command uses `FRONDE_URL`, or `--url`, and the token that Fronde gives the thread.
-`--timeout` sets the maximum time in seconds. The React interface shows the report in the
-conversation and in **Documents**.
-
 ## `fronde schedule`
 
 ```text

@@ -172,7 +172,7 @@ fn prepare_provider_files(
     )?;
     writeln!(
         text,
-        "To give the person a document, write a Markdown file and run `fronde report <file> --title <title>`; it appears in the chat and in Documents."
+        "The person can open any file in your working directory from the chat. To give them a document or another result, write it as a file there and name its path in your reply, relative to that directory, in backticks."
     )?;
     match files.instructions {
         Instructions::File(file) | Instructions::PromptFile(file) => {

@@ -1,4 +1,4 @@
-// What the chat and the reports accept from Markdown that an agent wrote. Such text can carry
+// What the chat and the file viewer accept from Markdown that an agent wrote. Such text can carry
 // injected content, so a link or an image says where it leads.
 
 /** The address, if the page may link to it: absolute, and http, https or mailto. */

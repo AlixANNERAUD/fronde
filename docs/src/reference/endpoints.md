@@ -40,7 +40,6 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `GET /t/<id>` | The chat of thread `<id>`. Without a sign-in, a redirect to `/sign-in`. |
 | `GET /threads` | The thread list, full screen (on a wide screen it also sits beside the chat). Without a sign-in, a redirect to `/sign-in`. |
 | `GET /new` | An empty chat whose first message starts a thread. Without a sign-in, a redirect to `/sign-in`. |
-| `GET /documents` and `GET /documents/<id>` | The React report catalogue and reader. Without a sign-in, a redirect to `/sign-in`. |
 | `GET /connections` | The React **Mes connexions** page. Without a sign-in, a redirect to `/sign-in`. |
 | `GET /settings` | The React [settings page](../how-to/use-the-settings-page.md). Without a sign-in, a redirect to `/sign-in`. |
 | `GET /auth/settings` | The settings page's data, as JSON: the accounts (name, provider, default, signed in, how they sign in, usage windows, the sign-in under way), the schedules and whether the password can change. Requires the same sign-in as the chat. No token or password. |
@@ -61,9 +60,6 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `POST /node/pair` | Another node pairs: JSON `{ "code", "node_id", "name", "platform" }`. Answers `{ "token" }`, or `403` with the reason as text. A wrong code waits one second. One attempt is checked at a time, that second included; another one meanwhile gets `429`. |
 | `GET /node/ws` | A paired node's WebSocket, with `Authorization: Bearer <token>` and `Fronde-Node-Protocol: 1`. A wrong version gets `400` with both versions in the text, and an unknown token gets `401`. |
 | `GET /auth/services` | The configured services in name order. Each JSON entry has `name` and `origins`. Requires the same sign-in as the chat. |
-| `GET /auth/reports` | The report catalogue, newest first. Each JSON entry has `id`, `title` and `at`. Requires the same sign-in as the chat. |
-| `GET /auth/reports/<id>` | One JSON document with `report` metadata and `markdown` text, or `404` for an unknown identifier. Requires the same sign-in as the chat. |
-| `POST /auth/reports/publish` | Publishes a JSON object with `title` and `markdown`. Requires the bearer token of a thread with an active turn. Returns `201` and the path of the new document. |
 | `GET /sign-in` | The sign-in page. |
 | `GET /auth/browser` | List paired browser devices. Requires web sign-in. |
 | `GET /auth/browser/setup` | How to install the browser extension. Requires web sign-in. |
@@ -75,6 +71,8 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `GET /ws` | The chat's WebSocket, described below. |
 | `POST /ws/attachments?name=<name>` | Uploads one [file](../how-to/send-files.md). The body is the file's bytes. `name` is the file's name, which Fronde cleans and never uses as a path. Answers `201` with JSON `id`, `name`, `media_type` and `size`. Requires the same sign-in as the chat (`401`) and an `Origin` that names the same host as `Host` (`403`). A body over `[web] attachment_size` gets `413`. The upload is deleted after 24 hours unless a message sends it. |
 | `GET /ws/attachments/<id>` | One uploaded file. Requires the same sign-in as the chat (`401`). PNG, JPEG, GIF and WebP answer with their type and `Content-Disposition: inline`. Every other file answers `application/octet-stream` and `Content-Disposition: attachment`. Unknown identifier: `404`. |
+| `GET /ws/files/<thread>?path=<path>` | The entries of a folder of the working folder of thread `<thread>`, folders first, as JSON `{ "root", "entries", "truncated" }`. Each entry has `name`, `kind` (`folder`, `file`, `link` or `other`), `size` and `modified`. `path` is relative to the working folder; empty for the folder itself. At most 5000 entries. Requires the same sign-in as the chat. `400` for a path with `..`, `.`, an empty part or a leading `/`; `403` for an `Origin` of another host; `404` for an unknown thread or folder. |
+| `GET /ws/files/<thread>/raw?path=<path>` | The bytes of one file. PNG, JPEG, GIF, WebP and UTF-8 text show inline (`text/plain` for HTML and SVG); anything else is an attachment. The type comes from the bytes. With `download=1`, any file is an attachment. Without it, a file of more than 10 MiB gets `413`. A symbolic link that leads outside, a file with more than one name and a special file get `403`. Same sign-in and `400` and `404` as the listing. |
 | `GET /assets/…` | The interface's files, cached for a year: their names change with their content. |
 | Other paths | Files of the built interface, else `404`. |
 
@@ -129,8 +127,8 @@ The pages, assets and forms carry:
 | `X-Content-Type-Options` | `nosniff` |
 | `Referrer-Policy` | `same-origin` |
 
-`GET /ws/attachments/<id>` has `Content-Security-Policy: default-src 'none'; frame-ancestors
-'none'` instead.
+`GET /ws/attachments/<id>` and `GET /ws/files/<thread>/raw` have
+`Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` instead.
 
 ### The chat WebSocket
 

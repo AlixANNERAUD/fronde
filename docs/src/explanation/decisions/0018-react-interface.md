@@ -36,11 +36,16 @@ libraries of its own.
   node changes nothing else.
 - Before the first hello, the page shows the controls of neither mode.
 - In the simple mode, a thread other than the home thread opens only to answer its cards.
-- A thread publishes a Markdown report with its bearer token during a turn. The server writes
-  the file to `<data>/reports/` first. It saves the conversation entry and the catalogue entry
-  in one SQLite transaction. A file without a catalogue entry is not served.
-- The signed-in interface reads the catalogue and reports from the node. It renders Markdown
-  with tables and images. It discards raw HTML. Only HTTPS image addresses load.
+- The owner browses each thread's working folder in the interface. The agent publishes nothing: it
+  writes files there and names their path. This replaces the reports that threads published and
+  their **Documents** page.
+- The node resolves the paths of the folder with `cap-std` and serves them under `/ws/files`.
+- On a wide screen the page has three columns: the conversation list, the conversation, and a side
+  panel with tabs. The files are its first tab. A new viewer adds a tab. The panel has no docking
+  and no tab drag. On a narrow screen it covers the page.
+- CodeMirror 6 shows text and code, read only. It loads only when a file needs it, and each
+  language loads apart. Editing can use the same component. No editor server runs on the node.
+- `papaparse` reads CSV files for the table view.
 - **Mes connexions** reads the names and origins of configured services. The web endpoint uses
   the same list as `services_list` and requires the chat sign-in. Browser pairing status is
   outside this list.

@@ -1,0 +1,170 @@
+// The side panel's tab of the files of a thread's working folder: a tree, and the file chosen in
+// it. Nothing watches the folder: the button refreshes.
+
+import { useEffect, useState } from "react";
+import { fileUrl, type Folder, type Listed } from "../../model/folder";
+import { nameOf } from "../../model/paths";
+import { formatSize } from "../../model/size";
+import type { FileEntry } from "../../protocol/generated";
+import { ArrowLeft, ChevronRight, Download, FileText, Folder as FolderIcon, RefreshCw } from "../icons";
+import { ICON_LINK } from "../PlaceLink";
+import { cn, Spinner } from "../primitives";
+import { FileViewer } from "./FileViewer";
+
+type Props = {
+  folder: Folder;
+  /** The file shown; the tree when none. */
+  file: string | undefined;
+  onOpen: (path: string | undefined) => void;
+};
+
+export function FilesTab({ folder, file, onOpen }: Props) {
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [refreshed, setRefreshed] = useState(0);
+  const refresh = () => {
+    folder.forget();
+    setRefreshed((count) => count + 1);
+  };
+  const toggle = (path: string) => {
+    const next = new Set(expanded);
+    if (!next.delete(path)) next.add(path);
+    setExpanded(next);
+  };
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-11 shrink-0 items-center gap-1 border-b px-2">
+        {file !== undefined && (
+          <button type="button" aria-label="Retour à la liste" className={ICON_LINK} onClick={() => onOpen(undefined)}>
+            <ArrowLeft />
+          </button>
+        )}
+        <h2 className="min-w-0 flex-1 truncate px-2 text-sm font-semibold" title={file ?? folder.root}>
+          {file === undefined ? "Dossier de travail" : nameOf(file)}
+        </h2>
+        {file !== undefined && (
+          <a
+            href={fileUrl(folder.thread, file, true)}
+            download={nameOf(file)}
+            aria-label="Télécharger"
+            className={ICON_LINK}
+          >
+            <Download />
+          </a>
+        )}
+        <button type="button" aria-label="Actualiser" className={ICON_LINK} onClick={refresh}>
+          <RefreshCw />
+        </button>
+      </div>
+      {/* Kept while a file shows, so that the list comes back as it was. */}
+      <div className={cn("min-h-0 flex-1 overflow-auto p-2", file !== undefined && "hidden")}>
+        <Branch folder={folder} path="" refreshed={refreshed} expanded={expanded} toggle={toggle} onOpen={onOpen} />
+      </div>
+      {file !== undefined && (
+        <div className="min-h-0 flex-1">
+          <FileViewer key={`${file}\n${refreshed}`} folder={folder} path={file} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+type BranchProps = {
+  folder: Folder;
+  path: string;
+  refreshed: number;
+  expanded: ReadonlySet<string>;
+  toggle: (path: string) => void;
+  onOpen: (path: string) => void;
+};
+
+const WHEN = new Intl.DateTimeFormat("fr", { dateStyle: "short", timeStyle: "short" });
+
+const ROW =
+  "flex min-h-11 w-full min-w-0 items-center gap-2 rounded-sm px-2 text-left text-sm md:min-h-8";
+const BUTTON_ROW = `${ROW} cursor-pointer outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50`;
+
+/** One directory's entries; an open sub-directory holds its own. */
+function Branch(props: BranchProps) {
+  const { folder, path, refreshed } = props;
+  const [listed, setListed] = useState<Listed>();
+  useEffect(() => {
+    let shown = true;
+    void folder.list(path).then((result) => {
+      if (shown) setListed(result);
+    });
+    return () => {
+      shown = false;
+    };
+  }, [folder, path, refreshed]);
+
+  if (!listed) {
+    return (
+      <p role="status" className="p-2">
+        <Spinner />
+        <span className="sr-only">Chargement…</span>
+      </p>
+    );
+  }
+  if ("error" in listed) {
+    return (
+      <p role="alert" className="p-2 text-sm">
+        Impossible de lire le dossier.
+      </p>
+    );
+  }
+  const { entries, truncated } = listed.listing;
+  if (entries.length === 0) return <p className="p-2 text-sm text-muted-foreground">Dossier vide.</p>;
+  return (
+    <ul>
+      {entries.map((entry) => (
+        <li key={entry.name}>
+          <Row {...props} entry={entry} />
+        </li>
+      ))}
+      {truncated && <li className="p-2 text-sm text-muted-foreground">La liste est incomplète.</li>}
+    </ul>
+  );
+}
+
+function Row({ entry, ...props }: BranchProps & { entry: FileEntry }) {
+  const path = props.path ? `${props.path}/${entry.name}` : entry.name;
+  const name = <span className="min-w-0 flex-1 truncate">{entry.name}</span>;
+  if (entry.kind === "folder") {
+    const open = props.expanded.has(path);
+    return (
+      <>
+        <button type="button" aria-expanded={open} className={BUTTON_ROW} onClick={() => props.toggle(path)}>
+          <ChevronRight className={cn("size-4 shrink-0", open && "rotate-90")} />
+          <FolderIcon className="size-4 shrink-0" />
+          {name}
+        </button>
+        {open && (
+          <div className="pl-4">
+            <Branch {...props} path={path} />
+          </div>
+        )}
+      </>
+    );
+  }
+  if (entry.kind !== "file") {
+    return (
+      <p className={cn(ROW, "text-muted-foreground")}>
+        <FileText className="ml-6 size-4 shrink-0" />
+        {name}
+        <span className="shrink-0 text-xs">{entry.kind === "link" ? "lien" : "fichier spécial"}</span>
+      </p>
+    );
+  }
+  return (
+    <button type="button" className={BUTTON_ROW} onClick={() => props.onOpen(path)}>
+      <FileText className="ml-6 size-4 shrink-0" />
+      {name}
+      <span className="shrink-0 text-xs text-muted-foreground">{formatSize(entry.size)}</span>
+      {entry.modified && (
+        <time className="shrink-0 text-xs text-muted-foreground max-sm:hidden" dateTime={entry.modified}>
+          {WHEN.format(new Date(entry.modified))}
+        </time>
+      )}
+    </button>
+  );
+}

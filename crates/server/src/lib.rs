@@ -11,6 +11,7 @@ pub mod codex;
 pub mod config_edit;
 #[cfg(target_os = "linux")]
 mod dir_ops;
+mod files;
 mod gateway;
 pub use fronde_db::hardening;
 pub mod init;
@@ -19,7 +20,6 @@ pub mod link;
 pub mod node;
 mod opencode;
 pub mod peers;
-pub mod reports;
 mod scheduler;
 pub mod secret;
 pub mod service;
@@ -284,14 +284,13 @@ async fn require_token(
 /// chat runs.
 pub fn router(hub: Arc<Hub>, token: SecretString, threads: Option<Arc<Threads>>) -> Router {
     let browser = Arc::new(browser::Browser::new(hub.db.clone()));
-    router_with_browser(hub, token, threads, None, browser.clone()).merge(browser.router())
+    router_with_browser(hub, token, threads, browser.clone()).merge(browser.router())
 }
 
 fn router_with_browser(
     hub: Arc<Hub>,
     token: SecretString,
     threads: Option<Arc<Threads>>,
-    reports: Option<reports::Reports>,
     browser: Arc<browser::Browser>,
 ) -> Router {
     browser.register(&hub);
@@ -308,10 +307,7 @@ fn router_with_browser(
         Arc::new(LocalSessionManager::default()),
         config,
     );
-    let mut protected = Router::new().nest_service("/mcp", mcp);
-    if let Some(reports) = reports {
-        protected = protected.merge(reports.publish_route());
-    }
+    let protected = Router::new().nest_service("/mcp", mcp);
     let protected = protected.route_layer(middleware::from_fn_with_state(gate, require_token));
     Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -1633,16 +1629,12 @@ async fn start_with_stdio(
         .await?,
     );
     let threads = chat.as_ref().map(|(threads, ..)| threads.clone());
-    let reports = threads
-        .as_ref()
-        .map(|threads| reports::Reports::new(&data_dir, db.clone(), threads.clone()));
     let browser = Arc::new(browser::Browser::new(db.clone()));
-    let api = router_with_browser(hub, token, threads, reports.clone(), browser.clone());
+    let api = router_with_browser(hub, token, threads, browser.clone());
     let agent_router = agent_listener.map(|listener| (listener, api.clone()));
     let mut app = api.merge(browser.clone().router());
     let mut links = Vec::new();
     if let Some((threads, requests, sign_in, secure_cookie, simple, attachment_size)) = chat {
-        let reports = reports.expect("the chat has a report catalogue");
         let settings = settings.expect("the chat has settings");
         let status = link::Status::new(&targets);
         let machines = Arc::new(peers::Machines::new(db.clone(), status.clone())?);
@@ -1658,7 +1650,6 @@ async fn start_with_stdio(
                     secure_cookie: false,
                     simple,
                     attachment_size,
-                    reports: reports.clone(),
                     database: db.clone(),
                     settings: settings.clone(),
                     signed_out: Default::default(),
@@ -1685,7 +1676,6 @@ async fn start_with_stdio(
                 secure_cookie,
                 simple,
                 attachment_size,
-                reports,
                 database: db,
                 settings,
                 signed_out: Default::default(),

@@ -839,11 +839,24 @@ the history gives no reason, the entry says so.
   observe. Scope: OpenCode. Evaluation: `a_thread_without_a_model_runs_on_its_accounts` checks
   the notice.
 
+## The owner browses the working folder
+
+- 2026-12-10, commit `feat: browse each thread's working folder and remove reports`. Surface:
+  `crates/server/src/agent_home.rs` `prepare_provider_files`. Change: replace the `fronde report`
+  sentence with "The person can open any file in your working directory from the chat. To give
+  them a document or another result, write it as a file there and name its path in your reply,
+  relative to that directory, in backticks." Remove `fronde report` with its help and refusals.
+  Rationale: the owner opens the files of the working folder in the interface, and a path in a
+  message opens its file. A separate publication is not necessary. Expected: the agent writes a
+  document as a file and names its path in backticks instead of pasting it into the reply.
+  Observed: to observe. Scope: providers with home instructions (no agent has read it yet).
+  Evaluation: `thread_home_refreshes_at_agent_start` checks the sentence.
+
 ## Surfaces
 
 | Surface | File and symbol | Last journal entry |
 | --- | --- | --- |
-| Thread home instructions | `crates/server/src/agent_home.rs` `prepare` | 2026-12-09 |
+| Thread home instructions | `crates/server/src/agent_home.rs` `prepare` | 2026-12-10 |
 | Persona | `crates/server/src/lib.rs` `system_prompt` | 2026-12-08 |
 | Sub-agent persona | `crates/agent/src/threads/children.rs` `SYSTEM_PROMPT` | 2026-11-17 |
 | MCP instructions | `crates/hub/src/guide.rs` `instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-12-08 |
@@ -873,5 +886,3 @@ the history gives no reason, the entry says so.
 | Antigravity instructions | `crates/agent/src/provider.rs` `SessionMeta::Antigravity`, `crates/server/src/antigravity.rs` `prepare_agent` | 2026-12-08 |
 | `browser_*` descriptions, refusals and hints | `crates/server/src/browser/tools.rs`, `crates/server/src/browser.rs` `Failure::hint` | 2026-12-10 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-10 |
-| `fronde report` help and refusals | `crates/server/src/client.rs` `Command::Report`, `publish_report` | 2026-12-09 |
-| Report publish refusals | `crates/server/src/reports.rs` `publish` | 2026-12-09 |

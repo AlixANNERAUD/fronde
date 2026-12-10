@@ -433,22 +433,43 @@ as the browser sent it, port included.
 
 ## Agent text in the chat
 
-The chat and the report reader render the agent's text as Markdown. The text can carry content
+The chat and the file viewer render the agent's text as Markdown. The text can carry content
 from a web page or an e-mail, so the page limits what it can do:
 
 - Raw HTML is dropped.
-- Only an `http`, `https` or `mailto` address makes a link. Any other target, a relative one
-  included, shows as the text of the link.
+- Only an `http`, `https` or `mailto` address makes a link to the web. The path of a file in the
+  thread's working folder opens that file in the viewer. Any other target shows as the text of the
+  link.
 - A link opens in a new tab, with `rel="noopener noreferrer"`. The host, or the e-mail address,
   shows after the text unless the text is the address itself.
-- A chat message never loads an image: the address could carry data to its server. The image
-  shows as a link with its description and its host. A report does load `https` images (see
-  [Read reports](../how-to/read-reports.md)).
-- A [formula](../how-to/read-reports.md#math) makes no link, image or HTML (KaTeX `trust` is off),
-  and its sizes, macro expansions and length are bounded, so that it cannot freeze the page.
+- Text of the agent never loads an image from the web: the address could carry data to its
+  server. The image shows as a link with its description and its host. A Markdown file in the
+  viewer loads the images of the working folder from the node.
+- A [formula](../reference/math.md) makes no link, image or HTML (KaTeX `trust` is off), and
+  its sizes, macro expansions and length are bounded, so that it cannot freeze the page.
 
-Your own messages show as you typed them, but for their [quotes](../how-to/quote-a-reply.md). A message that another thread or client wrote, such
-as a sub-agent's task, is rendered as Markdown. Request cards show their text as it is.
+Your own messages show as you typed them, but for their [quotes](../how-to/quote-a-reply.md). A
+message that another thread or client wrote, such as a sub-agent's task, is rendered as Markdown.
+Request cards show their text as it is.
+
+## Files of a working folder
+
+You can [browse each thread's working folder](../how-to/browse-thread-files.md). The agent writes
+that folder, so the node trusts nothing in it:
+
+- Only the signed-in owner reads it. A request that names the origin of another site is refused.
+- A path with `..`, `.`, an empty part or a leading `/` is refused. The node resolves the other
+  paths from an open directory with `cap-std`, which never leaves that directory, even when the
+  agent changes the folder during the read. A symbolic link is followed only while it stays inside
+  the folder. The working folder itself and the directories above it, below the data directory, are
+  never reached through a link.
+- The node serves regular files and directories only. It refuses a file with more than one name: a
+  hard link could be a second name of a file elsewhere.
+- Each file has `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'`
+  and `Cross-Origin-Resource-Policy: same-origin`. The type comes from the bytes. Only PNG, JPEG,
+  GIF, WebP and text are served inline. HTML and SVG are `text/plain`: the page shows their source
+  and runs nothing.
+- The page shows a file of at most 10 MiB. A larger one is a download.
 
 ## The agent
 
