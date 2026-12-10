@@ -201,9 +201,10 @@ function TokenForm({ path, act, done }: { path: string; act: Act; done: () => vo
   const [problem, setProblem] = useState<string>();
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const error = await act("POST", `${path}/token`, { token });
-    // The token stays in the page no longer than the request.
+    const value = token;
+    // The token leaves the page's state as soon as it is sent.
     setToken("");
+    const error = await act("POST", `${path}/token`, { token: value });
     setProblem(error);
     if (!error) done();
   };
