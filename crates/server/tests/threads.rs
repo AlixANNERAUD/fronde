@@ -7,15 +7,15 @@ use fronde_agent::assistant::{Assistant, Connector};
 use fronde_agent::fake::{FakeHandle, FakeScript, fake_agent, text_chunk};
 use fronde_agent::log::Event;
 use fronde_agent::threads::{Budget, Limits, StartedBy, ThreadId, Threads, thread_dirs};
-use fronde_db::ephemeral::EphemeralSecrets;
 use fronde_db::master_key::Backends;
+use fronde_db::secret_store::{EphemeralScope, Kept, Lifetime, SecretStore};
 use fronde_hub::Hub;
 use fronde_hub::threads::ThreadControl;
 use fronde_hub::tools::{CallContext, Registry, ToolOutput, typed_tool_with_context};
 use fronde_protocol::{
     Card, ChoiceAnswer, Keep, Outcome, RequestId, Response, SecretValue, TurnOutcome,
 };
-use fronde_requests::{Caller, Journal, Requests, SecretStore};
+use fronde_requests::{Caller, CardSecrets, Journal, Requests};
 use reqwest::header::{HeaderName, HeaderValue};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientConfig, Implementation};
@@ -179,11 +179,11 @@ async fn bench_with(script: FakeScript, child: Option<FakeScript>, budget: Budge
     let threads = Threads::open_accounts(db.clone(), &data, spec, connector, accounts, budget)
         .await
         .unwrap();
-    let ephemeral = Arc::new(EphemeralSecrets::new());
-    let store = SecretStore::new(
+    let secrets = Arc::new(SecretStore::new(
+        db.clone(),
         Backends::file(dir.path().join("master.key")),
-        ephemeral.clone(),
-    );
+    ));
+    let store = CardSecrets::new(secrets.clone());
     let journal = Arc::new(HeldJournal {
         threads: threads.clone(),
         hold: Mutex::default(),
@@ -220,11 +220,11 @@ async fn bench_with(script: FakeScript, child: Option<FakeScript>, budget: Budge
     );
     hub.registry.register(def, handler).unwrap();
     let (def, handler) = typed_tool_with_context("test_take_secret", "Takes a secret.", false, {
-        let ephemeral = ephemeral.clone();
+        let secrets = secrets.clone();
         move |context: CallContext, args: Value| {
             let taken = args["secret_ref"]
                 .as_str()
-                .map(|reference| ephemeral.take(reference, &context.secret_scope()));
+                .map(|reference| secrets.take(reference, &context.secret_scope()));
             async move {
                 match taken {
                     Some(Ok(value)) => {
@@ -2464,7 +2464,6 @@ async fn cancel_reaches_grandchildren() {
 /// the secrets given in its cards for the conversation are forgotten, another thread's kept.
 #[tokio::test]
 async fn archive_cancels_children_and_forgets_secrets() {
-    use fronde_db::ephemeral::EphemeralScope;
     let bench = limited(Some(asking()), fronde_agent::threads::Limits::default()).await;
     let parent = bench.new_thread().await;
     let parent_client = bench
@@ -2473,25 +2472,29 @@ async fn archive_cancels_children_and_forgets_secrets() {
     let child = start_child(&parent_client, TASK).await;
     let child_assistant = bench.assistant(child).await;
     next_request(&child_assistant, 0).await;
-    let ephemeral = bench.requests.secrets().unwrap().ephemeral().clone();
-    let put = |topic: &str| {
+    let secrets = bench.requests.secrets().unwrap().store().clone();
+    let put = async |topic: &str| {
         let scope = EphemeralScope {
             topic: topic.into(),
             asker: "claude-code".into(),
         };
-        let (reference, _) = ephemeral
+        let kept = secrets
             .put(
                 scope.clone(),
+                None,
                 SecretString::from(CANARY),
-                fronde_db::ephemeral::DEFAULT_TTL,
-                false,
+                Lifetime::For(Duration::from_secs(60 * 60)),
             )
+            .await
             .unwrap();
+        let Kept::Memory { reference, .. } = kept else {
+            panic!("held in memory");
+        };
         (reference, scope)
     };
-    let (parents, parent_scope) = put(&format!("thread:{parent}"));
-    let (childs, child_scope) = put(&format!("thread:{child}"));
-    let (mains, main_scope) = put("conversation");
+    let (parents, parent_scope) = put(&format!("thread:{parent}")).await;
+    let (childs, child_scope) = put(&format!("thread:{child}")).await;
+    let (mains, main_scope) = put("conversation").await;
 
     bench.threads.set_archived(parent, true).await.unwrap();
     until_idle(&child_assistant).await;
@@ -2500,14 +2503,14 @@ async fn archive_cancels_children_and_forgets_secrets() {
     assert!(child_row.archived_at.is_none(), "the sub-agent stays");
     assert_eq!(children_ended_in(&*bench.assistant(parent).await), []);
     assert!(
-        ephemeral.take(parents.as_str(), &parent_scope).is_err(),
+        secrets.take(parents.as_str(), &parent_scope).is_err(),
         "the archived thread's secret is forgotten"
     );
     assert!(
-        ephemeral.take(childs.as_str(), &child_scope).is_err(),
+        secrets.take(childs.as_str(), &child_scope).is_err(),
         "and its sub-agent's"
     );
-    assert!(ephemeral.take(mains.as_str(), &main_scope).is_ok());
+    assert!(secrets.take(mains.as_str(), &main_scope).is_ok());
 
     // A sub-agent archived on its own wakes its parent no more.
     let main = bench

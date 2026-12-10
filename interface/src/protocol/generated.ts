@@ -184,8 +184,8 @@ reason: string, placeholder?: string,
  */
 url?: string, 
 /**
- * Offered, whenever the asker offers it, besides "this conversation": keep the secret,
- * sealed, under this name for this origin.
+ * Offered, whenever the asker offers it, besides keeping it for this conversation:
+ * keep the secret, sealed, under this name for this origin.
  */
 remember?: Remember, };
 
@@ -265,7 +265,7 @@ export type Remember = { name: string, origin: string,
  */
 replaces?: boolean, };
 
-export type Keep = "conversation" | "stored";
+export type Keep = "conversation" | "day" | "month" | "stored";
 
 export type KeyPlace = "keychain" | "file" | "systemd";
 

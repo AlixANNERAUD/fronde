@@ -8,12 +8,13 @@ pub const TESTING: bool = cfg!(feature = "testing");
 
 pub mod approvals;
 pub mod browser_devices;
-pub mod ephemeral;
+mod ephemeral;
 pub mod hardening;
 pub mod kv;
 pub mod master_key;
 pub mod peers;
 pub mod running;
+pub mod secret_store;
 pub mod secrets;
 pub mod services;
 

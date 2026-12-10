@@ -897,6 +897,7 @@ async fn start_refuses_a_locked_keychain_and_makes_no_other_key() {
         "caldav",
         "https://cloud.example",
         &value,
+        None,
         &mut Vec::new(),
     )
     .await
@@ -1257,6 +1258,31 @@ async fn check_reports_stored_upstream_tokens() {
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(
         shown.contains("source up: token: stored secret up opens, stored for this origin")
+            && !shown.contains(VALUE),
+        "{shown}"
+    );
+
+    // Expired: `check` says so, before the node purged it, and does not delete it.
+    let db = fronde_db::open(&data).await.unwrap();
+    fronde_db::secrets::store_expiring(
+        &db,
+        &fronde_db::master_key::Backends::file(dir.path().join("master.key")),
+        fronde_db::secrets::SOURCES,
+        "up",
+        "https://up.example",
+        &VALUE.into(),
+        Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
+    )
+    .await
+    .unwrap();
+    db.close().await.unwrap();
+    let out = run_check(&path);
+    let shown = output(&out);
+    assert_eq!(out.status.code(), Some(1), "{shown}");
+    assert!(
+        shown.contains("the stored secret up expired on ")
+            && shown.contains("fronde secret set up --origin https://up.example")
+            && shown.contains("user_secret and remember")
             && !shown.contains(VALUE),
         "{shown}"
     );

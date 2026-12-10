@@ -1,10 +1,10 @@
 use async_trait::async_trait;
-use fronde_db::ephemeral::{EphemeralScope, EphemeralSecrets};
 use fronde_db::master_key::Backends;
+use fronde_db::secret_store::{EphemeralScope, SecretStore};
 use fronde_hub::tools::{CallContext, Registry, ToolOutput};
 use fronde_hub::user::user_tools;
 use fronde_protocol::{Card, Keep, Outcome, Remember, RequestId, Response, SecretValue};
-use fronde_requests::{Caller, Journal, Requests, SecretStore};
+use fronde_requests::{Caller, CardSecrets, Journal, Requests};
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -46,7 +46,7 @@ impl Journal for Shown {
 struct Bench {
     registry: Arc<Registry>,
     requests: Arc<Requests>,
-    ephemeral: Arc<EphemeralSecrets>,
+    secrets: Arc<SecretStore>,
     shown: mpsc::UnboundedReceiver<(RequestId, Card, Option<String>)>,
     _dir: tempfile::TempDir,
 }
@@ -62,12 +62,11 @@ async fn bench_reserving(names: &[&str], origins: &[&str]) -> Bench {
     std::fs::create_dir(&data).unwrap();
     let db = fronde_db::open(&data).await.unwrap();
     let (send, shown) = mpsc::unbounded_channel();
-    let ephemeral = Arc::new(EphemeralSecrets::new());
-    let store = SecretStore::new(
+    let secrets = Arc::new(SecretStore::new(
+        db.clone(),
         Backends::file(dir.path().join("master.key")),
-        ephemeral.clone(),
-    )
-    .reserving(
+    ));
+    let store = CardSecrets::new(secrets.clone()).reserving(
         names.iter().map(|name| name.to_string()),
         origins.iter().map(|origin| origin.to_string()),
     );
@@ -82,7 +81,7 @@ async fn bench_reserving(names: &[&str], origins: &[&str]) -> Bench {
     Bench {
         registry,
         requests,
-        ephemeral,
+        secrets,
         shown,
         _dir: dir,
     }
@@ -283,6 +282,8 @@ async fn user_secret_returns_a_reference_not_the_value() {
     let value: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value["result"]["status"], "saved");
     assert!(value["result"]["expires_at"].is_string(), "{value}");
+    assert_eq!(value["result"]["lifetime"], "1h", "{value}");
+    assert_eq!(value["result"]["single_use"], true, "{value}");
     assert!(
         value["next"]
             .as_str()
@@ -298,7 +299,7 @@ async fn user_secret_returns_a_reference_not_the_value() {
     assert_eq!(context().secret_scope(), scope);
     assert_eq!(
         bench
-            .ephemeral
+            .secrets
             .take(secret_ref, &scope)
             .unwrap()
             .expose_secret(),
@@ -333,13 +334,13 @@ async fn a_reference_stays_in_its_thread() {
     for other in [&second, &posing] {
         assert!(
             bench
-                .ephemeral
+                .secrets
                 .take(secret_ref, &other.secret_scope())
                 .is_err()
         );
     }
     let taken = bench
-        .ephemeral
+        .secrets
         .take(secret_ref, &context().secret_scope())
         .unwrap();
     assert_eq!(taken.expose_secret(), CANARY);
@@ -357,7 +358,7 @@ async fn user_secret_returns_the_stored_name() {
     );
     bench
         .requests
-        .answer(id, secret(CANARY, Keep::Stored), ALIX)
+        .answer(id, secret(CANARY, Keep::Always), ALIX)
         .await
         .unwrap();
     let out = output(call).await;
@@ -366,7 +367,14 @@ async fn user_secret_returns_the_stored_name() {
     let value: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(
         value["result"],
-        json!({"status": "saved", "stored": "nextcloud", "origin": "https://cloud.example"})
+        json!({
+            "status": "saved",
+            "lifetime": "forever",
+            "single_use": false,
+            "stored": "nextcloud",
+            "origin": "https://cloud.example",
+            "expires_at": null,
+        })
     );
     assert!(
         value["next"]
@@ -407,6 +415,41 @@ async fn user_secret_returns_the_stored_name() {
     );
     bench.requests.cancel(id).await.unwrap();
     output(call).await;
+}
+
+/// What the agent is told for the two other lifetimes: a reference that works more than once
+/// for a day, and a stored name that ends in 30 days.
+#[tokio::test]
+async fn user_secret_says_how_long_it_lasts() {
+    let mut bench = bench().await;
+    let call = bench.call(context(), args());
+    let (id, _, _) = bench.card().await;
+    bench
+        .requests
+        .answer(id, secret(CANARY, Keep::Day), ALIX)
+        .await
+        .unwrap();
+    let value = result(call).await;
+    assert_eq!(value["result"]["lifetime"], "24h", "{value}");
+    assert_eq!(value["result"]["single_use"], false, "{value}");
+    let next = value["next"].as_str().unwrap();
+    assert!(next.contains("usable more than once"), "{next}");
+    assert!(next.contains("No tool accepts a secret_ref yet"), "{next}");
+
+    let remember = json!({"remember": {"name": "nextcloud", "origin": "https://cloud.example"}});
+    let call = bench.call(context(), with(remember));
+    let (id, _, _) = bench.card().await;
+    bench
+        .requests
+        .answer(id, secret(CANARY, Keep::Month), ALIX)
+        .await
+        .unwrap();
+    let value = result(call).await;
+    assert_eq!(value["result"]["lifetime"], "30d", "{value}");
+    assert_eq!(value["result"]["stored"], "nextcloud", "{value}");
+    assert!(value["result"]["expires_at"].is_string(), "{value}");
+    let next = value["next"].as_str().unwrap();
+    assert!(next.contains("stops working at expires_at"), "{next}");
 }
 
 #[tokio::test]
@@ -450,7 +493,7 @@ async fn user_secret_decline_expiry_and_cancel() {
             .await,
         Err(fronde_requests::Refusal::Closed)
     );
-    assert!(bench.ephemeral.is_empty());
+    assert_eq!(bench.secrets.held_in_memory(), 0);
 
     // A thread's call is cut: the card stays open, late; its answer goes to the agent as a
     // message (see the requests' tests).
@@ -466,7 +509,7 @@ async fn user_secret_decline_expiry_and_cancel() {
         .answer(id, Response::Decline, ALIX)
         .await
         .unwrap();
-    assert!(bench.ephemeral.is_empty());
+    assert_eq!(bench.secrets.held_in_memory(), 0);
 }
 
 #[tokio::test]

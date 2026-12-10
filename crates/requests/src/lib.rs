@@ -6,9 +6,9 @@
 //! wins and a closed request never reopens. Each pending request has a timer that expires it:
 //! no answer means no.
 //!
-//! A secret answered in a card goes to the [`SecretStore`] before the request closes, and only
-//! where it was kept comes back to the asker ([`Saved`]): an ephemeral reference for the
-//! conversation, or the name it was stored under. The value never reaches the request's row, the
+//! A secret answered in a card goes to the [`SecretStore`] before the request closes, for the
+//! lifetime the card was answered with, and only where it was kept comes back to the asker
+//! ([`Saved`]): an ephemeral reference for the conversation, or the name it was stored under. The value never reaches the request's row, the
 //! journal, the asker or the log.
 //!
 //! An answer that comes once nobody waits for it any more (Fronde restarted, or the tool call
@@ -24,8 +24,8 @@ use anyhow::Context as _;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use fronde_db::DatabaseConnection;
-use fronde_db::ephemeral::{EphemeralScope, EphemeralSecrets};
-use fronde_db::master_key::{Backend, Backends};
+use fronde_db::master_key::Backend;
+use fronde_db::secret_store::{EphemeralScope, Kept, Label, Lifetime, Seal, SecretStore};
 use fronde_entity::requests;
 pub use fronde_protocol::ThreadId;
 use fronde_protocol::request::{
@@ -63,6 +63,9 @@ const ELICITATION: &str = "elicitation";
 const PROPOSAL: &str = "proposal";
 /// What `requests.for_user` holds, a column from when several people signed in.
 const FOR_USER: &str = "owner";
+/// How long a card's 24 hour and 30 day choices keep a secret.
+const KEEP_DAY: Duration = Duration::from_secs(24 * 60 * 60);
+const KEEP_MONTH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// How long an asker waits past its request's expiry for the timer to close it, before it
 /// gives up on the timer: a database that failed to close the request must not leave the asker
 /// waiting forever.
@@ -178,33 +181,53 @@ pub enum Resolution {
 }
 
 /// Where a secret answered in a card was kept: what its asker gets instead of the value, and
-/// what the request's row keeps as its answer.
+/// what the request's row keeps as its answer. A row from before lifetimes were chosen has no
+/// `single_use` (such a reference was always single use) and no `expires_at` for a stored
+/// secret (it was kept until removed).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kept", rename_all = "snake_case")]
 pub enum Saved {
-    /// In memory, for the asker in this conversation, until used once or `expires_at`.
+    /// In memory, for the asker in this conversation, until `expires_at`, or used once.
     Conversation {
         secret_ref: String,
         expires_at: DateTime<Utc>,
+        #[serde(default = "yes")]
+        single_use: bool,
     },
-    /// Sealed in the database under `name`, for `origin` only.
-    Stored { name: String, origin: String },
+    /// Sealed in the database under `name`, for `origin` only, until `expires_at` if it ends.
+    Stored {
+        name: String,
+        origin: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_at: Option<DateTime<Utc>>,
+    },
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Saved {
+    /// The card's choice that kept it so.
     pub fn keep(&self) -> Keep {
         match self {
-            Self::Conversation { .. } => Keep::Conversation,
-            Self::Stored { .. } => Keep::Stored,
+            Self::Conversation {
+                single_use: true, ..
+            } => Keep::Conversation,
+            Self::Conversation { .. } => Keep::Day,
+            Self::Stored {
+                expires_at: Some(_),
+                ..
+            } => Keep::Month,
+            Self::Stored { .. } => Keep::Always,
         }
     }
 }
 
-/// Where secrets answered in cards go: the ephemeral store for "this conversation", the sealed
-/// store (its master key from `backends`) for "keep for this origin".
-pub struct SecretStore {
-    backends: Backends,
-    ephemeral: Arc<EphemeralSecrets>,
+/// Where secrets answered in cards go: the secret store, but for the names and origins no card
+/// may write.
+pub struct CardSecrets {
+    store: Arc<SecretStore>,
     reserved: Reserved,
 }
 
@@ -216,11 +239,10 @@ struct Reserved {
     origins: std::collections::BTreeSet<String>,
 }
 
-impl SecretStore {
-    pub fn new(backends: Backends, ephemeral: Arc<EphemeralSecrets>) -> Self {
+impl CardSecrets {
+    pub fn new(store: Arc<SecretStore>) -> Self {
         Self {
-            backends,
-            ephemeral,
+            store,
             reserved: Reserved::default(),
         }
     }
@@ -245,8 +267,8 @@ impl SecretStore {
         self.reserved.names.contains(name) || self.reserved.origins.contains(origin)
     }
 
-    pub fn ephemeral(&self) -> &Arc<EphemeralSecrets> {
-        &self.ephemeral
+    pub fn store(&self) -> &Arc<SecretStore> {
+        &self.store
     }
 }
 
@@ -423,7 +445,7 @@ pub struct Requests {
     journal: Arc<dyn Journal>,
     /// The askers waiting, by request. Several when a retried call joined the request.
     waiters: Mutex<HashMap<RequestId, Vec<oneshot::Sender<Resolution>>>>,
-    secrets: Option<SecretStore>,
+    secrets: Option<CardSecrets>,
     /// Held while a secret is kept and its request closed, so that two pages answering at once
     /// never both keep one.
     saving: tokio::sync::Mutex<()>,
@@ -454,7 +476,7 @@ impl Requests {
     pub async fn open_with(
         db: DatabaseConnection,
         journal: Arc<dyn Journal>,
-        secrets: Option<SecretStore>,
+        secrets: Option<CardSecrets>,
     ) -> anyhow::Result<Arc<Self>> {
         let requests = Arc::new_cyclic(|this| Self {
             db,
@@ -534,20 +556,23 @@ impl Requests {
     }
 
     /// Where secret answers go, when the service keeps them.
-    pub fn secrets(&self) -> Option<&SecretStore> {
+    pub fn secrets(&self) -> Option<&CardSecrets> {
         self.secrets.as_ref()
     }
 
     /// Whether a card may not keep the secret `name` for `origin`: a provider account's sign-in
-    /// ([`SecretStore::reserving`]).
+    /// ([`CardSecrets::reserving`]).
     pub fn reserved(&self, name: &str, origin: &str) -> bool {
         self.secrets
             .as_ref()
-            .is_some_and(|store| store.is_reserved(name, origin))
+            .is_some_and(|secrets| secrets.is_reserved(name, origin))
     }
 
-    /// The origin the secret `name` is stored for, if one is.
+    /// The origin the secret `name` is stored for, if one is and has not expired.
     pub async fn stored_origin(&self, name: &str) -> anyhow::Result<Option<String>> {
+        if let Some(secrets) = &self.secrets {
+            return secrets.store.stored_origin(name).await;
+        }
         Ok(
             fronde_db::secrets::list(&self.db, fronde_db::secrets::SOURCES)
                 .await?
@@ -802,8 +827,9 @@ impl Requests {
         Ok(())
     }
 
-    /// Keeps the secret answering the request `row` as `keep` says, then closes the request and
-    /// wakes its asker with where it was kept. The value is wiped when this returns.
+    /// Keeps the secret answering the request `row` for the lifetime `keep` says, then closes
+    /// the request and wakes its asker with where it was kept. The value is wiped when this
+    /// returns.
     async fn save_secret(
         &self,
         row: &requests::Model,
@@ -813,7 +839,7 @@ impl Requests {
         by: &str,
     ) -> Result<(), Refusal> {
         let id = row_id(row).map_err(failed)?;
-        let Some(store) = &self.secrets else {
+        let Some(secrets) = &self.secrets else {
             return Err(failed(anyhow::anyhow!(
                 "request {id} got a secret, but this Fronde keeps none"
             )));
@@ -825,37 +851,27 @@ impl Requests {
         if current.is_none_or(|current| current.status != PENDING) {
             return Err(Refusal::Closed);
         }
-        let mut new_key = None;
-        let saved = match (keep, card) {
-            (Keep::Conversation, _) => {
-                // As the asker's calls name it now: a row from before threads says
-                // `assistant`, the main thread's agent. An unknown asker owns no secret.
-                let asker = Caller::parse(&row.caller);
-                if matches!(asker, Caller::Unknown(_)) {
-                    return Err(Refusal::Closed);
-                }
-                let scope = EphemeralScope {
-                    topic: row.topic.clone(),
-                    asker: asker.id(),
-                };
-                let (reference, expires_at) = store
-                    .ephemeral
-                    .put(scope, value, fronde_db::ephemeral::DEFAULT_TTL, true)
-                    .map_err(failed)?;
-                Saved::Conversation {
-                    secret_ref: reference.as_str().to_owned(),
-                    expires_at,
-                }
-            }
+        // As the asker's calls name it now: a row from before threads says `assistant`, the
+        // main thread's agent. An unknown asker owns no secret.
+        let asker = Caller::parse(&row.caller);
+        if matches!(asker, Caller::Unknown(_)) {
+            return Err(Refusal::Closed);
+        }
+        let scope = EphemeralScope {
+            topic: row.topic.clone(),
+            asker: asker.id(),
+        };
+        let label = match (keep.sealed(), card) {
+            (false, _) => None,
             (
-                Keep::Stored,
+                true,
                 Card::Secret {
                     remember: Some(remember),
                     ..
                 },
             ) => {
                 // A provider account's sign-in is never written from a card.
-                if store.is_reserved(&remember.name, &remember.origin) {
+                if secrets.is_reserved(&remember.name, &remember.origin) {
                     return Err(refused(format!(
                         "« {} » est un jeton de connexion d'un compte : il ne se garde pas depuis \
                          une carte. Garde ce secret pour cette conversation seulement.",
@@ -873,18 +889,48 @@ impl Requests {
                         remember.name, remember.name
                     )));
                 }
-                new_key = self
-                    .seal(store, &remember.name, &remember.origin, &value)
-                    .await
-                    .map_err(failed)?;
-                Saved::Stored {
-                    name: remember.name.clone(),
-                    origin: remember.origin.clone(),
-                }
+                Some(Label {
+                    name: &remember.name,
+                    origin: &remember.origin,
+                })
             }
             // `check` refuses it before.
-            (Keep::Stored, _) => {
+            (true, _) => {
                 return Err(refused("Cette demande ne propose pas de garder le secret."));
+            }
+        };
+        let lifetime = match keep {
+            Keep::Conversation => Lifetime::Once,
+            Keep::Day => Lifetime::For(KEEP_DAY),
+            Keep::Month => Lifetime::For(KEEP_MONTH),
+            Keep::Always => Lifetime::Always,
+        };
+        let mut new_key = None;
+        let saved = match secrets
+            .store
+            .put(scope, label, value, lifetime)
+            .await
+            .map_err(failed)?
+        {
+            Kept::Memory {
+                reference,
+                expires_at,
+                single_use,
+            } => Saved::Conversation {
+                secret_ref: reference.as_str().to_owned(),
+                expires_at,
+                single_use,
+            },
+            Kept::Sealed(seal) => {
+                new_key = self.new_key(secrets, &seal);
+                let label = label
+                    .context("a sealed secret has a label")
+                    .map_err(failed)?;
+                Saved::Stored {
+                    name: label.name.to_owned(),
+                    origin: label.origin.to_owned(),
+                    expires_at: seal.expires_at,
+                }
             }
         };
         let answer = serde_json::to_value(&saved)
@@ -900,7 +946,7 @@ impl Requests {
         if !matches!(won, Ok(true)) {
             match &saved {
                 Saved::Conversation { secret_ref, .. } => {
-                    store.ephemeral.forget(secret_ref);
+                    secrets.store.forget(secret_ref);
                 }
                 Saved::Stored { name, .. } => tracing::warn!(
                     "request {id} closed while the secret {name} was being stored: it stays stored"
@@ -916,37 +962,22 @@ impl Requests {
         Ok(())
     }
 
-    /// Seals `value` under `name` for `origin` in the `sources` scope, with the master key,
-    /// made now under the backends' key lock when nothing is sealed yet: where it was made, then.
-    async fn seal(
-        &self,
-        store: &SecretStore,
-        name: &str,
-        origin: &str,
-        value: &SecretString,
-    ) -> anyhow::Result<Option<KeyPlace>> {
-        let (key, created) = fronde_db::secrets::store(
-            &self.db,
-            &store.backends,
-            fronde_db::secrets::SOURCES,
-            name,
-            origin,
-            value,
-        )
-        .await?;
-        if !created {
-            return Ok(None);
+    /// Where `seal` made the master key, when it did: logged, and told on the card.
+    fn new_key(&self, secrets: &CardSecrets, seal: &Seal) -> Option<KeyPlace> {
+        if !seal.key_created {
+            return None;
         }
+        let backend = seal.key.backend();
         tracing::warn!(
             "made the master key in {}: back it up apart from the data directory, without it \
              the stored secrets are lost",
-            store.backends.place(key.backend())
+            secrets.store.key_place(backend)
         );
-        Ok(Some(match key.backend() {
+        Some(match backend {
             Backend::Keychain => KeyPlace::Keychain,
             Backend::File => KeyPlace::File,
             Backend::Systemd => KeyPlace::Systemd,
-        }))
+        })
     }
 
     /// Keeps `value`, a secret typed in a form the hub built (an integration's setup), sealed under `name` for the canonical `origin` only: refused when no secrets
@@ -961,10 +992,10 @@ impl Requests {
         value: &SecretString,
         replaces: bool,
     ) -> anyhow::Result<Option<KeyPlace>> {
-        let Some(store) = &self.secrets else {
+        let Some(secrets) = &self.secrets else {
             anyhow::bail!("this Fronde keeps no secret");
         };
-        if store.is_reserved(name, origin) {
+        if secrets.is_reserved(name, origin) {
             anyhow::bail!("{name} is an account's sign-in token: no card stores it");
         }
         let _saving = self.saving.lock().await;
@@ -977,7 +1008,8 @@ impl Requests {
             }
             _ => {}
         }
-        self.seal(store, name, origin, value).await
+        let seal = secrets.store.seal(name, origin, value, None).await?;
+        Ok(self.new_key(secrets, &seal))
     }
 
     /// Removes the secret `name` stored for `origin`, if it is stored for it: what a setup cut
@@ -990,7 +1022,10 @@ impl Requests {
         if self.stored_origin(name).await?.as_deref() != Some(origin) {
             return Ok(false);
         }
-        fronde_db::secrets::remove(&self.db, fronde_db::secrets::SOURCES, name).await
+        match &self.secrets {
+            Some(secrets) => secrets.store.remove(name).await,
+            None => fronde_db::secrets::remove(&self.db, fronde_db::secrets::SOURCES, name).await,
+        }
     }
 
     /// Gives the answer `resolution` to request `row`, which no asker took, to the agent of the
@@ -1412,8 +1447,33 @@ fn failed(error: anyhow::Error) -> Refusal {
 
 #[cfg(test)]
 mod tests {
-    use super::Caller;
+    use super::{Caller, Saved};
     use fronde_protocol::ThreadId;
+    use fronde_protocol::request::Keep;
+
+    /// The answers rows hold from before lifetimes were chosen: a reference was single use, and
+    /// a stored secret was kept until removed.
+    #[test]
+    fn an_answer_from_before_lifetimes_reads_as_it_was_given() {
+        let kept: Saved = serde_json::from_value(serde_json::json!({
+            "kept": "conversation",
+            "secret_ref": "sr_abc",
+            "expires_at": "2026-11-17T12:00:00Z",
+        }))
+        .unwrap();
+        assert_eq!(kept.keep(), Keep::Conversation);
+        let kept: Saved = serde_json::from_value(serde_json::json!({
+            "kept": "stored",
+            "name": "nextcloud",
+            "origin": "https://cloud.example.com",
+        }))
+        .unwrap();
+        assert_eq!(kept.keep(), Keep::Always);
+        assert_eq!(
+            serde_json::from_str::<Keep>("\"stored\"").unwrap(),
+            Keep::Always
+        );
+    }
 
     #[test]
     fn a_client_named_like_the_assistant_stays_a_client() {

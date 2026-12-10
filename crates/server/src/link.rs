@@ -429,6 +429,14 @@ pub(crate) async fn targets(
                 );
                 let sealed = fronde_db::secrets::load_sealed(db, SECRET_SCOPE).await?;
                 let Some(sealed) = sealed.into_iter().find(|sealed| &sealed.name == stored) else {
+                    if let Some(expired) =
+                        fronde_db::secrets::expired(db, SECRET_SCOPE, stored).await?
+                    {
+                        bail!(
+                            "{table} token: the stored secret {stored} expired on {}; {relink}",
+                            expired.expired_at.format("%Y-%m-%d %H:%M:%S UTC")
+                        );
+                    }
                     bail!("{table} token: no secret named {stored} is stored; {relink}");
                 };
                 // `[central]` has one address, and its token is bound to it. A link has several,

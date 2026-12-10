@@ -45,7 +45,7 @@ export function SecretCard(props: CardProps<"secret">) {
 
 function OpenSecretCard({ item, card, open, send, header }: CardProps<"secret"> & { header: ReactNode }) {
   const box = useRef<HTMLInputElement>(null);
-  const [keep, setKeep] = useState(false);
+  const [keep, setKeep] = useState<Keep>("conversation");
   const [invalid, setInvalid] = useState<string>();
   const [sent, setSent] = useState(false);
   const { id, refusal } = item;
@@ -68,9 +68,7 @@ function OpenSecretCard({ item, card, open, send, header }: CardProps<"secret"> 
     }
   };
   const submit = () => {
-    // A secret is kept for good only where the asker offered it.
-    const kept: Keep = remember && keep ? "stored" : "conversation";
-    const response: Response = { type: "secret", value: box.current?.value ?? "", keep: kept };
+    const response: Response = { type: "secret", value: box.current?.value ?? "", keep };
     const error = check(card, response);
     if (error) setInvalid(error.message);
     else answer(response);
@@ -92,32 +90,32 @@ function OpenSecretCard({ item, card, open, send, header }: CardProps<"secret"> 
             {card.label}
           </label>
           <SecretBox id={`r${id}-secret`} ref={box} placeholder={card.placeholder} disabled={disabled} />
-          <p className="text-sm wrap-break-word text-muted-foreground">
-            {remember && keep
-              ? `Scellé sous le nom « ${remember.name} », envoyé seulement à ${remember.origin}.`
-              : "Pour cette conversation seulement, jamais montré à l'agent."}
-          </p>
+          <p className="text-sm wrap-break-word text-muted-foreground">{fate(keep, remember)}</p>
         </div>
-        {remember && (
-          <label className="flex min-h-11 w-full items-center gap-3 rounded-md border p-3 has-checked:bg-primary/5">
-            <input
-              type="checkbox"
-              className="size-4 shrink-0 accent-primary"
-              aria-label={`Garder pour ${remember.origin}`}
-              checked={keep}
-              disabled={disabled}
-              onChange={(event) => setKeep(event.target.checked)}
-            />
-            <span className="flex min-w-0 flex-col gap-1 text-sm">
-              <span className="font-medium wrap-break-word">Garder pour {remember.origin}</span>
-              {remember.replaces && (
-                <span className="wrap-break-word text-muted-foreground">
-                  Remplace le secret « {remember.name} » déjà gardé pour {remember.origin}
-                </span>
-              )}
-            </span>
-          </label>
-        )}
+        <fieldset className="flex min-w-0 flex-col gap-2" disabled={disabled}>
+          <legend className="mb-2 text-sm font-medium">Durée de conservation</legend>
+          {lifetimes(remember).map((choice) => (
+            <label
+              key={choice.keep}
+              className="flex min-h-11 w-full items-center gap-3 rounded-md border p-3 has-checked:bg-primary/5"
+            >
+              <input
+                type="radio"
+                name={`r${id}-keep`}
+                className="size-4 shrink-0 accent-primary"
+                checked={keep === choice.keep}
+                aria-describedby={choice.sealed && remember?.replaces ? `r${id}-replaces` : undefined}
+                onChange={() => setKeep(choice.keep)}
+              />
+              <span className="min-w-0 text-sm font-medium wrap-break-word">{choice.label}</span>
+            </label>
+          ))}
+          {remember?.replaces && (
+            <p id={`r${id}-replaces`} className="text-sm wrap-break-word text-muted-foreground">
+              Remplace le secret « {remember.name} » déjà gardé pour {remember.origin}
+            </p>
+          )}
+        </fieldset>
         {error !== undefined && <ErrorLine>{error}</ErrorLine>}
       </CardContent>
       <AnswerButtons
@@ -131,6 +129,32 @@ function OpenSecretCard({ item, card, open, send, header }: CardProps<"secret"> 
       />
     </Card>
   );
+}
+
+/** The lifetimes the card offers: the sealed ones only where the asker offered to remember. */
+function lifetimes(remember: Remember | undefined): { keep: Keep; label: string; sealed: boolean }[] {
+  const held = [
+    { keep: "conversation" as const, label: "Cette conversation, 1 h", sealed: false },
+    { keep: "day" as const, label: "Aujourd'hui, 24 h", sealed: false },
+  ];
+  if (!remember) return held;
+  return [
+    ...held,
+    { keep: "month" as const, label: `30 jours pour ${remember.origin}`, sealed: true },
+    { keep: "stored" as const, label: `Toujours pour ${remember.origin}`, sealed: true },
+  ];
+}
+
+/** What happens to the secret with the lifetime picked. */
+function fate(keep: Keep, remember: Remember | undefined): string {
+  if (keep === "day") {
+    return "Pour cette conversation seulement, pendant 24 h, jamais montré à l'agent.";
+  }
+  if (!remember || keep === "conversation") {
+    return "Pour cette conversation seulement, utilisable une fois, jamais montré à l'agent.";
+  }
+  const sealed = `Scellé sous le nom « ${remember.name} », envoyé seulement à ${remember.origin}`;
+  return keep === "month" ? `${sealed}, effacé après 30 jours.` : `${sealed}.`;
 }
 
 /** Where a new master key was made, in a word. */
@@ -147,9 +171,15 @@ function Ended({ outcome, remember }: { outcome: Outcome; remember: Remember | u
       if (outcome.kept === "conversation") {
         return <WideBadge>Enregistré, jamais montré à l'agent</WideBadge>;
       }
+      if (outcome.kept === "day") {
+        return <WideBadge>Enregistré pour 24 h, jamais montré à l'agent</WideBadge>;
+      }
       return (
         <>
-          <WideBadge>{remember ? `Gardé pour ${remember.origin}` : "Gardé"}</WideBadge>
+          <WideBadge>
+            {outcome.kept === "month" ? "Gardé 30 jours" : "Gardé"}
+            {remember && ` pour ${remember.origin}`}
+          </WideBadge>
           {/* The first secret kept made the master key: the owner learns where, to back it up. */}
           {outcome.new_key && (
             <span className="text-xs text-muted-foreground">

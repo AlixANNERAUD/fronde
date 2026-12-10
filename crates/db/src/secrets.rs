@@ -3,6 +3,12 @@
 //! the row's format version, scope, name and origin, so a row edited or moved to another name,
 //! scope or origin fails to open instead of handing its secret to the wrong place.
 //!
+//! A secret may end: its expiry is a column, bound to the ciphertext like the origin. An expired
+//! secret never opens and is not listed. [`purge_expired`] deletes its row and keeps only its
+//! name and when it ended, so that a lookup can say that it expired rather than that it never
+//! was. Storing or removing the name forgets that note. [`crate::secret_store::SecretStore`] is
+//! the store that cards and `fronde secret` use; this module is its sealed backend.
+//!
 //! The first secret also stores a key check: a fixed text sealed with the same key, in `kv`
 //! (`secrets`/`key_check`), under associated data of its own domain (`fronde key check`), so
 //! that it can never be taken for a secret row or the other way round. A wrong key is then
@@ -19,11 +25,11 @@ use crate::master_key::{Backend, Backends, MasterKey};
 use anyhow::{Context as _, bail};
 use chacha20poly1305::aead::{Aead as _, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SubsecRound as _, Utc};
 use fronde_entity::secrets;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, Set,
+    QueryOrder, QuerySelect, Set,
 };
 use secrecy::{ExposeSecret as _, SecretString};
 use std::fmt;
@@ -34,10 +40,14 @@ use zeroize::Zeroizing;
 pub const SOURCES: &str = "sources";
 
 /// The sealed format this version writes and reads: the associated data is
-/// `fronde secret | version | scope | name | origin`, each part length-prefixed.
+/// `fronde secret | version | scope | name | origin`, each part length-prefixed, then the expiry
+/// in Unix seconds for a secret that ends.
 pub const VERSION: i64 = 1;
 
 const NONCE_LEN: usize = 24;
+
+/// The `kv` scope of the notes that purged secrets of a scope leave, before that scope.
+const EXPIRED_SCOPE: &str = "secrets.expired:";
 
 /// Where the key check lives in `kv`.
 pub(crate) const CHECK_SCOPE: &str = "secrets";
@@ -67,6 +77,32 @@ pub struct Listed {
     pub name: String,
     pub origin: String,
     pub updated_at: DateTime<Utc>,
+    /// When it ends; `None`: it is kept until removed.
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// A secret that ended: never its value, which does not open any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expired {
+    pub name: String,
+    pub expired_at: DateTime<Utc>,
+}
+
+impl Expired {
+    /// What happened and how to fix it, for a secret stored for `binding` (an origin or a
+    /// command source).
+    pub fn message(&self, binding: &str) -> String {
+        let Self { name, expired_at } = self;
+        format!(
+            "the stored secret {name} expired on {}; store it again with `fronde secret set \
+             {name} --origin {binding} --config <your fronde.toml>`, the value on standard input",
+            expired_at.format("%Y-%m-%d %H:%M:%S UTC")
+        )
+    }
+}
+
+fn has_expired(expires_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    expires_at.is_some_and(|at| at <= now)
 }
 
 /// A stored secret still sealed, as read from the database. [`Sealed::open`] gives its value.
@@ -75,6 +111,8 @@ pub struct Sealed {
     pub scope: String,
     pub name: String,
     pub origin: String,
+    /// When it ends; `None`: it is kept until removed.
+    pub expires_at: Option<DateTime<Utc>>,
     version: i64,
     nonce: Vec<u8>,
     ciphertext: Vec<u8>,
@@ -86,6 +124,7 @@ impl fmt::Debug for Sealed {
             .field("scope", &self.scope)
             .field("name", &self.name)
             .field("origin", &self.origin)
+            .field("expires_at", &self.expires_at)
             .field("version", &self.version)
             .finish_non_exhaustive()
     }
@@ -97,6 +136,7 @@ impl From<secrets::Model> for Sealed {
             scope: row.scope,
             name: row.name,
             origin: row.origin,
+            expires_at: row.expires_at,
             version: row.version,
             nonce: row.nonce,
             ciphertext: row.ciphertext,
@@ -105,8 +145,22 @@ impl From<secrets::Model> for Sealed {
 }
 
 impl Sealed {
-    /// The value, if `key` sealed it for this row's version, scope, name and origin.
+    /// When it ended, if it has.
+    pub fn expired(&self) -> Option<Expired> {
+        self.expires_at
+            .filter(|_| has_expired(self.expires_at, Utc::now()))
+            .map(|expired_at| Expired {
+                name: self.name.clone(),
+                expired_at,
+            })
+    }
+
+    /// The value, if it has not expired and `key` sealed it for this row's version, scope, name,
+    /// origin and expiry.
     pub fn open(&self, key: &MasterKey) -> anyhow::Result<SecretString> {
+        if let Some(expired) = self.expired() {
+            bail!(expired.message(&self.origin));
+        }
         let plain = self.plain(&key.cipher())?;
         let text = std::str::from_utf8(&plain)
             .ok()
@@ -140,15 +194,32 @@ impl Sealed {
             cipher,
             &self.nonce,
             &self.ciphertext,
-            &associated_data(self.version, &self.scope, &self.name, &self.origin),
+            &associated_data(
+                self.version,
+                &self.scope,
+                &self.name,
+                &self.origin,
+                self.expires_at,
+            ),
         )
         .with_context(|| self.damaged())
     }
 }
 
-/// `fronde secret | version | scope | name | origin`, each part prefixed by its length.
-fn associated_data(version: i64, scope: &str, name: &str, origin: &str) -> Vec<u8> {
-    labelled(ROW_LABEL, version, scope, name, origin)
+/// `fronde secret | version | scope | name | origin`, each part prefixed by its length, then the
+/// expiry for a secret that ends. A secret that does not is sealed as before expiries existed.
+fn associated_data(
+    version: i64,
+    scope: &str,
+    name: &str,
+    origin: &str,
+    expires_at: Option<DateTime<Utc>>,
+) -> Vec<u8> {
+    let mut aad = labelled(ROW_LABEL, version, scope, name, origin);
+    if let Some(at) = expires_at {
+        push_part(&mut aad, &at.timestamp().to_be_bytes());
+    }
+    aad
 }
 
 /// `label | version | scope | name | origin`, each part prefixed by its length.
@@ -163,10 +234,14 @@ fn labelled(label: &[u8], version: i64, scope: &str, name: &str, origin: &str) -
     ];
     let mut aad = Vec::new();
     for part in parts {
-        aad.extend_from_slice(&(part.len() as u32).to_be_bytes());
-        aad.extend_from_slice(part);
+        push_part(&mut aad, part);
     }
     aad
+}
+
+fn push_part(aad: &mut Vec<u8>, part: &[u8]) {
+    aad.extend_from_slice(&(part.len() as u32).to_be_bytes());
+    aad.extend_from_slice(part);
 }
 
 fn new_nonce() -> anyhow::Result<[u8; NONCE_LEN]> {
@@ -232,12 +307,20 @@ async fn write_check<C: ConnectionTrait>(db: &C, check: Vec<u8>) -> anyhow::Resu
         .context("cannot store the master key's check")
 }
 
-/// Whether anything is sealed: a secret, or the key check that the first one stored.
-pub async fn any_stored<C: ConnectionTrait>(db: &C) -> anyhow::Result<bool> {
-    let rows = secrets::Entity::find()
+/// How many rows are stored, expired ones included. It names one column only, so that it also
+/// reads a database opened to read only that an older Fronde left without the later ones.
+async fn count<C: ConnectionTrait>(db: &C) -> anyhow::Result<u64> {
+    secrets::Entity::find()
+        .select_only()
+        .column(secrets::Column::Name)
         .count(db)
         .await
-        .context("cannot read the stored secrets")?;
+        .context("cannot read the stored secrets")
+}
+
+/// Whether anything is sealed: a secret, or the key check that the first one stored.
+pub async fn any_stored<C: ConnectionTrait>(db: &C) -> anyhow::Result<bool> {
+    let rows = count(db).await?;
     Ok(rows > 0 || stored_check(db).await?.is_some())
 }
 
@@ -348,11 +431,7 @@ pub(crate) async fn stored_key_check<C: ConnectionTrait>(
     db: &C,
 ) -> anyhow::Result<(Option<Vec<u8>>, u64)> {
     let check = stored_check(db).await?;
-    let rows = secrets::Entity::find()
-        .count(db)
-        .await
-        .context("cannot read the stored secrets")?;
-    Ok((check, rows))
+    Ok((check, count(db).await?))
 }
 
 /// [`check_key`] against what [`stored_key_check`] read.
@@ -417,7 +496,7 @@ pub fn check_name(name: &str) -> anyhow::Result<()> {
 }
 
 /// Seal `value` with `key` and store it under `scope` and `name`, for `origin` (canonical),
-/// replacing any earlier value. The first secret also stores the key check; later ones are
+/// replacing any earlier value and its expiry: it is kept until removed. The first secret also stores the key check; later ones are
 /// refused if `key` does not open it.
 pub async fn set(
     db: &DatabaseConnection,
@@ -430,7 +509,7 @@ pub async fn set(
     let transaction = crate::begin_write(db)
         .await
         .context("cannot write to the database")?;
-    set_in(&transaction, key, scope, name, origin, value).await?;
+    set_in(&transaction, key, scope, name, origin, value, None).await?;
     transaction
         .commit()
         .await
@@ -444,8 +523,11 @@ pub(crate) async fn set_in(
     name: &str,
     origin: &str,
     value: &SecretString,
+    expires_at: Option<DateTime<Utc>>,
 ) -> anyhow::Result<()> {
     check_name(name)?;
+    // Whole seconds: what is sealed is what reads back.
+    let expires_at = expires_at.map(|at| at.trunc_subsecs(0));
     let plain = value.expose_secret().as_bytes();
     if plain.is_empty() {
         bail!("the secret {name} is empty");
@@ -459,7 +541,7 @@ pub(crate) async fn set_in(
         &cipher,
         &nonce,
         plain,
-        &associated_data(VERSION, scope, name, origin),
+        &associated_data(VERSION, scope, name, origin, expires_at),
     )?;
 
     // The real guard against sealing under a key that is not the stored secrets' one: inside the
@@ -492,6 +574,7 @@ pub(crate) async fn set_in(
         ciphertext: Set(ciphertext),
         created_at: Set(created_at),
         updated_at: Set(now),
+        expires_at: Set(expires_at),
     };
     secrets::Entity::insert(row)
         .on_conflict(
@@ -505,12 +588,21 @@ pub(crate) async fn set_in(
                 secrets::Column::Nonce,
                 secrets::Column::Ciphertext,
                 secrets::Column::UpdatedAt,
+                secrets::Column::ExpiresAt,
             ])
             .to_owned(),
         )
         .exec(transaction)
         .await
         .context("cannot store the secret")?;
+    forget_expired(transaction, scope, name).await
+}
+
+/// Forgets that a secret under `scope` and `name` expired.
+async fn forget_expired<C: ConnectionTrait>(db: &C, scope: &str, name: &str) -> anyhow::Result<()> {
+    crate::kv::delete(db, &format!("{EXPIRED_SCOPE}{scope}"), name)
+        .await
+        .context("cannot forget that the secret expired")?;
     Ok(())
 }
 
@@ -526,9 +618,29 @@ pub async fn store(
     origin: &str,
     value: &SecretString,
 ) -> anyhow::Result<(Arc<MasterKey>, bool)> {
+    store_expiring(db, backends, scope, name, origin, value, None).await
+}
+
+/// [`store`] for a secret that ends at `expires_at`, or never.
+pub async fn store_expiring(
+    db: &DatabaseConnection,
+    backends: &Backends,
+    scope: &str,
+    name: &str,
+    origin: &str,
+    value: &SecretString,
+    expires_at: Option<DateTime<Utc>>,
+) -> anyhow::Result<(Arc<MasterKey>, bool)> {
     let lock = backends.lock().await?;
     let (key, created) = backends.load_or_create_locked(db, &lock).await?;
-    set(db, &key, scope, name, origin, value).await?;
+    let transaction = crate::begin_write(db)
+        .await
+        .context("cannot write to the database")?;
+    set_in(&transaction, &key, scope, name, origin, value, expires_at).await?;
+    transaction
+        .commit()
+        .await
+        .context("cannot store the secret")?;
     drop(lock);
     Ok((key, created))
 }
@@ -563,7 +675,13 @@ pub(crate) async fn reseal(
             &new_cipher,
             &nonce,
             &plain,
-            &associated_data(VERSION, &sealed.scope, &sealed.name, &sealed.origin),
+            &associated_data(
+                VERSION,
+                &sealed.scope,
+                &sealed.name,
+                &sealed.origin,
+                sealed.expires_at,
+            ),
         )?;
         secrets::Entity::update(secrets::ActiveModel {
             scope: Set(sealed.scope.clone()),
@@ -597,6 +715,7 @@ pub async fn remove(db: &DatabaseConnection, scope: &str, name: &str) -> anyhow:
         .context("cannot remove the secret")?
         .rows_affected
         > 0;
+    forget_expired(&transaction, scope, name).await?;
     clear_key_check_if_empty(&transaction).await?;
     transaction
         .commit()
@@ -608,11 +727,7 @@ pub async fn remove(db: &DatabaseConnection, scope: &str, name: &str) -> anyhow:
 pub(crate) async fn clear_key_check_if_empty(
     transaction: &sea_orm::DatabaseTransaction,
 ) -> anyhow::Result<()> {
-    let left = secrets::Entity::find()
-        .count(transaction)
-        .await
-        .context("cannot read the stored secrets")?;
-    if left == 0 {
+    if count(transaction).await? == 0 {
         crate::kv::delete(transaction, CHECK_SCOPE, CHECK_KEY)
             .await
             .context("cannot remove the master key's check")?;
@@ -620,33 +735,184 @@ pub(crate) async fn clear_key_check_if_empty(
     Ok(())
 }
 
-/// The secrets under `scope`, by name: names, origins and times, never values.
+/// The secrets under `scope` that have not expired, by name: names, origins and times, never
+/// values.
 pub async fn list<C: ConnectionTrait>(db: &C, scope: &str) -> anyhow::Result<Vec<Listed>> {
-    Ok(secrets::Entity::find()
-        .filter(secrets::Column::Scope.eq(scope))
-        .order_by_asc(secrets::Column::Name)
-        .all(db)
-        .await
-        .context("cannot read the stored secrets")?
+    let now = Utc::now();
+    Ok(rows_of(db, scope)
+        .await?
         .into_iter()
+        .filter(|row| !has_expired(row.expires_at, now))
         .map(|row| Listed {
             name: row.name,
             origin: row.origin,
             updated_at: row.updated_at,
+            expires_at: row.expires_at,
         })
         .collect())
 }
 
-/// The secrets under `scope`, still sealed.
-pub async fn load_sealed<C: ConnectionTrait>(db: &C, scope: &str) -> anyhow::Result<Vec<Sealed>> {
-    Ok(secrets::Entity::find()
+async fn rows_of<C: ConnectionTrait>(db: &C, scope: &str) -> anyhow::Result<Vec<secrets::Model>> {
+    secrets::Entity::find()
         .filter(secrets::Column::Scope.eq(scope))
         .order_by_asc(secrets::Column::Name)
+        .all(db)
+        .await
+        .context("cannot read the stored secrets")
+}
+
+/// The secrets under `scope`, still sealed. An expired one that is not purged yet is among them,
+/// and does not open.
+pub async fn load_sealed<C: ConnectionTrait>(db: &C, scope: &str) -> anyhow::Result<Vec<Sealed>> {
+    Ok(rows_of(db, scope)
+        .await?
+        .into_iter()
+        .map(Sealed::from)
+        .collect())
+}
+
+/// [`load_sealed`] for a database opened to read only, which an older Fronde may have left
+/// without the expiry column: nothing there expires.
+pub async fn load_sealed_read_only(
+    db: &DatabaseConnection,
+    scope: &str,
+) -> anyhow::Result<Vec<Sealed>> {
+    let has_expiry = fronde_migration::SchemaManager::new(db)
+        .has_column("secrets", "expires_at")
+        .await
+        .context("cannot read the stored secrets")?;
+    if has_expiry {
+        return load_sealed(db, scope).await;
+    }
+    Ok(secrets::Entity::find()
+        .select_only()
+        .columns([
+            secrets::Column::Scope,
+            secrets::Column::Name,
+            secrets::Column::Origin,
+            secrets::Column::Version,
+            secrets::Column::Nonce,
+            secrets::Column::Ciphertext,
+            secrets::Column::CreatedAt,
+            secrets::Column::UpdatedAt,
+        ])
+        .column_as(
+            sea_orm::sea_query::Expr::value(Option::<DateTime<Utc>>::None),
+            "expires_at",
+        )
+        .filter(secrets::Column::Scope.eq(scope))
+        .order_by_asc(secrets::Column::Name)
+        .into_model::<secrets::Model>()
         .all(db)
         .await
         .context("cannot read the stored secrets")?
         .into_iter()
         .map(Sealed::from)
+        .collect())
+}
+
+/// The secrets of `scope` that [`purge_expired`] deleted and nothing stored again since. Only
+/// reads.
+pub async fn purged<C: ConnectionTrait>(db: &C, scope: &str) -> anyhow::Result<Vec<Expired>> {
+    let notes = crate::kv::values(db, &format!("{EXPIRED_SCOPE}{scope}"))
+        .await
+        .context("cannot read the expired secrets")?;
+    notes
+        .into_iter()
+        .map(|note| {
+            let note = String::from_utf8(note).context("an expired secret's note is not text")?;
+            let (at, name) = note
+                .split_once(' ')
+                .context("an expired secret's note is cut short")?;
+            Ok(Expired {
+                name: name.to_owned(),
+                expired_at: DateTime::parse_from_rfc3339(at)
+                    .context("an expired secret's note has no time")?
+                    .to_utc(),
+            })
+        })
+        .collect()
+}
+
+/// When the secret `name` of `scope` expired, if it did, purged or not.
+pub async fn expired<C: ConnectionTrait>(
+    db: &C,
+    scope: &str,
+    name: &str,
+) -> anyhow::Result<Option<Expired>> {
+    let row = secrets::Entity::find_by_id((scope.to_owned(), name.to_owned()))
+        .one(db)
+        .await
+        .context("cannot read the stored secrets")?;
+    if let Some(row) = row {
+        return Ok(Sealed::from(row).expired());
+    }
+    Ok(purged(db, scope)
+        .await?
+        .into_iter()
+        .find(|expired| expired.name == name))
+}
+
+/// Delete every expired secret, of every scope, and note when each ended; returns how many. It
+/// writes only when there is one. Needs no master key.
+pub async fn purge_expired(db: &DatabaseConnection) -> anyhow::Result<usize> {
+    if ending(db).await?.is_empty() {
+        return Ok(0);
+    }
+    let transaction = crate::begin_write(db)
+        .await
+        .context("cannot write to the database")?;
+    // Read again under the write lock: one may have been stored anew meanwhile.
+    let ended = ending(&transaction).await?;
+    for (scope, name, at) in &ended {
+        secrets::Entity::delete_by_id((scope.clone(), name.clone()))
+            .exec(&transaction)
+            .await
+            .context("cannot delete an expired secret")?;
+        crate::kv::set(
+            &transaction,
+            &format!("{EXPIRED_SCOPE}{scope}"),
+            name,
+            format!("{} {name}", at.to_rfc3339()).into_bytes(),
+            None,
+        )
+        .await
+        .context("cannot note that the secret expired")?;
+    }
+    clear_key_check_if_empty(&transaction).await?;
+    transaction
+        .commit()
+        .await
+        .context("cannot delete the expired secrets")?;
+    for (_, name, at) in &ended {
+        tracing::info!("deleted the stored secret {name}, which expired on {at}");
+    }
+    Ok(ended.len())
+}
+
+/// The scope, name and expiry of every row that has expired.
+async fn ending<C: ConnectionTrait>(
+    db: &C,
+) -> anyhow::Result<Vec<(String, String, DateTime<Utc>)>> {
+    let now = Utc::now();
+    let rows: Vec<(String, String, Option<DateTime<Utc>>)> = secrets::Entity::find()
+        .select_only()
+        .columns([
+            secrets::Column::Scope,
+            secrets::Column::Name,
+            secrets::Column::ExpiresAt,
+        ])
+        .filter(secrets::Column::ExpiresAt.is_not_null())
+        .into_tuple()
+        .all(db)
+        .await
+        .context("cannot read the stored secrets")?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(scope, name, at)| {
+            at.filter(|_| has_expired(at, now))
+                .map(|at| (scope, name, at))
+        })
         .collect())
 }
 
@@ -665,14 +931,14 @@ mod tests {
             &cipher,
             &nonce,
             b"value",
-            &associated_data(1, "sources", "caldav", "https://cloud.example"),
+            &associated_data(1, "sources", "caldav", "https://cloud.example", None),
         )
         .unwrap();
         let opened = open_with(
             &cipher,
             &nonce,
             &sealed,
-            &associated_data(1, "sources", "caldav", "https://cloud.example"),
+            &associated_data(1, "sources", "caldav", "https://cloud.example", None),
         )
         .unwrap();
         assert_eq!(opened.as_slice(), b"value");
@@ -681,7 +947,7 @@ mod tests {
                 &cipher,
                 &nonce,
                 &sealed,
-                &associated_data(2, "sources", "caldav", "https://cloud.example"),
+                &associated_data(2, "sources", "caldav", "https://cloud.example", None),
             )
             .is_err()
         );
@@ -699,7 +965,7 @@ mod tests {
             "a current check needs no new seal"
         );
         let (nonce, sealed) = check[1..].split_at(NONCE_LEN);
-        let as_row = associated_data(i64::from(CHECK_VERSION), CHECK_SCOPE, CHECK_KEY, "");
+        let as_row = associated_data(i64::from(CHECK_VERSION), CHECK_SCOPE, CHECK_KEY, "", None);
         assert!(open_with(&key.cipher(), nonce, sealed, &as_row).is_err());
         assert_ne!(check_aad(CHECK_VERSION), as_row);
     }
@@ -707,7 +973,7 @@ mod tests {
     /// A key check written by the first version of the store, under the rows' label.
     fn row_labelled_check(key: &MasterKey) -> Vec<u8> {
         let nonce = new_nonce().unwrap();
-        let aad = associated_data(1, CHECK_SCOPE, CHECK_KEY, "");
+        let aad = associated_data(1, CHECK_SCOPE, CHECK_KEY, "", None);
         let sealed = seal_with(&key.cipher(), &nonce, CHECK_TEXT, &aad).unwrap();
         let mut check = vec![CHECK_VERSION_ROW_LABEL];
         check.extend_from_slice(&nonce);
@@ -769,8 +1035,8 @@ mod tests {
     #[test]
     fn parts_do_not_run_together() {
         assert_ne!(
-            associated_data(1, "sources", "a", "bhttps://x"),
-            associated_data(1, "sources", "ab", "https://x")
+            associated_data(1, "sources", "a", "bhttps://x", None),
+            associated_data(1, "sources", "ab", "https://x", None)
         );
     }
 }

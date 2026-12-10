@@ -25,6 +25,7 @@ mod m20261208_000012_team_workspace;
 mod m20261209_000013_schedules;
 mod m20261209_000014_browser_devices;
 mod m20261210_000015_peers;
+mod m20261210_000016_secret_expiry;
 
 /// Every migration of Fronde, in the order they apply.
 pub struct Migrator;
@@ -48,6 +49,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261209_000013_schedules::Migration),
             Box::new(m20261209_000014_browser_devices::Migration),
             Box::new(m20261210_000015_peers::Migration),
+            Box::new(m20261210_000016_secret_expiry::Migration),
         ]
     }
 }

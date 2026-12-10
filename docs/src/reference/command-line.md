@@ -126,7 +126,9 @@ exists)` or `…: not signed in yet: run fronde account login chatgpt …`, whic
 (Fronde checks that the file exists and never reads it). A token that does not read, or holds spaces or
 line breaks, fails the check, and so does the default account's stored token not stored yet;
 another account's not stored yet is a warning, `warning: stored secret claude_work not stored
-yet: store it with fronde secret set …`. It also refuses a grant over Fronde's data or configuration
+yet: store it with fronde secret set …`. An expired stored secret fails the check as a missing
+one does, and the message says when it expired; for an account that is not the default, it is a
+warning. It also refuses a grant over Fronde's data or configuration
 (see [Where the agent runs](../explanation/security.md#where-the-agent-runs)); it creates the
 agent's `agent/` and `home/` in the data directory for that. It also checks that `[data] dir` can
 be created and written:
@@ -149,7 +151,7 @@ place, and opens the database, each as `serve` does. `set`, `list` and `remove` 
 Fronde runs; `rotate-key` and `move-key` do not.
 
 ```text
-fronde secret set <name> --origin <origin> --config <file>  < value
+fronde secret set <name> --origin <origin> [--expires <n>h|<n>d] --config <file>  < value
 fronde secret list --config <file>
 fronde secret remove <name> --config <file>
 fronde secret rotate-key --config <file>
@@ -163,17 +165,24 @@ fronde secret move-key --to <file|keychain|systemd> --config <file>
   (`HTTPS://Cloud.Example:443` becomes `https://cloud.example`); the secret is bound to it.
   For a command source, use `--origin stdio:<source-name>`. Only that command source can
   open the secret through its `env` table.
-  Setting a name again replaces its value and origin. The first secret creates the master key in
+  Setting a name again replaces its value, origin and expiry. `--expires` gives the secret a
+  lifetime: a whole number of hours (`12h`) or days (`30d`), more than 0 and at most `3650d`.
+  Anything else is refused before the value is read, without being quoted. Without `--expires`,
+  the secret is kept until it is removed. A secret stored by name is always encrypted in the
+  database, also when it expires within 24 hours. The first secret creates the master key in
   the backend `[secrets] backend` picks (see
   [Configuration](configuration.md#secrets-1)): with `auto`, a systemd credential when the
   command runs under one (read, never made), else the keychain (an error saying to unlock it if it
   is locked), else, with no keychain to reach, `master.key` beside the configuration file (or the
   file `[secrets] master_key` names), and prints where; while secrets are stored, a missing or different key, or a keychain that is
   locked or out of reach, is an error and no new key is made anywhere. Any argument besides the name and the options is refused, exit status 2,
-  without being shown. It prints `stored secret <name> for <origin>`.
-- `list` prints one line per secret: its name, origin and last change (UTC), separated by tabs,
-  or `no stored secret`. It never prints a value.
-- `remove` removes one secret, and exits with 1 if there is none by that name. Removing the last
+  without being shown. It prints `stored secret <name> for <origin>`, followed by
+  `, expires <time>` when the secret has an expiry.
+- `list` prints one line per secret: its name, origin, last change (UTC) and expiry
+  (`expires <time>` or `no expiry`), separated by tabs, or `no stored secret`. It never prints a
+  value. It deletes the expired secrets and does not print them.
+- `remove` removes one secret, and exits with 1 if there is none by that name (an expired secret
+  counts as none). Removing the last
   one also removes the key check, so a lost key then no longer blocks a new one; the backend
   recorded for it stays.
 - `rotate-key` makes a new master key, seals every stored secret (of every scope) and the key

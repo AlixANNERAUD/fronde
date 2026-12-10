@@ -256,6 +256,8 @@ describe("secret card", () => {
   };
   const box = () => screen.getByLabelText("Mot de passe") as HTMLInputElement;
 
+  const radio = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
+
   it("links to the https page, masks the box and keeps the secret only when asked", async () => {
     const { answered } = show(SECRET);
     const link = screen.getByRole("link", { name: "Ouvrir cloud.example.org" });
@@ -265,7 +267,9 @@ describe("secret card", () => {
     await userEvent.click(button("Enregistrer"));
     expect(screen.getByRole("alert").textContent).toBe("Saisis le secret, ou refuse la demande.");
     await userEvent.type(box(), "hunter2");
-    await userEvent.click(screen.getByRole("checkbox", { name: "Garder pour https://cloud.example.org" }));
+    expect(screen.getByRole("group", { name: "Durée de conservation" })).toBeTruthy();
+    expect(radio("Cette conversation, 1 h").checked).toBe(true);
+    await userEvent.click(radio("Toujours pour https://cloud.example.org"));
     expect(screen.getByText(/Remplace le secret « agenda »/)).toBeTruthy();
     await userEvent.click(button("Enregistrer"));
     expect(answered()).toEqual({
@@ -274,6 +278,42 @@ describe("secret card", () => {
       response: { type: "secret", value: "hunter2", keep: "stored" },
     });
     expect(box().value).toBe("");
+  });
+
+  it.each([
+    ["Cette conversation, 1 h", "conversation"],
+    ["Aujourd'hui, 24 h", "day"],
+    ["30 jours pour https://cloud.example.org", "month"],
+    ["Toujours pour https://cloud.example.org", "stored"],
+  ])("answers with the lifetime picked: %s", async (name, keep) => {
+    const { answered } = show(SECRET);
+    await userEvent.type(box(), "hunter2");
+    await userEvent.click(radio(name));
+    await userEvent.click(button("Enregistrer"));
+    expect(answered()).toEqual({
+      type: "answer",
+      id: 7,
+      response: { type: "secret", value: "hunter2", keep },
+    });
+  });
+
+  it("offers the sealed lifetimes only where the card offers to remember", () => {
+    show({ ...SECRET, remember: undefined });
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    expect(screen.queryByRole("radio", { name: /jours|Toujours/ })).toBeNull();
+    expect(screen.queryByText(/Remplace le secret/)).toBeNull();
+  });
+
+  it("moves through the lifetimes with the keyboard", async () => {
+    show(SECRET);
+    radio("Cette conversation, 1 h").focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(radio("Aujourd'hui, 24 h").checked).toBe(true);
+  });
+
+  it("says how long a closed card kept it", () => {
+    show(SECRET, { outcome: { type: "saved", kept: "month" } });
+    expect(screen.getByText("Gardé 30 jours pour https://cloud.example.org")).toBeTruthy();
   });
 
   it("keeps what was typed when the answer did not go out", async () => {

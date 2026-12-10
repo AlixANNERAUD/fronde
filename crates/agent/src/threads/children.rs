@@ -1522,7 +1522,7 @@ impl Threads {
         if let Some(requests) = self.requests.get().and_then(std::sync::Weak::upgrade)
             && let Some(secrets) = requests.secrets()
         {
-            let forgotten = secrets.ephemeral().forget_topic(topic);
+            let forgotten = secrets.store().forget_topic(topic);
             if forgotten > 0 {
                 tracing::info!(
                     "thread {thread} is archived or under an archived thread: {forgotten} \

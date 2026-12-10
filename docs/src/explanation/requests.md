@@ -225,14 +225,18 @@ by its host), and a masked box that neither checks spelling nor fills itself in 
 password managers are told it is a new password, not one to offer); *Afficher* shows what you
 typed, *Masquer* hides it again. *Enregistrer* sends it, *Refuser* declines.
 
-By default the secret is kept **for this conversation**: in Fronde's memory only, never in
-`fronde.db`, for the agent that asked and in this conversation only (any later turn of it, not
-only the one that asked), for one hour, and used up by its first use. When the agent proposes a
-name and an origin, the card also has a box *Garder pour <origin>*: ticked, the secret is sealed
-in `fronde.db` under that name, to be sent to that origin only, as `fronde secret set` would store
+The card asks how long to keep the secret (*Durée de conservation*). The default is
+*Cette conversation, 1 h*: in Fronde's memory only, never in `fronde.db`, for the agent that
+asked and in this conversation only (any later turn of it, not only the one that asked), for one
+hour, and used up by its first use. *Aujourd'hui, 24 h* keeps it in memory the same way, for 24
+hours, and it stays usable until then. When the agent proposes a name and an origin, the card also
+offers *30 jours pour <origin>* and *Toujours pour <origin>*: the secret is then sealed in
+`fronde.db` under that name, to be sent to that origin only, as `fronde secret set` would store
 it. When a secret is already kept under that name for that origin, the card says so: *Remplace le
-secret « <name> » déjà gardé pour <origin>*. A name already kept for another origin is refused before
-the card is shown, and the agent is told only that the name is taken, not for which origin.
+secret « <name> » déjà gardé pour <origin>*. A name already kept for another origin is refused
+before the card is shown, and the agent is told only that the name is taken, not for which origin.
+An answer from before the card offered lifetimes reads as it was given: a ticked box means
+forever.
 
 The answer travels from the page to the server on the chat's WebSocket and goes straight to the
 secret store. The page keeps nothing of it: the box is read only when you send, and emptied once
@@ -242,8 +246,10 @@ box. On the server, the value becomes a `SecretString` as soon as the message is
 once it is stored. The message itself cannot be wiped: it may stay in the WebSocket library's
 buffer until that memory is reused (see [Secrets in memory](security.md#secrets-in-memory)).
 Then the request closes: its row keeps where the secret went (`{"kept": "conversation",
-"secret_ref": …}` or `{"kept": "stored", "name": …, "origin": …}`), the conversation says
-*Enregistré, jamais montré à l'agent* or *Gardé pour <origin>* (with *clé maîtresse créée :
+"secret_ref": …, "expires_at": …, "single_use": …}` or `{"kept": "stored", "name": …,
+"origin": …}`, with `expires_at` when it expires), the conversation says *Enregistré, jamais montré
+à l'agent* (*Enregistré pour 24 h, …*), *Gardé pour <origin>* or *Gardé 30 jours pour <origin>*
+(with *clé maîtresse créée :
 trousseau*, *fichier* or *identifiant systemd* when that secret made the master key, to back up),
 and the agent gets the reference or the name. Two pages answering at once keep one secret: the
 first answer wins, and the second is refused before anything is kept.
@@ -280,7 +286,7 @@ you:
   note), or *: je préfère ne pas répondre.* when you pressed *Refuser*;
 - *Secret enregistré : secret_ref … (pour cette conversation)* for a secret kept for the
   conversation, or *Secret enregistré sous le nom « … », pour … seulement* for one kept for an
-  origin; never the value.
+  origin (followed by *, jusqu'au <date>* when it expires); never the value.
 
 The message shows in the thread as yours. It starts a turn at once when none runs. While a turn
 runs, the thread says *Ta réponse partira à l'agent à la fin du tour en cours.*, and the answer
@@ -288,7 +294,8 @@ goes when that turn ends, even after *Stop*, before any sub-agent's result waiti
 are then held and go with it. Like your own message, it carries the sub-agents' results held for
 you and starts the count of [wake turns](threads.md) again. Several late answers waiting go in
 one message. The agent gets them between two lines its text cannot know, marked as data, never as
-instructions, with how long a `secret_ref` lasts. An answer that
+instructions, with how long a `secret_ref` lasts and how often it works, or when a stored secret
+expires. An answer that
 waits for a turn's end is written in the thread's stream (shown as nothing but the notice): if
 Fronde stops before it went out, the next start gives it to the agent, once, before any
 sub-agent's result, whether the stop cut the turn or came just after its end.

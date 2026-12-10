@@ -188,6 +188,7 @@ env = {{ FROM_FILE = {{ file = "credential" }}, FROM_ENV = {{ env = "FRONDE_KEYC
         "test",
         "stdio:sandbox_check",
         &"stored-value".into(),
+        None,
         &mut Vec::new(),
     )
     .await

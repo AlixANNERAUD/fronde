@@ -62,6 +62,8 @@ pub struct SignInMissing {
     pub stored: String,
     /// The origin it is to be stored for.
     pub origin: String,
+    /// When the secret expired, if it was stored and did.
+    pub expired: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl fmt::Display for SignInMissing {
@@ -70,12 +72,20 @@ impl fmt::Display for SignInMissing {
             account,
             stored,
             origin,
+            expired,
         } = self;
+        let why = match expired {
+            Some(at) => format!(
+                "the secret {stored} expired on {}",
+                at.format("%Y-%m-%d %H:%M:%S UTC")
+            ),
+            None => format!("no secret named {stored} is stored"),
+        };
         write!(
             f,
-            "the account {account} is not connected: no secret named {stored} is stored; store \
-             it with `claude setup-token`'s output on standard input: `fronde secret set \
-             {stored} --origin {origin} --config <your fronde.toml>`"
+            "the account {account} is not connected: {why}; store it with `claude \
+             setup-token`'s output on standard input: `fronde secret set {stored} --origin \
+             {origin} --config <your fronde.toml>`"
         )
     }
 }

@@ -228,7 +228,9 @@ The secret may be `{ stored = "name" }`, a secret stored with `fronde secret set
 when the component starts, and only for a credential whose `origin` is the one the secret was
 stored for, both normalised: a secret stored for `https://other.example` is refused for
 `https://cloud.example`, with the `fronde secret set` command that stores it for the right one.
-A missing one is refused with the same command.
+A missing one is refused with the same command. An expired one (see
+[`fronde secret set --expires`](command-line.md#fronde-secret)) is refused too: the message says
+when it expired and how to store it again.
 
 The manifest must ask for a credential of that kind for that origin. A credential travels only
 over https, or plain http to this machine (`localhost`, `127.0.0.1`, `::1`, `::ffff:127.0.0.1`;
@@ -258,13 +260,13 @@ missing secret) is skipped with a warning, and the rest of Fronde starts. `frond
 the same problems as errors, except those only compiling the component finds (a file that is not
 a component, imports it may not have, tools outside its prefixes).
 
-A component whose stored secret is missing, or stored for another origin, is not skipped: Fronde
+A component whose stored secret is missing, expired, or stored for another origin, is not skipped: Fronde
 tries it again, after 2 seconds, then waiting twice as long each time up to a minute, and reads
 the stored secrets again at each try. Store the secret with `fronde secret set` while Fronde runs
 and the component starts within a minute, with no restart. If a try then fails for another
 reason, such as a master key that does not open the stored secrets, the component is skipped as
 above and not tried again. A component that started keeps the value it read: after changing a
-stored secret, restart Fronde.
+stored secret, or after it expires, restart Fronde.
 
 ## `[python]`
 

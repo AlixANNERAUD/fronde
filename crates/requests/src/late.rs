@@ -53,21 +53,44 @@ pub(crate) fn answer(
             Resolution::Saved(Saved::Conversation {
                 secret_ref,
                 expires_at,
+                single_use,
             }),
         ) => (
             format!("Secret enregistré : secret_ref {secret_ref} (pour cette conversation)"),
             Some(format!(
-                "The secret_ref is usable once, in this conversation only, until {}.",
+                "The secret_ref is usable {}, in this conversation only, until {}.",
+                if *single_use {
+                    "once"
+                } else {
+                    "more than once"
+                },
                 expires_at.to_rfc3339()
             )),
         ),
-        (Card::Secret { .. }, Resolution::Saved(Saved::Stored { name, origin })) => (
-            format!("Secret enregistré sous le nom « {name} », pour {origin} seulement"),
-            Some(format!(
+        (
+            Card::Secret { .. },
+            Resolution::Saved(Saved::Stored {
+                name,
+                origin,
+                expires_at,
+            }),
+        ) => {
+            let mut text =
+                format!("Secret enregistré sous le nom « {name} », pour {origin} seulement");
+            let mut note = format!(
                 "A component sends it to {origin} when its [[sources.credentials]] entry for \
                  {origin} names it as {{ stored = \"{name}\" }}; the owner edits the configuration."
-            )),
-        ),
+            );
+            if let Some(at) = expires_at {
+                text.push_str(&format!(", jusqu'au {}", at.format("%Y-%m-%d")));
+                note.push_str(&format!(
+                    " It expires at {}: after that the entry fails until the secret is stored \
+                     again.",
+                    at.to_rfc3339()
+                ));
+            }
+            (text, Some(note))
+        }
         (Card::Secret { label, .. }, Resolution::Declined) => (
             format!(
                 "Secret « {} » : je préfère ne pas le donner.",
@@ -220,16 +243,42 @@ mod tests {
         let saved = Resolution::Saved(Saved::Conversation {
             secret_ref: "sr_abc".into(),
             expires_at: Utc.with_ymd_and_hms(2026, 11, 17, 12, 0, 0).unwrap(),
+            single_use: true,
         });
         let late = answer(5, &secret, &saved).unwrap();
         assert_eq!(
             late.text,
             "Secret enregistré : secret_ref sr_abc (pour cette conversation)"
         );
-        assert!(late.note.unwrap().contains("2026-11-17T12:00:00"));
+        let note = late.note.unwrap();
+        assert!(note.contains("usable once") && note.contains("2026-11-17T12:00:00"));
+        let day = Resolution::Saved(Saved::Conversation {
+            secret_ref: "sr_abc".into(),
+            expires_at: Utc.with_ymd_and_hms(2026, 11, 17, 12, 0, 0).unwrap(),
+            single_use: false,
+        });
+        let note = answer(5, &secret, &day).unwrap().note.unwrap();
+        assert!(note.contains("usable more than once"), "{note}");
+        let month = Resolution::Saved(Saved::Stored {
+            name: "nextcloud".into(),
+            origin: "https://cloud.example.com".into(),
+            expires_at: Some(Utc.with_ymd_and_hms(2026, 12, 17, 12, 0, 0).unwrap()),
+        });
+        let late = answer(5, &secret, &month).unwrap();
+        assert!(
+            late.text.ends_with("seulement, jusqu'au 2026-12-17"),
+            "{}",
+            late.text
+        );
+        assert!(
+            late.note
+                .unwrap()
+                .contains("expires at 2026-12-17T12:00:00")
+        );
         let stored = Resolution::Saved(Saved::Stored {
             name: "nextcloud".into(),
             origin: "https://cloud.example.com".into(),
+            expires_at: None,
         });
         assert_eq!(
             answer(5, &secret, &stored).unwrap().text,

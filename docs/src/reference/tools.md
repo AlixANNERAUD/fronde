@@ -178,14 +178,22 @@ refused. A call cut short behaves as `user_ask`'s: an outside client's card clos
 stays open and its answer (the reference or the stored name, never the value) comes as a
 message.
 
-The user picks how long the secret is kept:
+The user picks how long the secret is kept. The result says what the agent got:
 
-- **For this conversation** (always offered, the default). The secret stays in Fronde's memory
-  only, for the asker that asked, in this conversation (any later turn of it too), for one hour,
-  and is used up by its first use. The call returns a reference:
+| `lifetime` | Card choice | `single_use` | Result holds |
+| --- | --- | --- | --- |
+| `1h` (default) | This conversation, 1 hour | `true` | `secret_ref`, `expires_at` |
+| `24h` | Today, 24 hours | `false` | `secret_ref`, `expires_at` |
+| `30d` | 30 days for the origin | `false` | `stored`, `origin`, `expires_at` |
+| `forever` | Always for the origin | `false` | `stored`, `origin`, `expires_at: null` |
+
+- **For this conversation** (`1h` and `24h`, always offered). The secret stays in Fronde's memory
+  only, for the asker that asked, in this conversation (any later turn of it too). With `1h`, its
+  first use consumes it. With `24h`, it works until it expires. The call returns a reference:
 
   ```json
-  {"result": {"status": "saved", "secret_ref": "sr_k3Jq…", "expires_at": "2026-11-17T11:00:00Z"},
+  {"result": {"status": "saved", "lifetime": "1h", "single_use": true, "secret_ref": "sr_k3Jq…",
+              "expires_at": "2026-11-17T11:00:00Z"},
    "next": "Kept for this conversation only, … No tool accepts a secret_ref yet: …"}
   ```
 
@@ -195,15 +203,20 @@ The user picks how long the secret is kept:
   [`integrations_request_setup`](#setting-up-an-integration), whose card takes the password
   itself.
 
-- **Kept for an origin**, offered only when the call gives `remember: { name, origin }`. `name` is lower-case letters, digits and `_`, starting with a
+- **Kept for an origin** (`30d` and `forever`), offered only when the call gives
+  `remember: { name, origin }`. `name` is lower-case letters, digits and `_`, starting with a
   letter, at most 64 characters; `origin` is `scheme://host[:port]`, over https, or http to this
   machine, and is stored normalised (`HTTPS://Cloud.Example:443` becomes
   `https://cloud.example`). The secret is sealed in `fronde.db` as `fronde secret set` would
   store it, sent only to that origin, and the call returns its name:
 
   ```json
-  {"result": {"status": "saved", "stored": "nextcloud", "origin": "https://cloud.example"}}
+  {"result": {"status": "saved", "lifetime": "forever", "single_use": false, "stored": "nextcloud",
+              "origin": "https://cloud.example", "expires_at": null}}
   ```
+
+  With `30d`, `expires_at` is the time the secret expires. A component that uses it fails from
+  then on, until the secret is stored again.
 
   A component then uses it as `{ stored = "nextcloud" }` in its `[[sources.credentials]]` for
   that origin; the owner writes that in the configuration. A name already stored for another

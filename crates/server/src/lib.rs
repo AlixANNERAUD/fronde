@@ -42,13 +42,13 @@ use fronde_agent::confine::{
 use fronde_agent::provider::Provider;
 use fronde_agent::scope::{Limits, SLICE, Scope, Slice, bytes_text};
 use fronde_agent::threads::{Budget, ThreadId, Threads, thread_dirs};
-use fronde_db::ephemeral::EphemeralSecrets;
+use fronde_db::secret_store::SecretStore;
 use fronde_hub::Hub;
 use fronde_hub::config::{Config, SourceConfig, WebMode};
 use fronde_hub::mcp::{HubServer, McpCaller};
 use fronde_hub::source::ToolSource;
 use fronde_protocol::usage::AccountUsage;
-use fronde_requests::{Requests, SecretStore};
+use fronde_requests::{CardSecrets, Requests};
 use fronde_wasm::{Checks, ComponentHost, ComponentSource, PythonSource};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -120,7 +120,7 @@ pub fn warn_if_keychain_off() {
     }
 }
 
-/// How often expired key-value entries and ephemeral secrets are deleted.
+/// How often expired key-value entries and secrets are deleted.
 const PURGE_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long a background task that panicked waits before it starts again.
 const RESTART_AFTER: Duration = Duration::from_secs(5);
@@ -426,11 +426,13 @@ async fn wasm_sources(
     Ok(sources)
 }
 
-/// Deletes expired key-value entries and ephemeral secrets. Reads already refuse them
-/// (`fronde_db::kv::get` and the ephemeral store check the expiry), so this only frees their
-/// rows and wipes the secrets: a failure is logged, never fatal.
-async fn purge_expired(db: &fronde_db::DatabaseConnection, ephemeral: &EphemeralSecrets) {
-    ephemeral.sweep();
+/// Deletes expired key-value entries and secrets. Reads already refuse them
+/// (`fronde_db::kv::get` and the secret store check the expiry), so this only frees their rows
+/// and wipes the secrets: a failure is logged, never fatal.
+async fn purge_expired(db: &fronde_db::DatabaseConnection, secrets: &SecretStore) {
+    if let Err(error) = secrets.purge_expired().await {
+        tracing::error!("cannot delete expired secrets: {error:#}");
+    }
     if let Err(error) = fronde_db::kv::purge_expired(db).await {
         tracing::error!("cannot delete expired key-value entries: {error}");
     }
@@ -439,23 +441,23 @@ async fn purge_expired(db: &fronde_db::DatabaseConnection, ephemeral: &Ephemeral
 /// [`purge_expired`] every `period`, the first one `period` from now, for as long as it is polled.
 async fn purge_every(
     db: fronde_db::DatabaseConnection,
-    ephemeral: Arc<EphemeralSecrets>,
+    secrets: Arc<SecretStore>,
     period: Duration,
 ) {
     let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticks.tick().await;
-        purge_expired(&db, &ephemeral).await;
+        purge_expired(&db, &secrets).await;
     }
 }
 
-/// Forgets every ephemeral secret when dropped: with the server's task, when Fronde stops.
-struct ForgetOnDrop(Arc<EphemeralSecrets>);
+/// Forgets every secret held in memory when dropped: with the server's task, when Fronde stops.
+struct ForgetOnDrop(Arc<SecretStore>);
 
 impl Drop for ForgetOnDrop {
     fn drop(&mut self) {
-        self.0.clear();
+        self.0.clear_memory();
     }
 }
 
@@ -1131,12 +1133,15 @@ async fn open_claude_token(
         "store it with `claude setup-token`'s output on standard input: `fronde secret set \
          {name} --origin {CLAUDE_ORIGIN} --config <your fronde.toml>`"
     );
+    fronde_db::secrets::purge_expired(db).await?;
     let sealed = fronde_db::secrets::load_sealed(db, fronde_db::secrets::SOURCES).await?;
     let Some(sealed) = sealed.into_iter().find(|s| s.name == name) else {
+        let expired = fronde_db::secrets::expired(db, fronde_db::secrets::SOURCES, name).await?;
         return Err(fronde_agent::acp::SignInMissing {
             account: account.to_owned(),
             stored: name.to_owned(),
             origin: CLAUDE_ORIGIN.to_owned(),
+            expired: expired.map(|expired| expired.expired_at),
         }
         .into());
     };
@@ -1285,6 +1290,9 @@ async fn start_with_stdio(
     // A rotation of the master key that a crash interrupted is finished first, so that the key
     // loaded below is the one that opens the stored secrets.
     fronde_db::master_key::finish(&db, &backends).await?;
+    // The one secret store. Expired secrets go before anything looks one up.
+    let secrets = Arc::new(SecretStore::new(db.clone(), backends.clone()));
+    purge_expired(&db, &secrets).await;
     // A wrong master key, none while secrets are stored, or a backend holding them that cannot
     // be read (a locked keychain), stops Fronde here, whether or not a component needs a stored
     // secret.
@@ -1299,13 +1307,10 @@ async fn start_with_stdio(
         .map(Arc::new)
         .collect();
     let components = wasm_sources(&config, &db).await?;
-    // Secrets given in a card "for this conversation": in memory only.
-    let ephemeral = Arc::new(EphemeralSecrets::new());
-    purge_expired(&db, &ephemeral).await;
     let purge = {
-        let (db, ephemeral) = (db.clone(), ephemeral.clone());
+        let (db, secrets) = (db.clone(), secrets.clone());
         restart_on_panic("the purge of expired entries", RESTART_AFTER, move || {
-            purge_every(db.clone(), ephemeral.clone(), PURGE_EVERY)
+            purge_every(db.clone(), secrets.clone(), PURGE_EVERY)
         })
     };
     let listener = tokio::net::TcpListener::bind(listen)
@@ -1421,9 +1426,9 @@ async fn start_with_stdio(
                 config.threads.team.clone(),
             )
             .await?;
-            let secrets = SecretStore::new(backends.clone(), ephemeral.clone())
+            let cards = CardSecrets::new(secrets.clone())
                 .reserving(account_secrets(&config), [claude_origin()?]);
-            let requests = Requests::open_with(db.clone(), threads.clone(), Some(secrets)).await?;
+            let requests = Requests::open_with(db.clone(), threads.clone(), Some(cards)).await?;
             threads.set_requests(&requests).await;
             Some((threads, requests, sign_in, secure_cookie, simple))
         }
@@ -1542,7 +1547,7 @@ async fn start_with_stdio(
     }
     let handle = tokio::spawn(async move {
         let _running = running;
-        let _forget = ForgetOnDrop(ephemeral);
+        let _forget = ForgetOnDrop(secrets);
         // A task of its own, so that not even a panic there stops the server, and owned by the
         // server's task, so that it stops with the server. A panic restarts it.
         let mut background = tokio::task::JoinSet::new();
@@ -1742,7 +1747,10 @@ mod tests {
         let _logged = tracing::subscriber::set_default(subscriber);
         let purge = tokio::spawn(purge_every(
             db.clone(),
-            Arc::new(EphemeralSecrets::new()),
+            Arc::new(SecretStore::new(
+                db.clone(),
+                fronde_db::master_key::Backends::file(dir.path().join("master.key")),
+            )),
             Duration::from_millis(20),
         ));
         timeout_until(|| {

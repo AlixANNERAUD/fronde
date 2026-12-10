@@ -129,8 +129,8 @@ pub enum Card {
         /// A sign-in or setup page, over https, shown as a button naming its host.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
-        /// Offered, whenever the asker offers it, besides "this conversation": keep the secret,
-        /// sealed, under this name for this origin.
+        /// Offered, whenever the asker offers it, besides keeping it for this conversation:
+        /// keep the secret, sealed, under this name for this origin.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remember: Option<Remember>,
     },
@@ -504,15 +504,28 @@ pub struct Remember {
     pub replaces: bool,
 }
 
-/// How long a secret given in a card is kept.
+/// How long a secret given in a card is kept. The first two live in memory only, for one
+/// conversation; the last two are sealed in the database, as the card's [`Remember`] says.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Keep {
-    /// In memory, for this conversation, until used once or expired.
+    /// Used once, within an hour.
     Conversation,
-    /// Sealed in the database, as the card's [`Remember`] says.
-    Stored,
+    /// For 24 hours, as often as needed.
+    Day,
+    /// For 30 days.
+    Month,
+    /// Until removed. `stored` is what it was called when it was the only sealed choice.
+    #[serde(rename = "stored")]
+    Always,
+}
+
+impl Keep {
+    /// Whether it is sealed in the database, which only a card with a [`Remember`] offers.
+    pub fn sealed(self) -> bool {
+        matches!(self, Self::Month | Self::Always)
+    }
 }
 
 /// Where a master key is kept: the backends of the stored secrets.
@@ -890,7 +903,7 @@ fn check_secret(
             format!("Secret trop long : {MAX_SECRET} octets au plus."),
         ));
     }
-    if keep == Keep::Stored && remember.is_none() {
+    if keep.sealed() && remember.is_none() {
         return Err(invalid(
             None,
             "Cette demande ne propose pas de garder le secret.",
@@ -1508,7 +1521,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<Response>(&json).unwrap(), answer);
         assert_eq!(
             serde_json::to_string(&Outcome::Saved {
-                kept: Keep::Stored,
+                kept: Keep::Always,
                 new_key: None
             })
             .unwrap(),
@@ -1516,7 +1529,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_string(&Outcome::Saved {
-                kept: Keep::Stored,
+                kept: Keep::Always,
                 new_key: Some(KeyPlace::Keychain)
             })
             .unwrap(),
@@ -1527,7 +1540,7 @@ mod tests {
     #[test]
     fn secret_answer_debug_is_redacted() {
         let canary = "canary-secret-debug-51f0";
-        let answer = secret(canary, Keep::Stored);
+        let answer = secret(canary, Keep::Always);
         for text in [format!("{answer:?}"), format!("{answer:#?}")] {
             assert!(!text.contains(canary), "{text}");
             assert!(text.contains("[REDACTED]"), "{text}");
@@ -1547,7 +1560,7 @@ mod tests {
         assert_eq!(check(&card, &secret("s3cret", Keep::Conversation)), Ok(()));
         assert_eq!(check(&card, &Response::Decline), Ok(()));
         assert_eq!(
-            check(&secret_card(true), &secret("s3cret", Keep::Stored)),
+            check(&secret_card(true), &secret("s3cret", Keep::Always)),
             Ok(())
         );
         let long = "x".repeat(MAX_SECRET + 1);
@@ -1561,7 +1574,7 @@ mod tests {
                 "Secret trop long : 16384 octets au plus.",
             ),
             (
-                secret("s3cret", Keep::Stored),
+                secret("s3cret", Keep::Always),
                 "Cette demande ne propose pas de garder le secret.",
             ),
             (

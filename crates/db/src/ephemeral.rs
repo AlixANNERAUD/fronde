@@ -1,5 +1,5 @@
-//! Ephemeral secrets: values held in Fronde's memory only, never in the database, a log or the
-//! conversation, each behind an opaque reference (`sr_` and 128 random bits). A reference is
+//! The memory backend of [`crate::secret_store::SecretStore`]: values held in Fronde's memory
+//! only, never in the database, a log or the conversation, each behind an opaque reference (`sr_` and 128 random bits). A reference is
 //! conversation-wide by design: it works in the conversation it was given in, in any later turn
 //! of it, for the asker it was given to (the assistant, or an outside MCP client by its name),
 //! until it expires (1 hour by default, 24 at most) and, when single use, once. Values are
@@ -191,7 +191,8 @@ impl EphemeralSecrets {
         self.held().len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
         self.held().is_empty()
     }
 

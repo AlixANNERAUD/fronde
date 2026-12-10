@@ -5,7 +5,7 @@ use crate::origin::Origin;
 use crate::source::Waiting;
 use anyhow::Context;
 use fronde_db::master_key::{Backend, Backends, MasterKey};
-use fronde_db::secrets::Sealed;
+use fronde_db::secrets::{Expired, Sealed};
 use secrecy::SecretString;
 use std::sync::Arc;
 
@@ -22,30 +22,44 @@ pub struct StoredSecrets {
     /// `None` when nothing is stored and there is no key file.
     key: Option<Arc<MasterKey>>,
     sealed: Vec<Sealed>,
+    /// The secrets that expired and were deleted, which a refusal says.
+    expired: Vec<Expired>,
 }
 
 impl StoredSecrets {
     /// The rows of `db` in the `sources` scope, and the master key from `backends`, checked
     /// against `db`: a key that did not seal them, or no key while secrets are stored, is an
-    /// error. Only reads.
+    /// error. Writes only to delete the secrets that expired.
     pub async fn load(
         db: &fronde_db::DatabaseConnection,
         backends: &Backends,
     ) -> anyhow::Result<Self> {
+        fronde_db::secrets::purge_expired(db).await?;
         let key = backends.load(db).await?;
         let sealed = fronde_db::secrets::load_sealed(db, fronde_db::secrets::SOURCES).await?;
-        Ok(Self { key, sealed })
+        let expired = fronde_db::secrets::purged(db, fronde_db::secrets::SOURCES).await?;
+        Ok(Self {
+            key,
+            sealed,
+            expired,
+        })
     }
 
-    /// [`StoredSecrets::load`] from `recorded` and `sealed`, read with the database before it was
-    /// let go: only the key comes from `backends` now, which may take seconds (a keychain).
+    /// [`StoredSecrets::load`] from `recorded`, `sealed` and `expired`, read with the database
+    /// before it was let go: only the key comes from `backends` now, which may take seconds (a
+    /// keychain).
     pub async fn load_recorded(
         recorded: &fronde_db::master_key::Recorded,
         sealed: Vec<Sealed>,
+        expired: Vec<Expired>,
         backends: &Backends,
     ) -> anyhow::Result<Self> {
         let key = backends.load_recorded(recorded).await?;
-        Ok(Self { key, sealed })
+        Ok(Self {
+            key,
+            sealed,
+            expired,
+        })
     }
 
     /// Where the master key came from, if one was read.
@@ -53,9 +67,19 @@ impl StoredSecrets {
         self.key.as_ref().map(|key| key.backend())
     }
 
-    /// Whether a secret named `name` is stored, for any origin.
+    /// The secret `name` as expired, if it has, its row deleted or not.
+    pub fn expired(&self, name: &str) -> Option<Expired> {
+        match self.sealed.iter().find(|s| s.name == name) {
+            Some(sealed) => sealed.expired(),
+            None => self.expired.iter().find(|e| e.name == name).cloned(),
+        }
+    }
+
+    /// Whether a secret named `name` is stored, for any origin, and has not expired.
     pub fn is_stored(&self, name: &str) -> bool {
-        self.sealed.iter().any(|s| s.name == name)
+        self.sealed
+            .iter()
+            .any(|s| s.name == name && s.expired().is_none())
     }
 
     /// The value of the secret `name`, which must have been stored for `origin`. A secret not
@@ -75,6 +99,18 @@ impl StoredSecrets {
             "`fronde secret set {name} --origin {binding} --config <your fronde.toml>`, the value \
              on standard input"
         );
+        if let Some(expired) = self.expired(name) {
+            let mut message = expired.message(binding);
+            // Only where a card could keep it: for an origin, not an account's token, under a
+            // name that `user_secret` takes.
+            if !binding.starts_with("stdio:")
+                && binding != crate::config::CLAUDE_ORIGIN
+                && crate::config::is_valid_name(name)
+            {
+                message.push_str(", or let the agent ask for it with user_secret and remember");
+            }
+            return Err(Waiting(message).into());
+        }
         let Some(sealed) = self.sealed.iter().find(|s| s.name == name) else {
             return Err(Waiting(format!(
                 "no secret named {name} is stored; store it with {set}"
@@ -138,6 +174,59 @@ mod tests {
         );
     }
 
+    /// An expired secret is refused as expired, with how to fix it, whether its row is still
+    /// there or already purged, and loading purges it.
+    #[tokio::test]
+    async fn an_expired_secret_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = fronde_db::open(dir.path()).await.unwrap();
+        let backends = Backends::file(dir.path().join("master.key"));
+        let origin = "https://cloud.example";
+        fronde_db::secrets::store_expiring(
+            &db,
+            &backends,
+            fronde_db::secrets::SOURCES,
+            "api",
+            origin,
+            &"value".into(),
+            Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
+        )
+        .await
+        .unwrap();
+        let unpurged = StoredSecrets::load_recorded(
+            &backends.record(&db).await.unwrap(),
+            fronde_db::secrets::load_sealed(&db, fronde_db::secrets::SOURCES)
+                .await
+                .unwrap(),
+            Vec::new(),
+            &backends,
+        )
+        .await
+        .unwrap();
+        let loaded = StoredSecrets::load(&db, &backends).await.unwrap();
+        for secrets in [unpurged, loaded] {
+            assert!(!secrets.is_stored("api"));
+            let e = secrets
+                .open("api", &Origin::parse(origin).unwrap())
+                .unwrap_err();
+            assert!(e.downcast_ref::<Waiting>().is_some(), "{e:#}");
+            let text = e.to_string();
+            for part in [
+                "the stored secret api expired on ",
+                "fronde secret set api --origin https://cloud.example",
+                "user_secret and remember",
+            ] {
+                assert!(text.contains(part), "{text}");
+            }
+        }
+        assert!(
+            fronde_db::secrets::load_sealed(&db, fronde_db::secrets::SOURCES)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     /// A row read without its key, as when a first secret is stored between the read of the key
     /// and the read of the rows, is waited for: the next try reads both.
     #[tokio::test]
@@ -165,6 +254,7 @@ mod tests {
             sealed: fronde_db::secrets::load_sealed(&db, fronde_db::secrets::SOURCES)
                 .await
                 .unwrap(),
+            expired: Vec::new(),
         };
         let e = secrets
             .open("api", &Origin::parse(origin).unwrap())

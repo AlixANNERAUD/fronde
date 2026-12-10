@@ -8,8 +8,8 @@ mod asks;
 
 use async_trait::async_trait;
 use fronde::integrations::Shipped;
-use fronde_db::ephemeral::EphemeralSecrets;
 use fronde_db::master_key::Backends;
+use fronde_db::secret_store::SecretStore;
 use fronde_hub::Hub;
 use fronde_hub::config::{Allow, ComponentConfig, SourceConfig};
 use fronde_hub::integrations::Integrations;
@@ -18,7 +18,7 @@ use fronde_hub::tools::{CallContext, ToolOutput};
 use fronde_protocol::{
     Card, Field, FieldValue, Outcome, RequestId, Response, SecretAnswer, SecretValue,
 };
-use fronde_requests::{Caller, Journal, Refusal, Requests, SecretStore, ThreadId};
+use fronde_requests::{Caller, CardSecrets, Journal, Refusal, Requests, ThreadId};
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -147,10 +147,10 @@ async fn bench_writing(
     fronde_hub::private::prepare_data_dir(&loaded.data.dir).unwrap();
     let db = fronde_db::open(&loaded.data.dir).await.unwrap();
     let (send, cards) = mpsc::unbounded_channel();
-    let store = SecretStore::new(
+    let store = CardSecrets::new(Arc::new(SecretStore::new(
+        db.clone(),
         Backends::file(dir.path().join("master.key")),
-        Arc::new(EphemeralSecrets::new()),
-    );
+    )));
     let journal = Cards::new(send);
     let cut = journal.cut.clone();
     let requests = Requests::open_with(db.clone(), Arc::new(journal), Some(store))
@@ -1197,10 +1197,10 @@ async fn a_restart_expires_the_setup_card() {
     let (send, _cards) = mpsc::unbounded_channel();
     let journal = Cards::new(send);
     let closed = journal.closed.clone();
-    let store = SecretStore::new(
+    let store = CardSecrets::new(Arc::new(SecretStore::new(
+        db.clone(),
         Backends::file(bench.dir.path().join("master.key")),
-        Arc::new(EphemeralSecrets::new()),
-    );
+    )));
     let restarted = Requests::open_with(db, Arc::new(journal), Some(store))
         .await
         .unwrap();

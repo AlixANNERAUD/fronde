@@ -200,7 +200,10 @@ fn account_line(
                         "{head}: stored secret {secret} opens, for {CLAUDE_ORIGIN}{legacy}"
                     ));
                 }
-                Err(_) if !stored.is_stored(secret) && !account.default => {
+                Err(error) if !stored.is_stored(secret) && !account.default => {
+                    if stored.expired(secret).is_some() {
+                        return Ok(format!("{head}: warning: {error:#}"));
+                    }
                     return Ok(format!(
                         "{head}: warning: stored secret {secret} not stored yet: store it with \
                          `fronde secret set {secret} --origin {CLAUDE_ORIGIN} --config <your \
@@ -323,8 +326,10 @@ async fn approval_checks(config: &Config) -> anyhow::Result<fronde_wasm::Checks>
                 let backends = config.master_key_backends()?.with_file(key_file);
                 let recorded = backends.record(db).await?;
                 let sealed =
-                    fronde_db::secrets::load_sealed(db, fronde_db::secrets::SOURCES).await?;
-                Some((backends, recorded, sealed))
+                    fronde_db::secrets::load_sealed_read_only(db, fronde_db::secrets::SOURCES)
+                        .await?;
+                let expired = fronde_db::secrets::purged(db, fronde_db::secrets::SOURCES).await?;
+                Some((backends, recorded, sealed, expired))
             }
             false => None,
         };
@@ -334,9 +339,10 @@ async fn approval_checks(config: &Config) -> anyhow::Result<fronde_wasm::Checks>
     if let Some(stored) = stored {
         checks.approvals.stored = stored;
     }
-    if let Some((backends, recorded, sealed)) = secrets {
+    if let Some((backends, recorded, sealed, expired)) = secrets {
         checks.secrets =
-            fronde_wasm::StoredSecrets::load_recorded(&recorded, sealed, &backends).await?;
+            fronde_wasm::StoredSecrets::load_recorded(&recorded, sealed, expired, &backends)
+                .await?;
     }
     Ok(checks)
 }

@@ -139,7 +139,7 @@ async fn set_list_and_remove_from_the_command_line() {
     let shown = text(&out);
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(
-        shown.contains("caldav\thttps://cloud.example.org\t"),
+        shown.contains("caldav\thttps://cloud.example.org\t") && shown.contains("\tno expiry"),
         "{shown}"
     );
     assert!(
@@ -158,6 +158,91 @@ async fn set_list_and_remove_from_the_command_line() {
     );
     let out = fronde(&["secret", "list"], &path, None);
     assert!(text(&out).contains("no stored secret"), "{}", text(&out));
+}
+
+/// `--expires` ends the secret that long from now, and `list` says when.
+#[tokio::test]
+async fn set_with_an_expiry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = config(dir.path());
+    let args = [
+        "secret",
+        "set",
+        "caldav",
+        "--origin",
+        "https://cloud.example",
+        "--expires",
+    ];
+    // Refused before the value is read, without quoting what was given.
+    for refused in ["0h", CANARY] {
+        let args: Vec<&str> = args.into_iter().chain([refused]).collect();
+        let out = fronde(&args, &path, Some(CANARY.as_bytes()));
+        let shown = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{shown}");
+        assert!(shown.contains("--expires"), "{shown}");
+        assert!(!shown.contains(CANARY), "{shown}");
+        assert!(!dir.path().join("master.key").exists());
+    }
+
+    let before = chrono::Utc::now();
+    let args: Vec<&str> = args.into_iter().chain(["12h"]).collect();
+    let out = fronde(&args, &path, Some(CANARY.as_bytes()));
+    let shown = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.contains("stored secret caldav for https://cloud.example, expires "),
+        "{shown}"
+    );
+    let db = fronde_db::open(&dir.path().join("data")).await.unwrap();
+    let listed = fronde_db::secrets::list(&db, fronde_db::secrets::SOURCES)
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+    let left = listed[0].expires_at.unwrap() - before;
+    assert!(
+        left > chrono::Duration::hours(11) && left <= chrono::Duration::hours(12),
+        "{left}"
+    );
+    let shown = text(&fronde(&["secret", "list"], &path, None));
+    let expiry = listed[0]
+        .expires_at
+        .unwrap()
+        .format("%Y-%m-%d %H:%M:%S UTC");
+    assert!(shown.contains(&format!("\texpires {expiry}")), "{shown}");
+}
+
+#[test]
+fn expiry_is_hours_or_days() {
+    use fronde::secret::parse_expiry;
+    let hours = |hours: u64| std::time::Duration::from_secs(hours * 60 * 60);
+    for (text, lifetime) in [
+        ("1h", hours(1)),
+        ("12h", hours(12)),
+        ("30d", hours(30 * 24)),
+        ("3650d", hours(3650 * 24)),
+    ] {
+        assert_eq!(parse_expiry(text).unwrap(), lifetime, "{text}");
+    }
+    for (text, says) in [
+        ("0h", "cannot be 0"),
+        ("0d", "cannot be 0"),
+        ("3651d", "too long"),
+        ("99999999999999999999d", "too long"),
+        ("", "hours or days"),
+        ("30", "hours or days"),
+        ("d", "hours or days"),
+        ("-1d", "hours or days"),
+        ("+1d", "hours or days"),
+        ("1.5h", "hours or days"),
+        ("1w", "hours or days"),
+        ("5m", "hours or days"),
+        (" 1d", "hours or days"),
+        ("1d ", "hours or days"),
+        ("1é", "hours or days"),
+    ] {
+        let error = parse_expiry(text).unwrap_err().to_string();
+        assert!(error.contains(says), "{text:?}: {error}");
+    }
 }
 
 /// The value is never an argument: one given there is refused, without being shown, and nothing
@@ -297,9 +382,16 @@ async fn set_keeps_the_first_key_in_the_keychain() {
     let value = secrecy::SecretString::from(CANARY.to_owned());
 
     let mut out = Vec::new();
-    fronde::secret::set(&config, "caldav", "https://cloud.example", &value, &mut out)
-        .await
-        .unwrap();
+    fronde::secret::set(
+        &config,
+        "caldav",
+        "https://cloud.example",
+        &value,
+        None,
+        &mut out,
+    )
+    .await
+    .unwrap();
     let shown = String::from_utf8(out).unwrap();
     assert!(
         shown.contains("created the master key in the keychain (fake, entry fronde / master-key@"),
@@ -315,6 +407,7 @@ async fn set_keeps_the_first_key_in_the_keychain() {
         "other",
         "https://cloud.example",
         &value,
+        None,
         &mut Vec::new(),
     )
     .await
@@ -345,9 +438,16 @@ async fn set_reads_the_systemd_credential() {
     let value = secrecy::SecretString::from(CANARY.to_owned());
 
     let mut out = Vec::new();
-    fronde::secret::set(&config, "caldav", "https://cloud.example", &value, &mut out)
-        .await
-        .unwrap();
+    fronde::secret::set(
+        &config,
+        "caldav",
+        "https://cloud.example",
+        &value,
+        None,
+        &mut out,
+    )
+    .await
+    .unwrap();
     let shown = String::from_utf8(out).unwrap();
     assert!(!shown.contains("created the master key"), "{shown}");
     assert!(keychain.entry(&config.data.dir).is_none());
@@ -395,6 +495,7 @@ async fn the_agent_token_is_read_at_each_start() {
             account: "alix".into(),
             stored: "claude".into(),
             origin: CLAUDE_ORIGIN.into(),
+            expired: None,
         })
     );
     let missing = missing.to_string();
@@ -433,6 +534,33 @@ async fn the_agent_token_is_read_at_each_start() {
     .unwrap_err()
     .to_string();
     assert!(error.contains("not Claude's API"), "{error}");
+
+    // Expired: not connected either, and the error says why. The token is deleted.
+    fronde_db::secrets::store_expiring(
+        &db,
+        &backends,
+        fronde_db::secrets::SOURCES,
+        "claude",
+        CLAUDE_ORIGIN,
+        &"third-token".to_owned().into(),
+        Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
+    )
+    .await
+    .unwrap();
+    let expired = stored().await.unwrap_err();
+    assert!(
+        matches!(
+            expired.downcast_ref::<fronde_agent::acp::SignInMissing>(),
+            Some(missing) if missing.expired.is_some()
+        ),
+        "{expired:#}"
+    );
+    let expired = expired.to_string();
+    assert!(
+        expired.contains("the secret claude expired on ")
+            && expired.contains("fronde secret set claude --origin"),
+        "{expired}"
+    );
 
     // A file, read again at each start.
     let file = dir.path().join("claude-token");

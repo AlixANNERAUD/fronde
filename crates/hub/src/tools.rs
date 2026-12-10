@@ -97,8 +97,8 @@ impl CallContext {
     /// Whose ephemeral secrets this caller may use: those given in its own stream to itself.
     /// A thread's agent has its own stream and its own caller id, so a reference given in one
     /// thread is refused in another.
-    pub fn secret_scope(&self) -> fronde_db::ephemeral::EphemeralScope {
-        fronde_db::ephemeral::EphemeralScope {
+    pub fn secret_scope(&self) -> fronde_db::secret_store::EphemeralScope {
+        fronde_db::secret_store::EphemeralScope {
             topic: self.topic.clone(),
             asker: self.caller.id(),
         }

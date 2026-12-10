@@ -1,9 +1,14 @@
 # Store a secret
 
 Fronde can keep a secret, such as a CalDAV password, encrypted in its database, bound to the one
-origin it is for. You type it once, into `fronde secret set` or into a card in the chat; it never
-goes in the configuration file, and a component's credential, an upstream MCP server's token or
-the agent's sign-in token names it with `{ stored = "…" }`.
+origin it is for, until you remove it or until it expires. You type it once, into
+`fronde secret set` or into a card in the chat; it never goes in the configuration file, and a
+component's credential, an upstream MCP server's token or the agent's sign-in token names it with
+`{ stored = "…" }`.
+
+Every secret has a lifetime. A secret that you give in a card for 24 hours or less stays in
+memory only, for that conversation. A secret that lives longer, and every secret that
+`fronde secret set` stores, is encrypted in the database.
 
 ## Store it
 
@@ -28,19 +33,35 @@ unset value
 process list: an extra argument is refused without being shown. It also refuses to read the
 value from a terminal, which would echo it. One final line break
 is dropped. The origin is stored as Fronde normalises it: `HTTPS://Cloud.Example:443` is stored as
-`https://cloud.example`. Setting a name again replaces its value and origin.
+`https://cloud.example`. Setting a name again replaces its value, origin and expiry.
+
+## Give it an expiry
+
+Without `--expires`, the secret is kept until you remove it. With `--expires`, Fronde deletes it
+after that time:
+
+```sh
+fronde secret set caldav --origin https://cloud.example --expires 30d --config fronde.toml < caldav-password
+```
+
+`--expires` takes a whole number of hours (`12h`) or days (`30d`), from 1 hour to 3650 days.
 
 ## Or type it in the chat
 
 When an agent needs a secret, it asks with a card (`user_secret`) rather than in a message. Type
-the value in the masked box and press *Enregistrer*:
+the value in the masked box, choose how long to keep it, then press *Enregistrer*:
 
-- left as it is, the secret is kept **for this conversation only**, in memory, for an hour, and
-  used once. Nothing is stored.
-- when the agent proposed a name and an origin, you also see *Garder pour <origin>* (only as the
-  owner). Tick it to store the secret, exactly as `fronde secret set <name> --origin <origin>`
-  would: it is listed by `fronde secret list` and used as below. Check the origin on the card
-  before ticking: the secret will only ever be sent there.
+| Choice on the card | Where the secret is | Uses |
+| --- | --- | --- |
+| *Cette conversation, 1 h* (default) | Memory only, for this conversation | One |
+| *Aujourd'hui, 24 h* | Memory only, for this conversation | Any number until it expires |
+| *30 jours pour <origin>* | Encrypted in the database, for that origin | Any number until it expires |
+| *Toujours pour <origin>* | Encrypted in the database, for that origin | Any number until you remove it |
+
+The card shows the last two choices only when the agent proposed a name and an origin, and only to
+the owner. They store the secret as `fronde secret set <name> --origin <origin>` does (with
+`--expires 30d` for 30 days): `fronde secret list` shows it, and you use it as below. Check the
+origin on the card before you choose one of them: Fronde sends the secret only there.
 
 Never paste a secret in a chat message: that one goes through the model and the conversation.
 Refuse the card if you did not expect it.
@@ -141,7 +162,20 @@ fronde secret set caldav --origin https://cloud.example --config fronde.toml < c
 fronde secret list --config fronde.toml
 ```
 
-prints each secret's name, origin and last change. It never prints a value: no command does.
+prints each secret's name, origin, last change and expiry. It never prints a value: no command
+does.
+
+## When a secret expires
+
+An expired secret never opens and is not listed. Fronde deletes it when it starts, once an hour,
+and when something looks it up. Fronde keeps only its name and the time it expired. A credential
+that names it fails, and the error says that it expired. `fronde check` reports it too.
+
+To fix it, store it again with `fronde secret set`, or let the agent ask for it with
+`user_secret` and `remember`. A component that waits for it starts within a minute.
+
+Limitation: a component that already runs keeps the value that it read at start. Expiry does not
+stop it. Restart Fronde to stop it from using an expired secret.
 
 ## Remove it
 

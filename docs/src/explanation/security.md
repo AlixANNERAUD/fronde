@@ -21,8 +21,9 @@ secrets, where the runtime sets the file's mode and owner.
 (see [Store a secret](../how-to/store-a-secret.md)). Each value is sealed with
 XChaCha20-Poly1305 under a master key of 256 bits and a random 24-byte nonce drawn for every
 write. The seal also covers, without encrypting them, the row's format version, its scope, its
-name and the canonical origin it is for: a row edited, or moved to another name or origin,
-fails to open instead of handing its secret to another place. With the first secret, Fronde
+name, the canonical origin it is for and, when it has one, its expiry: a row edited (to extend its
+life, for instance), or moved to another name or origin, fails to open instead of handing its
+secret to another place. With the first secret, Fronde
 stores a key check, a fixed text sealed with the same key under a label of its own, so that it
 never passes for a secret: a wrong key is then reported as a wrong key, and Fronde never makes a
 new key while secrets are stored, since it could not open them. The value is read from standard
@@ -30,6 +31,19 @@ input, never from the command line, where other users could see it in the proces
 never from a terminal, which would echo it; a value given as an argument is refused without
 being shown. Decrypted values are held in buffers zeroed when dropped, and no command, log or
 tool output shows one.
+
+There is one secret store, and the lifetime of a secret decides where it lives. A secret that
+`user_secret` takes for 24 hours or less stays in memory only (see
+[Secrets given in a card](#secrets-given-in-a-card)). A secret that lives longer, and every secret
+stored by name, is sealed in the database. A secret stored by name is sealed even when it expires
+within 24 hours, because another process reads it.
+
+A sealed secret may expire (`fronde secret set --expires`, or the card's 30-day choice). Fronde
+never opens an expired secret, and does not list it. It deletes the row when it starts, once an
+hour, and when a lookup finds it expired. It keeps only the name and the expiry time, so that the
+error can say that the secret expired. Deletion is a normal SQLite delete: the encrypted value may
+stay in free pages of the database file until SQLite reuses them. A component that already runs
+keeps the value that it read, also after the secret expires.
 
 A stored secret is used only as a component's credential, `{ stored = "name" }` in
 `[[sources.credentials]]`; the configuration refuses it anywhere else. Rows are read still sealed,
@@ -196,9 +210,10 @@ longer prefix (`tungstenite:=trace`), not a span (`[span]=trace`).
 
 A secret kept **for this conversation** lives in Fronde's memory only: never on disk, gone at the
 next restart. Its reference, `sr_` and 128 random bits, works for the whole conversation, not
-only the turn that asked: in that conversation, for the asker that got it, once, for one hour (at
-most a day). Every refusal gives the same message, so a probe learns nothing. Expired ones are
-wiped at the next use of the store and every hour, all of them when Fronde stops. Starting a new
+only the turn that asked: in that conversation, for the asker that got it. The owner chooses on
+the card: one use within one hour, or any number of uses for 24 hours. Every refusal gives the
+same message, so a probe learns nothing. Expired ones are wiped at the next use of the store and
+every hour, all of them when Fronde stops. Starting a new
 conversation will forget that conversation's references (**planned**: nothing starts a new
 conversation yet). No tool takes a reference yet.
 
@@ -208,7 +223,8 @@ Outside clients that give the same name share one asker, and so the references g
 all hold `server.token`, and Fronde trusts them as one.
 
 A secret **kept for an origin** is sealed like one stored with `fronde secret set`, and only you
-can choose that, with the box on the card. The agent proposes the name and origin, and the card shows the origin. A name already
+can choose that, with the 30-day or permanent choice on the card. The agent proposes the name and
+origin, and the card shows the origin. A name already
 stored for another origin is refused: a card cannot move a stored secret to another origin. The
 first secret kept this way makes the master key, as `fronde secret set` does, under the same
 lock, and the closed card and the log say where, to be backed up.

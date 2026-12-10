@@ -90,7 +90,7 @@ const tooLongSecret = (key: string | null) =>
 function checkSecret(remember: Remember | undefined, value: string, keep: Keep): Invalid | null {
   if (value === "") return invalid(null, "Saisis le secret, ou refuse la demande.");
   if (bytes(value) > MAX_SECRET) return tooLongSecret(null);
-  if (keep === "stored" && !remember) {
+  if ((keep === "month" || keep === "stored") && !remember) {
     return invalid(null, "Cette demande ne propose pas de garder le secret.");
   }
   return null;

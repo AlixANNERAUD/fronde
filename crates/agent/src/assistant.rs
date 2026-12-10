@@ -1994,11 +1994,14 @@ impl Assistant {
         let secrets = requests
             .secrets()
             .context("the thread has no secret store")?;
-        let scope = fronde_db::ephemeral::EphemeralScope {
+        let scope = fronde_db::secret_store::EphemeralScope {
             topic: self.topic.clone(),
             asker: Caller::Thread(self.thread).id(),
         };
-        Ok(secrets.ephemeral().take(reference, &scope)?)
+        let code = secrets.store().take(reference, &scope)?;
+        // The code serves this sign-in only, whatever lifetime the card was answered with.
+        secrets.store().forget(reference);
+        Ok(code)
     }
 
     async fn ask_sign_in(

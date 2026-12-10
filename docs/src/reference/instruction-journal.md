@@ -152,6 +152,18 @@ the history gives no reason, the entry says so.
   its own questions as skipped". Expected: ordinary questions are shown. Observed: not recorded.
   Scope: model-specific: Claude Code (the misreading was seen with it; not tried elsewhere).
   Evaluation: tests in `requests/src/elicitation.rs`.
+- 2026-12-10, commit `feat: let the owner choose how long a secret lasts`. Surfaces: `user.rs`
+  `SECRET_DESCRIPTION`, the `remember` argument description, the `user_secret` result and its
+  `next` hints; the late-answer note in `requests/src/late.rs`. Change: the description says that
+  the user picks the lifetime (one use within 1 h, reusable for 24 h, stored 30 days or forever).
+  The result gives `lifetime`, `single_use` and `expires_at`. The hint says "usable once" or
+  "usable more than once", and for a stored secret that ends, "It stops working at expires_at: ask
+  again with user_secret and remember then." Rationale: the owner now chooses the lifetime, so the
+  agent cannot assume one use or permanence. Expected: the agent reuses a 24 h reference, does not
+  reuse a single-use one, and asks again after an expiry. Observed: to observe. Scope: general (no
+  agent has read it yet). Evaluation: `user_secret_says_how_long_it_lasts` in
+  `hub/tests/user_secret.rs` and `answers_read_as_the_owner_would_write_them` in
+  `requests/src/late.rs` check that the text is sent, not that an agent obeys it.
 - 2026-11-17, `83e0d92`. Surface: `threads.rs` `START_DESCRIPTION`; `guide.rs` rule. Change:
   "No secrets in `task`", "with the whole task and no secret in it". Rationale: not recorded.
   Expected: no secret is copied into a sub-agent's task. Observed: not recorded. Scope: general
@@ -710,7 +722,7 @@ the history gives no reason, the entry says so.
 | `memory_propose`, `skill_propose` | `crates/hub/src/memory/proposal.rs` | 2026-12-08 |
 | `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-09 |
 | `user_ask` | `crates/hub/src/user.rs` `DESCRIPTION` | 2026-11-17 |
-| `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-11-17 |
+| `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-12-10 |
 | `schedules_*` | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-09 |
 | `integrations_request_setup` | `crates/hub/src/integrations.rs` `DESCRIPTION` | 2026-11-17 |
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |

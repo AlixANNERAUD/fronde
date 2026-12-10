@@ -151,6 +151,10 @@ enum SecretCommand {
         origin: Option<String>,
         #[arg(long, required_unless_present = "unexpected")]
         config: Option<PathBuf>,
+        /// Delete the secret after this long, in hours or days, such as 12h or 30d. Without
+        /// it, the secret is kept until it is removed.
+        #[arg(long)]
+        expires: Option<String>,
         /// Anything else, refused without being shown: clap's own error for an unexpected
         /// argument would quote it, and that argument may well be the secret. Once it takes a
         /// value it takes the rest, options included, so nothing is required then.
@@ -284,8 +288,8 @@ async fn secret(action: &SecretCommand) -> anyhow::Result<ExitCode> {
     match action {
         SecretCommand::Set { unexpected, .. } if !unexpected.is_empty() => {
             eprintln!(
-                "error: fronde secret set takes the name, --origin and --config only, and the \
-                 value on standard input; it got {} more argument(s), not shown here in case one \
+                "error: fronde secret set takes the name, --origin, --config and --expires only, \
+                 and the value on standard input; it got {} more argument(s), not shown here in case one \
                  is the secret. If it was, it may be in your shell history and was visible in \
                  the process list: change it where it comes from",
                 unexpected.len()
@@ -296,13 +300,19 @@ async fn secret(action: &SecretCommand) -> anyhow::Result<ExitCode> {
             name,
             origin: Some(origin),
             config: Some(config),
+            expires,
             ..
         } => {
+            // Refused before the value is read.
+            let expires = expires
+                .as_deref()
+                .map(crate::secret::parse_expiry)
+                .transpose()?;
             let config = fronde_hub::config::load(config)?;
             let stdin = std::io::stdin();
             let terminal = stdin.is_terminal();
             let value = crate::secret::read_value(stdin.lock(), terminal)?;
-            crate::secret::set(&config, name, origin, &value, &mut out).await?;
+            crate::secret::set(&config, name, origin, &value, expires, &mut out).await?;
         }
         SecretCommand::Set { .. } => unreachable!("clap requires --origin and --config"),
         SecretCommand::List { config } => {

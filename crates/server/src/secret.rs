@@ -3,11 +3,13 @@
 
 use anyhow::{Context as _, bail};
 use fronde_db::master_key::Backend;
+use fronde_db::secret_store::{MAX_LIFETIME, SecretStore};
 use fronde_db::secrets;
 use fronde_hub::config::Config;
 use fronde_hub::origin::Origin;
 use secrecy::SecretString;
 use std::io::{Read, Write};
+use std::time::Duration;
 use zeroize::Zeroizing;
 
 /// The value of a secret from `input`, which must not be a terminal: a terminal would echo it.
@@ -43,6 +45,43 @@ pub fn read_value(input: impl Read, is_terminal: bool) -> anyhow::Result<SecretS
     Ok(SecretString::from(owned))
 }
 
+/// The lifetime `--expires` gives: a whole number of hours (`12h`) or days (`30d`), more than 0
+/// and at most [`MAX_LIFETIME`]. A refusal never quotes the text, which may be a secret passed in
+/// the wrong place.
+pub fn parse_expiry(text: &str) -> anyhow::Result<Duration> {
+    const HOUR: u64 = 60 * 60;
+    let max_days = MAX_LIFETIME.as_secs() / (24 * HOUR);
+    let parsed = text
+        .strip_suffix('h')
+        .map(|number| (number, HOUR))
+        .or_else(|| text.strip_suffix('d').map(|number| (number, 24 * HOUR)))
+        // Digits only: `parse` also takes a leading `+`.
+        .filter(|(number, _)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
+    let Some((number, unit)) = parsed else {
+        bail!(
+            "--expires takes a whole number of hours or days, such as 12h or 30d; leave it out \
+             to keep the secret until it is removed"
+        );
+    };
+    let lifetime = number
+        .parse::<u64>()
+        .ok()
+        .and_then(|number| number.checked_mul(unit))
+        .map(Duration::from_secs)
+        .filter(|lifetime| *lifetime <= MAX_LIFETIME);
+    match lifetime {
+        Some(lifetime) if !lifetime.is_zero() => Ok(lifetime),
+        Some(_) => bail!(
+            "--expires cannot be 0: give at least 1h, or leave it out to keep the secret until it \
+             is removed"
+        ),
+        None => bail!(
+            "--expires is too long: give at most {max_days}d, or leave it out to keep the secret \
+             until it is removed"
+        ),
+    }
+}
+
 /// The database, after moving a master key an earlier version kept in the data directory to
 /// where the configuration says.
 async fn open(config: &Config) -> anyhow::Result<fronde_db::DatabaseConnection> {
@@ -51,13 +90,21 @@ async fn open(config: &Config) -> anyhow::Result<fronde_db::DatabaseConnection> 
     fronde_db::open(&config.data.dir).await
 }
 
-/// Store `value` under `name` for `origin`, which is stored canonical. Writes what it did to
-/// `out`, with the master key's path when this made it.
+/// The secret store over the configuration's database and master key.
+async fn store(config: &Config) -> anyhow::Result<(SecretStore, fronde_db::DatabaseConnection)> {
+    let db = open(config).await?;
+    let store = SecretStore::new(db.clone(), config.master_key_backends()?);
+    Ok((store, db))
+}
+
+/// Store `value` under `name` for `origin`, which is stored canonical, to end `expires` from now,
+/// or never. Writes what it did to `out`, with the master key's path when this made it.
 pub async fn set(
     config: &Config,
     name: &str,
     origin: &str,
     value: &SecretString,
+    expires: Option<Duration>,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     secrets::check_name(name)?;
@@ -68,15 +115,13 @@ pub async fn set(
         Some(_) => anyhow::bail!("stdio: must be followed by a valid source name"),
         None => Origin::parse(origin)?.to_string(),
     };
-    let db = open(config).await?;
+    let (store, db) = store(config).await?;
     crate::warn_if_keychain_off();
-    let backends = config.master_key_backends()?;
-    let (key, created) =
-        secrets::store(&db, &backends, secrets::SOURCES, name, &origin, value).await?;
+    let seal = store.seal(name, &origin, value, expires).await?;
     db.close().await?;
-    if created {
-        let place = backends.place_of(&key);
-        match key.backend() {
+    if seal.key_created {
+        let place = config.master_key_backends()?.place_of(&seal.key);
+        match seal.key.backend() {
             Backend::File => writeln!(
                 out,
                 "created the master key {place}: back it up apart from the data directory, \
@@ -89,22 +134,33 @@ pub async fn set(
             )?,
         }
     }
-    writeln!(out, "stored secret {name} for {origin}")?;
+    match seal.expires_at {
+        Some(at) => writeln!(
+            out,
+            "stored secret {name} for {origin}, expires {}",
+            at.format("%Y-%m-%d %H:%M:%S UTC")
+        )?,
+        None => writeln!(out, "stored secret {name} for {origin}")?,
+    }
     Ok(())
 }
 
-/// Write each stored secret's name, origin and last change to `out`, never its value.
+/// Write each stored secret's name, origin, last change and expiry to `out`, never its value.
 pub async fn list(config: &Config, out: &mut impl Write) -> anyhow::Result<()> {
-    let db = open(config).await?;
-    let listed = secrets::list(&db, secrets::SOURCES).await?;
+    let (store, db) = store(config).await?;
+    let listed = store.list().await?;
     db.close().await?;
     if listed.is_empty() {
         writeln!(out, "no stored secret")?;
     }
     for secret in listed {
+        let expiry = match secret.expires_at {
+            Some(at) => format!("expires {}", at.format("%Y-%m-%d %H:%M:%S UTC")),
+            None => "no expiry".to_owned(),
+        };
         writeln!(
             out,
-            "{}\t{}\t{}",
+            "{}\t{}\t{}\t{expiry}",
             secret.name,
             secret.origin,
             secret.updated_at.format("%Y-%m-%d %H:%M:%S UTC")
@@ -115,8 +171,8 @@ pub async fn list(config: &Config, out: &mut impl Write) -> anyhow::Result<()> {
 
 /// Remove the secret `name`; an error if there is none.
 pub async fn remove(config: &Config, name: &str, out: &mut impl Write) -> anyhow::Result<()> {
-    let db = open(config).await?;
-    let removed = secrets::remove(&db, secrets::SOURCES, name).await?;
+    let (store, db) = store(config).await?;
+    let removed = store.remove(name).await?;
     db.close().await?;
     if !removed {
         bail!("no stored secret is named {name}; `fronde secret list` shows them");

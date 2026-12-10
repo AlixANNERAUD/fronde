@@ -11,7 +11,9 @@ use fronde_protocol::request::{
     MAX_DESCRIPTION, MAX_HEADER, MAX_LABEL, MAX_PLACEHOLDER, MAX_PREVIEW, MAX_QUESTION, MAX_REASON,
     MAX_SECRET_LABEL, MAX_URL,
 };
-use fronde_protocol::{Card, ChoiceAnswer, ChoiceOption, Field, FieldValue, Remember, Response};
+use fronde_protocol::{
+    Card, ChoiceAnswer, ChoiceOption, Field, FieldValue, Keep, Remember, Response,
+};
 use fronde_requests::{Ask, Caller, Requests, Resolution, Reused, Saved, Waiter};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -33,7 +35,7 @@ const MAX_CLIENT_NAME: usize = 40;
 /// Names an outside client may not take: a card headed with them would pass for Fronde's own.
 const RESERVED_CLIENT_NAMES: [&str; 2] = ["fronde", "assistant"];
 
-const SECRET_DESCRIPTION: &str = "Ask the user for one secret (password, token, key) in a private card and wait. The value never reaches you: you get a one-use secret_ref for this conversation, or, if the owner keeps it, the name it is stored under. One secret per call; never ask for a secret in chat or in user_ask. Blocks up to timeout_ms (default 10 min).";
+const SECRET_DESCRIPTION: &str = "Ask the user for one secret (password, token, key) in a private card and wait. The value never reaches you. The user picks how long it lasts: you get a secret_ref for this conversation (one use within 1 h, or reusable for 24 h), or, with remember, maybe the name it is stored under (30 days or forever). One secret per call; never ask for a secret in chat or in user_ask. Blocks up to timeout_ms (default 10 min).";
 
 const DESCRIPTION: &str = "Ask the user 1 to 4 multiple-choice questions and wait for the answers. Use when a choice is theirs, not to confirm what you can decide. Recommended option first, with recommended: true. The user can always answer in their own words. Never ask for a password or key here. Blocks up to timeout_ms (default 10 min).";
 
@@ -86,9 +88,9 @@ struct SecretArgs {
     /// The sign-in or setup page where the user finds or makes the secret: an https:// address,
     /// shown as a button.
     url: Option<String>,
-    /// Lets the owner keep the secret for good, sealed, sent only to this origin, under this
-    /// name; a component can then use it as a { stored = "name" } credential. Leave it out for
-    /// a secret needed in this conversation only.
+    /// Lets the owner keep the secret, for 30 days or for good, sealed, sent only to this
+    /// origin, under this name; a component can then use it as a { stored = "name" }
+    /// credential. Leave it out for a secret needed in this conversation only.
     remember: Option<RememberArg>,
     /// How long to wait for the answer, in milliseconds: 1000 to 3600000 (default 600000).
     timeout_ms: Option<u64>,
@@ -296,34 +298,70 @@ async fn user_secret(asking: &Asking, context: CallContext, args: SecretArgs) ->
         return given_up();
     };
     match resolution {
-        Resolution::Saved(Saved::Conversation {
-            secret_ref,
-            expires_at,
-        }) => ToolOutput::ok(json!({
-            "status": "saved",
-            "secret_ref": secret_ref,
-            "expires_at": expires_at,
-        }))
-        .with_next(
-            "Kept for this conversation only, usable once until expires_at. No tool accepts a secret_ref yet: it expires unused. For a component's credential, ask again with remember so the owner can store it.",
-        ),
-        Resolution::Saved(Saved::Stored { name, origin }) => ToolOutput::ok(json!({
-            "status": "saved",
-            "stored": name,
-            "origin": origin,
-        }))
-        .with_next(format!(
-            "Stored for {origin} only. A component sends it there when its [[sources.credentials]] entry for {origin} names it as {{ stored = \"{name}\" }}; the owner edits the configuration."
-        )),
+        Resolution::Saved(saved) => saved_secret(saved),
         Resolution::Answered(_) | Resolution::Proposal(_) => {
             ToolOutput::error("the answer is not a secret; ask again with user_secret")
         }
         Resolution::Declined => ToolOutput::ok(json!({"status": "declined"}))
             .with_next("The user declined to give it; do not ask again this turn."),
-        Resolution::Expired => ToolOutput::ok(json!({"status": "expired"}))
-            .with_next("No answer in time; go on without it if you can, or say what you need in your reply."),
+        Resolution::Expired => ToolOutput::ok(json!({"status": "expired"})).with_next(
+            "No answer in time; go on without it if you can, or say what you need in your reply.",
+        ),
         Resolution::Cancelled => ToolOutput::ok(json!({"status": "cancelled"}))
             .with_next("The request was cancelled; stop and wait for the user's next message."),
+    }
+}
+
+/// What the asker gets for a secret that was kept: its lifetime, and where it is, never what it
+/// is.
+fn saved_secret(saved: Saved) -> ToolOutput {
+    let lifetime = match saved.keep() {
+        Keep::Conversation => "1h",
+        Keep::Day => "24h",
+        Keep::Month => "30d",
+        Keep::Always => "forever",
+    };
+    match saved {
+        Saved::Conversation {
+            secret_ref,
+            expires_at,
+            single_use,
+        } => {
+            let uses = if single_use { "once" } else { "more than once" };
+            ToolOutput::ok(json!({
+                "status": "saved",
+                "lifetime": lifetime,
+                "single_use": single_use,
+                "secret_ref": secret_ref,
+                "expires_at": expires_at,
+            }))
+            .with_next(format!(
+                "Kept for this conversation only, usable {uses} until expires_at. No tool accepts a secret_ref yet: it expires unused. For a component's credential, ask again with remember so the owner can store it."
+            ))
+        }
+        Saved::Stored {
+            name,
+            origin,
+            expires_at,
+        } => {
+            let mut next = format!(
+                "Stored for {origin} only. A component sends it there when its [[sources.credentials]] entry for {origin} names it as {{ stored = \"{name}\" }}; the owner edits the configuration."
+            );
+            if expires_at.is_some() {
+                next.push_str(
+                    " It stops working at expires_at: ask again with user_secret and remember then.",
+                );
+            }
+            ToolOutput::ok(json!({
+                "status": "saved",
+                "lifetime": lifetime,
+                "single_use": false,
+                "stored": name,
+                "origin": origin,
+                "expires_at": expires_at,
+            }))
+            .with_next(next)
+        }
     }
 }
 

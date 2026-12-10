@@ -1508,10 +1508,10 @@ async fn late_answer_to_a_server_or_an_elicitation_never_reaches_the_agent() {
 
 mod secrets {
     use super::*;
-    use fronde_db::ephemeral::{EphemeralScope, EphemeralSecrets};
     use fronde_db::master_key::Backends;
+    use fronde_db::secret_store::{EphemeralScope, SecretStore};
     use fronde_protocol::{Keep, Remember, SecretValue};
-    use fronde_requests::{Saved, SecretStore};
+    use fronde_requests::{CardSecrets, Saved};
     use secrecy::ExposeSecret as _;
 
     const CANARY: &str = "canary-card-secret-7d1e9b";
@@ -1547,7 +1547,7 @@ mod secrets {
     struct Bench {
         requests: Arc<Requests>,
         journal: Arc<FakeJournal>,
-        ephemeral: Arc<EphemeralSecrets>,
+        secrets: Arc<SecretStore>,
         key_file: std::path::PathBuf,
         dir: tempfile::TempDir,
     }
@@ -1559,15 +1559,15 @@ mod secrets {
         let key_file = dir.path().join("master.key");
         let db = fronde_db::open(&data).await.unwrap();
         let journal = Arc::new(FakeJournal::default());
-        let ephemeral = Arc::new(EphemeralSecrets::new());
-        let store = SecretStore::new(Backends::file(&key_file), ephemeral.clone());
+        let secrets = Arc::new(SecretStore::new(db.clone(), Backends::file(&key_file)));
+        let store = CardSecrets::new(secrets.clone());
         let requests = Requests::open_with(db, journal.clone(), Some(store))
             .await
             .unwrap();
         Bench {
             requests,
             journal,
-            ephemeral,
+            secrets,
             key_file,
             dir,
         }
@@ -1618,6 +1618,7 @@ mod secrets {
         let Resolution::Saved(Saved::Conversation {
             secret_ref,
             expires_at,
+            single_use: true,
         }) = resolved(waiter).await
         else {
             panic!("not saved for the conversation");
@@ -1645,18 +1646,10 @@ mod secrets {
         // Only for the asker in this conversation, once.
         let mut codex = assistant_scope();
         codex.asker = "mcp:Codex".into();
-        assert!(bench.ephemeral.take(&secret_ref, &codex).is_err());
-        let value = bench
-            .ephemeral
-            .take(&secret_ref, &assistant_scope())
-            .unwrap();
+        assert!(bench.secrets.take(&secret_ref, &codex).is_err());
+        let value = bench.secrets.take(&secret_ref, &assistant_scope()).unwrap();
         assert_eq!(value.expose_secret(), CANARY);
-        assert!(
-            bench
-                .ephemeral
-                .take(&secret_ref, &assistant_scope())
-                .is_err()
-        );
+        assert!(bench.secrets.take(&secret_ref, &assistant_scope()).is_err());
         // Nothing sealed.
         assert!(!bench.key_file.exists());
     }
@@ -1668,7 +1661,7 @@ mod secrets {
         let id = waiter.id();
         bench
             .requests
-            .answer(id, secret(CANARY, Keep::Stored), ALIX)
+            .answer(id, secret(CANARY, Keep::Always), ALIX)
             .await
             .unwrap();
         assert_eq!(
@@ -1676,9 +1669,10 @@ mod secrets {
             Resolution::Saved(Saved::Stored {
                 name: "nextcloud".into(),
                 origin: "https://cloud.example".into(),
+                expires_at: None,
             })
         );
-        assert!(bench.ephemeral.is_empty());
+        assert_eq!(bench.secrets.held_in_memory(), 0);
         bench.assert_on_no_disk(CANARY);
         // Sealed, bound to its origin, and opened by the key made for it.
         let db = fronde_db::open(&bench.data()).await.unwrap();
@@ -1699,7 +1693,7 @@ mod secrets {
         assert!(!response.contains(CANARY), "{response}");
         // The card says where the key it made lives; the next secret kept makes none.
         let stored = |new_key| Outcome::Saved {
-            kept: Keep::Stored,
+            kept: Keep::Always,
             new_key,
         };
         assert!(
@@ -1708,12 +1702,93 @@ mod secrets {
         let again = bench.requests.ask(ask_secret(true)).await.unwrap();
         bench
             .requests
-            .answer(again.id(), secret("rotated", Keep::Stored), ALIX)
+            .answer(again.id(), secret("rotated", Keep::Always), ALIX)
             .await
             .unwrap();
         assert!(
             matches!(bench.journal.shown().last(), Some(Shown::Closed { outcome, .. }) if *outcome == stored(None))
         );
+    }
+
+    /// 24 hours: held in memory, used as often as needed in its conversation, never on disk.
+    #[tokio::test]
+    async fn secret_kept_for_a_day_is_reusable() {
+        let bench = bench().await;
+        let waiter = bench.requests.ask(ask_secret(true)).await.unwrap();
+        let id = waiter.id();
+        bench
+            .requests
+            .answer(id, secret(CANARY, Keep::Day), ALIX)
+            .await
+            .unwrap();
+        let Resolution::Saved(Saved::Conversation {
+            secret_ref,
+            expires_at,
+            single_use: false,
+        }) = resolved(waiter).await
+        else {
+            panic!("not kept for the day");
+        };
+        assert!(expires_at > chrono::Utc::now() + chrono::Duration::hours(23));
+        assert!(expires_at <= chrono::Utc::now() + chrono::Duration::hours(24));
+        for _ in 0..2 {
+            let value = bench.secrets.take(&secret_ref, &assistant_scope()).unwrap();
+            assert_eq!(value.expose_secret(), CANARY);
+        }
+        bench.assert_on_no_disk(CANARY);
+        assert!(!bench.key_file.exists());
+        assert!(matches!(
+            bench.journal.shown().last(),
+            Some(Shown::Closed {
+                outcome: Outcome::Saved {
+                    kept: Keep::Day,
+                    ..
+                },
+                ..
+            })
+        ));
+    }
+
+    /// 30 days: sealed under the card's name and origin, with its expiry.
+    #[tokio::test]
+    async fn secret_kept_for_a_month_is_sealed_with_an_expiry() {
+        let bench = bench().await;
+        let waiter = bench.requests.ask(ask_secret(true)).await.unwrap();
+        bench
+            .requests
+            .answer(waiter.id(), secret(CANARY, Keep::Month), ALIX)
+            .await
+            .unwrap();
+        let Resolution::Saved(Saved::Stored {
+            expires_at: Some(expires_at),
+            ..
+        }) = resolved(waiter).await
+        else {
+            panic!("not stored for a month");
+        };
+        let left = expires_at - chrono::Utc::now();
+        assert!(left <= chrono::Duration::days(30) && left > chrono::Duration::days(29));
+        assert_eq!(bench.secrets.held_in_memory(), 0);
+        bench.assert_on_no_disk(CANARY);
+        let listed = bench.secrets.list().await.unwrap();
+        assert_eq!(listed[0].expires_at, Some(expires_at));
+    }
+
+    /// A card without `remember` offers no sealed lifetime.
+    #[tokio::test]
+    async fn a_sealed_lifetime_needs_a_card_that_offers_it() {
+        let bench = bench().await;
+        let waiter = bench.requests.ask(ask_secret(false)).await.unwrap();
+        for keep in [Keep::Month, Keep::Always] {
+            assert!(matches!(
+                bench
+                    .requests
+                    .answer(waiter.id(), secret(CANARY, keep), ALIX)
+                    .await,
+                Err(Refusal::Invalid(_))
+            ));
+        }
+        assert!(!bench.key_file.exists());
     }
 
     /// A setup keeps its secret under a name only as its card said: a new name, or one it
@@ -1813,13 +1888,13 @@ mod secrets {
         let first = bench.requests.ask(ask_secret(true)).await.unwrap();
         bench
             .requests
-            .answer(first.id(), secret("first-value", Keep::Stored), ALIX)
+            .answer(first.id(), secret("first-value", Keep::Always), ALIX)
             .await
             .unwrap();
         let second = bench.requests.ask(elsewhere).await.unwrap();
         let refusal = bench
             .requests
-            .answer(second.id(), secret(CANARY, Keep::Stored), ALIX)
+            .answer(second.id(), secret(CANARY, Keep::Always), ALIX)
             .await
             .unwrap_err();
         assert!(
@@ -1852,7 +1927,7 @@ mod secrets {
         );
         assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
         assert_eq!(a.err().or(b.err()), Some(Refusal::Closed));
-        assert_eq!(bench.ephemeral.len(), 1);
+        assert_eq!(bench.secrets.held_in_memory(), 1);
         let saved = resolved(waiter).await;
         // A retry in the same turn learns where it was kept, from the row.
         let retry = bench.requests.ask(first).await.unwrap();
@@ -1883,7 +1958,7 @@ mod secrets {
         assert!(reference.starts_with("sr_"), "{reference}");
         assert!(!format!("{answer:?}").contains(CANARY));
         // The reference works for the thread that asked, once.
-        let value = bench.ephemeral.take(reference, &assistant_scope()).unwrap();
+        let value = bench.secrets.take(reference, &assistant_scope()).unwrap();
         assert_eq!(value.expose_secret(), CANARY);
     }
 
@@ -1912,7 +1987,7 @@ mod secrets {
         // Asked while `nextcloud` was nobody's sign-in; still pending at the restart.
         let early = bench.requests.ask(ask_secret(true)).await.unwrap().id();
         let db = fronde_db::open(&bench.data()).await.unwrap();
-        let store = SecretStore::new(Backends::file(&bench.key_file), bench.ephemeral.clone())
+        let store = CardSecrets::new(bench.secrets.clone())
             .reserving(["nextcloud".to_owned()], [CLAUDE.to_owned()]);
         let requests = Requests::open_with(db, bench.journal.clone(), Some(store))
             .await
@@ -1922,7 +1997,7 @@ mod secrets {
         assert!(!requests.reserved("anything", "https://cloud.example"));
 
         let refused = requests
-            .answer(early, secret(CANARY, Keep::Stored), ALIX)
+            .answer(early, secret(CANARY, Keep::Always), ALIX)
             .await
             .unwrap_err();
         assert!(

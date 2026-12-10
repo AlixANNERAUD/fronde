@@ -801,7 +801,7 @@ async fn secret_answer_never_appears() {
         (
             json!({"label": "Mot de passe", "reason": "Pour l'agenda.", "remember": {"name": "nextcloud", "origin": "https://cloud.example"}}),
             STORED,
-            Keep::Stored,
+            Keep::Always,
         ),
     ] {
         let peer = client.peer().clone();
@@ -863,7 +863,8 @@ async fn secret_answer_never_appears() {
         assert!(text.contains("saved"), "{text}");
         let expected = match keep {
             Keep::Conversation => "sr_",
-            Keep::Stored => "nextcloud",
+            Keep::Always => "nextcloud",
+            Keep::Day | Keep::Month => unreachable!("not answered so here"),
         };
         assert!(text.contains(expected), "{text}");
     }
@@ -1095,10 +1096,11 @@ async fn setup_bench() -> (
     fronde_hub::private::prepare_data_dir(&config.data.dir).unwrap();
     let db = fronde_db::open(&config.data.dir).await.unwrap();
     let (send, cards) = tokio::sync::mpsc::unbounded_channel();
-    let store = fronde_requests::SecretStore::new(
-        fronde_db::master_key::Backends::file(dir.path().join("master.key")),
-        Arc::new(fronde_db::ephemeral::EphemeralSecrets::new()),
-    );
+    let store =
+        fronde_requests::CardSecrets::new(Arc::new(fronde_db::secret_store::SecretStore::new(
+            db.clone(),
+            fronde_db::master_key::Backends::file(dir.path().join("master.key")),
+        )));
     let requests =
         fronde_requests::Requests::open_with(db.clone(), Arc::new(Cards(send)), Some(store))
             .await
