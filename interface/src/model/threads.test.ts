@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ThreadSummary } from "../protocol/generated";
 import { hello as helloMessage, summary, user } from "../test-messages";
-import { activity, archive, hello, rename, Threads } from "./threads";
+import { activity, archive, hello, indicator, rename, Threads } from "./threads";
 
 const ids = (rows: ReturnType<Threads["rows"]>) => rows.map((row) => [row.summary.id, row.depth]);
 
@@ -53,6 +53,97 @@ describe("threads", () => {
     expect(ids(tree({ status: "running" }).rows())).toEqual([[1, 0], [2, 1], [3, 2]]);
     expect(ids(tree({ status: "queued" }).rows())).toEqual([[1, 0], [2, 1], [3, 2]]);
     expect(ids(tree({ open_requests: 1 }).rows())).toEqual([[1, 0], [2, 1], [3, 2]]);
+  });
+
+  const states = (threads: Threads, open?: number) =>
+    threads.rows().map((row) => [row.summary.id, indicator(row, row.summary.id === open)]);
+
+  it("shows one state per thread, a card first, and nothing for a quiet one", () => {
+    const threads = listed(
+      summary(1, "idle", "12:00"),
+      summary(2, "cancelled", "11:00", { status: "cancelled" }),
+      summary(3, "done", "10:00", { status: "done" }),
+      summary(4, "queued", "09:00", { status: "queued" }),
+      summary(5, "failed", "08:00", { status: "failed" }),
+      summary(6, "running", "07:00", { status: "running" }),
+      summary(7, "waits", "06:00", { status: "running", open_requests: 1 }),
+      summary(8, "failed and waits", "05:00", { status: "failed", open_requests: 1 }),
+    );
+    expect(states(threads)).toEqual([
+      [1, undefined],
+      [2, undefined],
+      [3, undefined],
+      [4, "queued"],
+      [5, "failed"],
+      [6, "running"],
+      [7, "waiting"],
+      [8, "waiting"],
+    ]);
+  });
+
+  it("makes a folded parent speak for the sub-agents it hides", () => {
+    const threads = listed(
+      summary(1, "Parent", "12:00", { status: "failed" }),
+      summary(2, "Child", "11:00", { parent: 1, status: "running" }),
+    );
+    expect(states(threads)).toEqual([[1, "failed"], [2, "running"]]);
+    threads.setFolded(1, true);
+    expect(states(threads)).toEqual([[1, "running"]]);
+  });
+
+  const list = (threads: Threads, ...summaries: ThreadSummary[]) =>
+    threads.apply({ type: "threads", threads: summaries });
+  const done = (id: number, updated: string, more: Partial<ThreadSummary> = {}) =>
+    summary(id, `t${id}`, updated, { status: "done", ...more });
+
+  it("marks what finished since the person last saw the thread, across page loads", () => {
+    // The first list a browser gets holds nothing new.
+    const threads = listed(done(1, "09:00"), done(2, "08:00"));
+    expect(states(threads)).toEqual([[1, undefined], [2, undefined]]);
+
+    list(threads, done(1, "09:00"), done(2, "10:00"), done(3, "11:00"));
+    expect(states(threads)).toEqual([[3, "new"], [2, "new"], [1, undefined]]);
+    // The open thread is never new.
+    expect(states(threads, 2)).toEqual([[3, "new"], [2, undefined], [1, undefined]]);
+
+    threads.rows().find((row) => row.summary.id === 2)!.see();
+    expect(states(threads)).toEqual([[3, "new"], [2, undefined], [1, undefined]]);
+    const reloaded = listed(done(1, "09:00"), done(2, "10:00"), done(3, "11:00"));
+    expect(states(reloaded)).toEqual([[3, "new"], [2, undefined], [1, undefined]]);
+    list(reloaded, done(1, "09:00"), done(2, "12:00"), done(3, "11:00"));
+    expect(states(reloaded)).toEqual([[2, "new"], [3, "new"], [1, undefined]]);
+  });
+
+  it("does not mark a thread as new because it was renamed or archived", () => {
+    const threads = listed(done(1, "09:00"), done(2, "08:00"));
+    list(threads, done(1, "09:00"), done(2, "10:00", { title: "Garage" }));
+    expect(states(threads)).toEqual([[2, undefined], [1, undefined]]);
+    list(threads, done(1, "09:00"), done(2, "11:00", { title: "Garage", archived: true }));
+    expect(threads.archivedRows()[0]!.unseen).toBe(false);
+    // One that was new stays new.
+    list(threads, done(1, "12:00"), done(2, "11:00"));
+    list(threads, done(1, "13:00", { title: "Devis" }), done(2, "11:00"));
+    expect(threads.rows()[0]).toMatchObject({ unseen: true });
+  });
+
+  it("holds a lone thread as seen", () => {
+    const threads = listed(done(1, "09:00"));
+    list(threads, done(1, "10:00"));
+    list(threads, done(1, "10:00"), done(2, "11:00"));
+    expect(states(threads)).toEqual([[2, "new"], [1, undefined]]);
+  });
+
+  it("keeps what was seen for the page when the storage is unavailable", () => {
+    const refuse = () => {
+      throw new Error("storage refused");
+    };
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(refuse);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(refuse);
+    const threads = listed(done(1, "09:00"), done(2, "08:00"));
+    list(threads, done(1, "09:00"), done(2, "10:00"));
+    expect(states(threads)).toEqual([[2, "new"], [1, undefined]]);
+    threads.rows()[0]!.see();
+    expect(states(threads)).toEqual([[2, undefined], [1, undefined]]);
   });
 
   it("survives a cycle in the parents", () => {

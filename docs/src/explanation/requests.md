@@ -79,7 +79,7 @@ de mot de passe ni de code.* Only the token makes a caller one of Fronde's
 agents: a client that calls itself `assistant` is still an outside client. Outside clients' cards
 go to the main thread. The owner's page can answer any thread's card, by design: you answer for
 yourself, whichever of your threads asked. A card shows in its own thread, and the thread list
-marks a thread with a card waiting « attend ta réponse ». Since a client
+marks a thread with a card waiting « Attend ta réponse ». Since a client
 chooses its name, the hub refuses to ask the user anything for one named *Fronde* or *assistant*
 (in any case), one whose name is longer than 40 characters, or one whose name holds a control
 character.

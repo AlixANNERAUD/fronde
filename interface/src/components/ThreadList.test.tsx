@@ -1,9 +1,10 @@
-// The thread list: the sub-agents of a thread fold behind a button.
+// The thread list: the sub-agents of a thread fold behind a button, and each row shows its state.
 
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
+import type { ThreadSummary } from "../protocol/generated";
 import { hello, summary } from "../test-messages";
 import { FakeSocket } from "../test-socket";
 
@@ -12,6 +13,61 @@ describe("the thread list", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
+  });
+
+  const show = async (path: string, ...threads: ThreadSummary[]) => {
+    history.pushState(null, "", path);
+    render(<App />);
+    await act(async () => FakeSocket.last().open());
+    await act(async () => FakeSocket.last().receive(hello(1, "main", 0)));
+    await receive(...threads);
+  };
+  const receive = (...threads: ThreadSummary[]) =>
+    act(async () => {
+      FakeSocket.last().receive({ type: "threads", threads });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  const done = (id: number, title: string, updated: string) =>
+    summary(id, title, updated, { status: "done" });
+  /** The accessible name of the row titled `title`. */
+  const row = (title: string) => screen.getByRole("link", { name: new RegExp(`^${title}`) });
+
+  it("shows the state of each thread on its title line, and nothing for a quiet one", async () => {
+    await show(
+      "/threads",
+      summary(1, "Calme", "12:00"),
+      summary(2, "Travaux", "11:00", { status: "running" }),
+      summary(3, "Devis", "10:00", { status: "queued" }),
+      summary(4, "Toiture", "09:00", { status: "failed" }),
+      summary(5, "Peinture", "08:00", { status: "running", open_requests: 1 }),
+      summary(6, "Parent", "07:00"),
+      summary(7, "Enfant", "06:00", { parent: 6, status: "running" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Masquer les sous-agents" }));
+
+    expect(row("Calme").textContent).not.toMatch(/En cours|En file|Échec|Attend|Nouveau|Inactive/);
+    expect(screen.getByRole("link", { name: /^Travaux.*En cours/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Devis.*En file/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Toiture.*Échec/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Peinture.*Attend ta réponse/ })).toBeTruthy();
+    expect(row("Peinture").textContent).not.toMatch(/En cours/);
+    expect(screen.getByRole("link", { name: /^Parent.*En cours/ })).toBeTruthy();
+  });
+
+  it("shows a new answer until the thread is opened", async () => {
+    await show("/threads", done(1, "Fronde", "09:00"), done(2, "Garage", "08:00"));
+    expect(screen.queryByText("Nouveau")).toBeNull();
+
+    await receive(done(1, "Fronde", "09:00"), done(2, "Garage", "10:00"));
+    expect(screen.getByRole("link", { name: /^Garage.*Nouveau/ })).toBeTruthy();
+
+    await userEvent.click(row("Garage"));
+    expect(location.pathname).toBe("/t/2");
+    // Something more while it is open is seen too.
+    await receive(done(1, "Fronde", "09:00"), done(2, "Garage", "11:00"));
+    expect(screen.queryByText("Nouveau")).toBeNull();
+    await userEvent.click(row("Fronde"));
+    expect(screen.queryByText("Nouveau")).toBeNull();
   });
 
   it("folds the sub-agents behind a button, with their count", async () => {

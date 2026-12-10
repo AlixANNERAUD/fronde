@@ -90,7 +90,7 @@ describe("the interface", () => {
       "/",
       "/t/5",
     ]);
-    expect(links[1]?.textContent).toContain("attend ta réponse");
+    expect(links[1]?.textContent).toContain("Attend ta réponse");
     expect((links[2]?.previousElementSibling as HTMLElement).style.marginInlineStart).toBe("1.25rem");
     expect(links[2]?.textContent).toContain("sous-agent");
     expect(links[3]?.textContent).toContain("Échec");

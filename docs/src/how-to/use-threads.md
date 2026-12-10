@@ -10,10 +10,20 @@ On a phone, tap the list button (three lines) at the top left of the chat: the l
 *Conversations*, fills the screen. On a wider screen the same list sits to the left of the chat
 as soon as there is more than one thread.
 
-Each row shows the thread's title, how its last turn stands (*En cours*, *En file d'attente*
-while it waits for a free agent, *Terminée*, *Échec*, *Interrompue*, or *Inactive* before any
-turn), and its last activity: the time today, else the day. The most recently active threads
-come first. A row marked *attend ta réponse* has a card waiting for you: open it to answer.
+Each row shows the thread's title and its last activity: the time today, else the day. The most
+recently active threads come first. At the end of the title line, a row shows one state, the
+first of these that applies:
+
+| State | Meaning |
+| --- | --- |
+| *Attend ta réponse* | A card waits for you: open the thread to answer. |
+| *En cours* | A turn runs. |
+| *En file* | A turn waits for a free agent. |
+| *Échec* | The last turn failed. |
+| A dot, *Nouveau* | A turn finished since you last opened the thread. |
+
+A row with no state has nothing to report. Your browser keeps what you have seen, so another
+browser can show a different *Nouveau* dot.
 
 With a keyboard, Tab moves through the list and its buttons, and the up and down arrows move
 from one thread to the next.
@@ -72,11 +82,11 @@ When Fronde refuses an action, the reason shows above the chat, with a button to
 When an agent hands a task to a sub-agent, the sub-agent's thread belongs under its parent's,
 indented and marked *sous-agent*. The arrow before the parent's row shows or hides its sub-agents.
 They are hidden until one of them runs or waits for your answer. A hidden group shows its number
-of threads on the parent's row, and *attend ta réponse* if one of them waits. Your browser keeps
-what you chose for each thread. The list always shows the thread you have open: you cannot hide
+of threads on the parent's row, *Attend ta réponse* if one of them waits, else *En cours* if one
+of them runs. Your browser keeps what you chose for each thread. The list always shows the thread you have open: you cannot hide
 it. Open a sub-agent's thread to follow the work. Its first message is the task, marked
 *Écrit par* followed by the parent thread's title, since the parent wrote it, not you. A card the
-sub-agent asks shows in its own thread, and its row says *attend ta réponse*. What you write in a
+sub-agent asks shows in its own thread, and its row says *Attend ta réponse*. What you write in a
 sub-agent's thread is read by its parent agent too, with `threads_read` (see
 [Threads and sub-agents](../explanation/threads.md#how-the-answer-comes-back)).
 

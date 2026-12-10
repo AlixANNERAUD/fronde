@@ -119,7 +119,7 @@ phone included, until it is answered or expires.
 
 Each conversation is a thread. Tap the plus button at the top right to start another one: its
 first message names it. The list button at the top left (three lines) shows them all, the most
-recent first, with a badge *attend ta réponse* on any that waits for you; on a wide screen the
+recent first, with a badge *Attend ta réponse* on any that waits for you; on a wide screen the
 list sits beside the chat once you have two. [Use several conversations](../how-to/use-threads.md)
 covers renaming and archiving them.
 

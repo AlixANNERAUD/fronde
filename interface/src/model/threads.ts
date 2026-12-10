@@ -9,7 +9,6 @@ import {
   type ProviderChoice,
   type ServerMsg,
   type ThreadId,
-  type ThreadStatus,
   type ThreadSummary,
 } from "../protocol/generated";
 import { Chat } from "./chat";
@@ -21,8 +20,14 @@ export type ListRow = {
   summary: ThreadSummary;
   /** 0 for a thread the user started, 1 for its sub-agent's thread, and so on. */
   depth: number;
-  /** It has cards waiting for an answer, or a sub-agent it hides has: « attend ta réponse ». */
+  /** It has cards waiting for an answer, or a sub-agent it hides has: « Attend ta réponse ». */
   waiting: boolean;
+  /** It runs, or a sub-agent it hides does: « En cours ». */
+  running: boolean;
+  /** Its last activity is newer than the last one the person saw. */
+  unseen: boolean;
+  /** Records that the person has seen its last activity. */
+  see: () => void;
   /** The number of sub-agents below this thread, at every depth. */
   descendants: number;
   /** The list hides these sub-agents. */
@@ -32,6 +37,24 @@ export type ListRow = {
   /** The provider and model, as the conversation's header names them. */
   agent: string;
 };
+
+/** What a row says of its thread's state; a quiet thread says nothing. */
+export type Indicator = "waiting" | "running" | "queued" | "failed" | "new";
+
+/** The one state to show for `row`; `open` says that the page shows this thread. */
+export function indicator(row: ListRow, open: boolean): Indicator | undefined {
+  if (row.waiting) return "waiting";
+  if (row.running) return "running";
+  switch (row.summary.status) {
+    case "queued":
+    case "failed":
+      return row.summary.status;
+    case "done":
+      return row.unseen && !open ? "new" : undefined;
+    default:
+      return undefined;
+  }
+}
 
 /** A thread message the server refused, for the page to say why. */
 export type ThreadRefusal = { thread?: ThreadId; clientId?: string; reason: string };
@@ -60,6 +83,7 @@ export class Threads {
   private readonly chats = new Map<ThreadId, Chat>();
   /** The user's choices: `true` folds that thread's sub-agents. */
   private readonly folds = loadFolds();
+  private readonly seen = new Seen();
   /** The thread being made, until the server says which it is. */
   private creating: ({ clientId: string; text: string; files: Attachment[] } & Choice) | undefined;
   /** The most bytes one attached file may have, once the server said it. */
@@ -153,10 +177,15 @@ export class Threads {
         (thread) => thread.status === "running" || thread.status === "queued" || thread.open_requests > 0,
       );
       const folded = descendants.length > 0 && !holdsCurrent && (this.folds.get(summary.id) ?? quiet);
+      // A folded row also speaks for the sub-agents it hides.
+      const shown = folded ? [summary, ...descendants] : [summary];
       rows.push({
         summary,
         depth,
-        waiting: summary.open_requests > 0 || (folded && descendants.some((thread) => thread.open_requests > 0)),
+        waiting: shown.some((thread) => thread.open_requests > 0),
+        running: shown.some((thread) => thread.status === "running"),
+        unseen: this.seen.unseen(summary),
+        see: () => this.seen.mark(summary),
         descendants: descendants.length,
         folded,
         holdsCurrent,
@@ -206,6 +235,7 @@ export class Threads {
         for (const chat of this.chats.values()) chat.apply(message);
         break;
       case "threads":
+        this.seen.update(this.list, message.threads);
         this.list = message.threads;
         this.providers = message.providers ?? [];
         break;
@@ -275,6 +305,70 @@ function saveFolds(folds: Map<ThreadId, boolean>): void {
   }
 }
 
+const SEEN_KEY = "fronde-thread-seen";
+
+/**
+ * The last activity the person saw in each thread, in milliseconds of the node's clock. A thread
+ * never opened is compared with `since`: the newest activity of the first list this browser got,
+ * so that old conversations are not all new.
+ */
+class Seen {
+  private since: number | undefined;
+  private readonly at = new Map<ThreadId, number>();
+
+  // Without the storage, what was seen lasts as long as the page.
+  constructor() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}") as {
+        since?: unknown;
+        at?: Record<string, unknown>;
+      };
+      if (typeof stored.since === "number") this.since = stored.since;
+      for (const [id, at] of Object.entries(stored.at ?? {})) {
+        if (typeof at === "number") this.at.set(Number(id), at);
+      }
+    } catch {
+      // Unavailable or invalid.
+    }
+  }
+
+  unseen(thread: ThreadSummary): boolean {
+    const seen = this.at.get(thread.id) ?? this.since;
+    return seen !== undefined && Date.parse(thread.updated_at) > seen;
+  }
+
+  mark(thread: ThreadSummary): void {
+    const at = Date.parse(thread.updated_at);
+    if (at <= (this.at.get(thread.id) ?? -Infinity)) return;
+    this.at.set(thread.id, at);
+    this.save();
+  }
+
+  /** Takes in a new list of threads, `previous` being the one before. */
+  update(previous: ThreadSummary[], threads: ThreadSummary[]): void {
+    if (this.since === undefined && threads.length > 0) {
+      this.since = Math.max(...threads.map((thread) => Date.parse(thread.updated_at)));
+      this.save();
+    }
+    // A lone thread has no list beside it: it is the conversation the person has open.
+    if (threads.length === 1) this.mark(threads[0]!);
+    // A rename or an archive moves `updated_at`, but brings nothing to read.
+    for (const thread of threads) {
+      const before = previous.find((other) => other.id === thread.id);
+      if (!before || this.unseen(before)) continue;
+      if (before.title !== thread.title || before.archived !== thread.archived) this.mark(thread);
+    }
+  }
+
+  private save(): void {
+    try {
+      localStorage.setItem(SEEN_KEY, JSON.stringify({ since: this.since, at: Object.fromEntries(this.at) }));
+    } catch {
+      // Unavailable or full.
+    }
+  }
+}
+
 /** The hello that streams `chat`'s thread, naming what the chat already has. */
 export function hello(chat: Chat): ClientMsg {
   return { type: "hello", last_seq: chat.lastSeq, log_id: chat.logId, thread: chat.thread };
@@ -292,15 +386,6 @@ export function rename(id: ThreadId, title: string): { message: ClientMsg } | { 
 export function archive(id: ThreadId, archived: boolean): ClientMsg | undefined {
   return id === MAIN_THREAD ? undefined : { type: "archive", thread: id, archived };
 }
-
-export const STATUS_LABELS: Record<ThreadStatus, string> = {
-  idle: "Inactive",
-  queued: "En file d'attente",
-  running: "En cours",
-  done: "Terminée",
-  failed: "Échec",
-  cancelled: "Interrompue",
-};
 
 const two = (number: number) => String(number).padStart(2, "0");
 

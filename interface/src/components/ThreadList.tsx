@@ -2,21 +2,12 @@
 // parent, the archived ones folded apart; and each thread's menu, to rename or archive it.
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { activity, archive, rename, STATUS_LABELS, type ListRow } from "../model/threads";
+import { activity, archive, indicator, rename, type Indicator, type ListRow } from "../model/threads";
 import { focusSoon, type Send } from "../page";
-import type { ThreadId, ThreadStatus } from "../protocol/generated";
+import type { ThreadId } from "../protocol/generated";
 import { Archive, ArchiveRestore, Check, ChevronRight, EllipsisVertical, Pencil, Plus, X } from "./icons";
 import { PlaceLink } from "./PlaceLink";
-import { Badge, Button, buttonClass, cn, Input } from "./primitives";
-
-const STATUS_DOTS: Record<ThreadStatus, string> = {
-  idle: "bg-muted-foreground/40",
-  queued: "bg-amber-500",
-  running: "animate-pulse bg-emerald-500",
-  done: "bg-muted-foreground/40",
-  failed: "bg-destructive",
-  cancelled: "bg-muted-foreground/40",
-};
+import { Badge, Button, buttonClass, Input, Spinner } from "./primitives";
 
 /** The id of thread `id`'s link in the list. */
 const linkId = (id: ThreadId) => `tl-${id}`;
@@ -81,11 +72,43 @@ type RowProps = {
   onFold: Props["onFold"];
 };
 
-/** One thread: title, badges, status, agent; arrow keys move to the next or previous. */
+/** The state of a thread, at the end of its title line. */
+function State({ state }: { state: Indicator }) {
+  const plain = "ms-auto flex shrink-0 items-center gap-1 text-xs";
+  switch (state) {
+    case "waiting":
+      return <Badge className="ms-auto">Attend ta réponse</Badge>;
+    case "running":
+      return (
+        <span className={`${plain} text-muted-foreground`}>
+          <Spinner className="size-3" />
+          En cours
+        </span>
+      );
+    case "queued":
+      return <span className={`${plain} text-muted-foreground`}>En file</span>;
+    case "failed":
+      return <span className={`${plain} text-destructive`}>Échec</span>;
+    case "new":
+      return (
+        <span className={plain}>
+          <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
+          <span className="sr-only">Nouveau</span>
+        </span>
+      );
+  }
+}
+
+/** One thread: title, state, last activity, agent; arrow keys move to the next or previous. */
 function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProps) {
   const [renaming, setRenaming] = useState(false);
-  const { summary, depth, waiting } = row;
+  const { summary, depth, see } = row;
   const { id } = summary;
+  const state = indicator(row, current);
+  // The open thread is seen, and so is what it gets while open.
+  useEffect(() => {
+    if (current) see();
+  });
   // Each level of sub-agents one step further in, before the column of the fold buttons.
   const indent = { marginInlineStart: `${1.25 * depth}rem` };
   const move = (event: KeyboardEvent) => {
@@ -139,18 +162,15 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
       >
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-medium">{summary.title}</span>
-          {waiting && <Badge>attend ta réponse</Badge>}
           {row.folded && (
             <Badge variant="muted">
               <span aria-hidden="true">{row.descendants}</span>
               <span className="sr-only">{`${row.descendants} sous-agent${row.descendants > 1 ? "s" : ""}`}</span>
             </Badge>
           )}
+          {state && <State state={state} />}
         </span>
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span className={cn("size-2 shrink-0 rounded-full", STATUS_DOTS[summary.status])} aria-hidden="true" />
-          <span>{STATUS_LABELS[summary.status]}</span>
-          <span aria-hidden="true">·</span>
           <time dateTime={summary.updated_at}>{activity(new Date(summary.updated_at), new Date())}</time>
           {depth > 0 && (
             <>
