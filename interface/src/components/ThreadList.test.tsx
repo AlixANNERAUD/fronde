@@ -99,4 +99,42 @@ describe("the thread list", () => {
     expect(screen.getByRole("link", { name: /Devis/ })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /2 sous-agents/ })).toBeNull();
   });
+
+  it("organises a thread from its menu, and shows each section apart", async () => {
+    await show(
+      "/threads",
+      summary(1, "Fronde", "12:00"),
+      summary(2, "Garage", "11:00", { pinned: true }),
+      summary(3, "Devis", "10:00", { snoozed_until: "2026-11-18T09:00:00Z" }),
+      summary(4, "Toiture", "09:00", { settled: true }),
+    );
+    expect(screen.getByText("En pause (1)")).toBeTruthy();
+    expect(screen.getByText("Réglés (1)")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Épinglée.*Garage/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Devis.*jusqu’au/ })).toBeTruthy();
+    const sent = () => FakeSocket.last().sent.at(-1);
+    const pick = async (title: string, action: string) => {
+      await userEvent.click(screen.getByRole("button", { name: `Actions : ${title}` }));
+      await userEvent.click(screen.getByRole("button", { name: action }));
+    };
+
+    await pick("Garage", "Désépingler");
+    expect(sent()).toEqual({ type: "organize", thread: 2, change: { type: "unpin" } });
+    await pick("Fronde", "Régler");
+    expect(sent()).toEqual({ type: "organize", thread: 1, change: { type: "settle" } });
+    await pick("Fronde", "Marquer non lue");
+    expect(sent()).toEqual({ type: "organize", thread: 1, change: { type: "mark_unread" } });
+
+    await pick("Fronde", "Mettre en pause");
+    await userEvent.click(screen.getByRole("button", { name: "Demain (09:00)" }));
+    expect(sent()).toMatchObject({ type: "organize", thread: 1, change: { type: "snooze" } });
+    expect(screen.queryByRole("button", { name: "Demain (09:00)" })).toBeNull();
+  });
+
+  it("takes the unread mark back when the thread is opened", async () => {
+    await show("/threads", summary(1, "Fronde", "12:00"), summary(2, "Garage", "11:00", { unread: true }));
+    expect(screen.getByRole("link", { name: /^Garage.*Nouveau/ })).toBeTruthy();
+    await userEvent.click(row("Garage"));
+    expect(FakeSocket.last().sent).toContainEqual({ type: "organize", thread: 2, change: { type: "mark_read" } });
+  });
 });

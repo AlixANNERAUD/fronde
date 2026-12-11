@@ -4,11 +4,14 @@
 use async_trait::async_trait;
 use chrono::Utc;
 use fronde_agent::assistant::{AdminFromSubAgent, LastingInWake, SecretInWake};
-use fronde_agent::threads::{Background, ChildEnd, ChildTask, Delegation, ThreadId, Threads};
+use fronde_agent::threads::{
+    Background, ChildEnd, ChildTask, Delegation, Organized, Refusal, ThreadId, Threads,
+};
 use fronde_hub::threads::{
     AccountStatus, AccountWindow, Child, NewChild, ProviderModels, ReadThread, Started,
     ThreadControl, ThreadError, Waited,
 };
+use fronde_protocol::Organization;
 use fronde_protocol::usage::percent;
 use fronde_requests::{Ask, Waiter};
 use std::sync::Arc;
@@ -29,6 +32,22 @@ fn hub_error(error: anyhow::Error) -> ThreadError {
     }
     if let Some(refused) = error.downcast_ref::<AdminFromSubAgent>() {
         return ThreadError::Refused(refused.to_string());
+    }
+    // The threads check these again when they apply a change, after the hub's own checks: a
+    // snooze time can pass, or the owner can archive the thread, in between.
+    match error.downcast_ref::<Refusal>() {
+        Some(Refusal::SnoozeTime) => {
+            return ThreadError::Refused(format!(
+                "give snoozed_until an RFC 3339 time in the future, at most {} days ahead",
+                fronde_protocol::MAX_SNOOZE_DAYS
+            ));
+        }
+        Some(Refusal::Archived) => {
+            return ThreadError::Refused(
+                "the thread is archived: only the owner changes it, so leave it as it is".into(),
+            );
+        }
+        _ => {}
     }
     match error.downcast_ref::<Delegation>() {
         Some(Delegation::NoSuchThread) => ThreadError::NoSuchThread,
@@ -224,6 +243,21 @@ impl ThreadControl for ThreadBridge {
             .cancel_child(caller, thread, reason.as_deref())
             .await
             .map_err(hub_error)
+    }
+
+    async fn organize(
+        &self,
+        caller: ThreadId,
+        turn: Option<u64>,
+        thread: ThreadId,
+        change: Organization,
+    ) -> Result<bool, ThreadError> {
+        let organized = self
+            .0
+            .organize_for(caller, turn, thread, change)
+            .await
+            .map_err(hub_error)?;
+        Ok(organized == Organized::AtTurnEnd)
     }
 
     async fn wait(

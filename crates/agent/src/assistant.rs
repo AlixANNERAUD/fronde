@@ -11,6 +11,7 @@ use crate::log::{ConversationLog, Event, ToolState, TurnOutcome};
 use crate::permission;
 use crate::provider::Provider;
 use crate::sign_in::{self, Challenge, Login, LoginFailure};
+use crate::threads::organize;
 use crate::threads::team::{self, TurnWork};
 use crate::threads::wakes::{self, Opened, Queue, Wake};
 use crate::threads::{
@@ -186,6 +187,9 @@ pub struct Assistant {
     /// an answer read after the turn ended would come too late for the next wake.
     lasting: AtomicBool,
     tool_calls: AtomicUsize,
+    /// The running turn asked to settle the thread: it applies at the turn's end. Anything that
+    /// brings the thread back to active takes it back.
+    settle: AtomicBool,
     /// The owner's late answers to this thread's cards waiting for the running turn to end,
     /// oldest first: they go in one message then (see [`Assistant::answer_late`]).
     late: Mutex<Vec<LateAnswer>>,
@@ -371,6 +375,7 @@ impl Assistant {
             label: Mutex::new(Label::default()),
             lasting: AtomicBool::new(false),
             tool_calls: AtomicUsize::new(0),
+            settle: AtomicBool::new(false),
             late: Mutex::new(Vec::new()),
             answer_pause: Mutex::new(None),
         });
@@ -546,6 +551,65 @@ impl Assistant {
         self.archived.store(archived, Ordering::SeqCst);
     }
 
+    /// Records that the running turn asks to settle the thread at its end; false when no turn
+    /// runs. `caller_turn`, the turn of the thread's own call, must be the running one.
+    pub(crate) async fn settle_at_turn_end(
+        &self,
+        caller_turn: Option<u64>,
+    ) -> Result<bool, Delegation> {
+        let turn = self.turn.lock().await;
+        if caller_turn.is_some() && running(turn.as_ref()) != caller_turn {
+            return Err(Delegation::TurnOver);
+        }
+        if turn.is_some() {
+            self.settle.store(true, Ordering::SeqCst);
+        }
+        Ok(turn.is_some())
+    }
+
+    /// Takes back a settle waiting for the turn's end.
+    pub(crate) fn forget_settle(&self) {
+        self.settle.store(false, Ordering::SeqCst);
+    }
+
+    /// Something happened in the thread: it is neither snoozed nor settled any more.
+    async fn activate(&self) {
+        self.forget_settle();
+        match organize::activate(&self.db, self.thread).await {
+            Ok(true) => self.changes.notify(),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::error!("cannot make thread {} active: {error:#}", self.thread);
+            }
+        }
+    }
+
+    /// Settles the thread, as its turn asked, unless something waits on it: a sub-agent's result
+    /// or a late answer not given yet, or a card still open.
+    async fn settle_now(&self) {
+        let waiting = {
+            let queue = lock(&self.wakes);
+            !queue.waiting.is_empty() || !queue.held.is_empty()
+        } || !lock(&self.late).is_empty();
+        if waiting {
+            return;
+        }
+        let settled = async {
+            if let Some(requests) = self.requests()
+                && requests.pending_by_topic().await?.contains_key(&self.topic)
+            {
+                return anyhow::Ok(false);
+            }
+            organize::settle(&self.db, self.thread).await?;
+            Ok(true)
+        };
+        match settled.await {
+            Ok(true) => self.changes.notify(),
+            Ok(false) => {}
+            Err(error) => tracing::error!("cannot settle thread {}: {error:#}", self.thread),
+        }
+    }
+
     /// The requests the assistant's turns ask through: the agent's permissions become cards
     /// there, and a turn that ends or is stopped cancels those still pending. Set once; until
     /// then, every permission is refused.
@@ -688,6 +752,7 @@ impl Assistant {
             attachments: files.clone(),
         };
         let seq = self.append_seq(message).await;
+        self.activate().await;
         // Logged, the message carries the results held: a restart would not hold them again.
         let held = match seq {
             Some(_) => lock(&self.wakes).message(by_owner),
@@ -762,6 +827,7 @@ impl Assistant {
             .await;
             return;
         }
+        self.activate().await;
         if turn.is_some() {
             // In the stream, so that a restart before the turn's end still gives it, once.
             self.append(Event::LateAnswer {
@@ -925,6 +991,7 @@ impl Assistant {
             // An archived sub-agent's entry only tells.
             return true;
         };
+        self.activate().await;
         if turn.is_some() {
             let mut queue = lock(&self.wakes);
             queue.waiting.push_back(wake);
@@ -1048,6 +1115,10 @@ impl Assistant {
     /// spent.
     fn run(self: Arc<Self>, start: Start, cancel: CancellationToken) -> BoxFuture<'static, ()> {
         Box::pin(async move {
+            // A wake may have waited since before the thread was snoozed or settled.
+            if start.wake.is_some() {
+                self.activate().await;
+            }
             let before = match &start.work {
                 Some(TurnWork::Task { kind, .. })
                     if self
@@ -1200,6 +1271,15 @@ impl Assistant {
                 }
             }
             let end = self.append_seq(Event::TurnEnded { outcome }).await;
+            // A failed or stopped turn leaves the thread active, one stopped even when its
+            // agent still answers as done.
+            if self.settle.swap(false, Ordering::SeqCst)
+                && outcome == TurnOutcome::Done
+                && !cancel.is_cancelled()
+                && !dropping
+            {
+                self.settle_now().await;
+            }
             // After its end is logged, still under the turn's lock: a call that waits for this
             // turn and registered before gets its result here; one that registers later finds
             // the end in the log (see `Handoff`). A result nobody took wakes the parent.
@@ -2925,6 +3005,7 @@ impl Assistant {
                 carries,
             })
             .await?;
+        self.activate().await;
         Ok(entry.seq)
     }
 

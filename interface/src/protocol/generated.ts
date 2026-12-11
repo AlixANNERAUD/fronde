@@ -124,6 +124,22 @@ open_requests: number,
  */
 updated_at: string, archived?: boolean, 
 /**
+ * It stays at the top of its section.
+ */
+pinned?: boolean, 
+/**
+ * It is snoozed until this time; once it passes, the thread is active again.
+ */
+snoozed_until?: string, 
+/**
+ * It is settled: done for now, until something needs the owner.
+ */
+settled?: boolean, 
+/**
+ * It was marked unread, and no page opened it since.
+ */
+unread?: boolean, 
+/**
  * The provider whose agent runs it: [`ProviderChoice::id`].
  */
 provider: string, 
@@ -155,7 +171,17 @@ export type ClientMsg = { "type": "hello", last_seq: number, log_id?: string, th
  */
 attachments?: Array<string>, }
   | { "type": "rename", thread: ThreadId, title: string, }
-  | { "type": "archive", thread: ThreadId, archived: boolean, };
+  | { "type": "archive", thread: ThreadId, archived: boolean, }
+  | { "type": "organize", thread: ThreadId, change: Organization, };
+
+export type Organization = { "type": "pin" }
+  | { "type": "unpin" }
+  | { "type": "snooze", until: string, }
+  | { "type": "unsnooze" }
+  | { "type": "settle" }
+  | { "type": "unsettle" }
+  | { "type": "mark_unread" }
+  | { "type": "mark_read" };
 
 export type ServerMsg = { "type": "hello", log_id: string, last_seq: number, user?: string, thread?: ThreadId, no_sign_in?: boolean, simple?: boolean, 
 /**
@@ -405,6 +431,7 @@ export type LimitStatus = "allowed" | "warning" | "rejected";
 export const MAIN_THREAD = 1;
 export const CLOSE_SIGNED_OUT = 4401;
 export const MAX_TITLE = 80;
+export const MAX_SNOOZE_DAYS = 365;
 export const MAX_ATTACHMENTS = 10;
 export const INLINE_IMAGE_TYPES = ["image/png","image/jpeg","image/gif","image/webp"];
 export const MAX_VIEWED_SIZE = 10485760;

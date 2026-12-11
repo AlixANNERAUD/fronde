@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ThreadSummary } from "../protocol/generated";
 import { hello as helloMessage, summary, user } from "../test-messages";
-import { activity, archive, hello, indicator, rename, Threads } from "./threads";
+import { activity, archive, hello, indicator, rename, Threads, wakeTime } from "./threads";
 
 const ids = (rows: ReturnType<Threads["rows"]>) => rows.map((row) => [row.summary.id, row.depth]);
 
@@ -30,7 +30,7 @@ describe("threads", () => {
     threads.setFolded(2, false);
     threads.setFolded(5, false);
     expect(ids(threads.rows())).toEqual([[2, 0], [5, 1], [8, 2], [3, 1], [4, 0], [1, 0], [7, 0]]);
-    expect(ids(threads.archivedRows())).toEqual([[6, 0]]);
+    expect(ids(threads.rows("archived"))).toEqual([[6, 0]]);
     expect(threads.rows().filter((row) => row.waiting).map((row) => row.summary.id)).toEqual([2]);
   });
 
@@ -39,6 +39,38 @@ describe("threads", () => {
     model.apply({ type: "threads", threads });
     return model;
   };
+
+  it("shows the threads put aside in their own sections, the pinned ones first", () => {
+    const threads = listed(
+      summary(1, "Fronde", "09:00"),
+      summary(2, "Pinned", "08:00", { pinned: true }),
+      summary(3, "Newest", "12:00"),
+      summary(4, "Snoozed", "11:00", { snoozed_until: "2026-11-18T09:00:00Z" }),
+      summary(5, "Settled", "10:00", { settled: true }),
+      summary(6, "Quiet sub-agent", "07:00", { parent: 5 }),
+      summary(7, "Working sub-agent", "06:00", { parent: 5, status: "running" }),
+      summary(8, "Archived", "05:00", { archived: true, settled: true }),
+      summary(9, "Of the archived", "04:00", { parent: 8 }),
+    );
+    threads.setFolded(5, false);
+    expect(ids(threads.rows())).toEqual([[2, 0], [3, 0], [1, 0], [7, 0], [9, 0]]);
+    expect(ids(threads.rows("snoozed"))).toEqual([[4, 0]]);
+    expect(ids(threads.rows("settled"))).toEqual([[5, 0], [6, 1]]);
+    expect(ids(threads.rows("archived"))).toEqual([[8, 0]]);
+  });
+
+  it("shows a marked thread as new until the mark is gone, even while it is open", () => {
+    const threads = listed(summary(1, "Fronde", "09:00", { unread: true }), summary(2, "b", "08:00"));
+    expect(states(threads, 1)).toEqual([[1, "new"], [2, undefined]]);
+    list(threads, summary(1, "Fronde", "09:00"), summary(2, "b", "08:00"));
+    expect(states(threads, 1)).toEqual([[1, undefined], [2, undefined]]);
+  });
+
+  it("says when a snoozed thread is back", () => {
+    const now = new Date(2026, 11, 11, 10);
+    expect(wakeTime(new Date(2026, 11, 11, 18), now)).toBe("jusqu’à 18:00");
+    expect(wakeTime(new Date(2026, 11, 14, 9), now)).toBe("jusqu’au 14/12 à 09:00");
+  });
 
   it("folds the sub-agents unless one at any depth runs, is queued or waits", () => {
     const tree = (more: Partial<ThreadSummary>) =>
@@ -119,7 +151,7 @@ describe("threads", () => {
     list(threads, done(1, "09:00"), done(2, "10:00", { title: "Garage" }));
     expect(states(threads)).toEqual([[2, undefined], [1, undefined]]);
     list(threads, done(1, "09:00"), done(2, "11:00", { title: "Garage", archived: true }));
-    expect(threads.archivedRows()[0]!.unseen).toBe(false);
+    expect(threads.rows("archived")[0]!.unseen).toBe(false);
     // One that was new stays new.
     list(threads, done(1, "12:00"), done(2, "11:00"));
     list(threads, done(1, "13:00", { title: "Devis" }), done(2, "11:00"));

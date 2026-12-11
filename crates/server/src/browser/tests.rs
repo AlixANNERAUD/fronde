@@ -1074,6 +1074,16 @@ impl fronde_hub::threads::ThreadControl for WakeThreadControl {
         Ok(false)
     }
 
+    async fn organize(
+        &self,
+        _: ThreadId,
+        _: Option<u64>,
+        _: ThreadId,
+        _: fronde_protocol::Organization,
+    ) -> Result<bool, fronde_hub::threads::ThreadError> {
+        Err(fronde_hub::threads::ThreadError::NoSuchThread)
+    }
+
     async fn wait(
         &self,
         _: ThreadId,

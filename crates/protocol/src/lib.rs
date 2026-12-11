@@ -387,7 +387,37 @@ pub enum ClientMsg {
     /// Archives `thread`, or brings it back. An archived thread is read-only; the main thread is
     /// never archived.
     Archive { thread: ThreadId, archived: bool },
+    /// Pins, snoozes, settles or marks `thread` unread, or takes that back. Refused for an
+    /// archived thread, but for [`Organization::MarkRead`].
+    Organize {
+        thread: ThreadId,
+        change: Organization,
+    },
 }
+
+/// A change of how a thread is organised. Snoozing and settling exclude each other: the later
+/// one wins.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Organization {
+    Pin,
+    Unpin,
+    /// Until `until`, in the future and at most [`MAX_SNOOZE_DAYS`] days ahead.
+    Snooze {
+        until: DateTime<Utc>,
+    },
+    Unsnooze,
+    Settle,
+    Unsettle,
+    /// The thread shows as unread until a page opens it.
+    MarkUnread,
+    /// A page opened it: what [`Organization::MarkUnread`] set is gone.
+    MarkRead,
+}
+
+/// The longest a thread may be snoozed, in days.
+pub const MAX_SNOOZE_DAYS: i64 = 365;
 
 /// The longest title a page may give a thread, in characters.
 pub const MAX_TITLE: usize = 80;
@@ -474,6 +504,18 @@ pub struct ThreadSummary {
     pub updated_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,
+    /// It stays at the top of its section.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// It is snoozed until this time; once it passes, the thread is active again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_until: Option<DateTime<Utc>>,
+    /// It is settled: done for now, until something needs the owner.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub settled: bool,
+    /// It was marked unread, and no page opened it since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
     /// The provider whose agent runs it: [`ProviderChoice::id`].
     pub provider: String,
     /// The model it was given, a [`ModelChoice::id`]; none when it names none, and then an
@@ -913,6 +955,22 @@ mod tests {
                     archived: true,
                 },
             ),
+            (
+                r#"{"type":"organize","thread":2,"change":{"type":"pin"}}"#,
+                ClientMsg::Organize {
+                    thread: ThreadId(2),
+                    change: Organization::Pin,
+                },
+            ),
+            (
+                r#"{"type":"organize","thread":2,"change":{"type":"snooze","until":"2026-12-12T09:00:00Z"}}"#,
+                ClientMsg::Organize {
+                    thread: ThreadId(2),
+                    change: Organization::Snooze {
+                        until: "2026-12-12T09:00:00Z".parse().unwrap(),
+                    },
+                },
+            ),
         ];
         for (json, message) in cases {
             assert_eq!(serde_json::from_str::<ClientMsg>(json).unwrap(), message);
@@ -949,6 +1007,10 @@ mod tests {
                     open_requests: 0,
                     updated_at: at,
                     archived: false,
+                    pinned: false,
+                    snoozed_until: None,
+                    settled: false,
+                    unread: false,
                     provider: "claude".into(),
                     model: None,
                 },
@@ -960,6 +1022,10 @@ mod tests {
                     open_requests: 1,
                     updated_at: at,
                     archived: true,
+                    pinned: true,
+                    snoozed_until: Some(at),
+                    settled: true,
+                    unread: true,
                     provider: "codex".into(),
                     model: Some("m1".into()),
                 },
@@ -969,7 +1035,7 @@ mod tests {
         let json = serde_json::to_string(&list).unwrap();
         assert_eq!(
             json,
-            r#"{"type":"threads","threads":[{"id":1,"title":"Fronde","status":"idle","open_requests":0,"updated_at":"2026-11-17T10:00:00Z","provider":"claude"},{"id":3,"title":"Recherche","parent":2,"status":"queued","open_requests":1,"updated_at":"2026-11-17T10:00:00Z","archived":true,"provider":"codex","model":"m1"}]}"#
+            r#"{"type":"threads","threads":[{"id":1,"title":"Fronde","status":"idle","open_requests":0,"updated_at":"2026-11-17T10:00:00Z","provider":"claude"},{"id":3,"title":"Recherche","parent":2,"status":"queued","open_requests":1,"updated_at":"2026-11-17T10:00:00Z","archived":true,"pinned":true,"snoozed_until":"2026-11-17T10:00:00Z","settled":true,"unread":true,"provider":"codex","model":"m1"}]}"#
         );
         assert_eq!(serde_json::from_str::<ServerMsg>(&json).unwrap(), list);
 

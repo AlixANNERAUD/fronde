@@ -40,7 +40,8 @@ Earlier versions kept the memory's search index in `index.sqlite`: Fronde delete
 Each conversation is a thread: a row of the `threads` table (its title, who started it, its
 parent if another thread started it, the id of its agent session, resumed after a restart when
 the agent allows it, the subscription account picked for it, empty for the default,
-and when it was archived) and a stream of numbered entries, with the log id
+when it was archived, whether it is pinned, until when it is snoozed, when it was settled and when
+it was marked unread) and a stream of numbered entries, with the log id
 pages use to notice a new conversation. The chat is thread 1, over the stream `conversation`.
 The `peers` table holds the nodes that link to this node: each one's identifier, name,
 platform, the SHA-256 digest of its token, when it was paired and when this node last saw its

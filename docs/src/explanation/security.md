@@ -727,8 +727,8 @@ thread's first message, with its own directories, its own sandbox and its own hu
   drive sub-agents of its own (`[threads] max_depth`, 1): the hub does not offer it
   `threads_start` and `threads_send`, and the threads refuse them, through `use_tool` too. A thread's token lives while its agent idles,
   and every process the agent starts inherits it: the tools that act (`threads_start`,
-  `threads_send`, `threads_read`, `threads_cancel`) work only while the thread is in a turn, and a
-  wait ends with the turn. Since a misled agent spends the subscription's quota in the
+  `threads_send`, `threads_read`, `threads_cancel`, `threads_organize`) work only while the thread
+  is in a turn, and a wait ends with the turn. Since a misled agent spends the subscription's quota in the
   background, `[threads]` bounds it: by default 3 sub-agents of a thread in a turn at once, 30
   started and 100 turns of sub-agents a day by all threads, 30 minutes per sub-agent turn or
   woken turn, 10 woken turns in a row without a message of the owner's (and 200 kept per thread,

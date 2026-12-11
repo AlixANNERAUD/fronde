@@ -21,6 +21,7 @@ import { DraftFiles } from "../model/files";
 import { DraftQuotes } from "../model/quote";
 import { Folder } from "../model/folder";
 import { agentLabel, chosen, type Choice } from "../model/choice";
+import { markRead } from "../model/organize";
 import { trayCount, trayHeading, type Tray } from "../model/tray";
 import type { Usage } from "../model/usage";
 import type { Send } from "../page";
@@ -157,6 +158,13 @@ export function ChatView(props: Props) {
     folder?.forget();
   }, [chat.running, chat.rows.length, folder]);
   const view = useRef<HTMLDivElement>(null);
+  // Showing a thread takes its unread mark back; a mark set while it shows stays.
+  const looked = useRef(false);
+  useEffect(() => {
+    if (looked.current || !summary) return;
+    const message = markRead(summary);
+    looked.current = !message || send(message);
+  }, [summary, send]);
   // A thread opens where it was left.
   useLayoutEffect(() => {
     const top = id === undefined ? 0 : (kept.scrolls.get(id) ?? 0);
@@ -205,9 +213,7 @@ export function ChatView(props: Props) {
                 </div>
                 <ThreadMenu
                   prefix={`th-${summary.id}`}
-                  id={summary.id}
-                  title={summary.title}
-                  archived={archived}
+                  thread={summary}
                   open={open}
                   send={send}
                   onRename={() => setRenaming(true)}

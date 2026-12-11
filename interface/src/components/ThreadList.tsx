@@ -1,11 +1,29 @@
-// The thread list: one row per conversation, the newest first, each sub-agent's thread under its
-// parent, the archived ones folded apart; and each thread's menu, to rename or archive it.
+// The thread list: one row per conversation, the pinned then the newest first, each sub-agent's
+// thread under its parent, the snoozed, settled and archived ones folded apart; and each thread's
+// menu, to rename, pin, snooze, settle or archive it.
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { activity, archive, indicator, rename, type Indicator, type ListRow } from "../model/threads";
+import { Fragment, useEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
+import { menuActions, organize, snooze, snoozePresets, snoozeTime, type MenuChange } from "../model/organize";
+import { activity, archive, indicator, rename, wakeTime, type Indicator, type ListRow } from "../model/threads";
 import { focusSoon, type Send } from "../page";
-import type { ThreadId } from "../protocol/generated";
-import { Archive, ArchiveRestore, Check, ChevronRight, EllipsisVertical, Pencil, Plus, X } from "./icons";
+import type { ClientMsg, ThreadId, ThreadSummary } from "../protocol/generated";
+import {
+  Archive,
+  ArchiveRestore,
+  Check,
+  ChevronRight,
+  CircleCheck,
+  Clock,
+  EllipsisVertical,
+  Mail,
+  Pencil,
+  Pin,
+  PinOff,
+  Play,
+  Plus,
+  Undo,
+  X,
+} from "./icons";
 import { PlaceLink } from "./PlaceLink";
 import { Badge, Button, buttonClass, Input, Spinner } from "./primitives";
 
@@ -13,7 +31,10 @@ import { Badge, Button, buttonClass, Input, Spinner } from "./primitives";
 const linkId = (id: ThreadId) => `tl-${id}`;
 
 type Props = {
+  /** The active threads. */
   rows: ListRow[];
+  snoozed: ListRow[];
+  settled: ListRow[];
   archived: ListRow[];
   /** The thread the page shows, if any. */
   current: ThreadId | undefined;
@@ -23,27 +44,38 @@ type Props = {
   onFold: (id: ThreadId, folded: boolean) => void;
 };
 
-export function ThreadList({ rows, archived, current, open, send, onFold }: Props) {
+export function ThreadList({ rows, snoozed, settled, archived, current, open, send, onFold }: Props) {
+  const shared = { current, open, send, onFold };
   return (
     <nav aria-label="Conversations" className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
       <PlaceLink place={{ view: "new" }} id="thread-new" className={buttonClass({ variant: "outline" })}>
         <Plus />
         Nouvelle
       </PlaceLink>
-      <Rows rows={rows} current={current} open={open} send={send} onFold={onFold} />
-      {archived.length > 0 && (
-        <details className="mt-2">
-          <summary className="flex min-h-11 cursor-pointer items-center rounded-md px-3 text-sm font-medium text-muted-foreground hover:bg-accent">
-            Archivées ({archived.length})
-          </summary>
-          <Rows rows={archived} current={current} open={open} send={send} onFold={onFold} />
-        </details>
-      )}
+      <Rows rows={rows} {...shared} />
+      <Folded title="En pause" rows={snoozed} {...shared} />
+      <Folded title="Réglés" rows={settled} {...shared} />
+      <Folded title="Archivées" rows={archived} {...shared} />
     </nav>
   );
 }
 
-function Rows({ rows, current, open, send, onFold }: Omit<Props, "archived">) {
+type RowsProps = Pick<Props, "rows" | "current" | "open" | "send" | "onFold">;
+
+/** The threads of a section apart, closed until opened; nothing when it has none. */
+function Folded({ title, ...props }: RowsProps & { title: string }) {
+  if (props.rows.length === 0) return null;
+  return (
+    <details className="mt-2">
+      <summary className="flex min-h-11 cursor-pointer items-center rounded-md px-3 text-sm font-medium text-muted-foreground hover:bg-accent">
+        {title} ({props.rows.length})
+      </summary>
+      <Rows {...props} />
+    </details>
+  );
+}
+
+function Rows({ rows, current, open, send, onFold }: RowsProps) {
   return (
     <ul className="flex flex-col gap-0.5">
       {rows.map((row, index) => (
@@ -167,6 +199,12 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
         className="flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md py-2 pr-2 pl-1 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=page]:bg-accent"
       >
         <span className="flex min-w-0 items-center gap-2">
+          {summary.pinned && (
+            <span className="flex shrink-0 text-muted-foreground">
+              <Pin className="size-3" />
+              <span className="sr-only">Épinglée</span>
+            </span>
+          )}
           <span className="truncate text-sm font-medium">{summary.title}</span>
           {row.folded && (
             <Badge variant="muted">
@@ -178,6 +216,12 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
         </span>
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <time dateTime={summary.updated_at}>{activity(new Date(summary.updated_at), new Date())}</time>
+          {summary.snoozed_until && (
+            <>
+              <span aria-hidden="true">·</span>
+              <time dateTime={summary.snoozed_until}>{wakeTime(new Date(summary.snoozed_until), new Date())}</time>
+            </>
+          )}
           {depth > 0 && (
             <>
               <span aria-hidden="true">·</span>
@@ -189,9 +233,7 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
       </PlaceLink>
       <ThreadMenu
         prefix={`tl-${id}`}
-        id={id}
-        title={summary.title}
-        archived={summary.archived ?? false}
+        thread={summary}
         open={open}
         send={send}
         onRename={() => setRenaming(true)}
@@ -202,26 +244,45 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
 
 type MenuProps = {
   prefix: string;
-  id: ThreadId;
-  title: string;
-  archived: boolean;
+  thread: ThreadSummary;
   open: boolean;
   send: Send;
   onRename: () => void;
 };
 
+const MENU_ICONS: Record<MenuChange, typeof Pin> = {
+  pin: Pin,
+  unpin: PinOff,
+  unsnooze: Play,
+  settle: CircleCheck,
+  unsettle: Undo,
+  mark_unread: Mail,
+};
+
 /**
- * A thread's actions behind a button: rename it, archive it or bring it back (never the main
- * thread). Escape closes it and gives the focus back to its button.
+ * A thread's actions behind a button: rename it, pin, snooze, settle or mark it unread, archive it
+ * or bring it back (never the main thread). Escape closes it and gives the focus back to its
+ * button.
  */
-export function ThreadMenu({ prefix, id, title, archived, open, send, onRename }: MenuProps) {
+export function ThreadMenu({ prefix, thread, open, send, onRename }: MenuProps) {
   const [shown, setShown] = useState(false);
+  const [snoozing, setSnoozing] = useState(false);
+  const { id, title } = thread;
+  const archived = thread.archived ?? false;
   const toggle = `${prefix}-menu`;
   const message = archive(id, !archived);
+  const hide = () => {
+    setShown(false);
+    setSnoozing(false);
+  };
+  const choose = (chosen: ClientMsg) => {
+    hide();
+    send(chosen);
+  };
   const close = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || !shown) return;
     event.preventDefault();
-    setShown(false);
+    hide();
     focusSoon(toggle);
   };
   return (
@@ -233,48 +294,108 @@ export function ThreadMenu({ prefix, id, title, archived, open, send, onRename }
         aria-label={`Actions : ${title}`}
         aria-expanded={shown}
         aria-controls={`${prefix}-actions`}
-        onClick={() => setShown(!shown)}
+        onClick={() => (shown ? hide() : setShown(true))}
       >
         <EllipsisVertical />
       </Button>
       {shown && (
         <>
           {/* A tap anywhere else closes the menu. */}
-          <div className="fixed inset-0 z-10" aria-hidden="true" onClick={() => setShown(false)} />
+          <div className="fixed inset-0 z-10" aria-hidden="true" onClick={hide} />
           <div
             id={`${prefix}-actions`}
             role="group"
             aria-label={`Actions : ${title}`}
-            className="absolute top-full right-0 z-20 mt-1 flex min-w-44 flex-col rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+            className="absolute top-full right-0 z-20 mt-1 flex max-h-[60vh] min-w-56 flex-col overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
           >
-            <Button
-              variant="ghost"
-              className="w-full justify-start"
+            <MenuItem
               disabled={!open}
               onClick={() => {
-                setShown(false);
+                hide();
                 onRename();
               }}
             >
               <Pencil />
               Renommer
-            </Button>
+            </MenuItem>
+            {menuActions(thread).map((action) => {
+              if (action.type === "snooze") {
+                return (
+                  <Fragment key="snooze">
+                    <MenuItem disabled={!open} aria-expanded={snoozing} onClick={() => setSnoozing(!snoozing)}>
+                      <Clock />
+                      {action.label}
+                    </MenuItem>
+                    {snoozing && (
+                      <SnoozeTimes
+                        fieldId={`${prefix}-until`}
+                        open={open}
+                        onChoose={(until) => choose(snooze(id, until))}
+                      />
+                    )}
+                  </Fragment>
+                );
+              }
+              const Icon = MENU_ICONS[action.change.type];
+              return (
+                <MenuItem key={action.change.type} disabled={!open} onClick={() => choose(organize(id, action.change))}>
+                  <Icon />
+                  {action.label}
+                </MenuItem>
+              );
+            })}
             {message && (
-              <Button
-                variant="ghost"
-                className="w-full justify-start"
-                disabled={!open}
-                onClick={() => {
-                  setShown(false);
-                  send(message);
-                }}
-              >
+              <MenuItem disabled={!open} onClick={() => choose(message)}>
                 {archived ? <ArchiveRestore /> : <Archive />}
                 {archived ? "Désarchiver" : "Archiver"}
-              </Button>
+              </MenuItem>
             )}
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+function MenuItem(props: ComponentProps<typeof Button>) {
+  return <Button variant="ghost" className="w-full shrink-0 justify-start" {...props} />;
+}
+
+type SnoozeTimesProps = { fieldId: string; open: boolean; onChoose: (until: Date) => void };
+
+/** The times a thread may be snoozed until: the usual ones, or any other. */
+function SnoozeTimes({ fieldId, open, onChoose }: SnoozeTimesProps) {
+  const [value, setValue] = useState("");
+  const [error, setError] = useState<string>();
+  const save = () => {
+    const chosen = snoozeTime(value, new Date());
+    if ("error" in chosen) setError(chosen.error);
+    else onChoose(chosen.until);
+  };
+  return (
+    <div role="group" aria-label="Mettre en pause jusqu’à" className="flex shrink-0 flex-col border-y py-1 pl-4">
+      {snoozePresets(new Date()).map((preset) => (
+        <MenuItem key={preset.label} disabled={!open} onClick={() => onChoose(preset.until)}>
+          {preset.label}
+        </MenuItem>
+      ))}
+      <div className="flex items-center gap-1 pt-1">
+        <Input
+          id={fieldId}
+          type="datetime-local"
+          value={value}
+          aria-label="Autre date"
+          onChange={(event) => setValue(event.target.value)}
+          onKeyDown={(event) => event.key === "Enter" && save()}
+        />
+        <Button variant="ghost" size="icon" aria-label="Mettre en pause à cette date" disabled={!open} onClick={save}>
+          <Check />
+        </Button>
+      </div>
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
       )}
     </div>
   );

@@ -48,6 +48,7 @@ use crate::tokens::Tokens;
 
 mod children;
 pub(crate) use children::review_answer;
+pub(crate) mod organize;
 mod schedules;
 use schedules::SCHEDULE_CARD_MARGIN;
 pub(crate) mod team;
@@ -62,6 +63,7 @@ pub use children::{
 };
 pub use fronde_protocol::usage::Background;
 use fronde_protocol::usage::{AccountActivity, AccountUsage, background};
+pub use organize::Organized;
 
 /// The main thread's title.
 const MAIN_TITLE: &str = "Fronde";
@@ -127,6 +129,14 @@ pub struct ThreadRow {
     pub updated_at: DateTime<Utc>,
     /// When it was archived: an archived thread refuses messages.
     pub archived_at: Option<DateTime<Utc>>,
+    /// It stays at the top of the thread list.
+    pub pinned: bool,
+    /// Until when it is snoozed.
+    pub snoozed_until: Option<DateTime<Utc>>,
+    /// When it was settled: done for now.
+    pub settled_at: Option<DateTime<Utc>>,
+    /// When it was marked unread, if no page opened it since.
+    pub unread_marked_at: Option<DateTime<Utc>>,
     /// The account picked for it; `None`, or a pick no longer configured, runs it on its
     /// provider's default, looked up at each start ([`Accounts::for_thread`]).
     pub account: Option<String>,
@@ -153,6 +163,10 @@ impl ThreadRow {
             created_at: row.created_at,
             updated_at: row.updated_at,
             archived_at: row.archived_at,
+            pinned: row.pinned,
+            snoozed_until: row.snoozed_until,
+            settled_at: row.settled_at,
+            unread_marked_at: row.unread_marked_at,
             account: row.account,
             team_workspace: row.team_workspace.map(ThreadId),
         })
@@ -540,6 +554,8 @@ pub enum Refusal {
     ModelsUnknown(&'static str),
     /// A new thread named a model that the provider's agent does not offer.
     UnknownModel(&'static str),
+    /// A snooze that ends in the past, or too far ahead.
+    SnoozeTime,
 }
 
 impl std::fmt::Display for Refusal {
@@ -568,6 +584,9 @@ impl std::fmt::Display for Refusal {
                     "{name} ne propose pas ce modèle : choisis-en un dans la liste, ou laisse le \
                      modèle par défaut."
                 );
+            }
+            Self::SnoozeTime => {
+                "Choisis une heure à venir, au plus un an plus tard, pour la mise en pause."
             }
             Self::NotFound => "Conversation introuvable.",
             Self::Archived => "Cette conversation est archivée : elle ne reçoit plus de message.",
@@ -1412,6 +1431,10 @@ impl Threads {
             created_at: Set(now),
             updated_at: Set(now),
             archived_at: Set(None),
+            pinned: Set(false),
+            snoozed_until: Set(None),
+            settled_at: Set(None),
+            unread_marked_at: Set(None),
             account: Set(chosen_account.map(str::to_owned).or(account)),
             team_workspace: Set(None),
         };
@@ -1623,6 +1646,10 @@ impl Threads {
             open_requests: pending.get(&row.topic).copied().unwrap_or(0),
             updated_at: at.map_or(row.updated_at, |at| at.max(row.updated_at)),
             archived: row.archived_at.is_some(),
+            pinned: row.pinned,
+            snoozed_until: row.snoozed_until,
+            settled: row.settled_at.is_some(),
+            unread: row.unread_marked_at.is_some(),
             title: row.title,
             provider: row.provider,
             model: row.model,
@@ -1852,6 +1879,10 @@ pub(crate) async fn ensure_main(db: &DatabaseConnection, provider: &str) -> anyh
             created_at: Set(now),
             updated_at: Set(now),
             archived_at: Set(None),
+            pinned: Set(false),
+            snoozed_until: Set(None),
+            settled_at: Set(None),
+            unread_marked_at: Set(None),
             account: Set(None),
             team_workspace: Set(None),
         })

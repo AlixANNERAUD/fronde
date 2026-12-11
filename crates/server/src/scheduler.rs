@@ -52,6 +52,9 @@ impl Scheduler {
             }
             Err(error) => tracing::error!("cannot read due schedules: {error:#}"),
         }
+        if let Err(error) = self.threads.end_snoozes(now).await {
+            tracing::error!("cannot end the snoozes that are over: {error:#}");
+        }
         if let Some(before) = TimeDelta::from_std(self.threads.limits().schedule_wait)
             .ok()
             .and_then(|limit| now.checked_sub_signed(limit))
@@ -236,6 +239,25 @@ mod tests {
         })
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn tick_ends_the_snoozes_that_are_over() {
+        let bench = Bench::open(FakeScript::default(), 2).await;
+        let threads = &bench.scheduler.threads;
+        let until = Utc::now() + TimeDelta::hours(1);
+        threads
+            .organize(
+                ThreadId::MAIN,
+                fronde_protocol::Organization::Snooze { until },
+            )
+            .await
+            .unwrap();
+        for (now, snoozed) in [(until - TimeDelta::seconds(1), true), (until, false)] {
+            bench.scheduler.tick(now).await;
+            let main = threads.get(ThreadId::MAIN).await.unwrap().unwrap();
+            assert_eq!(main.snoozed_until.is_some(), snoozed);
+        }
     }
 
     #[tokio::test]

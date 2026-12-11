@@ -58,7 +58,9 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   }, [session, id]);
 
   const rows = threads.rows();
-  const archived = threads.archivedRows();
+  const snoozed = threads.rows("snoozed");
+  const settled = threads.rows("settled");
+  const archived = threads.rows("archived");
   // The shown thread's open cards from its chat, the others' from the list.
   const tray = trayOf(threads, id);
   const title = tabTitle(trayCount(tray));
@@ -70,6 +72,8 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   const list = (
     <ThreadList
       rows={rows}
+      snoozed={snoozed}
+      settled={settled}
       archived={archived}
       current={id}
       open={status === "open"}
@@ -108,7 +112,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
     );
   }
 
-  const sidebar = threads.simple === false && rows.length + archived.length > 1;
+  const sidebar = threads.simple === false && threads.list.length > 1;
   return (
     <div className="flex h-dvh">
       {sidebar && <aside className="hidden w-72 shrink-0 flex-col border-r md:flex">{list}</aside>}

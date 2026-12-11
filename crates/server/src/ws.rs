@@ -273,6 +273,12 @@ impl Talk<'_> {
                     Err(error) => refuse(socket, Some(thread), None, &error).await,
                 }
             }
+            ClientMsg::Organize { thread, change } => {
+                match self.web.threads.organize(thread, change).await {
+                    Ok(()) => Ok(()),
+                    Err(error) => refuse(socket, Some(thread), None, &error).await,
+                }
+            }
             ClientMsg::Archive { thread, archived } => {
                 let done = async {
                     self.web.threads.existing(thread).await?;

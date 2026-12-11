@@ -9,7 +9,7 @@ use fronde_hub::mcp::HubServer;
 use fronde_hub::threads::{
     Child, NewChild, ProviderModels, ReadThread, Started, ThreadControl, ThreadError, Waited,
 };
-use fronde_protocol::{ThreadId, ThreadStatus};
+use fronde_protocol::{Organization, ThreadId, ThreadStatus};
 use fronde_requests::{Ask, Waiter};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientConfig, Implementation};
@@ -89,6 +89,17 @@ impl ThreadControl for Recording {
         _: Option<String>,
     ) -> Result<bool, ThreadError> {
         self.record("cancel");
+        Ok(false)
+    }
+
+    async fn organize(
+        &self,
+        _: ThreadId,
+        _: Option<u64>,
+        _: ThreadId,
+        _: Organization,
+    ) -> Result<bool, ThreadError> {
+        self.record("organize");
         Ok(false)
     }
 
@@ -188,6 +199,7 @@ async fn an_outside_client_never_reaches_the_threads() {
         "threads_read",
         "threads_list",
         "threads_cancel",
+        "threads_organize",
     ] {
         assert!(hub.registry.get(name).is_some(), "{name}");
     }
@@ -228,6 +240,7 @@ async fn an_outside_client_never_reaches_the_threads() {
         ("threads_read", json!({"thread": 2})),
         ("threads_list", json!({})),
         ("threads_cancel", json!({"thread": 2})),
+        ("threads_organize", json!({"action": "pin"})),
     ] {
         let direct = client
             .call_tool(

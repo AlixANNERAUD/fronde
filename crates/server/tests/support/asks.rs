@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use fronde_hub::threads::{
     Child, NewChild, ProviderModels, ReadThread, Started, ThreadControl, ThreadError, Waited,
 };
-use fronde_protocol::ThreadId;
+use fronde_protocol::{Organization, ThreadId};
 use fronde_requests::{Ask, Requests, Waiter};
 use std::sync::Arc;
 use std::time::Duration;
@@ -60,6 +60,16 @@ impl ThreadControl for Asks {
         _: ThreadId,
         _: ThreadId,
         _: Option<String>,
+    ) -> Result<bool, ThreadError> {
+        Err(ThreadError::NoSuchThread)
+    }
+
+    async fn organize(
+        &self,
+        _: ThreadId,
+        _: Option<u64>,
+        _: ThreadId,
+        _: Organization,
     ) -> Result<bool, ThreadError> {
         Err(ThreadError::NoSuchThread)
     }

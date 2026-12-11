@@ -13,7 +13,7 @@ use fronde_hub::Hub;
 use fronde_hub::threads::ThreadControl;
 use fronde_hub::tools::{CallContext, Registry, ToolOutput, typed_tool_with_context};
 use fronde_protocol::{
-    Card, ChoiceAnswer, Keep, Outcome, RequestId, Response, SecretValue, TurnOutcome,
+    Card, ChoiceAnswer, Keep, Organization, Outcome, RequestId, Response, SecretValue, TurnOutcome,
 };
 use fronde_requests::{Caller, CardSecrets, Journal, Requests};
 use reqwest::header::{HeaderName, HeaderValue};
@@ -4428,4 +4428,326 @@ async fn command_line_manages_schedules() {
     assert_eq!(removed.await.unwrap()["status"], "removed");
     assert_eq!(run(&["ls"]).await.unwrap(), json!([]));
     bench.gate.notify_waiters();
+}
+
+// Thread states: `threads_organize`, and what makes a thread active again.
+
+/// Calls `threads_organize` with `arguments`.
+async fn organize(client: &Client, arguments: Value) -> Value {
+    call(client, "threads_organize", json!({"arguments": arguments})).await
+}
+
+/// What `threads_organize` answers for `action` on `thread`.
+fn organized(thread: ThreadId, action: &str, applies: &str) -> Value {
+    json!({"thread": thread.0, "action": action, "applies": applies})
+}
+
+/// A snooze's end, `hours` from now.
+fn in_hours(hours: i64) -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now() + chrono::TimeDelta::hours(hours)
+}
+
+/// Whether thread `id` is (snoozed, settled).
+async fn put_aside(bench: &Bench, id: ThreadId) -> (bool, bool) {
+    let row = bench.threads.get(id).await.unwrap().unwrap();
+    (row.snoozed_until.is_some(), row.settled_at.is_some())
+}
+
+/// Waits until thread `id` is (snoozed, settled) as `expected`.
+async fn until_put_aside(bench: &Bench, id: ThreadId, expected: (bool, bool)) {
+    timeout(WAIT, async {
+        while put_aside(bench, id).await != expected {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("thread {id} never was {expected:?}"));
+}
+
+#[tokio::test]
+async fn organize_applies_each_action_to_the_calling_thread() {
+    let bench = Bench::held().await;
+    let thread = bench.new_thread().await;
+    let client = bench
+        .client(&bench.start(thread).await, "claude-code", &[])
+        .await;
+    let row = || async { bench.threads.get(thread).await.unwrap().unwrap() };
+    let until = in_hours(2);
+
+    let pinned = organize(&client, json!({"action": "pin"})).await;
+    assert_eq!(
+        pinned["result"],
+        organized(thread, "pin", "now"),
+        "{pinned}"
+    );
+    assert!(row().await.pinned);
+    organize(&client, json!({"action": "unpin"})).await;
+    assert!(!row().await.pinned);
+
+    organize(
+        &client,
+        json!({"action": "snooze", "snoozed_until": until.to_rfc3339()}),
+    )
+    .await;
+    assert_eq!(row().await.snoozed_until, Some(until));
+    organize(&client, json!({"action": "unsnooze"})).await;
+    assert_eq!(row().await.snoozed_until, None);
+
+    organize(&client, json!({"action": "mark_unread"})).await;
+    assert!(row().await.unread_marked_at.is_some());
+
+    // Its own turn runs: the settle waits for its end.
+    let settled = organize(&client, json!({"action": "settle"})).await;
+    assert_eq!(
+        settled["result"],
+        organized(thread, "settle", "at_turn_end"),
+        "{settled}"
+    );
+    assert_eq!(put_aside(&bench, thread).await, (false, false));
+    bench.gate.notify_waiters();
+    until_put_aside(&bench, thread, (false, true)).await;
+
+    let listed = bench.threads.summaries().await.unwrap();
+    let summary = listed.iter().find(|summary| summary.id == thread).unwrap();
+    assert!(summary.settled && summary.unread);
+}
+
+#[tokio::test]
+async fn a_later_change_replaces_a_waiting_settle() {
+    let bench = Bench::held().await;
+    let thread = bench.new_thread().await;
+    let client = bench
+        .client(&bench.start(thread).await, "claude-code", &[])
+        .await;
+    organize(&client, json!({"action": "settle"})).await;
+    organize(&client, json!({"action": "unsettle"})).await;
+    bench.gate.notify_waiters();
+    until_idle(&*bench.assistant(thread).await).await;
+    assert_eq!(put_aside(&bench, thread).await, (false, false));
+}
+
+#[tokio::test]
+async fn organize_refuses_what_it_cannot_do_and_says_how_to_fix_it() {
+    let bench = Bench::held().await;
+    let thread = bench.new_thread().await;
+    let client = bench
+        .client(&bench.start(thread).await, "claude-code", &[])
+        .await;
+    let past = in_hours(-1).to_rfc3339();
+    let far = in_hours(24 * 400).to_rfc3339();
+    for (arguments, fix) in [
+        (json!({"action": "snooze"}), "snooze needs snoozed_until"),
+        (
+            json!({"action": "snooze", "snoozed_until": past}),
+            "not in the future",
+        ),
+        (
+            json!({"action": "snooze", "snoozed_until": "demain"}),
+            "RFC 3339",
+        ),
+        (
+            json!({"action": "snooze", "snoozed_until": far}),
+            "365 days",
+        ),
+        (
+            json!({"action": "pin", "snoozed_until": past}),
+            "leave it out",
+        ),
+        (
+            json!({"action": "archive"}),
+            "only the user archives a thread",
+        ),
+    ] {
+        let refused = organize(&client, arguments.clone()).await;
+        assert!(
+            refused["error"]
+                .as_str()
+                .is_some_and(|error| error.contains(fix)),
+            "{arguments}: {refused}"
+        );
+    }
+    let row = bench.threads.get(thread).await.unwrap().unwrap();
+    assert!(row.archived_at.is_none() && row.snoozed_until.is_none());
+    bench.gate.notify_waiters();
+}
+
+#[tokio::test]
+async fn organize_reaches_the_threads_own_sub_agents_only() {
+    let bench = held_parent(FakeScript::default()).await;
+    let main = bench
+        .client(&bench.start(ThreadId::MAIN).await, "claude-code", &[])
+        .await;
+    let child = start_child(&main, TASK).await;
+    until_idle(&*bench.assistant(child).await).await;
+
+    // The main thread organises its sub-agent, which has no turn: at once.
+    let settled = organize(&main, json!({"action": "settle", "thread": child.0})).await;
+    assert_eq!(
+        settled["result"],
+        organized(child, "settle", "now"),
+        "{settled}"
+    );
+    assert_eq!(put_aside(&bench, child).await, (false, true));
+
+    // A sub-agent does not reach its parent.
+    let second = bench.new_thread().await;
+    let other = bench
+        .client(&bench.start(second).await, "claude-code", &[])
+        .await;
+    for target in [ThreadId::MAIN.0, child.0, 999] {
+        let refused = organize(&other, json!({"action": "pin", "thread": target})).await;
+        assert_eq!(refused, no_such_thread());
+    }
+
+    // An archived sub-agent stays as the owner left it.
+    bench.threads.set_archived(child, true).await.unwrap();
+    let refused = organize(&main, json!({"action": "pin", "thread": child.0})).await;
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("only the user brings it back")),
+        "{refused}"
+    );
+    bench.gate.notify_waiters();
+}
+
+#[tokio::test]
+async fn a_failed_or_stopped_turn_leaves_the_thread_active() {
+    let gate = Arc::new(Notify::new());
+    let failing = FakeScript {
+        fail_prompt: true,
+        ..held(&gate)
+    };
+    let bench = bench(failing).await;
+    let thread = bench.new_thread().await;
+    let client = bench
+        .client(&bench.start(thread).await, "claude-code", &[])
+        .await;
+    organize(&client, json!({"action": "settle"})).await;
+    gate.notify_waiters();
+    until_idle(&*bench.assistant(thread).await).await;
+    assert_eq!(put_aside(&bench, thread).await, (false, false));
+
+    let bench = Bench::held().await;
+    let thread = bench.new_thread().await;
+    let client = bench
+        .client(&bench.start(thread).await, "claude-code", &[])
+        .await;
+    organize(&client, json!({"action": "settle"})).await;
+    let assistant = bench.assistant(thread).await;
+    assistant.cancel().await;
+    bench.gate.notify_waiters();
+    until_idle(&assistant).await;
+    assert_eq!(put_aside(&bench, thread).await, (false, false));
+}
+
+#[tokio::test]
+async fn a_card_during_the_turn_leaves_the_thread_active() {
+    let bench = Bench::held().await;
+    let thread = bench.new_thread().await;
+    let client = bench
+        .client(&bench.start(thread).await, "claude-code", &[])
+        .await;
+    let assistant = bench.assistant(thread).await;
+    // Snoozed by the owner while it works, and settling at its end by its own call.
+    let until = in_hours(1);
+    bench
+        .threads
+        .organize(thread, Organization::Snooze { until })
+        .await
+        .unwrap();
+    organize(&client, json!({"action": "settle"})).await;
+    let asked = call_in_background(&client, "user_ask", question());
+    let (id, _) = next_request(&assistant, 0).await;
+    until_put_aside(&bench, thread, (false, false)).await;
+
+    bench
+        .requests
+        .answer(id, Response::Decline, "alix")
+        .await
+        .unwrap();
+    timeout(WAIT, asked).await.unwrap().unwrap();
+    bench.gate.notify_waiters();
+    until_idle(&assistant).await;
+    assert_eq!(put_aside(&bench, thread).await, (false, false));
+}
+
+#[tokio::test]
+async fn a_message_or_the_end_of_its_snooze_makes_a_thread_active() {
+    let bench = bench(FakeScript::default()).await;
+    let thread = bench.new_thread().await;
+    let until = in_hours(1);
+    for change in [Organization::Settle, Organization::Snooze { until }] {
+        bench.threads.organize(thread, change).await.unwrap();
+        assert_ne!(put_aside(&bench, thread).await, (false, false));
+        let assistant = bench.assistant(thread).await;
+        assistant.send("Salut".into()).await;
+        assert_eq!(put_aside(&bench, thread).await, (false, false));
+        until_idle(&assistant).await;
+    }
+
+    bench
+        .threads
+        .organize(thread, Organization::Snooze { until })
+        .await
+        .unwrap();
+    let just_before = until - chrono::TimeDelta::seconds(1);
+    bench.threads.end_snoozes(just_before).await.unwrap();
+    assert_eq!(put_aside(&bench, thread).await, (true, false));
+    bench.threads.end_snoozes(until).await.unwrap();
+    assert_eq!(put_aside(&bench, thread).await, (false, false));
+
+    let past = Organization::Snooze {
+        until: in_hours(-1),
+    };
+    assert!(bench.threads.organize(thread, past).await.is_err());
+}
+
+#[tokio::test]
+async fn a_sub_agents_result_makes_its_parent_active() {
+    // The result comes once the parent's turn is over.
+    let gate = Arc::new(Notify::new());
+    let child_gate = Arc::new(Notify::new());
+    let bench = bench_with(held(&gate), Some(held(&child_gate)), many()).await;
+    let main = bench
+        .client(&bench.start(ThreadId::MAIN).await, "claude-code", &[])
+        .await;
+    let child = start_child(&main, TASK).await;
+    token_of(&bench, child).await;
+    gate.notify_waiters();
+    let assistant = bench.assistant(ThreadId::MAIN).await;
+    until_idle(&assistant).await;
+    bench
+        .threads
+        .organize(ThreadId::MAIN, Organization::Settle)
+        .await
+        .unwrap();
+    assert_eq!(put_aside(&bench, ThreadId::MAIN).await, (false, true));
+    child_gate.notify_waiters();
+    until_put_aside(&bench, ThreadId::MAIN, (false, false)).await;
+}
+
+#[tokio::test]
+async fn a_queued_result_leaves_the_thread_active() {
+    let bench = held_parent(FakeScript::default()).await;
+    let main = bench
+        .client(&bench.start(ThreadId::MAIN).await, "claude-code", &[])
+        .await;
+    let assistant = bench.assistant(ThreadId::MAIN).await;
+    organize(&main, json!({"action": "settle"})).await;
+    start_child(&main, TASK).await;
+    // The result waits for the parent's turn to end.
+    timeout(WAIT, async {
+        while children_ended_in(&assistant).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the sub-agent never ended");
+    // A snooze after it arrived lasts until its wake fires.
+    let until = in_hours(1).to_rfc3339();
+    organize(&main, json!({"action": "snooze", "snoozed_until": until})).await;
+    assert_eq!(put_aside(&bench, ThreadId::MAIN).await, (true, false));
+    bench.gate.notify_waiters();
+    until_put_aside(&bench, ThreadId::MAIN, (false, false)).await;
 }

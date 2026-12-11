@@ -63,9 +63,31 @@ that wait, with how many cards each. A card stays open after Fronde restarts, or
 tool call gave up waiting; your answer then reaches that thread's agent as a message from you
 (see [Late answers](../explanation/requests.md#late-answers)).
 
+## Put a conversation aside
+
+The list shows the active conversations, the pinned ones first. Below them, three groups stay
+closed until you tap them: *En pause*, *Réglés* and *Archivées*. The actions button (three dots)
+of a conversation offers:
+
+- *Épingler* keeps the conversation at the top of its group. *Désépingler* takes that back.
+- *Mettre en pause* hides the conversation in *En pause* until a time: *Dans 1 heure*,
+  *Ce soir (18:00)* (before 18:00 only), *Demain (09:00)*, *Lundi prochain (09:00)* or a date and
+  time of your own, at most a year ahead. Each row there shows when it comes back.
+  *Reprendre* brings it back now.
+- *Régler* moves a conversation that you are done with to *Réglés*. *Rouvrir* brings it back.
+- *Marquer non lue* shows the dot of a new answer until you open the conversation again.
+
+A snoozed or settled conversation becomes active again by itself when something happens in it: a
+message, a card that waits for your answer, the result of a sub-agent, or the end of its pause.
+A sub-agent that is neither snoozed nor settled follows its parent into *En pause* or *Réglés*
+while it does nothing.
+
+An agent can do the same for its own conversation and those of its sub-agents, for example when
+you ask it to come back to a subject tomorrow. It cannot archive a conversation.
+
 ## Rename or archive a thread
 
-Each row and each chat's title have an actions button (three dots):
+The actions button of each row and of each chat's title also offers:
 
 - *Renommer* turns the title into a text box. Type the new title and press Enter to save it, or
   Escape to cancel. A title has 1 to 80 characters on one line, without invisible characters.

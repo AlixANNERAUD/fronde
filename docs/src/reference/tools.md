@@ -430,7 +430,8 @@ for a pool slot.
 
 Served only with `[web]`, and only to a thread's agent: an outside MCP client is not offered
 them and is refused them (letting outside clients start threads is **planned**). They let an agent
-start sub-agents and follow them; see [Threads and sub-agents](../explanation/threads.md).
+start sub-agents and follow them, and organise its thread and theirs; see
+[Threads and sub-agents](../explanation/threads.md).
 
 | Tool | Arguments | Does |
 | --- | --- | --- |
@@ -439,13 +440,14 @@ start sub-agents and follow them; see [Threads and sub-agents](../explanation/th
 | `threads_read` | `thread`, `after` (default 0), `limit` (1 to 50, default 20), `max_chars` (100 to 8000, default 4000) | Reads a sub-agent's thread, oldest first: its messages (`user`), its answers (`assistant`, a turn's text together), Fronde's notices (`notice`), each turn's end (`turn_ended`, with its `outcome`) and, in a thread that has sub-agents of its own, each of their results that woke it (`child_ended`, with its `thread` and `outcome`, its answer as `text`). Each item has its `seq`; a text longer than `max_chars` is cut and marked `truncated`, and a page holds at most 32000 characters of text (one item at least). When there is more, `next_after` is the `after` of the next page. |
 | `threads_list` | none | The sub-agents you started, newest first (at most 50, `more` counting the rest), each with its `thread`, `title`, `status`, `provider` and `model`, `waiting_for_user` when cards wait in it, `archived` when it is; and `providers`: each provider a sub-agent may run on, with the models its agent offered when it last started, `account`: the account a sub-agent of yours would spend, your conversation's (absent when there is none), and `background` for that account: `allowed`, `paused until <time>` (past its reserve: `threads_start` and `threads_send` are refused), `unknown` (no usage reading decides; the daily counts apply) or `no account`. The `accounts` field has the same entries as `accounts_list`. |
 | `threads_cancel` | `thread`, `reason` (optional, one line, at most 200 characters) | Stops a sub-agent's running turn, its pending cards, the wakes waiting for it, and the same in every sub-agent under it, deepest first; `reason` is shown in its thread. The turns stopped wake nobody. A finished turn keeps its result. Returns whether it was in a turn. |
+| `threads_organize` | `action` (`pin`, `unpin`, `snooze`, `unsnooze`, `settle`, `unsettle` or `mark_unread`), `thread` (optional, by default your own), `snoozed_until` (for `snooze` only: an RFC 3339 time in the future, at most 365 days ahead) | Pins, snoozes, settles or marks unread your thread or a sub-agent of yours, or takes that back (see [Thread states](../explanation/threads.md#thread-states)). Returns `{ thread, action, applies }`: `applies` is `at_turn_end` for a `settle` of a thread in a turn, else `now`. No action archives a thread: only the user does that. |
 
 - **Who.** A thread's agent is known by its token only; nothing in a call names the caller. It
   reaches only the threads it started (and theirs): any other thread, its parent and siblings
   among them, gets the same error as a thread that does not exist,
   "no such thread among the sub-agents you started".
-- **During a turn.** `threads_start`, `threads_send`, `threads_read` and `threads_cancel` work
-  only while the caller's thread is in a turn. An idle agent keeps its token, and so does any
+- **During a turn.** `threads_start`, `threads_send`, `threads_read`, `threads_cancel` and
+  `threads_organize` work only while the caller's thread is in a turn. An idle agent keeps its token, and so does any
   process it started (a shell command): their calls are refused.
 - **Depth.** A thread at `[threads] max_depth` (1 by default: a sub-agent) is not offered
   `threads_start` and `threads_send`, is refused them, and its instructions do not mention them:

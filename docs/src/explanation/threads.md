@@ -8,7 +8,8 @@ at `/` is the main thread. You start others from the chat.
 A thread's agent can also start threads of its own for a task: **sub-agents**. Fronde's agent
 hands a long or separate piece of work to a sub-agent, and goes on with the conversation, or waits
 for the answer when it needs it now. The tools are `threads_start`, `threads_send`,
-`threads_read`, `threads_list` and `threads_cancel` (see [Tools](../reference/tools.md#threads)).
+`threads_read`, `threads_list` and `threads_cancel`, and `threads_organize` sets a thread's
+[state](#thread-states) (see [Tools](../reference/tools.md#threads)).
 
 ## What a sub-agent is
 
@@ -256,6 +257,26 @@ an account stops at that account's line, never at another's.
   them, wait for your next message, while a result that comes when none was waiting still wakes
   it. On a sub-agent, its parent did not ask for it, so the
   parent is woken with the outcome `cancelled`, as after a timeout.
+
+## Thread states
+
+A thread is **active**, **snoozed** until a time, or **settled** (done for now). Archiving is a
+separate state: it stops the agent, and only you can do it. A thread can also be **pinned** or
+**marked unread**. You set these in the chat, and an agent sets them with `threads_organize` for
+its own thread and its sub-agents' (see [Tools](../reference/tools.md#threads)).
+
+A snoozed or settled thread is active again when something happens in it:
+
+- a message arrives: yours, a late answer to a card, a parent's or a schedule's;
+- a sub-agent's result arrives, whether it wakes the thread or waits for your next message;
+- a result that waited for the running turn wakes the thread;
+- a card appears;
+- the snooze time passes. The scheduler checks it every few seconds.
+
+A settle that an agent asks for a thread in a turn waits for the end of that turn, so that the
+list does not show a thread as done while its agent still works. It does not apply when the turn
+fails or is stopped, when a message or a result waits for the thread, or when a card stays open.
+A later `unsettle` or `snooze` replaces it. A restart of Fronde during the turn loses it.
 
 ## Compared with T3 Code
 

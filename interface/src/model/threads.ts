@@ -1,5 +1,6 @@
 // The thread list and each thread's chat: which thread the page shows, which one the server
-// streams, and what to send to switch, start, rename or archive one.
+// streams, and what to send to switch, start, rename or archive one. `organize.ts` has what pins,
+// snoozes and settles them.
 
 import { checkTitle } from "../protocol/check";
 import {
@@ -15,6 +16,9 @@ import { Chat } from "./chat";
 import { agentLabel, type Choice } from "./choice";
 import type { Usage } from "./usage";
 
+/** The part of the list a thread shows in. */
+export type Section = "active" | "snoozed" | "settled" | "archived";
+
 /** A thread as the list shows it: under its parent, one level further in per ancestor. */
 export type ListRow = {
   summary: ThreadSummary;
@@ -24,6 +28,8 @@ export type ListRow = {
   waiting: boolean;
   /** It runs, or a sub-agent it hides does: « En cours ». */
   running: boolean;
+  /** It was marked unread, or a sub-agent it hides was. */
+  marked: boolean;
   /** Its last activity is newer than the last one the person saw. */
   unseen: boolean;
   /** Records that the person has seen its last activity. */
@@ -45,6 +51,8 @@ export type Indicator = "waiting" | "running" | "queued" | "failed" | "new";
 export function indicator(row: ListRow, open: boolean): Indicator | undefined {
   if (row.waiting) return "waiting";
   if (row.running) return "running";
+  // A mark shows even on the open thread, until it is opened again.
+  if (row.marked) return "new";
   switch (row.summary.status) {
     case "queued":
     case "failed":
@@ -132,14 +140,12 @@ export class Threads {
     this.refusal = undefined;
   }
 
-  /** The threads not archived, the most recently active first, each followed by its children. */
-  rows(): ListRow[] {
-    return this.ordered(false);
-  }
-
-  /** The archived threads, ordered as `rows`. */
-  archivedRows(): ListRow[] {
-    return this.ordered(true);
+  /**
+   * The threads of `section`, the pinned then the most recently active first, each followed by
+   * its children.
+   */
+  rows(section: Section = "active"): ListRow[] {
+    return this.ordered(section);
   }
 
   /** Hides or shows the sub-agents of thread `id`, as the user chose. */
@@ -148,10 +154,11 @@ export class Threads {
     saveFolds(this.folds);
   }
 
-  private ordered(archived: boolean): ListRow[] {
-    const threads = this.list.filter((thread) => (thread.archived ?? false) === archived);
+  private ordered(section: Section): ListRow[] {
+    const sections = sectionsOf(this.list);
+    const threads = this.list.filter((thread) => sections.get(thread.id) === section);
     const ids = new Set(threads.map((thread) => thread.id));
-    // A thread whose parent is not among these (archived apart) shows at the top level.
+    // A thread whose parent is in another section shows at the top level.
     const children = (parent: ThreadId | undefined) =>
       threads
         .filter((thread) =>
@@ -159,7 +166,12 @@ export class Threads {
             ? thread.parent === undefined || !ids.has(thread.parent)
             : thread.parent === parent,
         )
-        .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id);
+        .sort(
+          (a, b) =>
+            Number(b.pinned ?? false) - Number(a.pinned ?? false) ||
+            Date.parse(b.updated_at) - Date.parse(a.updated_at) ||
+            b.id - a.id,
+        );
     // The guard stops a cycle in the parents, which only malformed data can make.
     const below = (parent: ThreadId, met = new Set<ThreadId>([parent])): ThreadSummary[] =>
       children(parent)
@@ -184,6 +196,7 @@ export class Threads {
         depth,
         waiting: shown.some((thread) => thread.open_requests > 0),
         running: shown.some((thread) => thread.status === "running"),
+        marked: shown.some((thread) => thread.unread),
         unseen: this.seen.unseen(summary),
         see: () => this.seen.mark(summary),
         descendants: descendants.length,
@@ -274,6 +287,32 @@ export class Threads {
     }
     return chat;
   }
+}
+
+/**
+ * The section of each thread: archived, else settled or snoozed as it is. A sub-agent that is
+ * neither, with nothing going on, goes with a parent put aside rather than stay in the active
+ * threads without it.
+ */
+function sectionsOf(list: ThreadSummary[]): Map<ThreadId, Section> {
+  const byId = new Map(list.map((thread) => [thread.id, thread]));
+  const sections = new Map<ThreadId, Section>();
+  const of = (thread: ThreadSummary): Section => {
+    const known = sections.get(thread.id);
+    if (known) return known;
+    if (thread.archived) return "archived";
+    if (thread.settled) return "settled";
+    if (thread.snoozed_until) return "snoozed";
+    const quiet =
+      thread.status !== "running" && thread.status !== "queued" && thread.open_requests === 0 && !thread.unread;
+    const parent = thread.parent === undefined ? undefined : byId.get(thread.parent);
+    // Set first: it stops a cycle in the parents, which only malformed data can make.
+    sections.set(thread.id, "active");
+    const above = quiet && parent ? of(parent) : "active";
+    return above === "archived" ? "active" : above;
+  };
+  for (const thread of list) sections.set(thread.id, of(thread));
+  return sections;
 }
 
 function createMessage(clientId: string, text: string, choice: Choice, files: Attachment[]): ClientMsg {
@@ -399,6 +438,13 @@ export function archive(id: ThreadId, archived: boolean): ClientMsg | undefined 
 }
 
 const two = (number: number) => String(number).padStart(2, "0");
+
+/** When a snoozed thread is back, in the page's time: the time, and the day if it is not today. */
+export function wakeTime(until: Date, now: Date): string {
+  const time = `${two(until.getHours())}:${two(until.getMinutes())}`;
+  if (until.toDateString() === now.toDateString()) return `jusqu’à ${time}`;
+  return `jusqu’au ${activity(until, now)} à ${time}`;
+}
 
 /** The last activity as the list shows it, in the page's time: the time today, else the day. */
 export function activity(at: Date, now: Date): string {

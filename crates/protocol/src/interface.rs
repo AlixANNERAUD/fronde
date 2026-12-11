@@ -83,6 +83,7 @@ fn typescript_types_are_current() {
         ProviderChoice,
         ModelChoice,
         ClientMsg,
+        Organization,
         ServerMsg,
         // Requests and their answers.
         Card,
@@ -113,6 +114,7 @@ fn typescript_types_are_current() {
         ("MAIN_THREAD", ThreadId::MAIN.0.to_string()),
         ("CLOSE_SIGNED_OUT", CLOSE_SIGNED_OUT.to_string()),
         ("MAX_TITLE", MAX_TITLE.to_string()),
+        ("MAX_SNOOZE_DAYS", MAX_SNOOZE_DAYS.to_string()),
         ("MAX_ATTACHMENTS", MAX_ATTACHMENTS.to_string()),
         ("INLINE_IMAGE_TYPES", json!(INLINE_IMAGE_TYPES).to_string()),
         ("MAX_VIEWED_SIZE", MAX_VIEWED_SIZE.to_string()),

@@ -138,7 +138,7 @@ The chat's WebSocket carries every thread (see
 [the chat WebSocket](../reference/endpoints.md#the-chat-websocket)). A socket streams one thread
 at a time and switches with a new `hello` (one that names no thread streams the user's home,
 and every server `hello` names that home); a page that names a thread, or asks for the list,
-also gets the thread list, pushed again whenever a thread is made, renamed or archived, a turn starts, waits or ends,
+also gets the thread list, pushed again whenever a thread is made, renamed, organised or archived, a turn starts, waits or ends,
 or a card opens or closes in it. Each thread's status is computed live: waiting for an agent,
 running, or how its last turn ended, read from the thread's stream for a thread not open yet.
 Every thread id a page sends is checked against the signed-in user, never trusted as an

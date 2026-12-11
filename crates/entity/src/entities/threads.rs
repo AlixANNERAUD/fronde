@@ -39,6 +39,10 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub account: Option<String>,
     pub team_workspace: Option<i64>,
+    pub pinned: bool,
+    pub snoozed_until: Option<DateTimeUtc>,
+    pub settled_at: Option<DateTimeUtc>,
+    pub unread_marked_at: Option<DateTimeUtc>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -43,6 +43,11 @@ export const Paperclip = icon(
 );
 export const Check = icon("M20 6 9 17l-5-5");
 export const ChevronRight = icon("m9 18 6-6-6-6");
+export const CircleCheck = icon(
+  "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z",
+  "m9 12 2 2 4-4",
+);
+export const Clock = icon("M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z", "M12 6v6l4 2");
 // Lucide draws its three dots as circles of radius 1.
 export const EllipsisVertical = icon(
   "M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0z",
@@ -73,14 +78,30 @@ export const KeyRound = icon(
 );
 export const LoaderCircle = icon("M21 12a9 9 0 1 1-6.219-8.56");
 export const LogOut = icon("m16 17 5-5-5-5", "M21 12H9", "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4");
+export const Mail = icon(
+  "m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7",
+  "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
+);
 export const Menu = icon("M4 5h16", "M4 12h16", "M4 19h16");
 export const Pencil = icon(
   "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
   "m15 5 4 4",
 );
+export const Pin = icon(
+  "M12 17v5",
+  "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
+);
+export const PinOff = icon(
+  "M12 17v5",
+  "M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89",
+  "m2 2 20 20",
+  "M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11",
+);
+export const Play = icon("M6 3l14 9-14 9z");
 export const Plus = icon("M5 12h14", "M12 5v14");
 // Lucide draws it as a rounded rect.
 export const Square = icon("M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z");
+export const Undo = icon("M3 7v6h6", "M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13");
 export const Wrench = icon(
   "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z",
 );

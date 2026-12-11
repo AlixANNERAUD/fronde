@@ -548,6 +548,8 @@ pub enum Delegation {
     Busy,
     /// The sub-agent's thread is archived.
     Archived,
+    /// The thread to organise is archived.
+    ArchivedThread,
     /// The call's `client_request_id` already started another sub-agent, in another turn or
     /// for another task.
     Reused {
@@ -657,6 +659,9 @@ impl std::fmt::Display for Delegation {
             Self::Archived => {
                 f.write_str("that sub-agent's thread is archived: it receives no message")
             }
+            Self::ArchivedThread => f.write_str(
+                "that thread is archived: only the user brings it back",
+            ),
             Self::Reused {
                 client_request_id,
                 child,
@@ -1009,7 +1014,11 @@ impl Threads {
 
     /// Thread `target` if `caller` may reach it ([`may_access`]); else
     /// [`Delegation::NoSuchThread`], as when there is no such thread.
-    async fn reachable(&self, caller: ThreadId, target: ThreadId) -> anyhow::Result<ThreadRow> {
+    pub(super) async fn reachable(
+        &self,
+        caller: ThreadId,
+        target: ThreadId,
+    ) -> anyhow::Result<ThreadRow> {
         let Some(row) = self.get(target).await? else {
             bail!(Delegation::NoSuchThread);
         };

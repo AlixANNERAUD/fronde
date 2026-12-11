@@ -257,6 +257,22 @@ the history gives no reason, the entry says so.
   polling. Observed: not recorded. Scope: general (only Claude Code has read it). Evaluation:
   none.
 
+- 2026-12-11, commit `feat: snooze, settle, pin and mark threads unread`. Surface: `threads.rs`
+  `ORGANIZE_DESCRIPTION`, the argument descriptions of `OrganizeArgs`, the refusals and the hint
+  of `threads_organize`, `OUT_OF_TURN`; `children.rs` `Delegation::ArchivedThread`. Change: the
+  new tool says "Pin, snooze, settle or mark a thread unread. Omit `thread` for this thread.
+  `snooze` needs `snoozed_until`. Settling this thread applies at turn end." An unknown action
+  answers with the list of actions and "only the user archives a thread". A refused time says to
+  "give snoozed_until an RFC 3339 time in the future" with an example. A deferred settle answers
+  "It settles when that turn ends, unless the turn fails or something waits on the thread."
+  When the time passes or the owner archives the thread between the hub's check and the change,
+  `thread_control.rs` `hub_error` answers with the same time rule, or with "the thread is archived:
+  only the owner changes it, so leave it as it is". `OUT_OF_TURN` names the new tool. Rationale: the owner organises conversations as in a chat
+  client, and the agent can do the same when asked. Expected: the agent settles or snoozes its
+  conversation when the owner asks, does not try to archive, and does not report a deferred settle
+  as a failure. Observed: to observe. Scope: general (not read by any model yet). Evaluation:
+  `server/tests/threads.rs` checks the actions and refusals; none for the agent's behaviour.
+
 ## Agent polls for something that is not ready
 
 - 2026-11-16, `b773521`. Surface: `guide.rs` `tool_rules`. Change: "Never poll: if something is not
@@ -867,7 +883,7 @@ the history gives no reason, the entry says so.
 | Unknown tool answer | `crates/hub/src/tools.rs` `unknown_tool` | 2026-11-18 |
 | `memory_add`, `memory_replace`, `memory_search` | `crates/hub/src/memory/tools.rs` | 2026-12-08 |
 | `memory_propose`, `skill_propose` | `crates/hub/src/memory/proposal.rs` | 2026-12-08 |
-| `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-10 |
+| `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-11 |
 | `user_ask` | `crates/hub/src/user.rs` `DESCRIPTION` | 2026-11-17 |
 | `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-12-10 |
 | `schedules_*` | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-10 |
