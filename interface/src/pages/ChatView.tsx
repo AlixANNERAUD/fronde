@@ -19,6 +19,7 @@ import { SidePanel } from "../components/SidePanel";
 import { Work } from "../components/Steps";
 import { Renamer, ThreadMenu } from "../components/ThreadList";
 import { UsageMeter } from "../components/UsageMeter";
+import { useLanguage } from "../Language";
 import type { Chat, Row } from "../model/chat";
 import { DraftFiles } from "../model/files";
 import { DraftQuotes } from "../model/quote";
@@ -107,6 +108,7 @@ export function ChatView(props: Props) {
     quotes = new DraftQuotes();
     kept.quotes.set(id, quotes);
   }
+  const { t } = useLanguage();
   const open = status === "open";
   const fresh = id === undefined;
   const archived = summary?.archived ?? false;
@@ -186,14 +188,14 @@ export function ChatView(props: Props) {
               </PlaceLink>
             )}
             {aside && (
-              <PlaceLink place={HOME} aria-label="Retour à la conversation" className={ICON_LINK}>
+              <PlaceLink place={HOME} aria-label={t.back} className={ICON_LINK}>
                 <ArrowLeft />
               </PlaceLink>
             )}
             {simple ? (
               <h1 className="min-w-0 truncate font-semibold">{(aside && summary?.title) || "Fronde"}</h1>
             ) : fresh ? (
-              <h1 className="min-w-0 truncate font-semibold">Nouvelle conversation</h1>
+              <h1 className="min-w-0 truncate font-semibold">{t.newChat}</h1>
             ) : !developer || !summary ? (
               <span className="font-semibold">Fronde</span>
             ) : renaming ? (
@@ -226,7 +228,7 @@ export function ChatView(props: Props) {
                   {folder && (
                     <button
                       type="button"
-                      aria-label="Fichiers"
+                      aria-label={t.files}
                       aria-pressed={panel === "files"}
                       className={ICON_LINK}
                       onClick={(event) => {
@@ -238,25 +240,25 @@ export function ChatView(props: Props) {
                       <FolderIcon />
                     </button>
                   )}
-                  <PlaceLink place={{ view: "connections" }} aria-label="Mes connexions" className={ICON_LINK}>
+                  <PlaceLink place={{ view: "connections" }} aria-label={t.connections} className={ICON_LINK}>
                     <KeyRound />
                   </PlaceLink>
-                  <PlaceLink place={{ view: "settings" }} aria-label="Réglages" className={ICON_LINK}>
+                  <PlaceLink place={{ view: "settings" }} aria-label={t.settings} className={ICON_LINK}>
                     <Gear />
                   </PlaceLink>
                 </>
               )}
               {developer && props.usage && <UsageMeter usage={props.usage} />}
               {developer && !fresh && (
-                <PlaceLink place={{ view: "new" }} aria-label="Nouvelle conversation" className={ICON_LINK}>
+                <PlaceLink place={{ view: "new" }} aria-label={t.newChat} className={ICON_LINK}>
                   <Plus />
                 </PlaceLink>
               )}
               {!props.noSignIn && (
                 <form method="post" action="/auth/sign-out">
-                  <Button variant="ghost" size="small" type="submit" aria-label="Se déconnecter">
+                  <Button variant="ghost" size="small" type="submit" aria-label={t.signOut}>
                     <LogOut />
-                    <span className="max-sm:hidden">Se déconnecter</span>
+                    <span className="max-sm:hidden">{t.signOut}</span>
                   </Button>
                 </form>
               )}

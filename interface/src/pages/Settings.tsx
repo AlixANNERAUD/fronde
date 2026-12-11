@@ -1,18 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft } from "../components/icons";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Badge, Button, buttonClass, Input, Select, Spinner } from "../components/primitives";
+import { useLanguage } from "../Language";
+import { dateTime, preference } from "../model/language";
 import {
   accountNameProblem,
-  change,
   CONNECTIONS,
-  loadSettings,
   modelProviderName,
   modelProviderProblem,
   passwordProblem,
   providerName,
   PROVIDERS,
-  signingIn,
   usageLine,
   type Account,
   type ModelProvider,
@@ -20,83 +19,98 @@ import {
   type Settings as Data,
 } from "../model/settings";
 import type { ThreadId } from "../protocol/generated";
+import { Connections } from "./Connections";
+import type { Act, NodeSettings, SectionName } from "./useNodeSettings";
 
-/** How often the page asks how a sign-in goes. */
-const POLL = 2_000;
+type Props = {
+  thread: ThreadId;
+  section: SectionName;
+  simple: boolean | undefined;
+  node: NodeSettings;
+};
 
-/** Sends one change and then reads the settings again; the refusal, if any. */
-type Act = (method: "POST" | "DELETE", path: string, body?: unknown) => Promise<string | undefined>;
-
-export function Settings({ thread }: { thread: ThreadId }) {
-  const [data, setData] = useState<Data>();
-  const [failed, setFailed] = useState(false);
-  const pending = useRef<ReturnType<typeof loadSettings> | null>(null);
-
-  const reload = useCallback(async (signal?: AbortSignal) => {
-    // Changes in different rows can finish their reads in reverse order.
-    const request = loadSettings(signal);
-    pending.current = request;
-    try {
-      const loaded = await request;
-      if (pending.current !== request || signal?.aborted) return;
-      if (loaded) setData(loaded);
-      setFailed(false);
-    } catch {
-      if (pending.current === request && !signal?.aborted) setFailed(true);
-    } finally {
-      if (pending.current === request) pending.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void reload(controller.signal);
-    return () => controller.abort();
-  }, [reload]);
-
-  const polling = signingIn(data);
-  useEffect(() => {
-    if (!polling) return;
-    const timer = setInterval(() => {
-      // A slow connection must not let each poll supersede the previous one.
-      if (!pending.current) void reload();
-    }, POLL);
-    return () => clearInterval(timer);
-  }, [polling, reload]);
-
-  const act: Act = useCallback(
-    async (method, path, body) => {
-      const error = await change(method, path, body);
-      await reload();
-      return error;
-    },
-    [reload],
-  );
-
+export function Settings({ thread, section, simple, node }: Props) {
+  const { t } = useLanguage();
+  const links = [
+    { view: "settings", label: t.profile },
+    { view: "connections", label: t.connections },
+    { view: "administration", label: t.administration },
+  ] as const;
   return (
     <div className="flex h-dvh flex-col">
       <header className="shrink-0 border-b pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex h-12 max-w-3xl items-center gap-1 px-4">
-          <PlaceLink place={{ view: "thread", id: thread }} className={ICON_LINK} aria-label="Retour à la conversation">
+          <PlaceLink place={{ view: "thread", id: thread }} className={ICON_LINK} aria-label={t.back}>
             <ArrowLeft />
           </PlaceLink>
-          <h1 className="font-semibold">Réglages</h1>
+          <h1 className="font-semibold">{t.settings}</h1>
         </div>
+        <nav aria-label={t.settings} className="mx-auto flex max-w-3xl gap-1 px-2 pb-2 md:px-4">
+          {links.map(({ view, label }) => (
+            <PlaceLink
+              key={view}
+              place={{ view }}
+              aria-current={section === view ? "page" : undefined}
+              className="inline-flex min-h-11 flex-1 items-center justify-center rounded-md px-1 text-center text-xs font-medium wrap-anywhere outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground sm:text-sm md:min-h-9"
+            >
+              {label}
+            </PlaceLink>
+          ))}
+        </nav>
       </header>
-      <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-4">
-          {failed && <p role="alert">Impossible de charger les réglages.</p>}
-          {!failed && !data && <p role="status">Chargement…</p>}
-          {data && (
-            <>
-              <Accounts data={data} act={act} />
-              <Schedules schedules={data.schedules} act={act} />
-              <Password password={data.password} act={act} />
-            </>
-          )}
+      <main key={section} className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          {section === "settings" && <Preferences />}
+          {section === "connections" && <Connections />}
+          <NodeSections section={section} simple={simple} node={node} />
         </div>
       </main>
     </div>
+  );
+}
+
+function Preferences() {
+  const { t, choice, choose, temporary } = useLanguage();
+  return (
+    <Section title={t.preferences}>
+      <label className="flex flex-col gap-1 text-sm">
+        {t.language}
+        <Select value={choice} onChange={(event) => choose(preference(event.target.value))} aria-describedby="language-scope">
+          <option value="auto">{t.automatic}</option>
+          <option value="fr" lang="fr">Français</option>
+          <option value="en" lang="en">English</option>
+        </Select>
+      </label>
+      <p id="language-scope" className="text-sm text-muted-foreground">{t.languageScope}</p>
+      {temporary && <p role="status" className="text-sm">{t.temporary}</p>}
+    </Section>
+  );
+}
+
+// The node authorizes these operations. The display mode is not a permission.
+function NodeSections({ section, simple, node: { data, failed, busy, act } }: Omit<Props, "thread">) {
+  const { t } = useLanguage();
+  if (!data) return failed ? <p role="alert">{t.loadFailed}</p> : <p role="status">{t.loading}</p>;
+  return (
+    <>
+      {failed && <p role="alert">{t.loadFailed}</p>}
+      {section === "settings" && <Schedules schedules={data.schedules} act={act} busy={busy} />}
+      {section === "connections" && <Accounts data={data} act={act} busy={busy} />}
+      {section === "administration" && (
+        <>
+          <Section title={t.system}>
+            {simple !== undefined && (
+              <div className="flex items-center gap-2 text-sm">
+                {t.nodeMode}
+                <Badge variant="secondary">{simple ? t.simple : t.developer}</Badge>
+              </div>
+            )}
+            <p className="text-sm text-muted-foreground">{t.nodeScope}</p>
+          </Section>
+          <Password password={data.password} act={act} busy={busy.has("password")} />
+        </>
+      )}
+    </>
   );
 }
 
@@ -116,6 +130,7 @@ function Problem({ text }: { text: string | undefined }) {
 
 /** A button that asks before it does something that cannot be undone. */
 function Confirmed({ label, question, confirm, run }: { label: string; question: string; confirm: string; run: () => void }) {
+  const { t } = useLanguage();
   const [asking, setAsking] = useState(false);
   if (!asking) {
     return (
@@ -131,76 +146,80 @@ function Confirmed({ label, question, confirm, run }: { label: string; question:
         {confirm}
       </Button>
       <Button variant="ghost" size="small" onClick={() => setAsking(false)}>
-        Annuler
+        {t.cancel}
       </Button>
     </div>
   );
 }
 
-function Accounts({ data, act }: { data: Data; act: Act }) {
+function Accounts({ data, act, busy }: { data: Data; act: Act; busy: ReadonlySet<string> }) {
+  const { t } = useLanguage();
   return (
-    <Section title="Comptes des abonnements">
+    <Section title={t.accounts}>
       {data.accounts_error && <p role="alert">{data.accounts_error}</p>}
       {data.restart_needed && (
         <p role="status" className="text-sm">
-          Redémarre Fronde pour que les changements de comptes s'appliquent aux conversations.
+          {t.restartAccounts}
         </p>
       )}
       <ul className="divide-y">
         {data.accounts.map((account) => (
-          <AccountRow key={account.name} account={account} act={act} />
+          <li key={account.name} className="py-3 wrap-anywhere" aria-label={account.name}>
+            <AccountRow account={account} act={act} busy={busy.has(`accounts/${account.name}`)} />
+          </li>
         ))}
       </ul>
-      <AddAccount act={act} />
+      <AddAccount act={act} busy={busy.has("accounts")} />
     </Section>
   );
 }
 
-function AccountRow({ account, act }: { account: Account; act: Act }) {
+function AccountRow({ account, act, busy }: { account: Account; act: Act; busy: boolean }) {
+  const { t, language } = useLanguage();
   const [problem, setProblem] = useState<string>();
   const [tokenForm, setTokenForm] = useState(false);
   const { name, method, sign_in } = account;
   const path = `accounts/${name}`;
   const running = sign_in?.state === "starting" || sign_in?.state === "waiting";
-  const usage = usageLine(account.windows, Date.now());
+  const usage = usageLine(account.windows, Date.now(), language);
   const run = async (method: "POST" | "DELETE", target: string, body?: unknown) => {
     setProblem(await act(method, target, body));
   };
   return (
-    <li className="flex flex-col gap-2 py-3" aria-label={name}>
+    <fieldset disabled={busy} className="flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="wrap-break-word font-medium">{name}</h3>
         <Badge variant="secondary">{providerName(account.provider)}</Badge>
-        {account.default && <Badge variant="outline">par défaut</Badge>}
+        {account.default && <Badge variant="outline">{t.defaultAccount}</Badge>}
         <Badge variant={account.signed_in ? "default" : "destructive"}>
-          {account.signed_in ? "connecté" : "non connecté"}
+          {account.signed_in ? t.signedIn : t.signedOut}
         </Badge>
       </div>
       {usage && <p className="text-sm text-muted-foreground">{usage}</p>}
-      {method === "file" && <p className="text-sm text-muted-foreground">Jeton lu dans un fichier.</p>}
-      {method === "env" && <p className="text-sm text-muted-foreground">Jeton lu dans une variable d'environnement.</p>}
+      {method === "file" && <p className="text-sm text-muted-foreground">{t.tokenFile}</p>}
+      {method === "env" && <p className="text-sm text-muted-foreground">{t.tokenEnv}</p>}
       <div className="flex flex-wrap gap-2">
         {(method === "device" || method === "paste") && !running && (
           <Button size="small" onClick={() => void run("POST", `${path}/sign-in`)}>
-            Se connecter
+            {t.signIn}
           </Button>
         )}
         {method === "token" && !tokenForm && (
           <Button size="small" onClick={() => setTokenForm(true)}>
-            Se connecter
+            {t.signIn}
           </Button>
         )}
         <Confirmed
-          label="Retirer"
-          question={`Retirer le compte « ${name} » et effacer sa connexion ?`}
-          confirm="Retirer le compte"
+          label={t.remove}
+          question={t.removeAccountQuestion(name)}
+          confirm={t.removeAccount}
           run={() => void run("DELETE", path)}
         />
       </div>
       {tokenForm && (
         <TokenForm
           target={`${path}/token`}
-          label="Jeton affiché par « claude setup-token »"
+          label={t.claudeToken}
           act={act}
           done={() => setTokenForm(false)}
         />
@@ -208,16 +227,17 @@ function AccountRow({ account, act }: { account: Account; act: Act }) {
       {method === "opencode" && <ModelProviders path={path} account={account} act={act} />}
       {sign_in && <SignInPanel path={path} account={account} act={act} />}
       <Problem text={problem} />
-    </li>
+    </fieldset>
   );
 }
 
 function ModelProviders({ path, account, act }: { path: string; account: Account; act: Act }) {
+  const { t } = useLanguage();
   const providers = account.model_providers ?? [];
   const running = account.sign_in?.state === "starting" || account.sign_in?.state === "waiting";
   return (
     <div className="flex flex-col gap-2">
-      {providers.length === 0 && <p className="text-sm">Aucun fournisseur de modèles.</p>}
+      {providers.length === 0 && <p className="text-sm">{t.noModelProviders}</p>}
       {providers.length > 0 && (
         <ul className="flex flex-col gap-2">
           {providers.map((provider) => (
@@ -232,6 +252,7 @@ function ModelProviders({ path, account, act }: { path: string; account: Account
 }
 
 function AccountModel({ path, model, act }: { path: string; model: string; act: Act }) {
+  const { t } = useLanguage();
   const [value, setValue] = useState(model);
   const [problem, setProblem] = useState<string>();
   const submit = async (event: FormEvent) => {
@@ -241,12 +262,12 @@ function AccountModel({ path, model, act }: { path: string; model: string; act: 
   return (
     <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-2">
       <label className="flex flex-col gap-1 text-sm">
-        Modèle par défaut (fournisseur/modèle)
+        {t.defaultModel}
         <Input value={value} autoCapitalize="none" placeholder="openrouter/anthropic/claude-sonnet-4.5" onChange={(event) => setValue(event.target.value)} />
       </label>
-      <p className="text-sm text-muted-foreground">Vide : OpenCode choisit.</p>
+      <p className="text-sm text-muted-foreground">{t.modelHint}</p>
       <Button type="submit" variant="outline" size="small" className="w-fit" disabled={value.trim() === model}>
-        Enregistrer le modèle
+        {t.saveModel}
       </Button>
       <Problem text={problem} />
     </form>
@@ -254,6 +275,7 @@ function AccountModel({ path, model, act }: { path: string; model: string; act: 
 }
 
 function ModelProviderRow({ path, provider, running, act }: { path: string; provider: ModelProvider; running: boolean; act: Act }) {
+  const { t } = useLanguage();
   const [keyForm, setKeyForm] = useState(false);
   const [problem, setProblem] = useState<string>();
   const name = modelProviderName(provider);
@@ -263,22 +285,22 @@ function ModelProviderRow({ path, provider, running, act }: { path: string; prov
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="wrap-break-word">{name}</span>
         <Badge variant={provider.connected ? "default" : "destructive"}>
-          {provider.connected ? "connecté" : "non connecté"}
+          {provider.connected ? t.signedIn : t.signedOut}
         </Badge>
-        {provider.method === "file" && <span className="text-muted-foreground">Clé lue dans un fichier.</span>}
-        {provider.method === "env" && <span className="text-muted-foreground">Clé lue dans une variable d'environnement.</span>}
+        {provider.method === "file" && <span className="text-muted-foreground">{t.keyFile}</span>}
+        {provider.method === "env" && <span className="text-muted-foreground">{t.keyEnv}</span>}
         {provider.method === "device" && !running && (
           <Button variant="outline" size="small" onClick={() => void act("POST", `${target}/sign-in`).then(setProblem)}>
-            {provider.connected ? "Se reconnecter" : "Se connecter"}
+            {provider.connected ? t.reconnect : t.signIn}
           </Button>
         )}
         {provider.method === "token" && !keyForm && (
           <Button variant="outline" size="small" onClick={() => setKeyForm(true)}>
-            Changer la clé
+            {t.changeKey}
           </Button>
         )}
       </div>
-      {keyForm && <TokenForm target={`${target}/key`} label={`Clé d'API ${name}`} act={act} done={() => setKeyForm(false)} />}
+      {keyForm && <TokenForm target={`${target}/key`} label={t.providerKey(name)} act={act} done={() => setKeyForm(false)} />}
       <Problem text={problem} />
     </li>
   );
@@ -288,6 +310,7 @@ function ModelProviderRow({ path, provider, running, act }: { path: string; prov
 const OTHER = "other";
 
 function ConnectModelProvider({ path, running, act }: { path: string; running: boolean; act: Act }) {
+  const { t, language } = useLanguage();
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState("0");
   const [other, setOther] = useState("");
@@ -295,17 +318,22 @@ function ConnectModelProvider({ path, running, act }: { path: string; running: b
   const [problem, setProblem] = useState<string>();
   if (!open) {
     return (
-      <Button variant="outline" size="small" className="w-fit" onClick={() => setOpen(true)}>
-        Ajouter un fournisseur de modèles
+      <Button variant="outline" size="small" className="h-auto min-h-11 w-fit max-w-full whitespace-normal md:min-h-8" onClick={() => setOpen(true)}>
+        {t.addModelProvider}
       </Button>
     );
   }
+  // A key typed for one provider must never follow the choice of another.
+  const forgetKey = () => {
+    setKey("");
+    setProblem(undefined);
+  };
   const connection = choice === OTHER ? undefined : CONNECTIONS[Number(choice)];
   const device = connection?.method === "device";
   const id = connection?.id ?? other;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const invalid = modelProviderProblem(id);
+    const invalid = modelProviderProblem(id, language);
     if (invalid) {
       setProblem(invalid);
       return;
@@ -325,38 +353,38 @@ function ConnectModelProvider({ path, running, act }: { path: string; running: b
   return (
     <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-2 rounded-lg border p-3">
       <label className="flex flex-col gap-1 text-sm">
-        Fournisseur de modèles
-        <Select value={choice} onChange={(event) => setChoice(event.target.value)}>
+        {t.modelProvider}
+        <Select value={choice} onChange={(event) => { forgetKey(); setChoice(event.target.value); }}>
           {CONNECTIONS.map(({ name, method }, index) => (
             <option key={`${method}-${name}`} value={String(index)}>
-              {name} ({method === "device" ? "connexion" : "clé d'API"})
+              {name} ({method === "device" ? t.connectionMethod : t.keyMethod})
             </option>
           ))}
-          <option value={OTHER}>Autre (clé d'API)</option>
+          <option value={OTHER}>{t.otherProvider}</option>
         </Select>
       </label>
       {choice === OTHER && (
         <label className="flex flex-col gap-1 text-sm">
-          Identifiant OpenCode
-          <Input value={other} autoCapitalize="none" onChange={(event) => setOther(event.target.value)} />
+          {t.openCodeId}
+          <Input value={other} autoCapitalize="none" onChange={(event) => { forgetKey(); setOther(event.target.value); }} />
         </label>
       )}
       {connection?.id === "anthropic" && (
         <p className="text-sm text-muted-foreground">
-          Une clé de la console Anthropic. Un abonnement Claude va dans un compte Claude.
+          {t.anthropicHint}
         </p>
       )}
       {!device && (
         <label className="flex flex-col gap-1 text-sm">
-          Clé d'API
+          {t.apiKey}
           <Input type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} />
         </label>
       )}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button type="submit" size="small" disabled={device ? running : key.trim() === ""}>
-          {device ? "Se connecter" : "Enregistrer"}
+          {device ? t.signIn : t.save}
         </Button>
-        <Button variant="ghost" size="small" onClick={() => setOpen(false)}>Annuler</Button>
+        <Button variant="ghost" size="small" onClick={() => { forgetKey(); setOpen(false); }}>{t.cancel}</Button>
       </div>
       <Problem text={problem} />
     </form>
@@ -364,6 +392,7 @@ function ConnectModelProvider({ path, running, act }: { path: string; running: b
 }
 
 function TokenForm({ target, label, act, done }: { target: string; label: string; act: Act; done: () => void }) {
+  const { t } = useLanguage();
   const [token, setToken] = useState("");
   const [problem, setProblem] = useState<string>();
   const submit = async (event: FormEvent) => {
@@ -381,9 +410,9 @@ function TokenForm({ target, label, act, done }: { target: string; label: string
         {label}
         <Input type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} />
       </label>
-      <div className="flex gap-2">
-        <Button type="submit" size="small" disabled={token.trim() === ""}>Enregistrer</Button>
-        <Button variant="ghost" size="small" onClick={done}>Annuler</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" size="small" disabled={token.trim() === ""}>{t.save}</Button>
+        <Button variant="ghost" size="small" onClick={done}>{t.cancel}</Button>
       </div>
       <Problem text={problem} />
     </form>
@@ -391,11 +420,12 @@ function TokenForm({ target, label, act, done }: { target: string; label: string
 }
 
 function SignInPanel({ path, account, act }: { path: string; account: Account; act: Act }) {
+  const { t } = useLanguage();
   const [pasted, setPasted] = useState("");
   const [problem, setProblem] = useState<string>();
   const signIn = account.sign_in!;
   if (signIn.state === "done") {
-    return <p role="status" className="text-sm">Connexion réussie.</p>;
+    return <p role="status" className="text-sm">{t.success}</p>;
   }
   if (signIn.state === "failed") {
     return <p role="alert" className="text-sm text-destructive">{signIn.message}</p>;
@@ -409,50 +439,51 @@ function SignInPanel({ path, account, act }: { path: string; account: Account; a
   return (
     <div className="flex flex-col gap-2 rounded-lg border p-3 text-sm">
       {signIn.state === "starting" && (
-        <p role="status" className="flex items-center gap-2"><Spinner /> Connexion en cours…</p>
+        <p role="status" className="flex items-center gap-2"><Spinner /> {t.signingIn}</p>
       )}
       {signIn.url && (
         <a href={signIn.url} target="_blank" rel="noreferrer noopener" className={buttonClass({ size: "small", className: "w-fit" })}>
-          Ouvrir la page de connexion
+          {t.openSignIn}
         </a>
       )}
       {signIn.code && (
         <p>
-          Saisis ce code, valable 15 minutes : <strong className="font-mono select-all">{signIn.code}</strong>
+          {t.enterCode} <strong className="font-mono select-all">{signIn.code}</strong>
         </p>
       )}
       {signIn.paste && signIn.url && (
         <form onSubmit={(event) => void send(event)} className="flex flex-col gap-2">
           <label className="flex flex-col gap-1">
-            Code d'autorisation
+            {t.authorizationCode}
             <Input type="password" autoComplete="off" value={pasted} onChange={(event) => setPasted(event.target.value)} />
           </label>
-          <Button type="submit" size="small" className="w-fit" disabled={pasted.trim() === ""}>Envoyer</Button>
+          <Button type="submit" size="small" className="w-fit" disabled={pasted.trim() === ""}>{t.send}</Button>
         </form>
       )}
       <Button variant="ghost" size="small" className="w-fit" onClick={() => void act("DELETE", `${path}/sign-in`)}>
-        Annuler la connexion
+        {t.cancelSignIn}
       </Button>
       <Problem text={problem} />
     </div>
   );
 }
 
-function AddAccount({ act }: { act: Act }) {
+function AddAccount({ act, busy }: { act: Act; busy: boolean }) {
+  const { t, language } = useLanguage();
   const [open, setOpen] = useState(false);
   const [provider, setProvider] = useState(PROVIDERS[0]!.id);
   const [name, setName] = useState("");
   const [problem, setProblem] = useState<string>();
   if (!open) {
     return (
-      <Button variant="outline" size="small" className="w-fit" onClick={() => setOpen(true)}>
-        Ajouter un compte
+      <Button variant="outline" size="small" className="w-fit" disabled={busy} onClick={() => setOpen(true)}>
+        {t.addAccount}
       </Button>
     );
   }
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const invalid = accountNameProblem(name);
+    const invalid = accountNameProblem(name, language);
     if (invalid) {
       setProblem(invalid);
       return;
@@ -465,43 +496,42 @@ function AddAccount({ act }: { act: Act }) {
     }
   };
   return (
-    <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-2">
-      <label className="flex flex-col gap-1 text-sm">
-        Fournisseur
-        <Select value={provider} onChange={(event) => setProvider(event.target.value)}>
-          {PROVIDERS.map(({ id, name }) => (
-            <option key={id} value={id}>{name}</option>
-          ))}
-        </Select>
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        Nom du compte
-        <Input value={name} autoCapitalize="none" onChange={(event) => setName(event.target.value)} />
-      </label>
-      <div className="flex gap-2">
-        <Button type="submit" size="small">Ajouter</Button>
-        <Button variant="ghost" size="small" onClick={() => setOpen(false)}>Annuler</Button>
-      </div>
-      <Problem text={problem} />
+    <form onSubmit={(event) => void submit(event)}>
+      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-2">
+        <label className="flex flex-col gap-1 text-sm">
+          {t.provider}
+          <Select value={provider} onChange={(event) => setProvider(event.target.value)}>
+            {PROVIDERS.map(({ id, name }) => (
+              <option key={id} value={id}>{name}</option>
+            ))}
+          </Select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          {t.accountName}
+          <Input value={name} autoCapitalize="none" onChange={(event) => setName(event.target.value)} />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" size="small">{t.add}</Button>
+          <Button variant="ghost" size="small" onClick={() => setOpen(false)}>{t.cancel}</Button>
+        </div>
+        <Problem text={problem} />
+      </fieldset>
     </form>
   );
 }
 
-const when = (iso: string) =>
-  new Intl.DateTimeFormat("fr", { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
-
-function Schedules({ schedules, act }: { schedules: Schedule[]; act: Act }) {
+function Schedules({ schedules, act, busy }: { schedules: Schedule[]; act: Act; busy: ReadonlySet<string> }) {
+  const { t } = useLanguage();
   return (
-    <Section title="Tâches planifiées">
+    <Section title={t.schedules}>
       <p className="text-sm text-muted-foreground">
-        Pour en créer une, demande-la dans la conversation : Fronde propose la règle et tu
-        l'approuves sur sa carte.
+        {t.scheduleHint}
       </p>
-      {schedules.length === 0 && <p>Aucune tâche planifiée.</p>}
+      {schedules.length === 0 && <p>{t.noSchedules}</p>}
       {schedules.length > 0 && (
         <ul className="divide-y">
           {schedules.map((schedule) => (
-            <ScheduleRow key={schedule.id} schedule={schedule} act={act} />
+            <ScheduleRow key={schedule.id} schedule={schedule} act={act} busy={busy.has(`schedules/${schedule.id}`)} />
           ))}
         </ul>
       )}
@@ -509,44 +539,40 @@ function Schedules({ schedules, act }: { schedules: Schedule[]; act: Act }) {
   );
 }
 
-function ScheduleRow({ schedule, act }: { schedule: Schedule; act: Act }) {
+function ScheduleRow({ schedule, act, busy }: { schedule: Schedule; act: Act; busy: boolean }) {
+  const { t, language } = useLanguage();
   const [problem, setProblem] = useState<string>();
-  const [busy, setBusy] = useState(false);
   const { title, enabled } = schedule;
   const run = async (method: "POST" | "DELETE", body?: unknown) => {
-    setBusy(true);
     setProblem(undefined);
     setProblem(await act(method, `schedules/${schedule.id}`, body));
-    setBusy(false);
   };
   return (
     <li aria-label={title} className="flex flex-col gap-2 py-3 wrap-anywhere">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-medium">{title}</h3>
-        {!enabled && <Badge variant="secondary">En pause</Badge>}
+        {!enabled && <Badge variant="secondary">{t.paused}</Badge>}
       </div>
       <p className="text-sm text-muted-foreground">
         {schedule.rule} · {providerName(schedule.provider)}
         {schedule.account !== null && ` (${schedule.account})`}
       </p>
       <p className="text-sm text-muted-foreground">
-        {schedule.next_run !== null && `Prochaine exécution : ${when(schedule.next_run)} · `}
-        Dernière exécution : {schedule.last_run === null ? "jamais" : when(schedule.last_run)}
+        {schedule.next_run !== null && `${t.nextRun(dateTime(schedule.next_run, language))} · `}
+        {t.lastRun(schedule.last_run === null ? t.never : dateTime(schedule.last_run, language))}
       </p>
       <fieldset disabled={busy} className="flex min-w-0 flex-wrap gap-2">
         <Confirmed
           key={enabled ? "pause" : "resume"}
-          label={enabled ? "Mettre en pause" : "Reprendre"}
-          question={enabled
-            ? `Mettre « ${title} » en pause ? Les exécutions en cours continuent.`
-            : `Reprendre « ${title} » à la prochaine échéance, sans rattrapage ?`}
-          confirm={enabled ? "Confirmer la pause" : "Confirmer la reprise"}
+          label={enabled ? t.pause : t.resume}
+          question={enabled ? t.pauseQuestion(title) : t.resumeQuestion(title)}
+          confirm={enabled ? t.confirmPause : t.confirmResume}
           run={() => void run("POST", { enabled: !enabled })}
         />
         <Confirmed
-          label="Supprimer"
-          question={`Supprimer « ${title} » ?`}
-          confirm="Supprimer la tâche"
+          label={t.delete}
+          question={t.deleteQuestion(title)}
+          confirm={t.deleteSchedule}
           run={() => void run("DELETE")}
         />
       </fieldset>
@@ -555,7 +581,8 @@ function ScheduleRow({ schedule, act }: { schedule: Schedule; act: Act }) {
   );
 }
 
-function Password({ password, act }: { password: Data["password"]; act: Act }) {
+function Password({ password, act, busy }: { password: Data["password"]; act: Act; busy: boolean }) {
+  const { t, language } = useLanguage();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
@@ -564,7 +591,7 @@ function Password({ password, act }: { password: Data["password"]; act: Act }) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setChanged(false);
-    const error = passwordProblem(next, again) ?? (await act("POST", "password", { current, new: next, again }));
+    const error = passwordProblem(next, again, language) ?? (await act("POST", "password", { current, new: next, again }));
     setProblem(error);
     if (error) return;
     setCurrent("");
@@ -573,25 +600,27 @@ function Password({ password, act }: { password: Data["password"]; act: Act }) {
     setChanged(true);
   };
   return (
-    <Section title="Mot de passe de l'interface">
+    <Section title={t.webPassword}>
       {!password.change && <p className="text-sm">{password.reason}</p>}
       {password.change && (
-        <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-2">
-          <label className="flex flex-col gap-1 text-sm">
-            Mot de passe actuel
-            <Input type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            Nouveau mot de passe
-            <Input type="password" autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            Nouveau mot de passe, encore une fois
-            <Input type="password" autoComplete="new-password" value={again} onChange={(event) => setAgain(event.target.value)} />
-          </label>
-          <Button type="submit" size="small" className="w-fit">Changer le mot de passe</Button>
-          <Problem text={problem} />
-          {changed && <p role="status" className="text-sm">Mot de passe changé. Tes autres navigateurs sont déconnectés.</p>}
+        <form onSubmit={(event) => void submit(event)}>
+          <fieldset disabled={busy} className="flex min-w-0 flex-col gap-2">
+            <label className="flex flex-col gap-1 text-sm">
+              {t.currentPassword}
+              <Input type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              {t.newPassword}
+              <Input type="password" autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              {t.repeatPassword}
+              <Input type="password" autoComplete="new-password" value={again} onChange={(event) => setAgain(event.target.value)} />
+            </label>
+            <Button type="submit" size="small" className="w-fit">{t.changePassword}</Button>
+            <Problem text={problem} />
+            {changed && <p role="status" className="text-sm">{t.passwordChanged}</p>}
+          </fieldset>
         </form>
       )}
     </Section>

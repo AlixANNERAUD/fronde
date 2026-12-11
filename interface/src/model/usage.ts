@@ -2,6 +2,8 @@
 // panel says of each window. The levels and the pause line are those of
 // `fronde_protocol::usage`. Times are in milliseconds.
 
+import type { Language } from "./language";
+import { messages } from "./messages";
 import type { AccountActivity, AccountUsage, Window, WindowKind } from "../protocol/generated";
 
 /** The latest quota readings and live counts from the server. */
@@ -15,12 +17,13 @@ export type Usage = {
 };
 
 /** A window's short name: « 5 h », « semaine ». */
-export function windowLabel(kind: WindowKind): string {
+export function windowLabel(kind: WindowKind, language: Language = "fr"): string {
+  const t = messages[language];
   if (kind === "session") return "5 h";
-  if (kind === "weekly") return "semaine";
-  if (kind === "extra") return "usage payant";
+  if (kind === "weekly") return t.weekly;
+  if (kind === "extra") return t.extra;
   const name = kind.slice(kind.indexOf(":") + 1);
-  return kind.startsWith("weekly_model:") ? `semaine ${name}` : name;
+  return kind.startsWith("weekly_model:") ? `${t.weekly} ${name}` : name;
 }
 
 /** How full a window is, from the least to the most worrying. */

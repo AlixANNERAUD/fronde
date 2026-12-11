@@ -12,7 +12,8 @@ export type Place =
   /** A chat whose first message makes a thread. */
   | { view: "new" }
   | { view: "connections" }
-  | { view: "settings" };
+  | { view: "settings" }
+  | { view: "administration" };
 
 export type Page = Place | { view: "sign_in"; error: string };
 
@@ -23,7 +24,11 @@ export function pageOf(path: string, search = ""): Page {
   if (path === "/threads") return { view: "list" };
   if (path === "/new") return { view: "new" };
   if (path === "/connections") return { view: "connections" };
-  if (path === "/settings") return { view: "settings" };
+  if (path === "/settings") {
+    return new URLSearchParams(search).get("section") === "administration"
+      ? { view: "administration" }
+      : { view: "settings" };
+  }
   const thread = /^\/t\/(\d+)$/.exec(path);
   return { view: "thread", id: thread ? Number(thread[1]) : MAIN_THREAD };
 }
@@ -33,6 +38,7 @@ export function hrefOf(place: Place): string {
   if (place.view === "new") return "/new";
   if (place.view === "connections") return "/connections";
   if (place.view === "settings") return "/settings";
+  if (place.view === "administration") return "/settings?section=administration";
   return place.id === MAIN_THREAD ? "/" : `/t/${place.id}`;
 }
 

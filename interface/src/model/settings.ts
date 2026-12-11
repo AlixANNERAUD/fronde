@@ -2,6 +2,8 @@
 // requests that change it, and the checks the page makes before sending.
 
 import type { WindowKind } from "../protocol/generated";
+import type { Language } from "./language";
+import { messages } from "./messages";
 import { windowLabel } from "./usage";
 
 export type SignIn = {
@@ -94,9 +96,9 @@ export function modelProviderName({ id, method }: Pick<ModelProvider, "id" | "me
   return (same ?? known[0])?.name ?? id;
 }
 
-export function modelProviderProblem(id: string): string | undefined {
+export function modelProviderProblem(id: string, language: Language = "fr"): string | undefined {
   if (/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)) return undefined;
-  return "L'identifiant est celui d'OpenCode, en minuscules, comme togetherai.";
+  return messages[language].invalidProvider;
 }
 
 export function providerName(id: string): string {
@@ -113,29 +115,29 @@ export function signingIn(settings: Settings | undefined): boolean {
 }
 
 /** « 5 h 42 % · semaine 18 % »; a window whose reset has passed has no known use. */
-export function usageLine(windows: AccountWindow[], now: number): string | undefined {
+export function usageLine(windows: AccountWindow[], now: number, language: Language = "fr"): string | undefined {
   if (windows.length === 0) return undefined;
   return windows
     .map(({ kind, used, resets_at }) => {
       const reset = resets_at !== null && Date.parse(resets_at) <= now;
-      return `${windowLabel(kind)} ${used === null || reset ? "?" : `${used} %`}`;
+      return `${windowLabel(kind, language)} ${used === null || reset ? "?" : messages[language].percentage(used)}`;
     })
     .join(" · ");
 }
 
-export function accountNameProblem(name: string): string | undefined {
+export function accountNameProblem(name: string, language: Language = "fr"): string | undefined {
   if (/^[a-z][a-z0-9_]{0,63}$/.test(name)) return undefined;
-  return "Le nom commence par une lettre minuscule, puis a des lettres, des chiffres ou des _.";
+  return messages[language].invalidName;
 }
 
 /** The server's shortest password (`SHORT_PASSWORD`). */
 export const MIN_PASSWORD = 12;
 
-export function passwordProblem(next: string, again: string): string | undefined {
+export function passwordProblem(next: string, again: string, language: Language = "fr"): string | undefined {
   if ([...next].length < MIN_PASSWORD) {
-    return `Le nouveau mot de passe doit avoir au moins ${MIN_PASSWORD} caractères.`;
+    return messages[language].shortPassword(MIN_PASSWORD);
   }
-  if (next !== again) return "Les deux nouveaux mots de passe sont différents.";
+  if (next !== again) return messages[language].differentPasswords;
   return undefined;
 }
 
@@ -150,7 +152,7 @@ const ROOT = "/auth/settings";
 
 export async function loadSettings(signal?: AbortSignal): Promise<Settings | undefined> {
   const response = await fetch(ROOT, signal ? { signal } : {});
-  if (signedOut(response)) return undefined;
+  if (signal?.aborted || signedOut(response)) return undefined;
   if (!response.ok) throw new Error("Cannot load the settings");
   return (await response.json()) as Settings;
 }
@@ -160,16 +162,19 @@ export async function change(
   method: "POST" | "DELETE",
   path: string,
   body?: unknown,
+  language: Language = "fr",
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
-  const failed = "Impossible pour le moment ; réessaie.";
+  const failed = messages[language].changeFailed;
   try {
     const response = await fetch(`${ROOT}/${path}`, {
       method,
+      ...(signal ? { signal } : {}),
       ...(body === undefined
         ? {}
         : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     });
-    if (signedOut(response) || response.ok) return undefined;
+    if (signal?.aborted || signedOut(response) || response.ok) return undefined;
     const answer = (await response.json().catch(() => ({}))) as { error?: string };
     return answer.error ?? failed;
   } catch {

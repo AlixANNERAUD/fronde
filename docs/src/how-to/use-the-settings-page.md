@@ -1,13 +1,36 @@
 # Change settings in the chat
 
-The gear (*Réglages*) in the chat's header opens `/settings`. The page covers the everyday
-settings, so you do not need the command line or `fronde.toml` for them. It needs the same sign-in
-as the chat.
+The gear (*Réglages* or *Settings*) in the chat opens `/settings`. The three sections need
+the same sign-in as the chat. Each node serves one owner. These sections group controls by
+purpose, not by permission.
+
+- **My profile** (*Mon profil*, `/settings`): choose the interface language or manage your
+  [scheduled tasks](#scheduled-tasks).
+- **My connections** (*Mes connexions*, `/connections`): see service origins and credential
+  lifetimes, open [Browsers](connect-a-service-in-the-browser.md), [pair machines](pair-two-machines.md)
+  and manage [subscription accounts](#accounts). The key in the chat opens this section directly.
+- **Administration** (`/settings?section=administration`): check the node's display mode and
+  [change the web password](#password) when the node permits it. The owner sets the mode and
+  [data directory](../reference/data-directory.md) in the node's configuration.
+
+## Interface language
+
+Under *My profile*, choose *Automatic*, *Français* or *English*. Automatic uses the first
+supported language in the browser's list, or French if neither is listed. There is no restart.
+
+This choice applies to the sign-in page, settings, connections and their links in the chat.
+The rest of the chat, the node's messages and the wording of schedule rules can still be in
+French. The choice does not translate conversations.
+
+The browser stores only the language override for this origin (scheme, host and port). Another
+browser or a paired machine at another address has its own choice. Selecting *Automatic* removes
+the override. If the browser blocks storage, the change lasts until you reload the page.
 
 ## Accounts
 
-*Comptes des abonnements* lists each account of `fronde.toml`: its provider, whether it is
-the default, whether it is signed in, and the last usage reading of its subscription windows.
+In *Mes connexions*, *Comptes des abonnements* lists each account of `fronde.toml`: its provider,
+whether it is the default, whether it is signed in, and the last usage reading of its subscription
+windows.
 
 ### Add an account
 
@@ -59,7 +82,7 @@ first.
 
 ## Scheduled tasks
 
-*Tâches planifiées* lists each task with its rule, provider, next run and last run.
+In *Mon profil*, *Tâches planifiées* lists each task with its rule, provider, next run and last run.
 
 - Select *Mettre en pause* and confirm to stop future runs. The task shows *En pause*
   instead of a next run, even after a restart.
@@ -74,9 +97,9 @@ The page does not create tasks. Ask for them in the chat: see
 
 ## Password
 
-*Mot de passe de l'interface* changes the password of the sign-in page. Type the current one and
-the new one twice. The new password has at least 12 characters, and it differs from
-`server.token`.
+In *Administration*, *Mot de passe de l'interface* changes the password of the sign-in page.
+Type the current one and the new one twice. The new password has at least 12 characters, and it
+differs from `server.token`.
 
 Fronde writes it to the file that `[web] password` names. Every other browser is signed out at
 once; the one you use stays signed in. A password from an environment variable cannot be changed
