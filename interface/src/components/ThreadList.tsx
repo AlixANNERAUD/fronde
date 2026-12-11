@@ -25,12 +25,15 @@ import {
   X,
 } from "./icons";
 import { PlaceLink } from "./PlaceLink";
+import { ThreadSearch } from "./ThreadSearch";
 import { Badge, Button, buttonClass, Input, Spinner } from "./primitives";
 
 /** The id of thread `id`'s link in the list. */
 const linkId = (id: ThreadId) => `tl-${id}`;
 
 type Props = {
+  /** All threads the node listed, including those behind a fold. */
+  summaries: ThreadSummary[];
   /** The active threads. */
   rows: ListRow[];
   snoozed: ListRow[];
@@ -44,18 +47,20 @@ type Props = {
   onFold: (id: ThreadId, folded: boolean) => void;
 };
 
-export function ThreadList({ rows, snoozed, settled, archived, current, open, send, onFold }: Props) {
+export function ThreadList({ summaries, rows, snoozed, settled, archived, current, open, send, onFold }: Props) {
   const shared = { current, open, send, onFold };
   return (
-    <nav aria-label="Conversations" className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
+    <nav aria-label="Conversations" className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
       <PlaceLink place={{ view: "new" }} id="thread-new" className={buttonClass({ variant: "outline" })}>
         <Plus />
         Nouvelle
       </PlaceLink>
-      <Rows rows={rows} {...shared} />
-      <Folded title="En pause" rows={snoozed} {...shared} />
-      <Folded title="Réglés" rows={settled} {...shared} />
-      <Folded title="Archivées" rows={archived} {...shared} />
+      <ThreadSearch summaries={summaries} current={current}>
+        <Rows rows={rows} {...shared} />
+        <Folded title="En pause" rows={snoozed} {...shared} />
+        <Folded title="Réglés" rows={settled} {...shared} />
+        <Folded title="Archivées" rows={archived} {...shared} />
+      </ThreadSearch>
     </nav>
   );
 }

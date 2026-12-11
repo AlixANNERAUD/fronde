@@ -79,6 +79,7 @@ describe("the simple mode", () => {
     await receive(hello(1), SEVERAL, USAGE);
     expect(screen.getByRole("heading", { name: "Fronde" })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Conversations" })).toBeNull();
+    expect(screen.queryByRole("searchbox")).toBeNull();
     expect(screen.queryByRole("link", { name: "Conversations" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Nouvelle conversation" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Abonnement/ })).toBeNull();
@@ -134,11 +135,13 @@ describe("the simple mode", () => {
   it.each(["/threads", "/new"])("leads %s to the conversation after the hello", async (path) => {
     await open(path);
     expect(screen.queryByRole("heading", { name: "Conversations" })).toBeNull();
+    expect(screen.queryByRole("searchbox")).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
     const length = history.length;
     await receive(hello(1));
     expect(location.pathname).toBe("/");
     expect(history.length).toBe(length);
+    expect(screen.queryByRole("searchbox")).toBeNull();
     expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
   });
 

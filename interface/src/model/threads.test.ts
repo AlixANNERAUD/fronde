@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ThreadSummary } from "../protocol/generated";
 import { hello as helloMessage, summary, user } from "../test-messages";
-import { activity, archive, hello, indicator, rename, Threads, wakeTime } from "./threads";
+import { activity, archive, findThreads, hello, indicator, rename, Threads, wakeTime } from "./threads";
 
 const ids = (rows: ReturnType<Threads["rows"]>) => rows.map((row) => [row.summary.id, row.depth]);
 
@@ -39,6 +39,28 @@ describe("threads", () => {
     model.apply({ type: "threads", threads });
     return model;
   };
+
+  it("finds titles across folds and inherited sections without changing the order or the folds", () => {
+    const threads = listed(
+      summary(1, "Fronde", "09:00"),
+      summary(2, "Réglée", "08:00", { settled: true }),
+      summary(3, "Préparer le café", "10:00", { parent: 2 }),
+      summary(4, "Café à préparer", "07:00", { pinned: true }),
+      summary(5, "PREPARER LE CAFE", "12:00", { archived: true }),
+      summary(6, "Café", "11:00", { model: "preparer" }),
+    );
+    expect(findThreads(threads.list, "  caFé   prepar ")?.map(({ summary, section }) => [summary.id, section]))
+      .toEqual([[4, "active"], [5, "archived"], [3, "settled"]]);
+    expect(threads.list.map((thread) => thread.id)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(ids(threads.rows("settled"))).toEqual([[2, 0]]);
+  });
+
+  it("distinguishes no query from no match and treats punctuation literally", () => {
+    const list = [summary(1, "Version 1.0"), summary(2, "Version 110")];
+    expect(findThreads(list, "  ")).toBeUndefined();
+    expect(findThreads(list, "[.*")).toEqual([]);
+    expect(findThreads(list, "1.0")?.map(({ summary }) => summary.id)).toEqual([1]);
+  });
 
   it("shows the threads put aside in their own sections, the pinned ones first", () => {
     const threads = listed(

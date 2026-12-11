@@ -71,6 +71,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
 
   const list = (
     <ThreadList
+      summaries={threads.list}
       rows={rows}
       snoozed={snoozed}
       settled={settled}
