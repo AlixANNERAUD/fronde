@@ -328,7 +328,8 @@ pub enum ClientMsg {
     /// names the attempt, made by the page: a second `Create` with the same id (a retry after
     /// a lost reply) gets the thread the first one made, without sending `text` again.
     /// `provider` and `model` name what runs it, as [`ServerMsg::Threads`] lists them: without
-    /// `provider`, the node's default provider; without `model`, the agent's default model.
+    /// `provider`, the node's default provider; without `model`, the `model` of an OpenCode
+    /// account that names one, else the agent's default model.
     Create {
         client_id: String,
         text: String,
@@ -434,7 +435,8 @@ pub struct ThreadSummary {
     pub archived: bool,
     /// The provider whose agent runs it: [`ProviderChoice::id`].
     pub provider: String,
-    /// The model it was given, a [`ModelChoice::id`]; none for the agent's default.
+    /// The model it was given, a [`ModelChoice::id`]; none when it names none, and then an
+    /// OpenCode account's `model` applies at each start, else the agent's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }

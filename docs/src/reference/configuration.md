@@ -478,8 +478,9 @@ On other systems, the agent runs unconfined. On Windows, Fronde also sets `USERP
 
 Delete `[agent] builtin_tools` from existing configurations. The shell and file tools are always on.
 
-There is no setting for the model: each thread runs on the agent's default unless it was given
-one, which Fronde chooses through the session's config options (see
+`[agent]` has no setting for the model. A thread runs on the model it was given. A thread without
+one runs on its OpenCode account's `model`, when the account names one, else on the agent's
+default. Fronde chooses the model through the session's config options (see
 [How Fronde works](../explanation/architecture.md#providers-and-models)).
 
 ```toml

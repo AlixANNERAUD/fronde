@@ -109,7 +109,8 @@ updated_at: string, archived?: boolean,
  */
 provider: string, 
 /**
- * The model it was given, a [`ModelChoice::id`]; none for the agent's default.
+ * The model it was given, a [`ModelChoice::id`]; none when it names none, and then an
+ * OpenCode account's `model` applies at each start, else the agent's default.
  */
 model?: string, };
 
