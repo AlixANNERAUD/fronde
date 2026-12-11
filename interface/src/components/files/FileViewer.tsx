@@ -2,7 +2,7 @@
 // one, Markdown is rendered, text and code show in CodeMirror, anything else is a download.
 // HTML and SVG are text: nothing the agent wrote runs.
 
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode, type RefObject } from "react";
 import { fileUrl, type Folder } from "../../model/folder";
 import { nameOf, parentOf } from "../../model/paths";
 import { Markdown } from "../Markdown";
@@ -48,7 +48,9 @@ const FAILURES: Record<number, string> = {
   413: "Fichier trop volumineux pour l’aperçu : télécharge-le.",
 };
 
-export function FileViewer({ folder, path }: { folder: Folder; path: string }) {
+type Props = { folder: Folder; path: string; focusFrom: RefObject<HTMLElement | null> };
+
+export function FileViewer({ folder, path, focusFrom }: Props) {
   const [loaded, setLoaded] = useState<Loaded>();
   const [source, setSource] = useState(false);
   const url = fileUrl(folder.thread, path);
@@ -99,7 +101,7 @@ export function FileViewer({ folder, path }: { folder: Folder; path: string }) {
 
   const markdown = /\.(md|markdown)$/i.test(name) && loaded.text.length <= LONGEST_RENDERED;
   const table = /\.(csv|tsv)$/i.test(name);
-  const code = <CodeViewer text={loaded.text} name={name} />;
+  const code = <CodeViewer text={loaded.text} name={name} focusFrom={focusFrom} />;
   return (
     <div className="flex h-full min-h-0 flex-col">
       {(markdown || table) && (
@@ -110,7 +112,10 @@ export function FileViewer({ folder, path }: { folder: Folder; path: string }) {
               variant={source === raw ? "outline" : "ghost"}
               size="small"
               aria-pressed={source === raw}
-              onClick={() => setSource(raw)}
+              onClick={() => {
+                if (raw && !source) focusFrom.current?.focus();
+                setSource(raw);
+              }}
             >
               {raw ? "Source" : "Aperçu"}
             </Button>

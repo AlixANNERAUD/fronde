@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -67,7 +67,7 @@ async function open(...messages: Parameters<FakeSocket["receive"]>[0][]) {
   });
 }
 
-const panel = () => screen.getByRole("complementary", { name: "Panneau latéral" });
+const panel = () => screen.getByRole("dialog", { name: "Panneau latéral" });
 
 describe("files of the working folder", () => {
   beforeEach(() => {
@@ -96,7 +96,96 @@ describe("files of the working folder", () => {
 
     expect(within(panel()).getByRole("tab", { name: "Fichiers", selected: true })).toBeTruthy();
     await userEvent.click(within(panel()).getByRole("button", { name: "Fermer le panneau" }));
-    expect(screen.queryByRole("complementary", { name: "Panneau latéral" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Panneau latéral" })).toBeNull();
+  });
+
+  it("moves focus into the files panel and back to the control that opened it", async () => {
+    await open();
+    const opener = screen.getByRole("button", { name: "Fichiers" });
+    const keyboard = userEvent.setup();
+    opener.focus();
+    await keyboard.keyboard("{Enter}");
+    expect(document.activeElement).toBe(within(panel()).getByRole("tab", { name: "Fichiers" }));
+    expect(panel().getAttribute("aria-modal")).toBeNull();
+    await keyboard.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Panneau latéral" })).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    await keyboard.keyboard("{Enter}");
+    await keyboard.click(within(panel()).getByRole("button", { name: "Fermer le panneau" }));
+    expect(document.activeElement).toBe(opener);
+
+    // Not all browsers give a button focus when it is tapped.
+    screen.getByRole("textbox", { name: "Message" }).focus();
+    fireEvent.click(opener);
+    await keyboard.keyboard("{Escape}");
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it.each(["tab", "draft"])("keeps focus on the %s when a remembered source loads", async (target) => {
+    await open();
+    const opener = screen.getByRole("button", { name: "Fichiers" });
+    const draft = screen.getByRole("textbox", { name: "Message" });
+    await userEvent.click(opener);
+    await userEvent.click(await within(panel()).findByRole("button", { name: /page\.html/ }));
+    const source = await within(panel()).findByRole("textbox", { name: "page.html" });
+    expect(document.activeElement).toBe(source);
+    await userEvent.keyboard("{Escape}");
+    expect(document.activeElement).toBe(opener);
+
+    // Reopen and choose where to work before the file request resolves.
+    fireEvent.click(opener);
+    const tab = within(panel()).getByRole("tab", { name: "Fichiers" });
+    expect(document.activeElement).toBe(tab);
+    if (target === "draft") draft.focus();
+    await within(panel()).findByRole("textbox", { name: "page.html" });
+    expect(document.activeElement).toBe(target === "draft" ? draft : tab);
+  });
+
+  it("keeps keyboard navigation inside the panel while a chosen file loads", async () => {
+    await open();
+    const opener = screen.getByRole("button", { name: "Fichiers" });
+    await userEvent.click(opener);
+    const file = await within(panel()).findByRole("button", { name: /page\.html/ });
+    file.focus();
+    fireEvent.click(file);
+    expect(document.activeElement).not.toBe(file);
+    expect(panel().contains(document.activeElement)).toBe(true);
+    const draft = screen.getByRole("textbox", { name: "Message" });
+    draft.focus();
+    await within(panel()).findByRole("textbox", { name: "page.html" });
+    expect(document.activeElement).toBe(draft);
+  });
+
+  it("keeps keyboard focus in the folder after returning from a file, so Escape still closes it", async () => {
+    await open();
+    const opener = screen.getByRole("button", { name: "Fichiers" });
+    const keyboard = userEvent.setup();
+    await keyboard.click(opener);
+    await keyboard.click(await within(panel()).findByRole("button", { name: /page\.html/ }));
+    await within(panel()).findByRole("textbox", { name: "page.html" });
+
+    within(panel()).getByRole("button", { name: "Retour à la liste" }).focus();
+    await keyboard.keyboard("{Enter}");
+    expect(document.activeElement).toBe(within(panel()).getByRole("heading", { name: "Dossier de travail" }));
+    await keyboard.tab();
+    expect(document.activeElement).toBe(within(panel()).getByRole("button", { name: "Actualiser" }));
+    await keyboard.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Panneau latéral" })).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("does not move the draft focus on returning from a file without focusing the button", async () => {
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
+    await userEvent.click(await within(panel()).findByRole("button", { name: /page\.html/ }));
+    await within(panel()).findByRole("textbox", { name: "page.html" });
+
+    const draft = screen.getByRole("textbox", { name: "Message" });
+    draft.focus();
+    fireEvent.click(within(panel()).getByRole("button", { name: "Retour à la liste" }));
+    expect(within(panel()).getByRole("heading", { name: "Dossier de travail" })).toBeTruthy();
+    expect(document.activeElement).toBe(draft);
   });
 
   it("renders Markdown with the folder's images, and its source", async () => {
@@ -114,6 +203,7 @@ describe("files of the working folder", () => {
 
     await userEvent.click(within(panel()).getByRole("button", { name: "Source" }));
     await waitFor(() => expect(panel().querySelector(".cm-content")?.textContent).toContain("## Résultat"));
+    expect(document.activeElement).toBe(within(panel()).getByRole("textbox", { name: "budget.md" }));
     await userEvent.click(within(panel()).getByRole("button", { name: "Aperçu" }));
     // A relative link of the file starts from its directory.
     await userEvent.click(await within(panel()).findByRole("button", { name: "Le code" }));
@@ -175,8 +265,11 @@ describe("files of the working folder", () => {
       prefix: expect.stringContaining("/notes/main.rs:3 "),
     });
 
-    await userEvent.click(budget);
+    screen.getByRole("textbox", { name: "Message" }).focus();
+    fireEvent.click(budget);
     expect(await within(panel()).findByRole("heading", { name: "Résultat" })).toBeTruthy();
+    await userEvent.keyboard("{Escape}");
+    expect(document.activeElement).toBe(budget);
   });
 
   it("links a file that a later turn wrote", async () => {

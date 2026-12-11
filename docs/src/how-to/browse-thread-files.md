@@ -16,6 +16,13 @@ On a wide screen, drag the left edge of the panel to change its width. You can a
 edge and use the left and right arrow keys. The browser remembers the width. The panel stays open
 when you change to another conversation, and shows that conversation's folder.
 
+When the panel opens, the selected tab gets focus. Loading a previously open file does not move
+focus away from the tab or a message you are writing. Use Left and Right to move through the tabs,
+or Home and End to move to the first or last one. Press Enter or Space to open the focused tab.
+Press Escape from the panel, or select **Fermer le panneau**, to close it and return to what opened
+it. On a narrow screen, close the panel to use the rest of the page.
+
+When you use **Retour à la liste** from the keyboard, focus moves to the working folder heading.
 Folders come first, then files by name. Each file shows its size and the time it changed. Nothing
 watches the folder: select **Actualiser** to read it again.
 
