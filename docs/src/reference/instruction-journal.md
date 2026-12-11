@@ -866,6 +866,14 @@ the history gives no reason, the entry says so.
   (no agent has read it yet). Evaluation: `writes one quote as a marker, the message and the JSON
   block` and `sends the quotes and their comments in the message` check the text, not that an
   agent obeys it.
+- 2026-12-11, commit `feat(interface): start a side conversation from a selected passage`.
+  Surface: `interface/src/components/Aside.tsx` uses `quoteMessage` for the first message of a
+  separate thread. Change: one quoted excerpt with empty `prefix` and `suffix`, no `seq` or
+  comment, and a required question. Rationale: let the owner ask another model about the passage
+  without forwarding surrounding text or attributing it to the owner. Expected: the agent answers
+  the question about the quote. Observed: to observe. Scope: general. Evaluation: `starts a
+  separate conversation with only the reviewed selection, even during a turn` checks the message,
+  not the agent's reading of it.
 
 ## OpenCode joins the providers
 

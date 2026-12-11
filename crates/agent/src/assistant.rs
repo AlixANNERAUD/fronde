@@ -308,20 +308,12 @@ impl Session {
 }
 
 impl Assistant {
-    /// Opens the conversation of `thread`, stored in `db` under `topic`; the agent is started on
-    /// the first message. [`Threads`](crate::threads::Threads) opens each thread once.
-    /// `parent`: the thread whose agent started this
-    /// one, which its results wake. `turn_timeout`: how long each of its turns may run, a
-    /// sub-agent's.
-    ///
-    /// A turn a stop left open is closed as interrupted, unless it is a wake whose prompt never
-    /// went out: that one runs again, once the requests are set, and the wakes logged after it
-    /// wait for it (see [`wakes`]). With the assistant, the final answer of the turn closed so,
-    /// if any: the parent is told it failed.
+    /// Creates an assistant with its log ready to stream. `parent` is the thread its results
+    /// wake; `turn_timeout` bounds its turns.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn open(
+    pub(crate) fn new(
         thread: ThreadId,
-        topic: String,
+        log: ConversationLog,
         spec: AgentSpec,
         signer: Signer,
         shared: Shared,
@@ -330,7 +322,7 @@ impl Assistant {
         parent: Option<ThreadId>,
         turn_timeout: Option<Duration>,
         scheduled: bool,
-    ) -> anyhow::Result<(Arc<Self>, Option<String>)> {
+    ) -> Arc<Self> {
         let Shared {
             db,
             connector,
@@ -343,10 +335,9 @@ impl Assistant {
             team_follow_up,
             attachments,
         } = shared;
-        let log = ConversationLog::open(&db, &topic).await?;
-        let assistant = Arc::new(Self {
+        Arc::new(Self {
             thread,
-            topic,
+            topic: log.topic().to_owned(),
             spec,
             signer,
             connector,
@@ -381,17 +372,26 @@ impl Assistant {
             settle: AtomicBool::new(false),
             late: Mutex::new(Vec::new()),
             answer_pause: Mutex::new(None),
-        });
-        let budget = assistant.wake_budget();
+        })
+    }
+
+    /// Recover a saved conversation, not a new conversation's first turn. A turn a stop left
+    /// open is closed as interrupted, unless a wake's prompt never went out: that one runs
+    /// again once the requests are set, and later wakes wait for it (see [`wakes`]).
+    /// Returns an interrupted child turn's final answer for the parent.
+    pub(crate) async fn recover(self: &Arc<Self>) -> Option<String> {
+        let thread = self.thread;
+        let archived = self.archived.load(Ordering::SeqCst);
+        let budget = self.wake_budget();
         let wakes::Replay {
             open,
             mut queue,
             late,
-        } = wakes::replay(&assistant.log.since(0), budget);
+        } = wakes::replay(&self.log.since(0), budget);
         // The owner's late answers a stop left waiting go first, before any wake, as at a
         // turn's end; a thread archived, or under an archived thread, gets none.
-        let late = if !late.is_empty() && assistant.gets_no_late().await {
-            assistant.drop_late(late.len()).await;
+        let late = if !late.is_empty() && self.gets_no_late().await {
+            self.drop_late(late.len()).await;
             Vec::new()
         } else {
             late
@@ -405,7 +405,7 @@ impl Assistant {
                 wake,
                 after,
                 delivered: false,
-            }) if assistant.spec.provider.background_turns && late.is_empty() => {
+            }) if self.spec.provider.background_turns && late.is_empty() => {
                 resume = Some((wake, after));
             }
             // Hold the undelivered wake when the provider needs an owner turn or a late answer
@@ -416,8 +416,7 @@ impl Assistant {
                 ..
             }) => {
                 let count = queue.hold(Some(wake));
-                assistant
-                    .append(held_entry(count, false, HoldReason::Budget))
+                self.append(held_entry(count, false, HoldReason::Budget))
                     .await;
             }
             // A turn the server stopped in the middle of would otherwise run forever on the
@@ -428,12 +427,11 @@ impl Assistant {
                     Opened::Wake { after, .. } => Some(after),
                     Opened::ProposalReview => None,
                 };
-                assistant
-                    .append(Event::Notice {
-                        text: INTERRUPTED.into(),
-                    })
-                    .await;
-                let end = assistant
+                self.append(Event::Notice {
+                    text: INTERRUPTED.into(),
+                })
+                .await;
+                let end = self
                     .append_seq(Event::TurnEnded {
                         outcome: TurnOutcome::Error,
                     })
@@ -442,14 +440,13 @@ impl Assistant {
                 if end.is_some()
                     && let Some(start) = start
                 {
-                    interrupted = Some(threads::final_answer(&assistant.log.since(start)));
+                    interrupted = Some(threads::final_answer(&self.log.since(start)));
                 }
-                let after = end.unwrap_or_else(|| assistant.log.last_seq());
+                let after = end.unwrap_or_else(|| self.log.last_seq());
                 if queue.holds(budget) || !late.is_empty() {
                     if !queue.waiting.is_empty() {
                         let count = queue.hold(None);
-                        assistant
-                            .append(held_entry(count, false, HoldReason::Budget))
+                        self.append(held_entry(count, false, HoldReason::Budget))
                             .await;
                     }
                 } else {
@@ -461,7 +458,7 @@ impl Assistant {
         // message, with those waiting after it.
         if !archived
             && resume.is_some()
-            && let Some(reason) = assistant.reserve_hold()
+            && let Some(reason) = self.reserve_hold()
             && let Some((wake, _)) = resume.take()
         {
             let count = queue.hold(Some(wake));
@@ -469,12 +466,12 @@ impl Assistant {
                 "thread {thread}: past the owner's reserve, {count} sub-agent result(s) wait for \
                  the next message"
             );
-            assistant.append(held_entry(count, false, reason)).await;
+            self.append(held_entry(count, false, reason)).await;
         }
         if archived {
             // An archived thread is not woken: each wake ends as soon as its turn opens.
             while let Some((wake, _)) = resume.take() {
-                let end = assistant
+                let end = self
                     .append_seq(Event::TurnEnded {
                         outcome: TurnOutcome::Cancelled,
                     })
@@ -483,26 +480,26 @@ impl Assistant {
                     "thread {thread} is archived: the wake of its entry {} is dropped",
                     wake.seq
                 );
-                let after = end.unwrap_or_else(|| assistant.log.last_seq());
+                let after = end.unwrap_or_else(|| self.log.last_seq());
                 resume = queue.waiting.pop_front().map(|wake| (wake, after));
             }
         }
-        *lock(&assistant.wakes) = queue;
-        lock(&assistant.activity).last_outcome = last_outcome(&assistant.log.since(0));
+        *lock(&self.wakes) = queue;
+        lock(&self.activity).last_outcome = last_outcome(&self.log.since(0));
         let late_count = late.len();
-        *lock(&assistant.late) = late;
+        *lock(&self.late) = late;
         if let Some((wake, after)) = resume {
             tracing::info!("thread {thread} has a wake whose prompt never went out: it runs again");
-            let mut turn = assistant.turn.lock().await;
-            assistant.begin(&mut turn, Start::wake(wake, after));
+            let mut turn = self.turn.lock().await;
+            self.begin(&mut turn, Start::wake(wake, after));
         } else if late_count > 0 {
             tracing::info!(
                 "thread {thread} has {late_count} late answer(s) a stop left waiting: they go now"
             );
-            let mut turn = assistant.turn.lock().await;
-            assistant.begin_late(&mut turn).await;
+            let mut turn = self.turn.lock().await;
+            self.begin_late(&mut turn).await;
         }
-        Ok((assistant, interrupted))
+        interrupted.filter(|_| self.parent.is_some())
     }
 
     /// What this thread's agent may not show, while it has a session.
@@ -513,6 +510,40 @@ impl Assistant {
 
     pub fn log(&self) -> &ConversationLog {
         &self.log
+    }
+
+    /// Starts a freshly created thread's first turn. Its message and files were committed with
+    /// the thread, and the registry has not let any other caller open it yet.
+    pub(crate) fn start_created(self: &Arc<Self>, entry: Entry) {
+        let Event::User {
+            text,
+            by: None,
+            attachments,
+        } = entry.event
+        else {
+            unreachable!("the first message of a new chat must be the owner's");
+        };
+        let mut turn = self
+            .turn
+            .try_lock()
+            .expect("the new thread is not yet shared");
+        self.begin(
+            &mut turn,
+            Start {
+                seq: Some(entry.seq),
+                after: 0,
+                prompt: text,
+                files: attachments,
+                wake: None,
+                held: Vec::new(),
+                origin: None,
+                wait_requests: false,
+                work: None,
+                proposal_review: false,
+                delegated: false,
+                by_owner: true,
+            },
+        );
     }
 
     pub fn thread(&self) -> ThreadId {

@@ -30,6 +30,7 @@ export class Session {
   private connection = new Connection();
   private retry: ReturnType<typeof setTimeout> | undefined;
   private drawing: ReturnType<typeof setTimeout> | undefined;
+  private acknowledgeCreate: (() => void) | undefined;
   private version = 0;
   private readonly listeners = new Set<() => void>();
 
@@ -84,12 +85,13 @@ export class Session {
     this.draw();
   }
 
-  /** Starts a thread with its first message, on `choice`; false when it did not go out. */
-  readonly create = (text: string, choice?: Choice, files?: Attachment[]): boolean => {
-    const message = this.threads.create(clientId(), text, choice, files);
-    const sent = this.send(message);
+  /** Starts a thread with its first message; `acknowledged` runs only once the server made it. */
+  readonly create = (text: string, choice?: Choice, files?: Attachment[], acknowledged?: () => void): boolean => {
+    if (this.socket?.readyState !== WebSocket.OPEN || this.threads.pendingCreate()) return false;
+    this.acknowledgeCreate = acknowledged;
+    this.send(this.threads.create(clientId(), text, choice, files));
     this.draw();
-    return sent;
+    return true;
   };
 
   readonly dismissRefusal = (): void => {
@@ -128,9 +130,15 @@ export class Session {
       if (reply) {
         // The hello of the thread just made: the page shows it.
         this.send(reply);
+        if (message.type === "created") {
+          const acknowledge = this.acknowledgeCreate;
+          this.acknowledgeCreate = undefined;
+          acknowledge?.();
+        }
         this.draw();
         if (message.type === "created") this.options.onCreated(message.thread);
       } else {
+        if (message.type === "thread_refused" && !this.threads.pendingCreate()) this.acknowledgeCreate = undefined;
         this.drawSoon();
       }
     };

@@ -17,7 +17,7 @@ export function ModelPicker({ providers, choice, disabled, onChange }: Props) {
   const shown = chosen(providers, choice);
   const models = providers.find((provider) => provider.id === shown.provider)?.models ?? [];
   return (
-    <div className="mx-auto mb-2 flex max-w-3xl flex-wrap gap-2">
+    <div className="mx-auto mb-2 flex w-full max-w-3xl min-w-0 flex-wrap gap-2">
       <Select
         aria-label="Fournisseur"
         className="w-auto max-w-full"

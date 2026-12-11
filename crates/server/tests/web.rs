@@ -2596,6 +2596,135 @@ const NOT_FOUND: &str = "Conversation introuvable.";
 const ARCHIVED_REFUSAL: &str = "Cette conversation est archivée : elle ne reçoit plus de message.";
 
 #[tokio::test]
+async fn create_survives_a_socket_reset_before_its_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let (connector, handles) = recording_connector(false);
+    let addr = start_with(config(dir.path(), true), connector, &site(dir.path())).await;
+    let cookie = sign_in(addr).await;
+    let file = attach(addr, &cookie, "Devis.pdf", b"%PDF-1.7\n").await;
+    let mut broken = open_chat(addr, &cookie).await;
+    let mut observer = open_chat(addr, &cookie).await;
+    hello_thread(&mut broken, ThreadId::MAIN, 0, None).await;
+    hello_thread(&mut observer, ThreadId::MAIN, 0, None).await;
+
+    let db = fronde_db::open(&dir.path().join("data")).await.unwrap();
+    // Let the node receive Create, but prevent it from committing (and replying) until after
+    // the peer reset the connection.
+    let writer = fronde_db::begin_write(&db).await.unwrap();
+    say(
+        &mut broken,
+        ClientMsg::Create {
+            client_id: "lost-reply".into(),
+            text: "Question initiale".into(),
+            provider: None,
+            model: None,
+            attachments: vec![file.id.clone()],
+        },
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let MaybeTlsStream::Plain(transport) = broken.get_ref() else {
+        unreachable!("the test uses a local plain connection");
+    };
+    transport.set_zero_linger().unwrap();
+    drop(broken);
+    writer.rollback().await.unwrap();
+
+    let threads = list_until(&mut observer, |threads| threads.len() == 2).await;
+    let thread = ThreadId(2);
+    assert_eq!(listed(&threads, thread).unwrap().title, "Question initiale");
+    // The retry must not replace the first message, even if its payload differs.
+    assert_eq!(
+        create(&mut observer, "lost-reply", "Ne pas envoyer").await,
+        thread
+    );
+    let (_, newest, _) = hello_thread(&mut observer, thread, 0, None).await;
+    assert!(
+        newest >= 1,
+        "an acknowledged thread must have its first entry"
+    );
+    let events = events_of(until_turn_ended(&mut observer).await);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, Event::User { .. }))
+            .collect::<Vec<_>>(),
+        [&Event::User {
+            text: "Question initiale".into(),
+            by: None,
+            attachments: vec![file]
+        }],
+    );
+    assert_eq!(handles.lock().unwrap()[0].record().prompts.len(), 1);
+}
+
+#[tokio::test]
+async fn create_does_not_confirm_a_thread_if_its_first_message_cannot_be_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let (addr, _) = start(dir.path()).await;
+    let cookie = sign_in(addr).await;
+    let file = attach(addr, &cookie, "Devis.pdf", b"%PDF-1.7\n").await;
+    let mut socket = open_chat(addr, &cookie).await;
+    hello_thread(&mut socket, ThreadId::MAIN, 0, None).await;
+    let db = fronde_db::open(&dir.path().join("data")).await.unwrap();
+    let pool = db.get_sqlite_connection_pool();
+    sqlx::query(
+        "CREATE TRIGGER broken_first_message BEFORE INSERT ON stream_entries \
+         WHEN NEW.topic = 'thread:2' BEGIN SELECT RAISE(FAIL, 'test write failure'); END",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    say(
+        &mut socket,
+        ClientMsg::Create {
+            client_id: "retry".into(),
+            text: "Question".into(),
+            provider: None,
+            model: None,
+            attachments: vec![file.id.clone()],
+        },
+    )
+    .await;
+    let (thread, client, _) = next_thread_refusal(&mut socket).await;
+    assert_eq!((thread, client.as_deref()), (None, Some("retry")));
+    let (_, _, threads) = hello_thread(&mut socket, ThreadId::MAIN, 0, None).await;
+    assert_eq!(threads.len(), 1);
+    sqlx::query("DROP TRIGGER broken_first_message")
+        .execute(pool)
+        .await
+        .unwrap();
+    say(
+        &mut socket,
+        ClientMsg::Create {
+            client_id: "retry".into(),
+            text: "Question corrigée".into(),
+            provider: None,
+            model: None,
+            attachments: vec![file.id.clone()],
+        },
+    )
+    .await;
+    let thread = loop {
+        match next_message(&mut socket).await {
+            ServerMsg::Created { thread, .. } => break thread,
+            ServerMsg::Threads { .. } | ServerMsg::Entry(_) => {}
+            other => panic!("expected the new thread, got {other:?}"),
+        }
+    };
+    assert_eq!(thread, ThreadId(2));
+    hello_thread(&mut socket, thread, 0, None).await;
+    assert_eq!(
+        events_of(until_turn_ended(&mut socket).await)[0],
+        Event::User {
+            text: "Question corrigée".into(),
+            by: None,
+            attachments: vec![file],
+        },
+    );
+}
+
+#[tokio::test]
 async fn create_streams_the_new_thread() {
     let dir = tempfile::tempdir().unwrap();
     let (addr, seen) = start(dir.path()).await;

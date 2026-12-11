@@ -60,17 +60,37 @@ impl ConversationLog {
             .into_iter()
             .map(row_entry)
             .collect::<anyhow::Result<Vec<_>>>()?;
+        Ok(Self::from_entries(
+            db.clone(),
+            topic.to_owned(),
+            log_id,
+            entries,
+        ))
+    }
+
+    /// Builds the mirror from the stream id and entries written together. A fresh stream can
+    /// be opened from its transaction's data without another database read.
+    pub(crate) fn from_entries(
+        db: DatabaseConnection,
+        topic: String,
+        log_id: String,
+        entries: Vec<Entry>,
+    ) -> Self {
         let (live, _) = broadcast::channel(BROADCAST_CAPACITY);
-        Ok(Self {
-            db: db.clone(),
-            topic: topic.to_owned(),
+        Self {
+            db,
+            topic,
             log_id,
             writer: Arc::default(),
             mirror: Arc::new(Mirror {
                 entries: Mutex::new(entries),
                 live,
             }),
-        })
+        }
+    }
+
+    pub(crate) fn topic(&self) -> &str {
+        &self.topic
     }
 
     /// The random id of this log, new each time its stream is created.

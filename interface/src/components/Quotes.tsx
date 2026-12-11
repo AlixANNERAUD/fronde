@@ -9,21 +9,20 @@ import { Button, Input } from "./primitives";
 
 type Target = { host: Element; passage: Passage; top: number; left: number };
 
-const WIDTH = 72;
 const HEIGHT = 44;
 const GAP = 8;
 /** A tap on the button may end the selection before it clicks: the button stays this long. */
 const LINGER = 300;
 
 /** Where the button goes in `host`: under the selection, above it when the view ends there. */
-function place(host: Element, range: Range): { top: number; left: number } {
+function place(host: Element, range: Range, width: number): { top: number; left: number } {
   // jsdom draws nothing, and has no rectangle for a range.
   const rect = range.getBoundingClientRect?.() ?? new DOMRect();
   const box = host.getBoundingClientRect();
   const view = host.closest("[data-quote-view]")?.getBoundingClientRect();
   const below = rect.bottom + GAP;
   const top = view && view.height > 0 && below + HEIGHT > view.bottom ? rect.top - HEIGHT - GAP : below;
-  const left = Math.min(rect.left + rect.width / 2 - WIDTH / 2 - box.left, box.width - WIDTH);
+  const left = Math.min(rect.left + rect.width / 2 - width / 2 - box.left, box.width - width);
   return { top: top - box.top, left: Math.max(left, 0) };
 }
 
@@ -32,9 +31,14 @@ function place(host: Element, range: Range): { top: number; left: number } {
  * page, and the Tab that follows a selection goes to it, past the message's own links and
  * buttons.
  */
-export function QuoteButton({ onQuote }: { onQuote: (passage: Passage) => void }) {
+export function QuoteButton({ onQuote, onAside }: {
+  onQuote: (passage: Passage) => void;
+  /** Across conversations, never pass the surrounding text or the log position. */
+  onAside?: (text: string) => void;
+}) {
   const [target, setTarget] = useState<Target>();
   const button = useRef<HTMLButtonElement>(null);
+  const width = onAside ? 152 : 72;
   useEffect(() => {
     let pressed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -46,15 +50,15 @@ export function QuoteButton({ onQuote }: { onQuote: (passage: Passage) => void }
       const passage = found && quotedPassage(found.root, found.range);
       if (!found || !passage?.text) {
         timer = setTimeout(() => {
-          if (document.activeElement !== button.current) setTarget(undefined);
+          if (!button.current?.parentElement?.contains(document.activeElement)) setTarget(undefined);
         }, LINGER);
         return;
       }
       const host = found.root.closest("li") ?? found.root;
-      setTarget({ host, passage, ...place(host, found.range) });
+      setTarget({ host, passage, ...place(host, found.range, width) });
     };
     const down = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse" || event.target === button.current) return;
+      if (event.pointerType !== "mouse" || button.current?.parentElement?.contains(event.target as Node)) return;
       pressed = true;
       setTarget(undefined);
     };
@@ -68,8 +72,8 @@ export function QuoteButton({ onQuote }: { onQuote: (passage: Passage) => void }
       if (event.key !== "Tab" || event.shiftKey || !button.current) return;
       // Only from the message or from nowhere: a Tab in a field of the page stays its own.
       const focused = document.activeElement;
-      const here = button.current.parentElement;
-      if (focused === button.current || (focused !== document.body && !here?.contains(focused))) return;
+      const actions = button.current.parentElement;
+      if (actions?.contains(focused) || (focused !== document.body && !actions?.parentElement?.contains(focused))) return;
       event.preventDefault();
       button.current.focus();
     };
@@ -86,26 +90,45 @@ export function QuoteButton({ onQuote }: { onQuote: (passage: Passage) => void }
       document.removeEventListener("pointercancel", up);
       document.removeEventListener("keydown", keys);
     };
-  }, []);
+  }, [width]);
   if (!target) return null;
+  const clear = () => {
+    document.getSelection()?.removeAllRanges();
+    setTarget(undefined);
+  };
   return createPortal(
-    <Button
-      ref={button}
-      variant="outline"
-      size="small"
-      aria-label="Citer la sélection"
-      className="absolute z-10 select-none bg-popover shadow-md dark:bg-popover"
+    <div
+      className="absolute z-10 flex gap-1 rounded-md bg-popover shadow-md select-none"
       style={{ top: target.top, left: target.left }}
       // The selection stays while the pointer presses the button.
       onMouseDown={(event) => event.preventDefault()}
-      onClick={() => {
-        onQuote(target.passage);
-        document.getSelection()?.removeAllRanges();
-        setTarget(undefined);
-      }}
     >
-      Citer
-    </Button>,
+      <Button
+        ref={button}
+        variant="outline"
+        size="small"
+        aria-label="Citer la sélection"
+        onClick={() => {
+          onQuote(target.passage);
+          clear();
+        }}
+      >
+        Citer
+      </Button>
+      {onAside && (
+        <Button
+          variant="outline"
+          size="small"
+          aria-label="Ouvrir un aparté avec la sélection"
+          onClick={() => {
+            onAside(target.passage.text);
+            clear();
+          }}
+        >
+          Aparté
+        </Button>
+      )}
+    </div>,
     target.host,
   );
 }

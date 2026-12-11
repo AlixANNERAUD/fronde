@@ -1260,7 +1260,7 @@ async fn create_from_chat_titles_and_retries() {
     let dir = tempfile::tempdir().unwrap();
     let (connector, _) = fake_connector(FakeScript::default());
     let threads = open(dir.path(), connector).await;
-    let mut changes = threads.changes();
+    let changes = threads.changes();
     let (row, fresh) = threads
         .create_from_chat(
             "c1",
@@ -1275,7 +1275,6 @@ async fn create_from_chat_titles_and_retries() {
     assert_eq!(row.title, "Range le garage demain");
     assert_eq!(row.started_by, StartedBy::User);
     assert!(changes.has_changed().unwrap());
-    changes.mark_unchanged();
 
     let (again, fresh) = threads
         .create_from_chat("c1", "Range le garage", None, None, &Default::default())
@@ -1283,7 +1282,14 @@ async fn create_from_chat_titles_and_retries() {
         .unwrap();
     assert!(!fresh);
     assert_eq!(again.id, row.id);
-    assert!(!changes.has_changed().unwrap());
+    let assistant = threads.assistant(row.id).await.unwrap().unwrap();
+    let log = wait_for_turns(&assistant, 1).await;
+    assert_eq!(
+        log.iter()
+            .filter(|event| matches!(event, Event::User { .. }))
+            .collect::<Vec<_>>(),
+        [&user("Range\nle garage\u{202E} demain")],
+    );
     // Once archived, the id may start a new thread.
     threads.set_archived(row.id, true).await.unwrap();
     let (other, fresh) = threads
@@ -1293,6 +1299,79 @@ async fn create_from_chat_titles_and_retries() {
     assert!(fresh);
     assert_ne!(other.id, row.id);
     assert_eq!(threads.list(true).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn create_from_chat_does_not_need_sql_again_to_start_the_committed_turn() {
+    use sea_orm::{SqlxSqliteConnector, sqlx};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    fronde_db::open(dir.path())
+        .await
+        .unwrap()
+        .close()
+        .await
+        .unwrap();
+    let armed = Arc::new(AtomicBool::new(false));
+    let committed = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(3))
+        .after_release({
+            let (armed, committed, release) = (armed.clone(), committed.clone(), release.clone());
+            move |conn, _| {
+                let (armed, committed, release) =
+                    (armed.clone(), committed.clone(), release.clone());
+                Box::pin(async move {
+                    if armed.load(Ordering::Acquire)
+                        && sqlx::query_scalar::<_, bool>(
+                            "SELECT EXISTS(SELECT 1 FROM stream_entries WHERE topic = 'thread:2')",
+                        )
+                        .fetch_one(conn)
+                        .await?
+                    {
+                        armed.store(false, Ordering::Release);
+                        committed.notify_one();
+                        release.notified().await;
+                    }
+                    Ok(true)
+                })
+            }
+        })
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new().filename(fronde_db::path(dir.path())),
+        )
+        .await
+        .unwrap();
+    let db = SqlxSqliteConnector::from_sqlx_sqlite_pool(pool);
+    let (connector, handles) = fake_connector(FakeScript::default());
+    let threads = Threads::open(db.clone(), dir.path(), spec(), connector)
+        .await
+        .unwrap();
+    armed.store(true, Ordering::Release);
+    // Hold the only connection as soon as the first entry commits. Any attempt to reopen the
+    // stream from SQLite before confirming the creation would fail to acquire a connection.
+    let created = timeout(
+        WAIT,
+        threads.create_from_chat("c1", "Premier message", None, None, &Default::default()),
+    )
+    .await;
+    release.notify_one();
+    let (row, fresh) = created
+        .unwrap()
+        .expect("the committed thread must be confirmed");
+    assert!(fresh);
+    timeout(WAIT, committed.notified()).await.unwrap();
+    let assistant = threads.assistant(row.id).await.unwrap().unwrap();
+    let events = wait_for_turns(&assistant, 1).await;
+    assert_eq!(events[0], user("Premier message"));
+    assert_eq!(handles.lock().unwrap()[0].record().prompts.len(), 1);
+
+    let reopened = ConversationLog::open(&db, &row.topic).await.unwrap();
+    assert_eq!(reopened.log_id(), assistant.log().log_id());
+    assert_eq!(reopened.since(0), assistant.log().since(0));
 }
 
 /// A thread made from the chat runs on the provider and model asked: a provider that runs no
@@ -1402,7 +1481,11 @@ async fn create_from_chat_takes_a_provider_and_model() {
     assert!(fresh);
     assert_eq!(row.provider, "claude");
     assert_eq!(row.model.as_deref(), Some(FAKE_MODELS[1]));
-    assert_eq!(threads.get(row.id).await.unwrap().unwrap(), row);
+    // The first turn can already have started a session and advanced the activity time.
+    let mut stored = threads.get(row.id).await.unwrap().unwrap();
+    assert!(stored.updated_at >= row.updated_at);
+    stored.updated_at = row.updated_at;
+    assert_eq!(stored, row);
     let list = threads.summaries().await.unwrap();
     let summary = summary_of(&list, row.id);
     assert_eq!(summary.provider, "claude");

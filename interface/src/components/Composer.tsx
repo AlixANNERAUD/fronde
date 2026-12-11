@@ -15,8 +15,8 @@ import { Button, cn, Spinner } from "./primitives";
 type Props = {
   running: boolean;
   status: Status;
-  /** A new thread's first message, which cannot be sent twice while the server makes it. */
-  creating: boolean;
+  /** A new thread's draft is cleared on confirmation, not when its message goes out. */
+  keepUntilConfirmed: boolean;
   placeholder: string;
   /** The draft the page kept for this chat. */
   draft: string;
@@ -31,7 +31,7 @@ type Props = {
 };
 
 export function Composer(props: Props) {
-  const { running, status, creating, onDraft, files, quotes } = props;
+  const { running, status, keepUntilConfirmed, onDraft, files, quotes } = props;
   const [draft, setDraft] = useState(props.draft);
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -47,8 +47,8 @@ export function Composer(props: Props) {
   };
   const submit = () => {
     // The server refuses a message while a turn runs: the draft stays for later.
-    if (running || !open || creating || waiting || empty) return;
-    if (props.onSubmit(quoteMessage(quotes.items, trim(draft)), files.attachments())) {
+    if (running || !open || waiting || empty) return;
+    if (props.onSubmit(quoteMessage(quotes.items, trim(draft)), files.attachments()) && !keepUntilConfirmed) {
       write("");
       files.clear();
       quotes.clear();
@@ -156,7 +156,7 @@ export function Composer(props: Props) {
           <Button
             size="icon"
             className="rounded-full"
-            disabled={!open || creating || waiting || empty}
+            disabled={!open || waiting || empty}
             aria-label="Envoyer"
             onClick={submit}
           >
