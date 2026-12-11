@@ -47,7 +47,10 @@ function useFile(candidate: string | undefined): { path: string; open: () => voi
 
 function FileButton({ file, children }: { file: { path: string; open: () => void }; children: ReactNode }) {
   return (
-    <button type="button" className="markdown-file" title={file.path} onClick={file.open}>
+    <button type="button" className="markdown-file" title={file.path} onClick={(event) => {
+      event.currentTarget.focus();
+      file.open();
+    }}>
       <InLink value>{children}</InLink>
     </button>
   );

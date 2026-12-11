@@ -1,7 +1,7 @@
 // The side panel's tab of the files of a thread's working folder: a tree, and the file chosen in
 // it. Nothing watches the folder: the button refreshes.
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fileUrl, type Folder, type Listed } from "../../model/folder";
 import { nameOf } from "../../model/paths";
 import { formatSize } from "../../model/size";
@@ -21,6 +21,18 @@ type Props = {
 export function FilesTab({ folder, file, onOpen }: Props) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [refreshed, setRefreshed] = useState(0);
+  const preview = useRef<HTMLDivElement>(null);
+  const previous = useRef(file);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Choosing a file hides its button. Keep the keyboard in the panel during the request,
+  // but leave the selected tab alone when restoring a file on mount.
+  useLayoutEffect(() => {
+    if (file === previous.current) return;
+    previous.current = file;
+    if (file !== undefined) preview.current?.focus();
+    // Returning removes the focused control. Resume at the folder heading, unless focus stayed elsewhere.
+    else if (document.activeElement === document.body) heading.current?.focus();
+  }, [file]);
   const refresh = () => {
     folder.forget();
     setRefreshed((count) => count + 1);
@@ -38,7 +50,12 @@ export function FilesTab({ folder, file, onOpen }: Props) {
             <ArrowLeft />
           </button>
         )}
-        <h2 className="min-w-0 flex-1 truncate px-2 text-sm font-semibold" title={file ?? folder.root}>
+        <h2
+          ref={heading}
+          tabIndex={file === undefined ? -1 : undefined}
+          className="min-w-0 flex-1 truncate px-2 text-sm font-semibold"
+          title={file ?? folder.root}
+        >
           {file === undefined ? "Dossier de travail" : nameOf(file)}
         </h2>
         {file !== undefined && (
@@ -60,8 +77,8 @@ export function FilesTab({ folder, file, onOpen }: Props) {
         <Branch folder={folder} path="" refreshed={refreshed} expanded={expanded} toggle={toggle} onOpen={onOpen} />
       </div>
       {file !== undefined && (
-        <div className="min-h-0 flex-1">
-          <FileViewer key={`${file}\n${refreshed}`} folder={folder} path={file} />
+        <div ref={preview} tabIndex={-1} role="group" aria-label={nameOf(file)} className="min-h-0 flex-1">
+          <FileViewer key={`${file}\n${refreshed}`} folder={folder} path={file} focusFrom={preview} />
         </div>
       )}
     </div>

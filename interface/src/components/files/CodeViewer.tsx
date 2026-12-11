@@ -9,7 +9,7 @@ import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/sea
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 // The search panel's own words.
 const FRENCH = EditorState.phrases.of({
@@ -25,9 +25,9 @@ const FRENCH = EditorState.phrases.of({
   "on line": "à la ligne",
 });
 
-type Props = { text: string; name: string; readOnly?: boolean };
+type Props = { text: string; name: string; readOnly?: boolean; focusFrom: RefObject<HTMLElement | null> };
 
-export default function CodeViewer({ text, name, readOnly = true }: Props) {
+export default function CodeViewer({ text, name, readOnly = true, focusFrom }: Props) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!host.current) return;
@@ -68,11 +68,12 @@ export default function CodeViewer({ text, name, readOnly = true }: Props) {
         // No network, or a newer build replaced the file: the text stays plain.
         () => {},
       );
-    view.focus();
+    // Loading the source can outlast the reader’s decision to resume writing.
+    if (focusFrom.current === document.activeElement) view.focus();
     return () => {
       shown = false;
       view.destroy();
     };
-  }, [text, name, readOnly]);
+  }, [text, name, readOnly, focusFrom]);
   return <div ref={host} className="file-code h-full min-h-0" />;
 }

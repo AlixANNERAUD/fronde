@@ -43,7 +43,7 @@ export function UsageMeter({ usage }: { usage: Usage }) {
     focusSoon("usage-meter");
   };
   return (
-    <div className="relative shrink-0" onKeyDown={close}>
+    <div className="max-w-full shrink-0 md:relative" onKeyDown={close}>
       <button
         id="usage-meter"
         type="button"
@@ -53,11 +53,11 @@ export function UsageMeter({ usage }: { usage: Usage }) {
         aria-controls="usage-panel"
         onClick={() => setShown(!shown)}
         className={cn(
-          "inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-3 text-xs font-medium whitespace-nowrap tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-8",
+          "inline-flex min-h-11 min-w-11 max-w-full items-center justify-center rounded-full px-3 text-xs font-medium whitespace-nowrap tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-8",
           LEVEL_CLASSES[level],
         )}
       >
-        {summary?.pill ?? "Abonnements"}
+        <span className="truncate">{summary?.pill ?? "Abonnements"}</span>
       </button>
       {shown && (
         <>
@@ -67,7 +67,7 @@ export function UsageMeter({ usage }: { usage: Usage }) {
             id="usage-panel"
             role="group"
             aria-label="Utilisation des abonnements"
-            className="absolute top-full right-0 z-20 mt-1 flex max-h-[70dvh] w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto rounded-md border bg-popover p-3 text-sm text-popover-foreground shadow-md"
+            className="absolute top-full right-2 z-20 mt-1 flex max-h-[70dvh] w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto rounded-md border bg-popover p-3 text-sm text-popover-foreground shadow-md md:right-0"
           >
             {usage.accounts.length === 0 && summary && <Details meter={summary} />}
             {usage.accounts.map((account) => {
