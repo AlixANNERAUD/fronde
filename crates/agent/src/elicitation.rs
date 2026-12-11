@@ -28,12 +28,7 @@ pub(crate) fn card(
     };
     let schema = serde_json::to_value(&mode.requested_schema)
         .map_err(|error| Refused::new(format!("the requested schema cannot be read: {error}")))?;
-    let redact = |text: &str| needles.redact(text);
-    form_redacted(&request.message, &schema, &redact).map_err(|refused| Refused {
-        reason: redact(&refused.reason),
-        detail: redact(&refused.detail),
-        secret: refused.secret,
-    })
+    form_redacted(&request.message, &schema, &|text| needles.redact(text))
 }
 
 /// The agent's answer once its card ended.

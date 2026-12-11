@@ -218,6 +218,20 @@ the history gives no reason, the entry says so.
   secret. Observed: to observe. Scope: general (no model has met it). Evaluation:
   `a_card_shows_no_held_value_and_answers_with_the_agents_own`.
 
+- 2026-12-11, commit `fix: redact held secrets from the cards that hub tools open`. Surfaces: the
+  refusals of `requests/src/redact.rs` `HeldSecret` and `requests/src/lib.rs` `Requests::ask`,
+  and of `schedules_propose` (`hub/src/schedules/tools.rs`) and `services_add`
+  (`hub/src/services/tools.rs`). Change: a card, proposal, schedule or service whose text holds a
+  secret that Fronde keeps, where it cannot be removed, is refused with "holds a secret that the
+  user keeps" and what to do: ask again without it, propose without it or ask the user to remove
+  it from the file, write the schedule without it, give the name, origin and header without it.
+  An outside client whose `clientInfo.name` holds one is told to connect with another name.
+  Rationale: the card was stored and sent to the page with the secret in it. Expected: the agent
+  asks again without the secret, and tells the user when a file holds it. Observed: to observe.
+  Scope: general (no model has met it). Evaluation: `a_held_value_is_never_stored`,
+  `a_proposal_with_a_held_value_is_refused_and_not_stored`, `proposal_refuses_a_held_value`,
+  `service_setup_refuses_a_held_value`, `user_ask_refuses_a_client_named_after_a_held_value`.
+
 ## Agent asks the user too much, or again after a refusal
 
 - 2026-11-17, `51057c7`. Surface: `user.rs` `DESCRIPTION` and `next` hints. Change: "Use when a
@@ -942,6 +956,15 @@ the history gives no reason, the entry says so.
   with the folder's full path. Observed: to observe. Scope: general (no model has read it yet).
   Evaluation: `a_changed_folder_runs_nothing` in `server/tests/exec.rs` checks the text.
 
+- 2026-12-11, commit `fix: redact held secrets from the cards that hub tools open`. Surface:
+  `crates/hub/src/exec.rs`, a refusal of `exec_in_folder`. Change: a folder, program or argument
+  with a secret that Fronde keeps is refused with "holds a secret that the user keeps, so the
+  command did not run. Never put it on a command line: have the program read it from a file, and
+  ask the user to put it there if no file holds it". Rationale: the card showed the secret, and a
+  card without it would hide a part of what runs. Expected: the agent writes a command that reads
+  the secret from a file, or asks the user for the file. Observed: to observe. Scope: general (no
+  model has read it yet). Evaluation: `a_command_with_a_held_secret_does_not_run`.
+
 ## Surfaces
 
 | Surface | File and symbol | Last journal entry |
@@ -964,6 +987,7 @@ the history gives no reason, the entry says so.
 | `integrations_request_setup` | `crates/hub/src/integrations.rs` `DESCRIPTION` | 2026-11-17 |
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
+| Refusals for a held secret | `crates/requests/src/redact.rs` `HeldSecret`, `Requests::ask`, `schedules_propose`, `services_add` | 2026-12-11 |
 | Form refusal for a secret in a field's name | `crates/requests/src/elicitation.rs` `form_redacted` | 2026-12-11 |
 | Proposal review prompt | `crates/agent/src/assistant.rs` `PROPOSAL_REVIEW` | 2026-12-08 |
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |

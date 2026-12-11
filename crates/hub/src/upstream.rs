@@ -22,7 +22,7 @@ use async_trait::async_trait;
 use fronde_db::master_key::Backends;
 use fronde_protocol::text::{Notes, line};
 use fronde_protocol::{CallBy, Card, Response};
-use fronde_requests::elicitation::{DEFAULT_TIMEOUT, MAX_TIMEOUT, Refused, form};
+use fronde_requests::elicitation::{DEFAULT_TIMEOUT, MAX_TIMEOUT, Refused, form_redacted};
 use fronde_requests::{Ask, Caller, Requests, Resolution};
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ContentBlock, ElicitRequestParams,
@@ -280,9 +280,13 @@ impl UpstreamClient {
                 return cancel();
             }
         };
+        let redact = asking
+            .requests
+            .redactor(&Caller::Source(source.clone()))
+            .await;
         let mut elicited = match serde_json::to_value(&requested_schema)
             .map_err(|error| Refused::new(format!("the requested schema cannot be read: {error}")))
-            .and_then(|schema| form(&message, &schema))
+            .and_then(|schema| form_redacted(&message, &schema, &*redact))
         {
             Ok(elicited) => elicited,
             Err(refused) => {
@@ -1179,7 +1183,7 @@ mod tests {
         use super::*;
         use async_trait::async_trait;
         use fronde_protocol::{Card, ChoiceAnswer, Field, FieldValue, Outcome, RequestId};
-        use fronde_requests::{Journal, Refusal};
+        use fronde_requests::{Journal, Redactor, Refusal};
         use rmcp::model::*;
         use rmcp::service::{RequestContext, serve_directly};
         use rmcp::transport::streamable_http_server::{
@@ -1197,10 +1201,19 @@ mod tests {
             Closed(RequestId, Outcome),
         }
 
-        struct Seeing(mpsc::UnboundedSender<Seen>);
+        /// The second field: a value that the journal holds.
+        struct Seeing(mpsc::UnboundedSender<Seen>, Option<&'static str>);
 
         #[async_trait]
         impl Journal for Seeing {
+            async fn redactor(&self, _: &Caller) -> Redactor {
+                let held = self.1;
+                Box::new(move |text: &str| match held {
+                    Some(held) => text.replace(held, "<secret>"),
+                    None => text.to_owned(),
+                })
+            }
+
             async fn announce(
                 &self,
                 topic: &str,
@@ -1237,10 +1250,15 @@ mod tests {
 
         impl Bench {
             async fn new() -> Self {
+                Self::holding(None).await
+            }
+
+            async fn holding(held: Option<&'static str>) -> Self {
                 let dir = tempfile::tempdir().unwrap();
                 let db = fronde_db::open(dir.path()).await.unwrap();
                 let (send, seen) = mpsc::unbounded_channel();
-                let requests = Requests::open(db, Arc::new(Seeing(send))).await.unwrap();
+                let journal = Arc::new(Seeing(send, held));
+                let requests = Requests::open(db, journal).await.unwrap();
                 Self {
                     requests,
                     seen,
@@ -1476,6 +1494,29 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(result(book).await, json!({"action": "decline"}));
+        }
+
+        #[tokio::test]
+        async fn upstream_form_shows_no_held_value_and_answers_with_the_servers_own() {
+            let mut bench = Bench::holding(Some("Double")).await;
+            let reg = connected(Some(bench.asking(DEFAULT_TIMEOUT))).await;
+            let book = call(&reg, "mcphub_book");
+            let (id, card, _) = bench.card().await;
+            let shown = serde_json::to_string(&card).unwrap();
+            assert!(!shown.contains("Double"), "{shown}");
+            let answer = fill(&[
+                ("name", FieldValue::Text("Alix".into())),
+                ("nights", FieldValue::Number(1.0)),
+                (
+                    "room",
+                    FieldValue::Choice(ChoiceAnswer {
+                        selected: vec!["<secret>".into()],
+                        ..ChoiceAnswer::default()
+                    }),
+                ),
+            ]);
+            bench.requests.answer(id, answer, ALIX).await.unwrap();
+            assert_eq!(result(book).await["content"]["room"], "double");
         }
 
         #[tokio::test]

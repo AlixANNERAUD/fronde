@@ -10,6 +10,7 @@ use crate::elicitation;
 use crate::log::{ConversationLog, Event, ToolState, TurnOutcome};
 use crate::permission;
 use crate::provider::Provider;
+use crate::redact::Needles;
 use crate::sign_in::{self, Challenge, Login, LoginFailure};
 use crate::threads::organize;
 use crate::threads::team::{self, TurnWork};
@@ -502,6 +503,12 @@ impl Assistant {
             assistant.begin_late(&mut turn).await;
         }
         Ok((assistant, interrupted))
+    }
+
+    /// What this thread's agent may not show, while it has a session.
+    pub(crate) fn needles(&self) -> Option<Needles> {
+        let session = self.session_slot();
+        session.as_ref().map(|session| session.client.needles())
     }
 
     pub fn log(&self) -> &ConversationLog {

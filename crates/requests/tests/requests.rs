@@ -1,11 +1,12 @@
 use async_trait::async_trait;
 use fronde_entity::requests;
 use fronde_protocol::{
-    Card, ChoiceAnswer, ChoiceOption, Field, Outcome, PermissionChoice, PermissionKind, RequestId,
-    Response,
+    Card, ChoiceAnswer, ChoiceOption, Field, FieldValue, Outcome, PermissionChoice, PermissionKind,
+    RequestId, Response,
 };
 use fronde_requests::{
-    Ask, Caller, Journal, LateAnswer, Refusal, Requests, Resolution, Reused, ThreadId,
+    Ask, Caller, HeldSecret, Journal, LateAnswer, Redactor, Refusal, Requests, Resolution, Reused,
+    ThreadId,
 };
 use sea_orm::{ActiveValue::Set, ConnectionTrait, EntityTrait};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,8 +54,15 @@ impl FakeJournal {
     }
 }
 
+/// The value that the fake journal holds.
+const HELD: &str = "canary-held";
+
 #[async_trait]
 impl Journal for FakeJournal {
+    async fn redactor(&self, _caller: &Caller) -> Redactor {
+        Box::new(|text: &str| text.replace(HELD, "<secret>"))
+    }
+
     async fn announce(
         &self,
         topic: &str,
@@ -191,6 +199,73 @@ async fn row(dir: &std::path::Path, id: RequestId) -> requests::Model {
 
 async fn resolved(waiter: fronde_requests::Waiter) -> Resolution {
     tokio::time::timeout(WAIT, waiter.wait()).await.unwrap()
+}
+
+/// A card is stored without the held value, and its asker still gets its own label. A proposal
+/// that holds it is not stored at all.
+#[tokio::test]
+async fn a_held_value_is_never_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let (requests, journal) = open(dir.path()).await;
+    let mut asked = ask();
+    asked.client_request_id = Some(format!("retry-{HELD}"));
+    asked.card = serde_json::from_value(serde_json::json!({
+        "kind": "form",
+        "message": format!("Envoyer {HELD} ?"),
+        "fields": [{"type": "choice", "key": "q1", "question": "?", "required": true,
+            "options": [{"label": format!("Avec {HELD}")}, {"label": "Sans"}]}],
+    }))
+    .unwrap();
+    let waiter = requests.ask(asked.clone()).await.unwrap();
+    let again = requests.ask(asked).await.unwrap();
+    let id = waiter.id();
+    assert_eq!(again.id(), id);
+    let answer = |label: &str| Response::Form {
+        values: [(
+            "q1".to_owned(),
+            FieldValue::Choice(ChoiceAnswer {
+                selected: vec![label.to_owned()],
+                ..ChoiceAnswer::default()
+            }),
+        )]
+        .into(),
+    };
+    requests
+        .answer(id, answer("Avec <secret>"), "alix")
+        .await
+        .unwrap();
+    for waiter in [waiter, again] {
+        assert_eq!(
+            waiter.wait().await,
+            Resolution::Answered(answer(&format!("Avec {HELD}")))
+        );
+    }
+    let stored = row(dir.path(), id).await;
+    let stored = format!(
+        "{} {:?} {:?}",
+        stored.card, stored.response, stored.client_request_id
+    );
+    assert!(!stored.contains("canary"), "{stored}");
+
+    let mut proposal = ask();
+    proposal.card = serde_json::from_value(serde_json::json!({
+        "kind": "form", "message": "memory/MEMORY.md", "fields": [],
+    }))
+    .unwrap();
+    proposal.proposal = Some(serde_json::json!({"text": format!("Le code est {HELD}")}));
+    let shown = journal.shown().len();
+    let refused = requests.ask(proposal).await.expect_err("refused");
+    assert!(refused.is::<HeldSecret>(), "{refused:#}");
+    assert!(!refused.to_string().contains("canary"), "{refused}");
+
+    // A client's name is stored and shown as it is.
+    let mut named = ask();
+    named.caller = Caller::Mcp(format!("client {HELD}"));
+    let refused = requests.ask(named).await.expect_err("refused");
+    assert!(refused.is::<HeldSecret>(), "{refused:#}");
+    assert!(!refused.to_string().contains("canary"), "{refused}");
+    assert_eq!(journal.shown().len(), shown);
+    assert!(requests.pending_by_topic().await.unwrap().is_empty());
 }
 
 #[tokio::test]

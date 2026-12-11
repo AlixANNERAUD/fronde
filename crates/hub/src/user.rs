@@ -14,7 +14,7 @@ use fronde_protocol::request::{
 use fronde_protocol::{
     Card, ChoiceAnswer, ChoiceOption, Field, FieldValue, Keep, Remember, Response,
 };
-use fronde_requests::{Ask, Caller, Requests, Resolution, Reused, Saved, Waiter};
+use fronde_requests::{Ask, Caller, HeldSecret, Requests, Resolution, Reused, Saved, Waiter};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -162,6 +162,8 @@ impl Asking {
         asked.map_err(|error| {
             if error.is::<Reused>() {
                 NotShown::Reused(error)
+            } else if error.is::<HeldSecret>() {
+                NotShown::Refused(error.to_string())
             } else {
                 tracing::error!("{what} cannot open its request: {error:#}");
                 NotShown::Failed

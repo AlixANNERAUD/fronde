@@ -10,7 +10,7 @@ use fronde_hub::tools::{CallContext, ToolOutput};
 use fronde_protocol::{
     Card, ChoiceAnswer, Field, FieldValue, Outcome, RequestId, Response, SecretAnswer, SecretValue,
 };
-use fronde_requests::{Caller, Journal, Requests, ThreadId};
+use fronde_requests::{Caller, Journal, Redactor, Requests, ThreadId};
 use reqwest::StatusCode;
 use sea_orm::EntityTrait as _;
 use secrecy::SecretString;
@@ -32,8 +32,19 @@ const WAIT: Duration = Duration::from_secs(30);
 
 struct Cards(mpsc::UnboundedSender<(RequestId, Card, Caller)>);
 
+/// The values that the journal holds: one that a header takes, one that a service name takes.
+const HELD: &str = "canary-held";
+const HELD_NAME: &str = "canary_held";
+
 #[async_trait]
 impl Journal for Cards {
+    async fn redactor(&self, _caller: &Caller) -> Redactor {
+        Box::new(|text: &str| {
+            text.replace(HELD, "<secret>")
+                .replace(HELD_NAME, "<secret>")
+        })
+    }
+
     async fn announce(
         &self,
         _: &str,
@@ -1421,4 +1432,22 @@ async fn a_bad_expiry_opens_no_card() {
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("--expires cannot be 0"));
     assert!(bench.cards.try_recv().is_err());
+}
+
+/// The approval saves the name, the origin and the header: no card hides a part of them.
+#[tokio::test]
+async fn service_setup_refuses_a_held_value() {
+    let mut bench = Bench::new().await;
+    for arguments in [
+        json!({"name": HELD_NAME, "origin": "https://example.com", "credential": "none"}),
+        json!({"name": "vault", "origin": format!("https://{HELD}.example"), "credential": "none"}),
+        json!({"name": "vault", "origin": "https://example.com", "credential": "token", "header": HELD}),
+    ] {
+        let refused = output(bench.call(Bench::outside(), "services_add", arguments)).await;
+        assert!(refused.is_error, "{}", refused.to_text());
+        let text = refused.to_text();
+        assert!(text.contains("holds a secret"), "{text}");
+        assert!(!text.contains("canary"), "{text}");
+    }
+    assert!(bench.cards.try_recv().is_err(), "no card");
 }

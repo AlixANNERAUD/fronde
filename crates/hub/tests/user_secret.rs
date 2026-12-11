@@ -4,7 +4,7 @@ use fronde_db::secret_store::{EphemeralScope, SecretStore};
 use fronde_hub::tools::{CallContext, Registry, ToolOutput};
 use fronde_hub::user::user_tools;
 use fronde_protocol::{Card, Keep, Outcome, Remember, RequestId, Response, SecretValue};
-use fronde_requests::{Caller, CardSecrets, Journal, Requests};
+use fronde_requests::{Caller, CardSecrets, Journal, Redactor, Requests};
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -17,8 +17,15 @@ const CANARY: &str = "canary-user-secret-3a9c0e";
 /// Hands each card shown to the test.
 struct Shown(mpsc::UnboundedSender<(RequestId, Card, Option<String>)>);
 
+/// The value that the journal holds.
+const HELD: &str = "canary-held";
+
 #[async_trait]
 impl Journal for Shown {
+    async fn redactor(&self, _caller: &Caller) -> Redactor {
+        Box::new(|text: &str| text.replace(HELD, "<secret>"))
+    }
+
     async fn announce(
         &self,
         _topic: &str,
@@ -598,4 +605,41 @@ async fn user_secret_never_keeps_an_account_token() {
     let (id, _, _) = bench.card().await;
     bench.requests.cancel(id).await.unwrap();
     output(call).await;
+}
+
+#[tokio::test]
+async fn user_secret_shows_no_held_value_and_binds_none_to_an_origin() {
+    let mut bench = bench().await;
+    let refused = output(bench.call(
+        context(),
+        with(json!({"origin": format!("https://{HELD}.example.com")})),
+    ))
+    .await;
+    assert!(refused.is_error, "{}", refused.to_text());
+    assert!(
+        refused.to_text().contains("holds a secret"),
+        "{}",
+        refused.to_text()
+    );
+    assert!(
+        !refused.to_text().contains("canary"),
+        "{}",
+        refused.to_text()
+    );
+    assert!(bench.shown.try_recv().is_err(), "no card");
+
+    let call = bench.call(
+        context(),
+        json!({"label": format!("Jeton {HELD}"), "reason": format!("Après {HELD}.")}),
+    );
+    let (id, card, _) = bench.card().await;
+    let shown = serde_json::to_string(&card).unwrap();
+    assert!(!shown.contains("canary"), "{shown}");
+    assert!(shown.contains("Jeton <secret>"), "{shown}");
+    bench
+        .requests
+        .answer(id, Response::Decline, ALIX)
+        .await
+        .unwrap();
+    assert_eq!(result(call).await["result"]["status"], "declined");
 }

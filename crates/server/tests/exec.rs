@@ -10,6 +10,7 @@ use fronde_agent::assistant::{Assistant, Connector};
 use fronde_agent::confine::{Confine, Support};
 use fronde_agent::fake::{FakeScript, fake_agent, text_chunk};
 use fronde_agent::log::Event;
+use fronde_agent::redact::Held;
 use fronde_agent::threads::{ThreadId, Threads, thread_dirs};
 use fronde_db::DatabaseConnection;
 use fronde_hub::Hub;
@@ -40,6 +41,13 @@ const WAIT: Duration = Duration::from_secs(60);
 const SUB_AGENT: &str = "sub-agent";
 /// A secret that only the agent's environment holds.
 const MARKER: &str = "marker-of-the-agents-environment";
+/// A secret that the node holds.
+const HELD: &str = "canary-held-value";
+
+/// A secret that the node holds, longer than a line of a card.
+fn long_held() -> String {
+    format!("canary-long-{}", "a1b2c3d4".repeat(50))
+}
 
 type Client = RunningService<rmcp::RoleClient, ClientConfig>;
 
@@ -190,7 +198,10 @@ impl Bench {
             account: Some("claude".into()),
             write: Vec::new(),
             read: Vec::new(),
-            held: Default::default(),
+            held: Held {
+                configured: vec![HELD.into(), long_held().into()].into(),
+                store: None,
+            },
         };
         let threads = Threads::open(db.clone(), &data, spec.clone(), connector)
             .await
@@ -685,6 +696,50 @@ async fn a_refused_folder_shows_no_card() {
     let result = call(&client, arguments(Path::new("/usr"), "true", true)).await;
     assert!(error(&result).contains("programs are run from"), "{result}");
     assert!(bench.cards().await.is_empty());
+    bench.gate.notify_waiters();
+}
+
+/// A command line is shown, kept and read by other processes: no secret of the node goes in one.
+#[tokio::test]
+async fn a_command_with_a_held_secret_does_not_run() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::new().await;
+    let client = bench.turn().await;
+    let project = bench.path("project");
+    let folder = project.join(HELD);
+    std::fs::create_dir(&folder).unwrap();
+    let long = long_held();
+    assert!(long.len() > 300, "the card would cut it into lines");
+    let refused = |result: &Value| {
+        let refusal = error(result);
+        assert!(refusal.contains("holds a secret"), "{result}");
+        assert!(!refusal.contains("canary"), "{result}");
+    };
+
+    for held in [
+        arguments(&folder, "true", false),
+        arguments(&project, &format!("echo {HELD} > ran"), true),
+        json!({"folder": project, "program": HELD}),
+        json!({"folder": project, "program": "echo", "args": ["--token", long.as_str()]}),
+    ] {
+        refused(&call(&client, held).await);
+    }
+    assert!(bench.cards().await.is_empty());
+
+    // An approved folder runs without a card, and refuses the same.
+    bench
+        .run(&client, &project, "true", true, Some("conversation"))
+        .await;
+    refused(
+        &call(
+            &client,
+            arguments(&project, &format!("echo {HELD} > ran"), true),
+        )
+        .await,
+    );
+    assert!(!project.join("ran").exists());
     bench.gate.notify_waiters();
 }
 

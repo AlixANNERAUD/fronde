@@ -386,6 +386,18 @@ pub fn form_redacted(
     schema: &Value,
     redact: &dyn Fn(&str) -> String,
 ) -> Result<Elicited, Refused> {
+    redacted(message, schema, redact).map_err(|refused| Refused {
+        reason: redact(&refused.reason),
+        detail: redact(&refused.detail),
+        secret: refused.secret,
+    })
+}
+
+fn redacted(
+    message: &str,
+    schema: &Value,
+    redact: &dyn Fn(&str) -> String,
+) -> Result<Elicited, Refused> {
     let schema = schema
         .as_object()
         .ok_or_else(|| refuse("the requested schema is not an object"))?;

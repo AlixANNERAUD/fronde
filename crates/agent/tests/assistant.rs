@@ -1,7 +1,8 @@
 use agent_client_protocol::v1::schema::{
     ContentBlock, ContentChunk, CreateElicitationResponse, ElicitationAction,
-    ElicitationContentValue, RequestPermissionOutcome, SelectedPermissionOutcome, SessionUpdate,
-    ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind as AcpToolKind,
+    ElicitationContentValue, McpServer, RequestPermissionOutcome, SelectedPermissionOutcome,
+    SessionUpdate, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    ToolKind as AcpToolKind,
 };
 use fronde_agent::acp::{AgentClient, AgentEvent, AgentSpec, PermissionAsk, Reply};
 use fronde_agent::assistant::{Assistant, Connector, TOPIC, process_connector};
@@ -14,7 +15,7 @@ use fronde_db::secret_store::{EphemeralScope, Lifetime, SecretStore};
 use fronde_protocol::{
     Card, Outcome, PermissionChoice, PermissionKind, RequestId, Response, ToolDetail, ToolKind,
 };
-use fronde_requests::{Refusal, Requests};
+use fronde_requests::{Ask, Caller, Refusal, Requests};
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -474,6 +475,75 @@ async fn a_permission_option_id_with_a_held_value_is_not_logged() {
     );
     let log = format!("{logged:?}");
     assert!(!log.contains("allow-once"), "{log}");
+}
+
+/// A card that a hub tool asks loses what the node holds, and for a thread's agent what its
+/// session holds besides, such as its hub token.
+#[tokio::test]
+async fn a_hub_card_loses_the_values_that_its_asker_holds() {
+    const NAMED: &str = "named-canary-value";
+    let dir = tempfile::tempdir().unwrap();
+    let (connector, fakes) = fake_connector(asking(), None);
+    let spec = AgentSpec {
+        held: Held {
+            configured: vec![NAMED.into()].into(),
+            store: None,
+        },
+        ..spec()
+    };
+    let threads = open_threads(dir.path(), spec, connector).await;
+    with_requests(dir.path(), &threads, &fakes).await;
+    let assistant = threads.main();
+    assistant.send("Salut".into()).await;
+    let permission = wait_for_permission(&assistant).await;
+
+    let record = fakes.handles()[0].record();
+    let [McpServer::Http(hub)] = record.new_sessions[0].mcp_servers.as_slice() else {
+        panic!("expected the hub");
+    };
+    let token = hub.headers[0]
+        .value
+        .trim_start_matches("Bearer ")
+        .to_owned();
+    let card = |text: &str| -> Card {
+        serde_json::from_value(serde_json::json!({
+            "kind": "form",
+            "message": text,
+            "fields": [{"type": "toggle", "key": "ok", "title": "Ok"}],
+        }))
+        .unwrap()
+    };
+    let ask = |caller: Caller| Ask {
+        topic: TOPIC.into(),
+        turn: None,
+        caller,
+        client_request_id: None,
+        card: card(&format!("{NAMED} {token}")),
+        admin_only: false,
+        timeout: WAIT,
+        tied: false,
+        secret_fields: false,
+        proposal: None,
+    };
+    for caller in [Caller::Thread(ThreadId::MAIN), Caller::Mcp("test".into())] {
+        let id = fakes
+            .requests()
+            .ask(ask(caller.clone()))
+            .await
+            .unwrap()
+            .id();
+        let Card::Form { message, .. } = shown_card(&assistant, id).await else {
+            panic!("not a form");
+        };
+        // An outside client has no session of its own: the thread's token is not its secret.
+        let expected = match caller {
+            Caller::Thread(_) => "<secret> <hub token>".to_owned(),
+            _ => format!("<secret> {token}"),
+        };
+        assert_eq!(message, expected);
+    }
+    fakes.allow(permission).await.unwrap();
+    wait_for_turns(&assistant, 1).await;
 }
 
 #[tokio::test]

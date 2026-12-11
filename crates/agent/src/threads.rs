@@ -28,7 +28,7 @@ use fronde_protocol::team::TeamPolicy;
 use fronde_protocol::{
     Card, ModelChoice, Outcome, ProviderChoice, RequestId, ThreadStatus, ThreadSummary,
 };
-use fronde_requests::{Ask, Caller, Journal, LateAnswer, Requests, Waiter};
+use fronde_requests::{Ask, Caller, Journal, LateAnswer, Redactor, Requests, Waiter};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
@@ -44,6 +44,7 @@ use crate::assistant::{self, Assistant, Connector, Shared, TOPIC};
 use crate::attachments::{Attachments, Picked};
 use crate::log::{Event, TurnOutcome, new_log_id, new_stream};
 use crate::provider::Provider;
+use crate::redact::Needles;
 use crate::sign_in::SignIn;
 use crate::tokens::Tokens;
 
@@ -2043,6 +2044,21 @@ async fn left_waiting(db: &DatabaseConnection, topic: &str) -> anyhow::Result<bo
 /// Requests are shown in the stream of the thread they were asked in.
 #[async_trait]
 impl Journal for Threads {
+    async fn redactor(&self, caller: &Caller) -> Redactor {
+        let assistant = match caller {
+            Caller::Thread(thread) => self.open.lock().await.get(thread).cloned(),
+            _ => None,
+        };
+        let needles = assistant
+            .and_then(|assistant| assistant.needles())
+            .unwrap_or_else(|| {
+                let mut node = Needles::default();
+                node.collect(&[], &self.spec.held);
+                node
+            });
+        Box::new(move |text| needles.redact(text))
+    }
+
     async fn announce(
         &self,
         topic: &str,

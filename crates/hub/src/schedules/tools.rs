@@ -163,6 +163,17 @@ impl Schedules {
             Ok(rule) => rule,
             Err(error) => return ToolOutput::error(error.to_string()),
         };
+        // The approval saves both: the card must show them whole.
+        if self
+            .asking
+            .requests
+            .holds_secret(&context.caller, &[title, task])
+            .await
+        {
+            return ToolOutput::error(
+                "the title or the task holds a secret that the user keeps; write them without it, such as a task \"Use the skill <name>\"",
+            );
+        }
         let times = match rule.preview(Utc::now(), self.timezone) {
             Ok(times) => times,
             Err(error) => return ToolOutput::error(error.to_string()),
@@ -323,14 +334,21 @@ mod tests {
     use crate::tools::Registry;
     use async_trait::async_trait;
     use fronde_protocol::{Outcome, RequestId};
-    use fronde_requests::{Journal, Requests};
+    use fronde_requests::{Journal, Redactor, Requests};
     use sea_orm::ActiveModelTrait;
     use tokio::sync::mpsc;
 
     struct Shown(mpsc::UnboundedSender<(RequestId, Option<String>)>);
 
+    /// The value that the journal holds.
+    const HELD: &str = "canary-held";
+
     #[async_trait]
     impl Journal for Shown {
+        async fn redactor(&self, _: &Caller) -> Redactor {
+            Box::new(|text: &str| text.replace(HELD, "<secret>"))
+        }
+
         async fn announce(
             &self,
             _topic: &str,
@@ -419,6 +437,32 @@ mod tests {
             assert!(shown.try_recv().is_err(), "no card");
             assert_eq!(schedules::Entity::find().all(&db).await.unwrap(), []);
         }
+    }
+
+    /// The approval saves the title and the task: no card hides a part of them.
+    #[tokio::test]
+    async fn proposal_refuses_a_held_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, _requests, registry, mut shown) =
+            node(dir.path(), "[accounts.work]\nprovider = \"claude\"\n").await;
+        for (title, task) in [(HELD, "Lis"), ("Revue", HELD)] {
+            let proposal = json!({"title": title, "rule": "0 9 * * 1", "task": task});
+            let out = tokio::time::timeout(
+                Duration::from_secs(10),
+                registry.call_as(&client(), PROPOSE, proposal),
+            )
+            .await
+            .expect("the refusal should not wait for approval");
+            assert!(out.is_error, "{}", out.to_text());
+            assert!(
+                out.to_text().contains("holds a secret"),
+                "{}",
+                out.to_text()
+            );
+            assert!(!out.to_text().contains("canary"), "{}", out.to_text());
+        }
+        assert!(shown.try_recv().is_err(), "no card");
+        assert_eq!(schedules::Entity::find().all(&db).await.unwrap(), []);
     }
 
     #[tokio::test]

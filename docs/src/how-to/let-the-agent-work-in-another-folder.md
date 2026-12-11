@@ -43,6 +43,9 @@ folder, not the program on the card.
 - An approval names one folder. A parent folder or a subfolder gets its own card.
 - A card that nobody answers closes after 10 minutes.
 
+Fronde runs no command that holds a secret that it keeps, and shows no card for it. The program
+must read such a secret from a file.
+
 ## What the program gets
 
 The program reads the folder, and writes it with `--write`. It also reads and writes the

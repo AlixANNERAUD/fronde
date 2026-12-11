@@ -17,6 +17,7 @@
 
 pub mod elicitation;
 pub mod late;
+mod redact;
 
 pub use late::LateAnswer;
 
@@ -312,6 +313,8 @@ impl fmt::Display for Reused {
 
 impl std::error::Error for Reused {}
 
+pub use redact::{HeldSecret, Redactor};
+
 /// Where requests are shown: a stream of entries, such as the conversation log.
 #[async_trait]
 pub trait Journal: Send + Sync {
@@ -355,6 +358,13 @@ pub trait Journal: Send + Sync {
         )
     }
 
+    /// What keeps the secrets that Fronde holds out of a card that `caller` asks: those of a
+    /// thread's agent, or the node's for anyone else. A journal that holds none changes nothing.
+    async fn redactor(&self, caller: &Caller) -> Redactor {
+        let _ = caller;
+        Box::new(str::to_owned)
+    }
+
     /// The shortest time that a card in `topic` stays open, whatever timeout its asker gives.
     async fn minimum_wait(&self, topic: &str) -> anyhow::Result<Option<Duration>> {
         let _ = topic;
@@ -372,6 +382,8 @@ pub struct Waiter {
     /// When to stop waiting for the expiry timer: the request's expiry plus [`EXPIRY_GRACE`].
     deadline: Option<tokio::time::Instant>,
     requests: Weak<Requests>,
+    /// The asker's own option labels, which the card shows without their secrets.
+    labels: redact::Labels,
 }
 
 impl Waiter {
@@ -380,6 +392,15 @@ impl Waiter {
     }
 
     pub async fn wait(mut self) -> Resolution {
+        let labels = std::mem::take(&mut self.labels);
+        let mut resolution = self.resolved().await;
+        if let Resolution::Answered(response) = &mut resolution {
+            labels.restore(response);
+        }
+        resolution
+    }
+
+    async fn resolved(&mut self) -> Resolution {
         let id = self.id;
         let Some(deadline) = self.deadline else {
             return (&mut self.resolution)
@@ -551,6 +572,19 @@ impl Requests {
         Ok(requests)
     }
 
+    /// What [`Requests::ask`] removes from a card that `caller` asks: for a card that an asker
+    /// cuts to its caps before it asks.
+    pub async fn redactor(&self, caller: &Caller) -> Redactor {
+        self.journal.redactor(caller).await
+    }
+
+    /// Whether one of `texts` holds a secret that Fronde holds: for what an approval saves
+    /// outside the request, which the card must show whole.
+    pub async fn holds_secret(&self, caller: &Caller, texts: &[&str]) -> bool {
+        let redact = self.redactor(caller).await;
+        texts.iter().any(|text| redact(text) != *text)
+    }
+
     pub fn set_proposal_handler(&self, handler: Arc<dyn ProposalHandler>) {
         self.proposals.get_or_init(|| handler);
     }
@@ -597,7 +631,41 @@ impl Requests {
     /// if that one ended. A [`Reused`] error when the id names another pending request. Refused
     /// when the card breaks a card's rules ([`Card::check`]), or for a permission card asked by
     /// anyone but a thread's agent: only the agent's own tool calls need one.
-    pub async fn ask(&self, ask: Ask) -> anyhow::Result<Waiter> {
+    ///
+    /// The card is stored and shown without the secrets that Fronde holds. A [`HeldSecret`]
+    /// error when a secret is where it cannot be removed.
+    pub async fn ask(&self, mut ask: Ask) -> anyhow::Result<Waiter> {
+        let redact = self.redactor(&ask.caller).await;
+        // The asker's name is stored with the request and shown with the card. It also says whose
+        // a secret and a retry are, so it cannot be changed.
+        if let Some(name) = ask.caller.from()
+            && redact(name) != name
+        {
+            return Err(HeldSecret(
+                "the card was not shown: your MCP client's name holds a secret that the user \
+                 keeps; connect with another clientInfo.name, such as \"Codex\""
+                    .into(),
+            )
+            .into());
+        }
+        // A proposal is saved as it is, to be applied once approved.
+        if let Some(change) = &ask.proposal
+            && redact::holds(change, &*redact)
+        {
+            return Err(HeldSecret(
+                "the proposal was not shown: it, or the file that it changes, holds a secret \
+                 that the user keeps; propose it without the secret, or ask the user to remove \
+                 the secret from the file"
+                    .into(),
+            )
+            .into());
+        }
+        // Before anything reads the card: an error may quote it, and goes to the log.
+        let (card, labels) = redact::card(&ask.card, &*redact)?;
+        ask.card = card;
+        if let Some(id) = &mut ask.client_request_id {
+            *id = redact(id);
+        }
         ask.card
             .check()
             .map_err(|error| anyhow::anyhow!("the card cannot be shown: {error}"))?;
@@ -631,7 +699,8 @@ impl Requests {
             );
         }
         let caller = ask.caller.id();
-        if let Some(waiter) = self.retried(&ask).await? {
+        if let Some(mut waiter) = self.retried(&ask).await? {
+            waiter.labels = labels;
             return Ok(waiter);
         }
         let now = Utc::now();
@@ -681,7 +750,8 @@ impl Requests {
             Ok(row) => row,
             Err(error) => {
                 // The same retry, sent twice at once: the other one inserted first.
-                if let Some(waiter) = self.retried(&ask).await? {
+                if let Some(mut waiter) = self.retried(&ask).await? {
+                    waiter.labels = labels;
                     return Ok(waiter);
                 }
                 return Err(anyhow::Error::new(error).context("cannot save the request"));
@@ -689,7 +759,8 @@ impl Requests {
         };
         let id = row_id(&row)?;
         // Waiting before the card is shown, so that the quickest answer finds the asker.
-        let waiter = self.wait_on(id, Some(expires_at));
+        let mut waiter = self.wait_on(id, Some(expires_at));
+        waiter.labels = labels;
         if let Err(error) = self.announce(&row).await {
             // Nobody can answer a card that is not shown, and no end is shown for it either.
             if let Err(cancel) = self.abandon(id).await {
@@ -1328,6 +1399,7 @@ impl Requests {
             resolution,
             deadline,
             requests: self.this.clone(),
+            labels: redact::Labels::default(),
         }
     }
 

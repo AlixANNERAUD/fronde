@@ -695,6 +695,11 @@ impl AgentClient {
         })
     }
 
+    /// What this session's agent may not show: see [`Steps::needles`].
+    pub(crate) fn needles(&self) -> Needles {
+        self.steps.needles()
+    }
+
     /// Sends the ends of the turn's thinking and reply, held back while they could still grow
     /// into a secret. For a turn that ended, or that is given up.
     pub fn flush_held_back(&self) {

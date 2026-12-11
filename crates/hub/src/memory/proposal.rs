@@ -340,15 +340,23 @@ mod tests {
     use crate::memory::tools::with_proposals;
     use crate::tools::Registry;
     use fronde_protocol::Outcome;
-    use fronde_requests::{Journal, Requests};
+    use fronde_requests::{Journal, Redactor, Requests};
+    use sea_orm::EntityTrait;
     use std::sync::Mutex;
     use tokio_util::sync::CancellationToken;
 
     #[derive(Default)]
     struct Cards(Mutex<Vec<Card>>);
 
+    /// The value that the journal holds.
+    const HELD: &str = "canary-held";
+
     #[async_trait::async_trait]
     impl Journal for Cards {
+        async fn redactor(&self, _: &Caller) -> Redactor {
+            Box::new(|text: &str| text.replace(HELD, "<secret>"))
+        }
+
         async fn announce(&self, _: &str, _: u64, card: &Card, _: &Caller) -> anyhow::Result<u64> {
             self.0.lock().unwrap().push(card.clone());
             Ok(1)
@@ -457,6 +465,44 @@ mod tests {
             panic!()
         };
         assert_eq!(skill_diff, "@@ 3 @@\n+Step 2\n");
+    }
+
+    #[tokio::test]
+    async fn a_proposal_with_a_held_value_is_refused_and_not_stored() {
+        let (dir, registry, cards) = setup().await;
+        std::fs::write(
+            dir.path().join("memory/MEMORY.md"),
+            format!("- Code {HELD}\n"),
+        )
+        .unwrap();
+        // In the new text, and in the file that the change keeps for the review.
+        for (tool, arguments) in [
+            (
+                "memory_propose",
+                json!({"file": "memory", "text": format!("Le code est {HELD}")}),
+            ),
+            (
+                "memory_propose",
+                json!({"file": "memory", "old": "Code", "text": "Rien"}),
+            ),
+            (
+                "skill_propose",
+                json!({"name": "review", "content": format!("# Review\n{HELD}\n")}),
+            ),
+        ] {
+            let output = registry.call_as(&outside(), tool, arguments).await;
+            assert!(output.is_error, "{tool}: {}", output.to_text());
+            let text = output.to_text();
+            assert!(text.contains("holds a secret"), "{tool}: {text}");
+            assert!(!text.contains("canary"), "{tool}: {text}");
+        }
+        assert!(cards.0.lock().unwrap().is_empty(), "no card");
+        let db = fronde_db::open(dir.path()).await.unwrap();
+        let stored = fronde_entity::requests::Entity::find()
+            .all(&db)
+            .await
+            .unwrap();
+        assert!(stored.is_empty(), "{stored:?}");
     }
 
     #[tokio::test]

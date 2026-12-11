@@ -514,6 +514,19 @@ async fn add(
     if args.expires.is_some() && matches!(args.credential, Credential::None) {
         return ToolOutput::error("Set expires only when asking for a credential.");
     }
+    // The approval saves all three: the card must show them whole.
+    if asking
+        .requests
+        .holds_secret(
+            &context.caller,
+            &[&args.name, &args.origin, &origin.to_string(), header],
+        )
+        .await
+    {
+        return ToolOutput::error(
+            "The name, the origin or the header holds a secret that the user keeps. Give them without it.",
+        );
+    }
     let expires = match args.expires.as_deref().map(parse_expiry).transpose() {
         Ok(expires) => expires,
         Err(error) => return ToolOutput::error(error.to_string()),

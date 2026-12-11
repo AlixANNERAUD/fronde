@@ -177,6 +177,23 @@ impl Exec {
             folder: folder.path.clone(),
             ..command
         };
+        // The card cannot hide a part of what runs, and it cuts a long argument into lines,
+        // where a secret would not be recognised. The same applies without a card.
+        let texts: Vec<&str> = [args.folder.as_str(), utf8(&command.folder)?]
+            .into_iter()
+            .chain([command.program.as_str()])
+            .chain(command.args.iter().map(String::as_str))
+            .collect();
+        if self
+            .asking
+            .requests
+            .holds_secret(&context.caller, &texts)
+            .await
+        {
+            return Err(ToolOutput::error(
+                "the folder, the program or an argument holds a secret that the user keeps, so the command did not run. Never put it on a command line: have the program read it from a file, and ask the user to put it there if no file holds it",
+            ));
+        }
         if !self.approved(thread, &command).await? {
             self.ask(thread, context, &command, folder.thread_folder)
                 .await?;
@@ -249,6 +266,8 @@ impl Exec {
         thread_folder: Option<bool>,
     ) -> Result<(), ToolOutput> {
         let title = self.runner.thread_title(thread).await.unwrap_or_default();
+        // Before the card cuts it: a cut secret would not be recognised.
+        let title = self.asking.requests.redactor(&context.caller).await(&title);
         let card = card(thread, &title, command, thread_folder)?;
         let ask = Ask {
             topic: context.topic.clone(),

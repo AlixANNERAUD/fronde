@@ -3,7 +3,7 @@ use fronde_hub::source::Tool;
 use fronde_hub::tools::{CallContext, Registry, ToolOutput};
 use fronde_hub::user::user_tools;
 use fronde_protocol::{Card, ChoiceAnswer, ChoiceOption, Field, Outcome, RequestId, Response};
-use fronde_requests::{Caller, Journal, LateAnswer, Requests, ThreadId};
+use fronde_requests::{Caller, Journal, LateAnswer, Redactor, Requests, ThreadId};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,8 +20,15 @@ struct Shown(
     Late,
 );
 
+/// The value that the journal holds.
+const HELD: &str = "canary-held";
+
 #[async_trait]
 impl Journal for Shown {
+    async fn redactor(&self, _caller: &Caller) -> Redactor {
+        Box::new(|text: &str| text.replace(HELD, "<secret>"))
+    }
+
     async fn announce(
         &self,
         _topic: &str,
@@ -623,4 +630,59 @@ fn pick(label: &str) -> Response {
         )]
         .into(),
     }
+}
+
+#[tokio::test]
+async fn user_ask_shows_no_held_value_and_returns_the_askers_labels() {
+    let mut bench = bench().await;
+    let held = format!("Avec {HELD}");
+    let call = bench.ask(json!({"questions": [{
+        "question": format!("Envoyer {HELD} ?"),
+        "header": "Envoi",
+        "options": [
+            {"label": held, "description": HELD, "preview": HELD},
+            {"label": "Sans", "description": ""},
+        ],
+    }]}));
+    let (id, card, _) = bench.card().await;
+    let shown = serde_json::to_string(&card).unwrap();
+    assert!(!shown.contains("canary"), "{shown}");
+    assert!(shown.contains("Avec <secret>"), "{shown}");
+    let answer = Response::Form {
+        values: [(
+            "q1".to_owned(),
+            fronde_protocol::FieldValue::Choice(ChoiceAnswer {
+                selected: vec!["Avec <secret>".into()],
+                ..ChoiceAnswer::default()
+            }),
+        )]
+        .into(),
+    };
+    bench.requests.answer(id, answer, ALIX).await.unwrap();
+    assert_eq!(
+        result(call).await["result"]["answers"][0]["selected"],
+        json!([held])
+    );
+}
+
+#[tokio::test]
+async fn user_ask_refuses_a_client_named_after_a_held_value() {
+    let mut bench = bench().await;
+    let mut context = context();
+    context.caller = Caller::Mcp(HELD.into());
+    context.turn = None;
+    let out = tokio::time::timeout(
+        WAIT,
+        bench.registry.call_as(&context, "user_ask", one_question()),
+    )
+    .await
+    .expect("the refusal should not wait for an answer");
+    assert!(out.is_error, "{}", out.to_text());
+    let text = out.to_text();
+    assert!(
+        text.contains("connect with another clientInfo.name"),
+        "{text}"
+    );
+    assert!(!text.contains("canary"), "{text}");
+    assert!(bench.shown.try_recv().is_err(), "no card");
 }

@@ -488,8 +488,8 @@ command, the command line, the exit status and an excerpt of the output. It also
 thinking when the agent sends it. The [chat shows them](../how-to/see-what-the-agent-did.md), and
 they are on disk in `fronde.db` like the messages.
 
-All of it comes from the agent. Before Fronde stores or shows what the agent says, it replaces
-each secret that Fronde holds in:
+All of it comes from the agent. Before Fronde stores or shows what the agent says, and any card
+that someone else asks, it replaces each secret that Fronde holds in:
 
 - a tool call's title, command, file paths and output;
 - the thinking and the agent's replies;
@@ -499,6 +499,10 @@ each secret that Fronde holds in:
 - a form that the agent shows, such as an `AskUserQuestion` card, and the reason when Fronde
   refuses one. Fronde refuses a form with a secret in the name of a field. The agent gets back its
   own value for the option that you select;
+- a card that a tool of the hub opens, such as `user_ask`, `user_secret` or an approval, and a
+  form of an upstream MCP server. This includes the cards that an outside MCP client or an
+  upstream server asks. The asker gets back its own label for each option that you select. Fronde
+  removes the default value of a text field when it holds a secret;
 - the agent's error messages, the end of its standard error included, which go to Fronde's own
   log.
 
@@ -507,9 +511,11 @@ each secret that Fronde holds in:
 | The hub token of the agent and the sign-in token of its account | `<hub token>`, `<sign-in token>` | When the agent starts |
 | The API keys of an OpenCode account and the password of its agent's server | `<secret>` | When the agent starts |
 | Secrets that the configuration names with `{ file = "…" }` or `{ env = "…" }`, the master key's included | `<secret>` | When Fronde starts |
-| Secrets held in memory: typed in a card, or a service's credential kept for 24 hours or less | `<secret>` | At each message from the agent |
+| Secrets held in memory: typed in a card, or a service's credential kept for 24 hours or less | `<secret>` | At each message from the agent, and at each card |
 | Secrets sealed in `fronde.db`: `fronde secret set`, cards, service credentials and browser cookies, provider and link tokens | `<secret>` | When Fronde starts, then at each one that Fronde stores or removes while it runs, and at its expiry |
 
+- The tokens, API keys and password of an agent are replaced in what its own thread asks. A card
+  of an outside MCP client or of an upstream server loses the other secrets of the table.
 - A value shorter than 6 characters stays: replacing it would wipe ordinary words.
 - Every occurrence of a value is replaced, also where it is not used as a secret. For example,
   a password that is an ordinary word is replaced everywhere.
@@ -535,6 +541,19 @@ A reply and the thinking arrive in parts. Fronde keeps back the end of a part th
 start of a secret, until the next part of the same text or the end of the turn. So a secret that
 two parts share does not show. The last characters before a tool call can thus show after it.
 
+Fronde refuses a request instead when it cannot remove the secret:
+
+- a card with a secret in the name of a field, in an address or in an origin, or in the name
+  under which `user_secret` offers to keep a secret;
+- any card of an MCP client or of an upstream server whose name holds a secret, since the name is
+  stored with the card;
+- a proposal for memory or a skill when its text, or the file that it changes, holds a secret.
+  Remove the secret from the file yourself, since the agent cannot;
+- a new schedule or a new service when a text that your approval saves holds a secret: the title
+  and the task, or the name, the origin and the header;
+- a [command in an approved folder](#a-command-in-an-approved-folder) when its folder, program or
+  arguments hold a secret.
+
 Fronde recognises these copies only. The following stays in clear:
 
 - a secret that Fronde never held, such as a password that the agent read from a file, or the
@@ -549,11 +568,10 @@ Fronde recognises these copies only. The following stays in clear:
   Fronde does not open the master key again for it, and replaces it from its next start;
 - a new value of a `{ file = "…" }` secret that changes while Fronde runs, unless the agent
   gets it at its start;
-- your messages, your late answers and the results of sub-agents: Fronde stores them as they
-  are. The result of a sub-agent holds what the log of its thread holds;
-- the cards that a tool of the hub opens, such as `user_ask`, `user_secret`, the proposals of
-  skills and memory and the cards of schedules, and the forms of upstream MCP servers. These
-  cards keep the agent's text as it is written.
+- your messages, your answers to cards, your late answers and the results of sub-agents: Fronde
+  stores them as they are. The result of a sub-agent holds what the log of its thread holds;
+- what an agent writes through a tool of the hub without a card, such as a memory entry, or the
+  task and the messages that it gives to a sub-agent.
 
 Then Fronde shows hidden characters as `�` in cards and in what the log keeps of tool calls
 and thinking, removes the terminal's colour codes from output, and cuts each text to its cap. The
@@ -1064,6 +1082,10 @@ It cannot read the environment or the memory of another process, the agent's amo
 although `/proc` is readable: Landlock grants that access only to processes of the same sandbox
 or of one nested in it, and each command has a sandbox of its own. It can read what `/proc`
 shows to every user, such as command lines.
+
+Fronde runs no command whose folder, program or arguments hold a secret that it keeps, with or
+without an approval: the card could not show the whole command, and every user of the machine can
+read a command line. A program that needs the secret reads it from a file.
 
 Fronde asks you before it starts the program, on a card that shows the whole command. It keeps an
 approval for one command, for one conversation (in memory) or for good (the `exec_approvals`

@@ -15,6 +15,10 @@ the card. The first answer wins: the row moves from `pending` to `answered` (or 
 if it is still pending, so two pages answering at once cannot both succeed. The other page gets
 a short refusal, and the card closes everywhere when the server logs its end.
 
+A card never holds a secret that Fronde keeps, whoever asks it: Fronde replaces it with
+`<secret>` before it stores the card, or refuses the request (see
+[What the log keeps of a turn](security.md#what-the-log-keeps-of-a-turn)).
+
 A request ends in one of four ways:
 
 | Status | When | The card says |
