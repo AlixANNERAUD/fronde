@@ -32,7 +32,6 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 subtle.workspace = true
-tempfile.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
@@ -43,10 +42,13 @@ uuid.workspace = true
 # The `__confine` helper: the agent's sandbox and its priority.
 landlock.workspace = true
 libc = "0.2"
+# Only `close`, for the helper's inherited descriptors, which no safe API of the others does.
+nix = { version = "0.31", default-features = false }
 seccompiler.workspace = true
 rustix = { version = "1", features = ["fs", "process"] }
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 fronde-agent = { path = ".", features = ["testing"] }
 

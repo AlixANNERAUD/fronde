@@ -4,11 +4,12 @@
 //!
 //! The command gets what the agent gets (system directories, `PATH`, program installs,
 //! environment, seccomp filter, ports and scope limits) with other folders: the approved one, the
-//! thread's working folder and a temporary directory of its own. It does not get the thread's
-//! home, `[agent] read`, the files sent to the thread, or any token.
+//! thread's working folder and a temporary directory of its own, which is its `HOME` and its
+//! `TMPDIR`. It does not get the thread's home, `[agent] read`, the files sent to the thread, any
+//! token or the hub's port.
 
 use crate::acp::AgentSpec;
-use crate::confine::{Confine, add_hub_port, path_string};
+use crate::confine::{Confine, path_string, url_port};
 use crate::provider::Provider;
 use anyhow::{Context, ensure};
 use std::collections::VecDeque;
@@ -63,7 +64,8 @@ pub struct Output {
 ///
 /// `confine` is the agent's, with a sandbox that reads no folder of the owner's choosing: the
 /// caller leaves `[agent] read` out. `spec` gives the thread's working folder, home, provider,
-/// hub and `[agent] env`; its tokens and its other directories are not used.
+/// hub and `[agent] env`; its tokens and its other directories are not used. The command cannot
+/// connect to the hub's port.
 pub async fn run(
     confine: &Confine,
     spec: &AgentSpec,
@@ -73,7 +75,7 @@ pub async fn run(
     ensure!(!stop.is_cancelled(), "the turn is over");
     let confine = confine.ready().await;
     let work = canonical(&spec.cwd)?;
-    let temporary = temporary_directory(&spec.home)?;
+    let temporary = Temporary::create(&spec.home)?;
     let mut policy = confine.policy.clone();
     policy.cwd = command.folder.clone();
     let sandbox = policy
@@ -81,17 +83,21 @@ pub async fn run(
         .as_mut()
         .context("a command runs only with the agent's sandbox")?;
     sandbox.bind_ephemeral_ports = spec.provider.id == Provider::AGY.id;
-    add_hub_port(sandbox, &spec.hub_url)?;
-    sandbox.pinned_write = vec![work, canonical(temporary.path())?];
+    // The command has no token and nothing to do with the hub, even on a port it shares.
+    let hub = url_port(&spec.hub_url);
+    sandbox.connect_ports.retain(|&port| Some(port) != hub);
+    sandbox.pinned_write = vec![work, temporary.path.clone()];
     if command.write {
         sandbox.pinned_write.push(command.folder.clone());
     } else {
         sandbox.pinned_read = vec![command.folder.clone()];
     }
+    // A `HOME` it can write, so that tools keep their caches somewhere.
+    let temporary_path = path_string(&temporary.path)?;
     let mut env = spec.env.clone();
     env.extend([
-        ("HOME".to_owned(), path_string(&spec.home)?),
-        ("TMPDIR".to_owned(), path_string(temporary.path())?),
+        ("HOME".to_owned(), temporary_path.clone()),
+        ("TMPDIR".to_owned(), temporary_path),
     ]);
     let unit = confine
         .scope
@@ -143,21 +149,73 @@ fn canonical(path: &Path) -> anyhow::Result<PathBuf> {
 }
 
 /// A temporary directory for one command, in the thread's `tmp`: the command reads nothing of
-/// the agent's temporary files.
-fn temporary_directory(home: &Path) -> anyhow::Result<tempfile::TempDir> {
-    let parent = home.join("tmp");
-    fronde_fs::create_dir_all(&parent)
-        .with_context(|| format!("cannot create {}", parent.display()))?;
-    // The agent writes its home: `tmp` may be a link it made to somewhere else.
-    ensure!(
-        canonical(&parent)?.starts_with(canonical(home)?),
-        "{} leaves the thread's home; replace it with a directory",
-        parent.display()
-    );
-    tempfile::Builder::new()
-        .prefix("exec-")
-        .tempdir_in(&parent)
-        .with_context(|| format!("cannot create a directory in {}", parent.display()))
+/// the agent's temporary files. The agent writes its home and could put a link on the way, so
+/// each step goes through a directory descriptor and follows none: neither the directory nor its
+/// removal can be moved elsewhere. Removed when dropped.
+struct Temporary {
+    /// The thread's `tmp`.
+    #[cfg(target_os = "linux")]
+    parent: std::os::fd::OwnedFd,
+    #[cfg(target_os = "linux")]
+    name: String,
+    /// Where the helper finds it, which it opens without following a link.
+    path: PathBuf,
+}
+
+#[cfg(target_os = "linux")]
+impl Temporary {
+    fn create(home: &Path) -> anyhow::Result<Self> {
+        use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, mkdirat, openat, openat2};
+        let home = canonical(home)?;
+        let directory = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let at_home = openat2(
+            CWD,
+            &home,
+            directory,
+            Mode::empty(),
+            ResolveFlags::NO_SYMLINKS,
+        )
+        .with_context(|| format!("cannot open the home {}", home.display()))?;
+        let private = Mode::from_raw_mode(0o700);
+        let tmp = home.join("tmp");
+        match mkdirat(&at_home, "tmp", private) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot create {}", tmp.display()));
+            }
+        }
+        let parent = openat(&at_home, "tmp", directory | OFlags::NOFOLLOW, Mode::empty())
+            .with_context(|| {
+                format!(
+                    "cannot open {}; the agent must keep it a directory, not a link",
+                    tmp.display()
+                )
+            })?;
+        let name = format!("exec-{}", uuid::Uuid::new_v4().simple());
+        mkdirat(&parent, name.as_str(), private)
+            .with_context(|| format!("cannot create a directory in {}", tmp.display()))?;
+        let path = tmp.join(&name);
+        Ok(Self { parent, name, path })
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd as _;
+        // Through the descriptor: a `tmp` replaced meanwhile leads nowhere else.
+        let path = format!("/proc/self/fd/{}/{}", self.parent.as_raw_fd(), self.name);
+        if let Err(error) = std::fs::remove_dir_all(path) {
+            tracing::warn!("cannot remove {}: {error}", self.path.display());
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Temporary {
+    fn create(_: &Path) -> anyhow::Result<Self> {
+        anyhow::bail!("a command runs only with the agent's sandbox, on Linux")
+    }
 }
 
 #[cfg(unix)]
@@ -275,6 +333,39 @@ impl Capped {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The agent writes its home: a link in place of `tmp` moves neither a command's temporary
+    /// directory nor its removal.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_temporary_directory_follows_no_link() {
+        let home = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let tmp = home.path().join("tmp");
+        std::os::unix::fs::symlink(outside.path(), &tmp).unwrap();
+        let error = Temporary::create(home.path()).err().unwrap();
+        assert!(format!("{error:#}").contains("not a link"), "{error:#}");
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+
+        std::fs::remove_file(&tmp).unwrap();
+        let temporary = Temporary::create(home.path()).unwrap();
+        assert!(
+            temporary
+                .path
+                .starts_with(home.path().canonicalize().unwrap())
+        );
+        std::fs::write(temporary.path.join("made"), "").unwrap();
+        // `tmp` is swapped for a link while the command runs.
+        let moved = home.path().join("moved");
+        std::fs::rename(&tmp, &moved).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &tmp).unwrap();
+        let name = temporary.name.clone();
+        std::fs::create_dir(outside.path().join(&name)).unwrap();
+        std::fs::write(outside.path().join(&name).join("kept"), "").unwrap();
+        drop(temporary);
+        assert!(outside.path().join(&name).join("kept").exists());
+        assert!(!moved.join(&name).exists());
+    }
 
     #[test]
     fn output_keeps_its_start_and_its_end() {

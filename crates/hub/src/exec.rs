@@ -348,10 +348,15 @@ fn card(thread: ThreadId, title: &str, command: &Command) -> Result<Card, ToolOu
         "lecture seule"
     };
     let mut body = vec![format!("Conversation : {title} (n° {thread})")];
-    body.extend(wrapped(&format!(
-        "Dossier : {}",
-        shown(utf8(&command.folder)?)
-    )));
+    let folder = utf8(&command.folder)?;
+    body.extend(wrapped(&format!("Dossier : {}", shown(folder))));
+    // Letters of other scripts can look like these: the escaped form tells them apart.
+    if !folder.is_ascii() {
+        body.extend(wrapped(&format!(
+            "Le même, caractères non ASCII échappés : {}",
+            ascii(folder)
+        )));
+    }
     body.push(format!("Accès : {access}"));
     body.push("Commande :".into());
     let arguments: Vec<String> = std::iter::once(&command.program)
@@ -425,6 +430,16 @@ fn shown(argument: &str) -> String {
         })
         .collect();
     format!("\"{escaped}\"")
+}
+
+/// `text` with each character outside ASCII as its code point.
+fn ascii(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            c if c.is_ascii() => c.to_string(),
+            c => format!("\\u{{{:x}}}", u32::from(c)),
+        })
+        .collect()
 }
 
 /// `text` in lines a card takes.
@@ -508,6 +523,22 @@ mod tests {
         let long = "Z".repeat(700);
         let text = body(&command("echo", &[&long], false));
         assert_eq!(text.matches('Z').count(), 700, "{text}");
+    }
+
+    /// A look-alike letter of another script shows in the folder's escaped form.
+    #[test]
+    fn the_card_escapes_a_folder_that_is_not_ascii() {
+        let plain = body(&command("ls", &[], false));
+        assert!(!plain.contains("échappés"), "{plain}");
+        let mut look_alike = command("ls", &[], false);
+        look_alike.folder = "/home/alix/bl\u{43e}g".into();
+        let text = body(&look_alike);
+        let readable = text
+            .lines()
+            .find(|line| line.starts_with("Dossier : "))
+            .unwrap();
+        assert!(readable.contains("bl\u{43e}g"), "{text}");
+        assert!(text.contains(r"échappés : /home/alix/bl\u{43e}g"), "{text}");
     }
 
     #[test]

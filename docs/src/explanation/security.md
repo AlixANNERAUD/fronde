@@ -913,6 +913,9 @@ that holds it is an error. A directory inside your home can still be granted: an
 Fronde then logs a warning at every start that names it, since the agent can read everything in
 it: keep secrets out of those directories.
 
+The helper also closes every file descriptor above the standard three before it starts the
+agent: Landlock does not restrict a descriptor that is already open.
+
 The agent cannot ptrace Fronde or read its `/proc/<pid>/environ` and `mem`, and, from ABI 6, it
 cannot send Fronde a signal. It cannot gain privileges either: the helper sets `no_new_privs`, so
 a set-user-ID program runs without its privileges, and the agent does not start if the kernel
@@ -1022,14 +1025,21 @@ with new Landlock rules. The program may:
   says so;
 - read and write the working folder of the conversation, so that the agent gets the results;
 - read and write a temporary directory made for this command in the `tmp` of the agent's home,
-  its `TMPDIR`, which Fronde removes when the command ends;
-- use the network as the agent does: the same TCP ports, the same seccomp filter.
+  its `HOME` and `TMPDIR`, which Fronde removes when the command ends. Fronde creates and
+  removes it through directory descriptors, so that a symbolic link the agent puts in place of
+  `tmp` cannot move it;
+- use the network as the agent does, with the same seccomp filter and the same TCP ports, but
+  for Fronde's own: it cannot connect to the hub.
 
 It does not get the agent's home, `[agent] read`, the files sent to the conversation, a
 provider account's directory, or any token. Its environment is the agent's allow list with
-`[agent] env`, `HOME` (the agent's home, which it cannot read) and its own `TMPDIR`. It has the
-agent's priority, OOM score and core dump limit, and its own systemd scope with the limits of
-`[agent.limits]`, in the agents' slice.
+`[agent] env`, `HOME` and `TMPDIR`. It has the agent's priority, OOM score and core dump limit,
+and its own systemd scope with the limits of `[agent.limits]`, in the agents' slice.
+
+It cannot read the environment or the memory of another process, the agent's among them,
+although `/proc` is readable: Landlock grants that access only to processes of the same sandbox
+or of one nested in it, and each command has a sandbox of its own. It can read what `/proc`
+shows to every user, such as command lines.
 
 Fronde asks you before it starts the program, on a card that shows the whole command. It keeps an
 approval for one command, for one conversation (in memory) or for good (the `exec_approvals`

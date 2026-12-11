@@ -269,7 +269,11 @@ impl Confine {
         }
         if let Some(sandbox) = &mut policy.sandbox {
             sandbox.bind_ephemeral_ports = spec.provider.id == Provider::AGY.id;
-            add_hub_port(sandbox, &spec.hub_url)?;
+            let port = url_port(&spec.hub_url)
+                .with_context(|| format!("no port in the hub's URL {}", spec.hub_url))?;
+            if !sandbox.connect_ports.contains(&port) {
+                sandbox.connect_ports.push(port);
+            }
         }
         // The agent's own server: Fronde picks its port, the only one the agent may listen on,
         // since Landlock allows ports, not addresses.
@@ -372,15 +376,6 @@ fn free_loopback_port() -> anyhow::Result<u16> {
     let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .context("cannot find a free port on the loopback address")?;
     Ok(listener.local_addr()?.port())
-}
-
-/// Lets the process reach the hub, as the agent does.
-pub(crate) fn add_hub_port(sandbox: &mut Sandbox, hub_url: &str) -> anyhow::Result<()> {
-    let port = url_port(hub_url).with_context(|| format!("no port in the hub's URL {hub_url}"))?;
-    if !sandbox.connect_ports.contains(&port) {
-        sandbox.connect_ports.push(port);
-    }
-    Ok(())
 }
 
 pub(crate) fn path_string(path: &Path) -> anyhow::Result<String> {
@@ -691,11 +686,33 @@ pub fn write_grant(dir: &Path, protected: &[PathBuf]) -> anyhow::Result<PathBuf>
     Ok(canonical)
 }
 
+/// Where programs keep credentials under a home, besides what [`grants`] protects: no command
+/// may run in one, or in a folder that holds one.
+pub const CREDENTIAL_STORES: [&str; 17] = [
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    ".docker",
+    ".config/gcloud",
+    ".azure",
+    ".pki",
+    ".password-store",
+    ".local/share/keyrings",
+    ".mozilla",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".config/BraveSoftware",
+    ".thunderbird",
+    ".var/app",
+    ".snap",
+];
+
 /// Where no command may run in an approved folder, besides what [`grants`] protects.
 #[derive(Clone, Debug, Default)]
 pub struct Refused {
-    /// What no folder may be, hold or be inside: what [`grants`] protects, the owner's `~/.ssh`
-    /// and `~/.gnupg`, and the kernel's file systems.
+    /// What no folder may be, hold or be inside: what [`grants`] protects, the owner's
+    /// [`CREDENTIAL_STORES`] and the kernel's file systems.
     pub never: Vec<PathBuf>,
     /// What no folder may be or hold: the owner's home.
     pub home: Option<PathBuf>,
@@ -710,7 +727,7 @@ impl Refused {
     pub fn new(protected: &[PathBuf], home: Option<&Path>, programs: &[PathBuf]) -> Self {
         let mut never = protected.to_vec();
         if let Some(home) = home {
-            never.extend([home.join(".ssh"), home.join(".gnupg")]);
+            never.extend(CREDENTIAL_STORES.map(|store| home.join(store)));
         }
         // `/dev` holds terminals, shared memory and disks, and `/proc` and `/sys` the kernel's
         // settings. The agent reads only parts of them.
@@ -763,8 +780,9 @@ impl Refused {
         if let Some(place) = self.never.iter().find(overlaps) {
             return Err(format!(
                 "{name} is, holds or is inside {}, which no command may reach (Fronde's data and \
-                 configuration, secrets, ~/.ssh, ~/.gnupg and the kernel's file systems); do not \
-                 retry it, and ask the owner to move the files you need elsewhere",
+                 configuration, secrets, credential stores such as ~/.ssh and ~/.aws, and the \
+                 kernel's file systems); do not retry it, and ask the owner to move the files you \
+                 need elsewhere",
                 place.display()
             ));
         }
@@ -870,6 +888,8 @@ fn run_helper_with(
     }
     let command = command_for(policy, support, program, args)?;
     if let Some(sandbox) = &policy.sandbox {
+        #[cfg(target_os = "linux")]
+        close_inherited_descriptors()?;
         // From here on, this process and every one it starts are confined.
         landlock_rules::apply(sandbox)?;
         seccomp_rules::apply()?;
@@ -879,6 +899,34 @@ fn run_helper_with(
         "cannot start the agent {}",
         Path::new(program).display()
     )))
+}
+
+/// Closes every descriptor above the standard three. Landlock does not restrict a descriptor
+/// that is already open: one that Fronde did not mark close-on-exec would give the confined
+/// process what it names. For the helper only, which is single-threaded and owns no descriptor
+/// above them yet.
+#[cfg(target_os = "linux")]
+fn close_inherited_descriptors() -> anyhow::Result<()> {
+    // Numbers only, so that the listing and its own descriptor are gone before any is closed:
+    // each entry would keep the directory open.
+    let open: Vec<i32> = std::fs::read_dir("/proc/self/fd")
+        .and_then(|entries| {
+            entries
+                .map(|entry| {
+                    Ok(entry?
+                        .file_name()
+                        .to_str()
+                        .and_then(|name| name.parse().ok()))
+                })
+                .filter_map(Result::transpose)
+                .collect::<std::io::Result<_>>()
+        })
+        .context("cannot list the open descriptors to close")?;
+    for descriptor in open.into_iter().filter(|&descriptor| descriptor > 2) {
+        // Linux releases a descriptor even when `close` reports an error.
+        let _ = nix::unistd::close(descriptor);
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -1853,6 +1901,54 @@ mod tests {
         ] {
             let error = refused.folder(&folder, false).unwrap_err();
             assert!(error.contains(why), "{error}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_gets_no_folder_with_a_credential_store() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("owner");
+        for dir in [
+            ".config/other",
+            ".local/share/other",
+            "dotfiles/aws",
+            "work",
+        ] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        // A store kept elsewhere through a link is refused where it is.
+        std::os::unix::fs::symlink(home.join("dotfiles/aws"), home.join(".aws")).unwrap();
+        for store in CREDENTIAL_STORES {
+            if store != ".aws" {
+                std::fs::create_dir_all(home.join(store).join("profile")).unwrap();
+            }
+        }
+        let refused = Refused::new(&[], Some(&home), &[]);
+        let inside = CREDENTIAL_STORES.map(|store| format!("{store}/profile"));
+        for folder in CREDENTIAL_STORES
+            .into_iter()
+            .chain(
+                inside
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|f| !f.starts_with(".aws")),
+            )
+            // What holds one.
+            .chain([
+                ".config",
+                ".local",
+                ".local/share",
+                ".var",
+                "dotfiles",
+                "dotfiles/aws",
+            ])
+        {
+            let error = refused.folder(&home.join(folder), false).unwrap_err();
+            assert!(error.contains("no command"), "{folder}: {error}");
+        }
+        for folder in [".config/other", ".local/share/other", "work"] {
+            refused.folder(&home.join(folder), true).unwrap();
         }
     }
 

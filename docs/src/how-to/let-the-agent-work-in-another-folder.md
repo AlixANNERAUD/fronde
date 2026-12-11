@@ -25,7 +25,8 @@ Without `--write`, the program can only read the folder. See
 ## Answer the card
 
 The card names the conversation, the folder, the access (*lecture seule* or *lecture et
-écriture*), and the whole command.
+écriture*), and the whole command. When the folder's path has characters outside ASCII, the card
+also shows it with their code points, so that a look-alike letter of another script shows.
 
 | Button | Effect |
 | --- | --- |
@@ -47,13 +48,11 @@ The program reads the folder, and writes it with `--write`. It also reads and wr
 conversation's working folder, so that the agent can use the results. The
 [security page](../explanation/security.md#a-command-in-an-approved-folder) lists every grant.
 
-The program does not read the agent's home, although `HOME` names it. A tool that keeps a cache
-or a configuration in `HOME` fails with `Permission denied`. Give it a directory that it can
-write:
-
-```sh
-fronde exec --in ~/code/blog --write -- sh -c 'HOME="$TMPDIR" npm test'
-```
+`HOME` and `TMPDIR` name an empty temporary directory, made for this command and removed after
+it. A tool finds none of your configuration there, and its caches do not last: `npm` or `cargo`
+download their packages again for each command. `[agent] read` does not apply to the program, so
+a tool installed in your home, by a version manager for instance, works only if the `PATH`
+entries alone hold all of it.
 
 ## Folders that Fronde refuses
 
@@ -61,7 +60,12 @@ Fronde shows no card for these folders:
 
 - your home directory, `/`, and every folder that holds your home;
 - a folder that is, holds or is inside the data directory, the configuration's directory, a
-  secret file, systemd's credentials, `~/.ssh`, `~/.gnupg`, `/dev`, `/proc` or `/sys`;
+  secret file, systemd's credentials, `/dev`, `/proc` or `/sys`;
+- a folder that is, holds or is inside a credential store in your home: `~/.ssh`, `~/.gnupg`,
+  `~/.aws`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.azure`, `~/.pki`,
+  `~/.password-store`, `~/.local/share/keyrings`, `~/.mozilla`, `~/.config/google-chrome`,
+  `~/.config/chromium`, `~/.config/BraveSoftware`, `~/.thunderbird`, `~/.var/app` or `~/.snap`.
+  So `~/.config` and `~/.local` are refused too;
 - with `--write`, a folder that is, holds or is inside a place programs run from: a system
   directory, an entry of the `PATH`, the adapter's install or the `fronde` program.
 
@@ -85,7 +89,7 @@ sqlite3 <data>/fronde.db "DELETE FROM exec_approvals WHERE folder = '/home/you/c
 ## Limits
 
 - The program gets no terminal and no standard input.
-- It has no token: it cannot call Fronde's tools.
+- It has no token and cannot connect to Fronde: it cannot call Fronde's tools.
 - It stops after 10 minutes, or after `--timeout` (at most one hour). It also stops when the turn
   ends or when you press *Stop*.
 - Fronde returns the first 8 KiB and the last 24 KiB of each output stream.

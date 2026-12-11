@@ -2333,6 +2333,7 @@ dependencies = [
  "getrandom 0.4.3",
  "landlock",
  "libc",
+ "nix",
  "percent-encoding",
  "rustix",
  "sea-orm",

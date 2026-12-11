@@ -1,13 +1,13 @@
 //! `exec_in_folder`: the card, the approvals, the turns that may ask, and the command's
-//! confinement through the real `fronde __confine` helper. The agents are fake; the commands are
-//! shells.
+//! confinement through the real `fronde __confine` helper. The threads' agents are fake; the
+//! commands are shells, and so is the confined process that stands for an agent beside them.
 
 #![cfg(target_os = "linux")]
 
 use fronde::thread_control::ThreadBridge;
 use fronde_agent::acp::{AgentClient, AgentSpec};
 use fronde_agent::assistant::{Assistant, Connector};
-use fronde_agent::confine::Support;
+use fronde_agent::confine::{Confine, Support};
 use fronde_agent::fake::{FakeScript, fake_agent, text_chunk};
 use fronde_agent::log::Event;
 use fronde_agent::threads::{ThreadId, Threads, thread_dirs};
@@ -21,9 +21,11 @@ use rmcp::model::{CallToolRequestParams, ClientConfig};
 use rmcp::service::RunningService;
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rustix::fs::{Mode, OFlags};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
+use std::os::fd::AsRawFd as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -34,6 +36,8 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 const WAIT: Duration = Duration::from_secs(60);
 /// What a task of a sub-agent says, so that the fake agent knows it plays one.
 const SUB_AGENT: &str = "sub-agent";
+/// A secret that only the agent's environment holds.
+const MARKER: &str = "marker-of-the-agents-environment";
 
 type Client = RunningService<rmcp::RoleClient, ClientConfig>;
 
@@ -63,6 +67,9 @@ struct Bench {
     requests: Arc<Requests>,
     tokens: Arc<Mutex<Vec<(ThreadId, String)>>>,
     gate: Arc<Notify>,
+    /// How the agent is confined, and the main thread's agent starts.
+    confine: Confine,
+    spec: AgentSpec,
 }
 
 impl Bench {
@@ -125,6 +132,8 @@ env = {{ EXEC_TEST_VARIABLE = "from the configuration" }}
                 })
             }
         });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
         let main = thread_dirs(&data, ThreadId::MAIN);
         let spec = AgentSpec {
             thread: ThreadId::MAIN,
@@ -134,7 +143,7 @@ env = {{ EXEC_TEST_VARIABLE = "from the configuration" }}
             cwd: main.work,
             read_only_workspace: false,
             home: main.home,
-            hub_url: "http://127.0.0.1:1/mcp".into(),
+            hub_url: format!("http://{addr}/mcp"),
             hub_token: SecretString::from(String::new()),
             oauth_token: None,
             secret_env: Vec::new(),
@@ -144,7 +153,7 @@ env = {{ EXEC_TEST_VARIABLE = "from the configuration" }}
             write: Vec::new(),
             read: Vec::new(),
         };
-        let threads = Threads::open(db.clone(), &data, spec, connector)
+        let threads = Threads::open(db.clone(), &data, spec.clone(), connector)
             .await
             .unwrap();
         let requests = Requests::open(db.clone(), threads.clone()).await.unwrap();
@@ -169,8 +178,6 @@ env = {{ EXEC_TEST_VARIABLE = "from the configuration" }}
             SecretString::from(TOKEN),
             Some(threads.clone()),
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self {
             root,
@@ -181,6 +188,8 @@ env = {{ EXEC_TEST_VARIABLE = "from the configuration" }}
             requests,
             tokens,
             gate,
+            confine,
+            spec,
         }
     }
 
@@ -465,25 +474,37 @@ async fn the_command_reaches_its_folder_and_the_working_folder_only() {
     let home = thread_dirs(&bench.data, ThreadId::MAIN).home;
     std::fs::write(home.join("settings"), "home-secret").unwrap();
     let script = format!(
-        "export LC_ALL=C; cat in; cat {outside}/secret {readable}/note \"$HOME/settings\"; \
-         echo new > made; cp in {work}/result; echo temporary > \"$TMPDIR/file\"; \
+        "export LC_ALL=C; cat in; cat {outside}/secret {readable}/note {home}/settings; \
+         echo new > made; cp in {work}/result; \
+         [ \"$HOME\" = \"$TMPDIR\" ] && echo cache > \"$HOME/cache\" && echo a home to write; \
          printf '%s\\n' \"$EXEC_TEST_VARIABLE\" \"$HOME\" \"${{FRONDE_HUB_TOKEN-no token}}\"",
         outside = bench.path("outside").display(),
         readable = bench.path("readable").display(),
+        home = home.display(),
         work = work.display(),
     );
 
     let result = bench
         .run(&client, &project, &script, false, Some("once"))
         .await;
-    let out = stdout(&result);
+    let lines: Vec<&str> = stdout(&result).lines().collect();
+    let [content, writable, variable, temporary, token] = lines[..] else {
+        panic!("{result}");
+    };
     assert_eq!(
-        out,
-        format!(
-            "content\nfrom the configuration\n{}\nno token\n",
-            home.display()
-        ),
-        "{result}"
+        [content, writable, variable, token],
+        [
+            "content",
+            "a home to write",
+            "from the configuration",
+            "no token"
+        ]
+    );
+    // `HOME` is the command's temporary directory, in the agent's `tmp`.
+    let temporaries = home.canonicalize().unwrap().join("tmp/exec-");
+    assert!(
+        temporary.starts_with(temporaries.to_str().unwrap()),
+        "{temporary}"
     );
     let denied = result["result"]["stderr"].as_str().unwrap();
     assert_eq!(
@@ -507,6 +528,82 @@ async fn the_command_reaches_its_folder_and_the_working_folder_only() {
         std::fs::read_to_string(project.join("made")).unwrap(),
         "new\n"
     );
+    bench.gate.notify_waiters();
+}
+
+/// What an approved program must not reach: another process's environment and memory (the
+/// agent's holds its tokens), the hub's port, and a descriptor Fronde left open. The process
+/// beside it stands for the agent: started through the helper with the agent's rules.
+#[tokio::test]
+async fn a_command_reaches_no_other_process_hub_or_open_descriptor() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::new().await;
+    let client = bench.turn().await;
+    let project = bench.path("project");
+    let work = bench.work();
+    // Not close-on-exec: every process the test starts inherits it, but for the helper's.
+    let open =
+        rustix::fs::open(bench.path("outside/secret"), OFlags::RDONLY, Mode::empty()).unwrap();
+    let descriptor = open.as_raw_fd();
+    let inherited = format!("[ -L /proc/self/fd/{descriptor} ]");
+    let control = tokio::process::Command::new("sh")
+        .args(["-c", &inherited])
+        .status()
+        .await
+        .unwrap();
+    assert!(control.success(), "the descriptor is not inherited at all");
+    let connect = format!("bash -c 'exec 3<>/dev/tcp/127.0.0.1/{}'", bench.addr.port());
+
+    let mut spec = bench.spec.clone();
+    spec.command = vec![
+        "sh".into(),
+        "-c".into(),
+        format!(
+            "{inherited} && echo > descriptor; {connect} && echo > hub; echo $$ > pid; \
+             read line"
+        ),
+    ];
+    let secrets = vec![("FRONDE_HUB_TOKEN".to_owned(), MARKER.to_owned())];
+    let helper = bench.confine.command_with(&spec, secrets).unwrap();
+    let _agent = tokio::process::Command::new(&helper.program)
+        .args(&helper.args)
+        .envs(helper.env.iter().map(|(name, value)| (name, value)))
+        // It waits on this pipe, as the shell: an `exec` would empty its `environ` for a moment.
+        .stdin(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let agent = process_in(&work.join("pid")).await;
+    // The agent reaches the hub, and gets no descriptor either.
+    assert!(work.join("hub").exists(), "the agent cannot reach the hub");
+    assert!(!work.join("descriptor").exists());
+    // What the command tries to read is there to be read.
+    let environment = std::fs::read(format!("/proc/{agent}/environ")).unwrap();
+    assert!(String::from_utf8_lossy(&environment).contains(MARKER));
+
+    let node = std::process::id();
+    let script = format!(
+        "export LC_ALL=C; cat /proc/{agent}/environ; head -c 1 /proc/{agent}/mem; \
+         cat /proc/{node}/environ; {inherited} && echo descriptor open; \
+         {connect} && echo hub reached; \
+         cat /proc/self/environ | tr '\\0' '\\n' | grep -c '^EXEC_TEST_VARIABLE='"
+    );
+    let result = bench
+        .run(&client, &project, &script, false, Some("once"))
+        .await;
+    // Only its own environment.
+    assert_eq!(stdout(&result), "1\n", "{result}");
+    let denied = result["result"]["stderr"].as_str().unwrap();
+    for refused in [
+        format!("/proc/{agent}/environ: Permission denied"),
+        format!("'/proc/{agent}/mem' for reading: Permission denied"),
+        format!("/proc/{node}/environ: Permission denied"),
+        "connect: Permission denied".to_owned(),
+    ] {
+        assert!(denied.contains(&refused), "{refused}: {denied}");
+    }
     bench.gate.notify_waiters();
 }
 

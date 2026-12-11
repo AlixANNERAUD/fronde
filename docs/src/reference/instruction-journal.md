@@ -891,6 +891,11 @@ the history gives no reason, the entry says so.
   without the folder after a refusal. Observed: to observe. Scope: general (no model has read it
   yet). Evaluation: `server/tests/exec.rs` and `guide.rs` tests check the behaviour of the tool
   and that the rule is sent, not that an agent obeys it.
+- 2026-12-11, commit `fix: keep an approved command from tokens, credentials and the hub`.
+  Surface: `confine.rs` `Refused::folder`. Change: the refusal names "credential stores such as
+  ~/.ssh and ~/.aws" instead of "~/.ssh, ~/.gnupg". Rationale: more credential stores are
+  refused. Expected: the agent does not try another path into one of them. Observed: to observe.
+  Scope: general (no model has read it yet). Evaluation: the `confine.rs` refusal tests.
 
 ## Surfaces
 
@@ -927,4 +932,4 @@ the history gives no reason, the entry says so.
 | Antigravity instructions | `crates/agent/src/provider.rs` `SessionMeta::Antigravity`, `crates/server/src/antigravity.rs` `prepare_agent` | 2026-12-08 |
 | `browser_*` descriptions, refusals and hints | `crates/server/src/browser/tools.rs`, `crates/server/src/browser.rs` `Failure::hint` | 2026-12-10 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-10 |
-| `exec_in_folder` | `crates/hub/src/exec.rs` `DESCRIPTION`, `crates/agent/src/confine.rs` `Refused::folder` | 2026-12-10 |
+| `exec_in_folder` | `crates/hub/src/exec.rs` `DESCRIPTION`, `crates/agent/src/confine.rs` `Refused::folder` | 2026-12-11 |
