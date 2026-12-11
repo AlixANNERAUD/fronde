@@ -516,7 +516,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let login = script(
             dir.path(),
-            "echo 'Open https://auth.example.com/device' >&2\necho '  WXYZ-1234'\n\
+            // Both on one stream: the two streams are read apart, in no set order.
+            "echo 'Open https://auth.example.com/device' >&2\necho '  WXYZ-1234' >&2\n\
              test -z \"$HOME\" || exit 3\n",
         );
         let mut codes = Vec::new();
