@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft } from "../components/icons";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Badge, Button, buttonClass, Input, Select, Spinner } from "../components/primitives";
@@ -30,14 +30,21 @@ type Act = (method: "POST" | "DELETE", path: string, body?: unknown) => Promise<
 export function Settings({ thread }: { thread: ThreadId }) {
   const [data, setData] = useState<Data>();
   const [failed, setFailed] = useState(false);
+  const pending = useRef<ReturnType<typeof loadSettings> | null>(null);
 
   const reload = useCallback(async (signal?: AbortSignal) => {
+    // Changes in different rows can finish their reads in reverse order.
+    const request = loadSettings(signal);
+    pending.current = request;
     try {
-      const loaded = await loadSettings(signal);
+      const loaded = await request;
+      if (pending.current !== request || signal?.aborted) return;
       if (loaded) setData(loaded);
       setFailed(false);
     } catch {
-      if (!signal?.aborted) setFailed(true);
+      if (pending.current === request && !signal?.aborted) setFailed(true);
+    } finally {
+      if (pending.current === request) pending.current = null;
     }
   }, []);
 
@@ -50,7 +57,10 @@ export function Settings({ thread }: { thread: ThreadId }) {
   const polling = signingIn(data);
   useEffect(() => {
     if (!polling) return;
-    const timer = setInterval(() => void reload(), POLL);
+    const timer = setInterval(() => {
+      // A slow connection must not let each poll supersede the previous one.
+      if (!pending.current) void reload();
+    }, POLL);
     return () => clearInterval(timer);
   }, [polling, reload]);
 
@@ -481,7 +491,6 @@ const when = (iso: string) =>
   new Intl.DateTimeFormat("fr", { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
 
 function Schedules({ schedules, act }: { schedules: Schedule[]; act: Act }) {
-  const [problem, setProblem] = useState<string>();
   return (
     <Section title="Tâches planifiées">
       <p className="text-sm text-muted-foreground">
@@ -492,28 +501,57 @@ function Schedules({ schedules, act }: { schedules: Schedule[]; act: Act }) {
       {schedules.length > 0 && (
         <ul className="divide-y">
           {schedules.map((schedule) => (
-            <li key={schedule.id} aria-label={schedule.title} className="flex flex-col gap-1 py-3">
-              <h3 className="wrap-break-word font-medium">{schedule.title}</h3>
-              <p className="text-sm text-muted-foreground">
-                {schedule.rule} · {providerName(schedule.provider)}
-                {schedule.account !== null && ` (${schedule.account})`}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                Prochaine exécution : {when(schedule.next_run)} · Dernière :{" "}
-                {schedule.last_run === null ? "jamais" : when(schedule.last_run)}
-              </p>
-              <Confirmed
-                label="Supprimer"
-                question={`Supprimer « ${schedule.title} » ?`}
-                confirm="Supprimer la tâche"
-                run={() => void act("DELETE", `schedules/${schedule.id}`).then(setProblem)}
-              />
-            </li>
+            <ScheduleRow key={schedule.id} schedule={schedule} act={act} />
           ))}
         </ul>
       )}
-      <Problem text={problem} />
     </Section>
+  );
+}
+
+function ScheduleRow({ schedule, act }: { schedule: Schedule; act: Act }) {
+  const [problem, setProblem] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const { title, enabled } = schedule;
+  const run = async (method: "POST" | "DELETE", body?: unknown) => {
+    setBusy(true);
+    setProblem(undefined);
+    setProblem(await act(method, `schedules/${schedule.id}`, body));
+    setBusy(false);
+  };
+  return (
+    <li aria-label={title} className="flex flex-col gap-2 py-3 wrap-anywhere">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="font-medium">{title}</h3>
+        {!enabled && <Badge variant="secondary">En pause</Badge>}
+      </div>
+      <p className="text-sm text-muted-foreground">
+        {schedule.rule} · {providerName(schedule.provider)}
+        {schedule.account !== null && ` (${schedule.account})`}
+      </p>
+      <p className="text-sm text-muted-foreground">
+        {schedule.next_run !== null && `Prochaine exécution : ${when(schedule.next_run)} · `}
+        Dernière exécution : {schedule.last_run === null ? "jamais" : when(schedule.last_run)}
+      </p>
+      <fieldset disabled={busy} className="flex min-w-0 flex-wrap gap-2">
+        <Confirmed
+          key={enabled ? "pause" : "resume"}
+          label={enabled ? "Mettre en pause" : "Reprendre"}
+          question={enabled
+            ? `Mettre « ${title} » en pause ? Les exécutions en cours continuent.`
+            : `Reprendre « ${title} » à la prochaine échéance, sans rattrapage ?`}
+          confirm={enabled ? "Confirmer la pause" : "Confirmer la reprise"}
+          run={() => void run("POST", { enabled: !enabled })}
+        />
+        <Confirmed
+          label="Supprimer"
+          question={`Supprimer « ${title} » ?`}
+          confirm="Supprimer la tâche"
+          run={() => void run("DELETE")}
+        />
+      </fieldset>
+      <Problem text={problem} />
+    </li>
   );
 }
 

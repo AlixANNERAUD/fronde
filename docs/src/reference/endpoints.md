@@ -51,6 +51,7 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `POST /auth/settings/accounts/<name>/providers/<id>/sign-in` | Starts OpenCode's own sign-in of the model provider `<id>` of an OpenCode account. `GET /auth/settings` shows its page and code. |
 | `POST /auth/settings/accounts/<name>/code` | JSON `code`: the Antigravity authorization code. |
 | `POST /auth/settings/accounts/<name>/token` | JSON `token`: the Claude token, stored sealed in `fronde.db`. |
+| `POST /auth/settings/schedules/<id>` | JSON `{"enabled": false}` pauses a schedule. `{"enabled": true}` resumes it at the next time in its rule, without catch-up. Repeating the current state does nothing. Returns `204`, `404` if missing or `400` for an invalid request or a rule that cannot resume. `GET /auth/settings` shows `enabled` and a null `next_run` while paused. |
 | `DELETE /auth/settings/schedules/<id>` | Deletes the schedule, or `404`. |
 | `POST /auth/settings/password` | JSON `current`, `new`, `again`: writes the new password, signs every other browser out, ends the sessions of the paired machines and sets a new cookie. `429` while another check runs. |
 | `GET /auth/machines` | JSON with `peers` (`id`, `name`, `platform`, `connected`, `route`, `last_seen`), `links` (`name`, `routes`, `active`, `problem`) and `can_open`. Requires the same sign-in as the chat. |

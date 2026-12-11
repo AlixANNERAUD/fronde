@@ -59,8 +59,15 @@ first.
 
 ## Scheduled tasks
 
-*Tâches planifiées* lists each task with its rule, provider, next run and last run. Select
-*Supprimer* to delete one. Runs that already started continue.
+*Tâches planifiées* lists each task with its rule, provider, next run and last run.
+
+- Select *Mettre en pause* and confirm to stop future runs. The task shows *En pause*
+  instead of a next run, even after a restart.
+- Select *Reprendre* and confirm to resume at the next time in the rule. Fronde does not run
+  the task for dates missed during the pause.
+- Select *Supprimer* and confirm to delete a task.
+
+Pausing or deleting a task leaves runs that already started alone.
 
 The page does not create tasks. Ask for them in the chat: see
 [Set up a recurring task](set-up-a-recurring-task.md).

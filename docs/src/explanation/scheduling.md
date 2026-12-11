@@ -32,7 +32,12 @@ due again when the usage window resets, or one hour later if the reset time is u
 The same applies when a run reaches the reserve while it waits for an agent slot. The
 main conversation, or the thread of that waiting run, shows the reason.
 
-After downtime, each overdue schedule runs once if the account and a background slot
+The owner's pause in [settings](../how-to/use-the-settings-page.md#scheduled-tasks)
+disables the schedule until the owner resumes it. It does not stop a run that already
+started. Resuming calculates the next occurrence after the time of the request in the node's
+time zone. It does not change the approved task or account policy.
+
+After downtime, each enabled overdue schedule runs once if the account and a background slot
 permit it. The scheduler advances to the first occurrence after the current time. The
 database saves the next due time and creates the thread in one transaction. If the node
 stops during a run, the thread follows the same interruption rules as other threads.
