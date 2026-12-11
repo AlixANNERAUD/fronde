@@ -5,9 +5,36 @@
 import { INLINE_IMAGE_TYPES, MAX_ATTACHMENTS, type Attachment } from "../protocol/generated";
 import { formatSize } from "./size";
 
-/** Why an upload was refused: `too_large`, or anything else. */
+/**
+ * Whether the composer can paste the files without discarding text: each line of the text is
+ * empty or names one of the files, alone or at the end of a path or a `file:` address.
+ */
+export function pasteFiles(files: readonly Pick<File, "name">[], plainText: string): boolean {
+  return files.length > 0 && plainText.split(/\r\n?|\n/).every(
+    (line) => line.trim() === "" || files.some((file) => names(line, file.name)),
+  );
+}
+
+function names(line: string, name: string): boolean {
+  const forms = [line];
+  try {
+    forms.push(decodeURIComponent(line));
+  } catch {
+    // Not percent-encoded: the line as it is.
+  }
+  // A whole name, alone or after a path without spaces: "Voir a.txt", "data.txt" and
+  // "Voir /home/user/a.txt" do not name "a.txt", so their text stays.
+  return forms.some(
+    (form) => form.endsWith(name) && /^(?:\S*[/\\])?$/.test(form.slice(0, -name.length)),
+  );
+}
+
+/** Why an upload was refused. */
 export class UploadFailure extends Error {
-  constructor(readonly reason: "too_large" | "signed_out" | "failed") {
+  constructor(
+    readonly reason: "too_large" | "signed_out" | "failed",
+    readonly detail?: string,
+  ) {
     super(reason);
   }
 }
@@ -39,7 +66,10 @@ export class DraftFiles {
   private readonly aborts = new Map<number, () => void>();
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly upload: Upload) {}
+  constructor(
+    private readonly upload: Upload,
+    private readonly discard: (id: string) => void,
+  ) {}
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -82,9 +112,11 @@ export class DraftFiles {
   }
 
   remove(key: number): void {
+    const item = this.items.find((item) => item.key === key);
+    if (item?.sent) this.discard(item.sent.id);
     this.aborts.get(key)?.();
     this.aborts.delete(key);
-    this.release(this.items.find((item) => item.key === key));
+    this.release(item);
     this.items = this.items.filter((item) => item.key !== key);
     this.notice = undefined;
     this.changed();
@@ -111,15 +143,20 @@ export class DraftFiles {
     const uploading = this.upload(file, (progress) => this.update(key, { progress }));
     this.aborts.set(key, uploading.abort);
     uploading.done.then(
-      (sent) => this.update(key, { sent, progress: 1 }),
+      (sent) => {
+        this.aborts.delete(key);
+        if (this.items.some((item) => item.key === key)) this.update(key, { sent, progress: 1 });
+        else this.discard(sent.id);
+      },
       (error: unknown) => {
+        this.aborts.delete(key);
         const reason = error instanceof UploadFailure ? error.reason : "failed";
         const message = {
           too_large: `« ${file.name} » est trop volumineux.`,
           signed_out: "Reconnecte-toi, puis ajoute le fichier de nouveau.",
           failed: `L’envoi de « ${file.name} » a échoué : retire-le puis ajoute-le de nouveau.`,
         }[reason];
-        this.update(key, { error: message });
+        this.update(key, { error: (error instanceof UploadFailure && error.detail) || message });
       },
     );
   }

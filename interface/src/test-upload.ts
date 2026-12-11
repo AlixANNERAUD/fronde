@@ -15,6 +15,7 @@ export class FakeUpload {
   body: File | undefined;
   status = 0;
   responseText = "";
+  responseTypeHeader: string | null = null;
   aborted = false;
   upload: { onprogress: ((event: unknown) => void) | null } = { onprogress: null };
   onload: (() => void) | null = null;
@@ -28,6 +29,10 @@ export class FakeUpload {
   send(body: File): void {
     this.body = body;
     FakeUpload.all.push(this);
+  }
+
+  getResponseHeader(name: string): string | null {
+    return name.toLowerCase() === "content-type" ? this.responseTypeHeader : null;
   }
 
   abort(): void {

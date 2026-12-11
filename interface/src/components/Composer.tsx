@@ -2,7 +2,7 @@
 // paste, by drag and drop, or by the paperclip button. Quotes of the agent go with the message.
 
 import { useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
-import type { DraftFiles } from "../model/files";
+import { pasteFiles, type DraftFiles } from "../model/files";
 import { quoteMessage, type DraftQuotes } from "../model/quote";
 import { trim } from "../protocol/check";
 import type { Attachment } from "../protocol/generated";
@@ -63,11 +63,10 @@ export function Composer(props: Props) {
   const add = (added: ArrayLike<File>) => files.add(Array.from(added), props.fileLimit);
   const paste = (event: ClipboardEvent) => {
     const data = event.clipboardData;
-    if (data.files.length === 0) return;
-    // A copy from a document or a spreadsheet brings its text and a picture of it: the text wins.
-    if (data.getData("text/plain") !== "" && data.getData("text/html") !== "") return;
+    const pasted = Array.from(data.files);
+    if (!pasteFiles(pasted, data.getData("text/plain"))) return;
     event.preventDefault();
-    add(data.files);
+    add(pasted);
   };
   const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
   const over = (event: DragEvent) => {

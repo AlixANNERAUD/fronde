@@ -1,7 +1,5 @@
-//! The files of chat messages over HTTP: `POST /ws/attachments` keeps an upload until a message
-//! sends it, and `GET /ws/attachments/<id>` gives a file back. Both are the signed-in owner's
-//! only, under `/ws` like the chat, so that a central and a paired node relay them as they do
-//! the chat.
+//! The signed-in owner can upload, download and discard chat files over HTTP. The routes are
+//! under `/ws` so that a central or a paired node can relay them like the chat.
 
 use crate::web::{Web, same_origin};
 use axum::body::Body;
@@ -10,7 +8,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use fronde_agent::attachments::UploadError;
+use fronde_agent::attachments::{DiscardUpload, UploadError};
 use fronde_protocol::INLINE_IMAGE_TYPES;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
@@ -24,7 +22,7 @@ const NOTHING: HeaderValue = HeaderValue::from_static("default-src 'none'; frame
 pub(crate) fn routes() -> Router<Arc<Web>> {
     Router::new()
         .route("/ws/attachments", post(upload))
-        .route("/ws/attachments/{id}", get(download))
+        .route("/ws/attachments/{id}", get(download).delete(discard))
 }
 
 #[derive(Deserialize)]
@@ -72,9 +70,42 @@ async fn upload(
         )
             .into_response(),
         Err(UploadError::TooLarge) => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        Err(UploadError::Idle) => StatusCode::REQUEST_TIMEOUT.into_response(),
+        Err(UploadError::InProgress) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            "Trop de téléversements en cours. Attends que l’un se termine, puis réessaie.",
+        )
+            .into_response(),
+        Err(UploadError::PendingLimit) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            "Trop de fichiers en attente. Envoie ou retire les fichiers déjà ajoutés. Ceux d’une page rechargée comptent jusqu’à leur expiration, au plus 24 heures.",
+        )
+            .into_response(),
         Err(UploadError::Failed(error)) => {
             tracing::warn!("an upload was not kept: {error:#}");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+async fn discard(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> StatusCode {
+    if !same_origin(&headers, web.secure_cookie) {
+        return StatusCode::FORBIDDEN;
+    }
+    if !web.signed_in(&headers) {
+        return StatusCode::UNAUTHORIZED;
+    }
+    match web.threads.attachments().discard(&web.owner, &id).await {
+        Ok(DiscardUpload::Deleted) => StatusCode::NO_CONTENT,
+        Ok(DiscardUpload::Missing) => StatusCode::NOT_FOUND,
+        Ok(DiscardUpload::Sent) => StatusCode::CONFLICT,
+        Err(error) => {
+            tracing::warn!("cannot discard an upload: {error:#}");
+            StatusCode::INTERNAL_SERVER_ERROR
         }
     }
 }

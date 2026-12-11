@@ -25,7 +25,7 @@ use chrono::{DateTime, Utc};
 use fronde_db::DatabaseConnection;
 use fronde_protocol::usage::Background;
 use fronde_protocol::{
-    Attachment, Card, HoldReason, Outcome, PermissionKind, RequestId, ThreadStatus, WokenBy,
+    Attachment, Card, Entry, HoldReason, Outcome, PermissionKind, RequestId, ThreadStatus, WokenBy,
 };
 use fronde_requests::{Ask, Caller, LateAnswer, Requests, Resolution, Saved, Waiter};
 use futures::future::BoxFuture;
@@ -737,20 +737,32 @@ impl Assistant {
         // may write to threads (task TH10 of the threads plan), their messages must name their
         // writer, never be logged with `by: None`.
         let by_owner = by.is_none();
-        let files = match self.attachments.claim(&picked, self.thread).await {
-            Ok(files) => files,
-            Err(error) if error.is::<attachments::Unavailable>() => return Err(Refused::Files),
-            Err(error) => {
-                tracing::error!("cannot give a message its files: {error:#}");
-                return Err(Refused::FilesFailed);
+        let (seq, files) = if picked.ids.is_empty() {
+            let message = Event::User {
+                text: text.clone(),
+                by,
+                attachments: Vec::new(),
+            };
+            (self.append_seq(message).await, Vec::new())
+        } else {
+            match self
+                .log
+                .append_user_with_files(text.clone(), by, self.thread, picked)
+                .await
+            {
+                Ok(Entry {
+                    seq,
+                    event: Event::User { attachments, .. },
+                    ..
+                }) => (Some(seq), attachments),
+                Ok(_) => unreachable!("expected a user message"),
+                Err(error) if error.is::<attachments::Unavailable>() => return Err(Refused::Files),
+                Err(error) => {
+                    tracing::error!("cannot save a message with files: {error:#}");
+                    return Err(Refused::FilesFailed);
+                }
             }
         };
-        let message = Event::User {
-            text: text.clone(),
-            by,
-            attachments: files.clone(),
-        };
-        let seq = self.append_seq(message).await;
         self.activate().await;
         // Logged, the message carries the results held: a restart would not hold them again.
         let held = match seq {

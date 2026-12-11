@@ -4350,14 +4350,15 @@ async fn an_agy_thread_signs_in_with_a_secret_card() {
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 const SVG: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>x()</script></svg>";
 
-async fn upload(
+fn upload_request(
+    client: &reqwest::Client,
     addr: SocketAddr,
     cookie: Option<&str>,
     origin: Option<&str>,
     name: &str,
     bytes: &[u8],
-) -> reqwest::Response {
-    let mut request = client()
+) -> reqwest::RequestBuilder {
+    let mut request = client
         .post(format!("http://{addr}/ws/attachments?name={name}"))
         .body(bytes.to_vec());
     if let Some(cookie) = cookie {
@@ -4366,7 +4367,23 @@ async fn upload(
     if let Some(origin) = origin {
         request = request.header(ORIGIN, origin);
     }
-    timeout(WAIT, request.send()).await.unwrap().unwrap()
+    request
+}
+
+async fn upload(
+    addr: SocketAddr,
+    cookie: Option<&str>,
+    origin: Option<&str>,
+    name: &str,
+    bytes: &[u8],
+) -> reqwest::Response {
+    timeout(
+        WAIT,
+        upload_request(&client(), addr, cookie, origin, name, bytes).send(),
+    )
+    .await
+    .unwrap()
+    .unwrap()
 }
 
 /// Uploads `bytes` as the page does: the file the server kept.
@@ -4413,6 +4430,124 @@ async fn uploads_are_the_signed_in_owners_and_capped() {
     assert_eq!(kept.size, PNG.len() as u64);
     let stored = std::fs::read_dir(dir.path().join("data/attachments")).unwrap();
     assert_eq!(stored.count(), 1);
+}
+
+#[tokio::test]
+async fn parallel_uploads_respect_both_pending_limits() {
+    for (bytes, limit) in [(&[0; 100][..], 10), (&[0][..], 50)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = config(dir.path(), true);
+        config.web.as_mut().unwrap().attachment_size = 100;
+        let (connector, _) = fake_connector();
+        let addr = start_with(config, connector, &site(dir.path())).await;
+        let cookie = sign_in(addr).await;
+        let origin = format!("http://{addr}");
+        let client = client();
+        let send_file = || {
+            upload_request(&client, addr, Some(&cookie), Some(&origin), "a", bytes)
+                .timeout(Duration::from_secs(30))
+                .send()
+        };
+        let first = send_file().await.unwrap();
+        assert_eq!(first.status(), 201);
+        let first: Attachment = serde_json::from_slice(&first.bytes().await.unwrap()).unwrap();
+        for _ in 1..limit - 1 {
+            let response = send_file().await.unwrap();
+            assert_eq!(response.status(), 201);
+            response.bytes().await.unwrap();
+        }
+
+        let responses = futures::future::join_all((0..3).map(|_| send_file())).await;
+        let mut kept = 0;
+        for response in responses {
+            let response = response.unwrap();
+            if response.status() == 201 {
+                kept += 1;
+            } else {
+                assert_eq!(response.status(), 429);
+                assert_eq!(
+                    response.text().await.unwrap(),
+                    "Trop de fichiers en attente. Envoie ou retire les fichiers déjà ajoutés. Ceux d’une page rechargée comptent jusqu’à leur expiration, au plus 24 heures.",
+                );
+            }
+        }
+        assert_eq!(kept, 1);
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("data/attachments"))
+                .unwrap()
+                .count(),
+            limit
+        );
+
+        let mut socket = open_chat(addr, &cookie).await;
+        hello(&mut socket, 0, None).await;
+        say(
+            &mut socket,
+            ClientMsg::Send {
+                text: "Read this".into(),
+                thread: None,
+                attachments: vec![first.id],
+            },
+        )
+        .await;
+        until_turn_ended(&mut socket).await;
+        assert_eq!(send_file().await.unwrap().status(), 201);
+    }
+}
+
+#[tokio::test]
+async fn only_the_owner_can_delete_an_unsent_upload() {
+    let dir = tempfile::tempdir().unwrap();
+    let (addr, _) = start(dir.path()).await;
+    let cookie = sign_in(addr).await;
+    let origin = format!("http://{addr}");
+    let file = attach(addr, &cookie, "draft.txt", b"delete this").await;
+    let path = format!("/ws/attachments/{}", file.id);
+    let delete = |path: &str| client().delete(format!("{origin}{path}"));
+    let allowed = |path: &str| delete(path).header(COOKIE, &cookie).header(ORIGIN, &origin);
+
+    assert_eq!(
+        delete(&path)
+            .header(ORIGIN, &origin)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        delete(&path)
+            .header(COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(allowed(&path).send().await.unwrap().status(), 204);
+    assert_eq!(allowed(&path).send().await.unwrap().status(), 404);
+    assert_eq!(get(addr, &path, Some(&cookie)).await.status(), 404);
+    assert!(!dir.path().join("data/attachments").join(&file.id).exists());
+
+    let file = attach(addr, &cookie, "sent.txt", b"keep this").await;
+    let mut socket = open_chat(addr, &cookie).await;
+    hello(&mut socket, 0, None).await;
+    say(
+        &mut socket,
+        ClientMsg::Send {
+            text: "Read this".into(),
+            thread: None,
+            attachments: vec![file.id.clone()],
+        },
+    )
+    .await;
+    until_turn_ended(&mut socket).await;
+    let path = format!("/ws/attachments/{}", file.id);
+    assert_eq!(allowed(&path).send().await.unwrap().status(), 409);
+    assert_eq!(
+        get(addr, &path, Some(&cookie)).await.bytes().await.unwrap(),
+        "keep this"
+    );
 }
 
 #[tokio::test]

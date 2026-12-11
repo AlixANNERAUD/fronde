@@ -151,6 +151,81 @@ impl Origin<'_> {
     }
 }
 
+/// All uploads to this machine go through the same HTTP/2 link.
+async fn parallel_uploads_share_one_link(machine: &Origin<'_>, cookie: &str, store: &Path) {
+    let slots = fronde_protocol::MAX_ATTACHMENTS;
+    let (release, waiting) = tokio::sync::watch::channel(false);
+    let post = || {
+        client()
+            .post(format!(
+                "http://{}/ws/attachments?name=parallel.bin",
+                machine.address
+            ))
+            .header(HOST, machine.host)
+            .header(ORIGIN, format!("http://{}", machine.host))
+            .header(COOKIE, cookie)
+    };
+    let mut uploads = JoinSet::new();
+    for _ in 0..slots {
+        let mut waiting = waiting.clone();
+        let tail = Box::pin(futures::stream::once(async move {
+            waiting.changed().await.unwrap();
+            Ok::<_, std::io::Error>(vec![7u8; 64 << 10])
+        }));
+        let beginning = futures::stream::iter([Ok(vec![1u8])]);
+        let request = post().body(reqwest::Body::wrap_stream(beginning.chain(tail)));
+        uploads.spawn(request.send());
+    }
+    timeout(WAIT, async {
+        loop {
+            let partial = std::fs::read_dir(store)
+                .unwrap()
+                .filter(|entry| {
+                    entry
+                        .as_ref()
+                        .unwrap()
+                        .path()
+                        .extension()
+                        .is_some_and(|ext| ext == "part")
+                })
+                .count();
+            if partial == slots {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // This body is larger than the connection window. The other requests still hold every slot.
+    let extra = timeout(WAIT, post().body(vec![7u8; 3 << 20]).send())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(extra.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(
+        extra
+            .text()
+            .await
+            .unwrap()
+            .contains("téléversements en cours")
+    );
+    assert_eq!(
+        machine.get("/", Some(cookie)).await.status(),
+        StatusCode::OK
+    );
+
+    release.send(true).unwrap();
+    timeout(WAIT, async {
+        while let Some(response) = uploads.join_next().await {
+            assert_eq!(response.unwrap().unwrap().status(), StatusCode::CREATED);
+        }
+    })
+    .await
+    .unwrap();
+}
+
 /// The chat's WebSocket on `host`, from a page of `origin`.
 async fn chat_on(
     address: SocketAddr,
@@ -430,6 +505,13 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
     // It is the machine's file, not this node's.
     let local = get(address, &path, Some(&session)).await;
     assert_eq!(local.status(), StatusCode::NOT_FOUND);
+
+    parallel_uploads_share_one_link(
+        &machine,
+        &cookies,
+        &laptop_config.with_file_name("data").join("attachments"),
+    )
+    .await;
 
     // The page of one origin opens no socket on the other.
     let local = format!("http://{address}");

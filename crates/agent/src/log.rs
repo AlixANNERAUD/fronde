@@ -1,12 +1,14 @@
 //! Conversation log: a stream of numbered entries in the database, mirrored in memory, with live
 //! broadcast.
 
+use crate::attachments::{Attachments, Picked};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use fronde_db::DatabaseConnection;
 use fronde_entity::{stream_entries, streams};
+use fronde_protocol::ThreadId;
 use sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use tokio::sync::broadcast;
 
@@ -84,9 +86,36 @@ impl ConversationLog {
     /// [`append`](Self::append) for an event made from its seq, such as an id that must be
     /// unique for the life of the log. `event` runs under the log's lock.
     pub async fn append_with(&self, event: impl FnOnce(u64) -> Event) -> anyhow::Result<Entry> {
+        self.append_entry(event, None).await
+    }
+
+    /// Saves the message and claims its files in the same transaction.
+    pub(crate) async fn append_user_with_files(
+        &self,
+        text: String,
+        by: Option<String>,
+        thread: ThreadId,
+        picked: Picked,
+    ) -> anyhow::Result<Entry> {
+        self.append_entry(
+            |_| Event::User {
+                text,
+                by,
+                attachments: Vec::new(),
+            },
+            Some((thread, picked)),
+        )
+        .await
+    }
+
+    async fn append_entry(
+        &self,
+        event: impl FnOnce(u64) -> Event,
+        claim: Option<(ThreadId, Picked)>,
+    ) -> anyhow::Result<Entry> {
         let writer = self.writer.clone().lock_owned().await;
         let seq = self.last_seq() + 1;
-        let entry = Entry {
+        let mut entry = Entry {
             seq,
             at: Utc::now(),
             event: event(seq),
@@ -96,7 +125,7 @@ impl ConversationLog {
         // entry saved but missing from the mirror, whose last seq numbers the next entry.
         tokio::spawn(async move {
             let _writer = writer;
-            if let Err(error) = save(&db, &topic, &entry).await {
+            if let Err(error) = save(&db, &topic, &mut entry, claim).await {
                 catch_up(&db, &topic, &mirror).await;
                 return Err(error.context("cannot save the conversation entry in the database"));
             }
@@ -218,10 +247,19 @@ pub(crate) fn entry_row(topic: &str, entry: &Entry) -> anyhow::Result<stream_ent
 }
 
 /// Commits the entry; with `synchronous = FULL`, it is on disk when this returns.
-async fn save(db: &DatabaseConnection, topic: &str, entry: &Entry) -> anyhow::Result<()> {
-    let row = entry_row(topic, entry)?;
+async fn save(
+    db: &DatabaseConnection,
+    topic: &str,
+    entry: &mut Entry,
+    claim: Option<(ThreadId, Picked)>,
+) -> anyhow::Result<()> {
     let transaction = fronde_db::begin_write(db).await?;
-    stream_entries::Entity::insert(row)
+    if let Some((thread, picked)) = claim
+        && let Event::User { attachments, .. } = &mut entry.event
+    {
+        *attachments = Attachments::claim(&transaction, &picked, thread).await?;
+    }
+    stream_entries::Entity::insert(entry_row(topic, entry)?)
         .exec(&transaction)
         .await?;
     transaction.commit().await?;
@@ -528,6 +566,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn attachments_are_available_after_a_failed_log_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db(dir.path()).await;
+        let log = ConversationLog::open(&db, TOPIC).await.unwrap();
+        let store = Attachments::new(db.clone(), dir.path());
+        let body = futures::stream::iter([Ok::<_, std::io::Error>(b"document")]);
+        let file = store.upload("alix", "a.txt", 100, body).await.unwrap();
+        let picked = Picked {
+            owner: "alix".into(),
+            ids: vec![file.id.clone()],
+        };
+        let send =
+            || log.append_user_with_files("read this".into(), None, ThreadId::MAIN, picked.clone());
+        db.execute_unprepared(
+            "CREATE TRIGGER refuse BEFORE INSERT ON stream_entries \
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        )
+        .await
+        .unwrap();
+
+        assert!(format!("{:#}", send().await.unwrap_err()).contains("disk full"));
+        assert_eq!(
+            Attachments::check(&db, &picked).await.unwrap(),
+            std::slice::from_ref(&file)
+        );
+        assert_eq!(log.last_seq(), 0);
+
+        db.execute_unprepared("DROP TRIGGER refuse").await.unwrap();
+        assert_eq!(
+            send().await.unwrap().event,
+            Event::User {
+                text: "read this".into(),
+                by: None,
+                attachments: vec![file],
+            }
+        );
+        assert!(
+            Attachments::check(&db, &picked)
+                .await
+                .unwrap_err()
+                .is::<crate::attachments::Unavailable>()
+        );
+    }
+
+    #[tokio::test]
     async fn an_entry_saved_despite_an_error_does_not_block_the_log() {
         let dir = tempfile::tempdir().unwrap();
         let db = db(dir.path()).await;
@@ -536,12 +619,12 @@ mod tests {
         let mut live = log.subscribe();
         // An append whose commit reported an error but landed: the row is there, the mirror
         // does not know it.
-        let landed = Entry {
+        let mut landed = Entry {
             seq: 2,
             at: Utc::now(),
             event: user("landed"),
         };
-        save(&db, TOPIC, &landed).await.unwrap();
+        save(&db, TOPIC, &mut landed, None).await.unwrap();
         assert_eq!(log.last_seq(), 1);
 
         let error = format!("{:#}", log.append(user("b")).await.unwrap_err());

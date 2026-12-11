@@ -35,7 +35,7 @@ import {
   type ThreadSummary,
 } from "../protocol/generated";
 import type { Status } from "../session";
-import { upload } from "../upload";
+import { discardUpload, upload } from "../upload";
 
 const HOME = { view: "thread", id: MAIN_THREAD } as const;
 
@@ -102,7 +102,7 @@ export function ChatView(props: Props) {
   };
   let files = kept.files.get(id);
   if (!files) {
-    files = new DraftFiles(upload);
+    files = new DraftFiles(upload, discardUpload);
     kept.files.set(id, files);
   }
   let quotes = kept.quotes.get(id);

@@ -71,8 +71,7 @@ describe("files in a message", () => {
     expect(paste([], { "text/plain": "salut" })).toBe(true);
     expect(paste([png()], { "text/plain": "1 2", "text/html": "<table></table>" })).toBe(true);
     expect(FakeUpload.all).toHaveLength(0);
-    // Files copied in a file manager may bring their names as text.
-    expect(paste([text("a.txt")], { "text/plain": "a.txt" })).toBe(false);
+    expect(paste([text("a.txt")], { "text/plain": "/home/user/a.txt" })).toBe(false);
     expect(FakeUpload.all).toHaveLength(1);
   });
 
@@ -100,6 +99,19 @@ describe("files in a message", () => {
     expect(sendButton().disabled).toBe(true);
   });
 
+  it("deletes a removed upload and keeps files that were sent", async () => {
+    await open();
+    const request = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", request);
+    paste([text("remove.txt"), text("send.txt")]);
+    await keep(0, "removed");
+    await keep(1, "sent");
+    await userEvent.click(screen.getByRole("button", { name: "Retirer remove.txt" }));
+    await userEvent.click(sendButton());
+    expect(request).toHaveBeenCalledExactlyOnceWith("/ws/attachments/removed", { method: "DELETE" });
+    expect(sent().at(-1)).toMatchObject({ type: "send", attachments: ["sent"] });
+  });
+
   it("says in French what was too large, too many or failed", async () => {
     await open(1024);
     paste([text("big.log", "x".repeat(1025))]);
@@ -111,13 +123,24 @@ describe("files in a message", () => {
     await act(async () => {
       FakeUpload.all[0]!.refuse(500);
       FakeUpload.all[1]!.refuse(413);
+      FakeUpload.all[2]!.responseText = "Envoie les fichiers déjà ajoutés ou attends leur expiration.";
+      FakeUpload.all[2]!.responseTypeHeader = "text/plain; charset=utf-8";
+      FakeUpload.all[2]!.refuse(429);
+      FakeUpload.all[3]!.responseText = "<html>Rate limited</html>";
+      FakeUpload.all[3]!.responseTypeHeader = "text/html";
+      FakeUpload.all[3]!.refuse(429);
     });
     expect(screen.getByText(/L’envoi de « 0.txt » a échoué/)).toBeTruthy();
     expect(screen.getByText("« 1.txt » est trop volumineux.")).toBeTruthy();
-    for (let index = 2; index < 10; index += 1) await keep(index, `f${index}`);
+    expect(screen.getByText("Envoie les fichiers déjà ajoutés ou attends leur expiration.")).toBeTruthy();
+    expect(screen.getByText("Trop de fichiers à envoyer. Réessaie plus tard.")).toBeTruthy();
+    expect(screen.queryByText(/Rate limited/)).toBeNull();
+    for (let index = 4; index < 10; index += 1) await keep(index, `f${index}`);
     expect(sendButton().disabled).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "Retirer 0.txt" }));
     await userEvent.click(screen.getByRole("button", { name: "Retirer 1.txt" }));
+    await userEvent.click(screen.getByRole("button", { name: "Retirer 2.txt" }));
+    await userEvent.click(screen.getByRole("button", { name: "Retirer 3.txt" }));
     expect(sendButton().disabled).toBe(false);
   });
 

@@ -7,17 +7,22 @@ one. Your agent reads them.
 
 Use one of these three ways:
 
-- **Paste** into the message box: a screenshot, a copied image or copied files. A copy of text from
-  a document or a spreadsheet stays a text paste, even when it also holds a picture of the text.
+- **Paste** into the message box: a screenshot, a copied image or copied files. If the clipboard
+  also holds text, Fronde adds the files only when each non-empty line ends with the name of a
+  copied file. Other text pastes as usual.
 - **Drag** files from your computer and drop them on the message box.
 - Press the **paperclip** button and choose files.
 
-Each file shows above the message box while it uploads. To leave one out, press its cross. The
-send button waits until every upload ends. If an upload fails, remove the file and add it again.
+Each file shows above the message box while it uploads. Press its cross to stop the upload or
+delete the uploaded file. The send button waits until every upload ends. If an upload fails,
+remove the file and add it again.
 You can send files without text.
 
 One message carries at most 10 files. One file has at most 20 MiB, unless
 [`[web] attachment_size`](../reference/configuration.md#web) sets another limit.
+If you reach the limit for unsent uploads, send or remove files you already added before you add
+more. Unsent uploads expire after 24 hours. The files of a draft that a page reload lost still
+count until they expire.
 
 ## What the agent gets
 

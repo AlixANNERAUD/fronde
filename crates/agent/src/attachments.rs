@@ -17,18 +17,25 @@ use fronde_protocol::text::{Notes, line};
 use fronde_protocol::{Attachment, INLINE_IMAGE_TYPES, MAX_ATTACHMENTS};
 use futures::{Stream, StreamExt as _};
 use sea_orm::sea_query::Expr;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Set,
+};
 use sha2::{Digest as _, Sha256};
 use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt as _;
+use tokio::sync::Semaphore;
 
 /// The directory of the files in the data directory.
 const DIRECTORY: &str = "attachments";
 /// How long an upload that no message sent is kept.
 pub const UNSENT_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+const MAX_UNSENT_FILES: u64 = 50;
+const UNSENT_SIZE_FACTOR: u64 = 10;
+const UPLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// The most characters of a file's name.
 const MAX_NAME: usize = 120;
 /// The name of a file whose own name leaves nothing to show.
@@ -67,7 +74,19 @@ impl std::error::Error for Unavailable {}
 pub enum UploadError {
     /// The file has more bytes than allowed.
     TooLarge,
+    /// There is no room for another upload that waits to be sent.
+    PendingLimit,
+    /// All upload slots are in use.
+    InProgress,
+    /// The body stopped sending data.
+    Idle,
     Failed(anyhow::Error),
+}
+
+pub enum DiscardUpload {
+    Deleted,
+    Missing,
+    Sent,
 }
 
 impl<E: Into<anyhow::Error>> From<E> for UploadError {
@@ -81,6 +100,7 @@ impl<E: Into<anyhow::Error>> From<E> for UploadError {
 pub struct Attachments {
     db: DatabaseConnection,
     data_dir: PathBuf,
+    uploads: Arc<Semaphore>,
 }
 
 /// Removes the file of an upload that does not finish.
@@ -102,6 +122,7 @@ impl Attachments {
         Self {
             db,
             data_dir: data_dir.to_path_buf(),
+            uploads: Arc::new(Semaphore::new(MAX_ATTACHMENTS)),
         }
     }
 
@@ -123,6 +144,15 @@ impl Attachments {
         B: AsRef<[u8]>,
         E: Into<anyhow::Error>,
     {
+        let Ok(permit) = self.uploads.clone().try_acquire_owned() else {
+            // An unread request can block other streams on the same connection.
+            let mut size = 0;
+            while let Some(chunk) = upload_chunk(&mut body).await? {
+                let chunk = chunk.map_err(Into::into)?;
+                size = checked_upload_size(size, chunk.as_ref().len(), max)?;
+            }
+            return Err(UploadError::InProgress);
+        };
         let directory = self.directory();
         fronde_fs::create_dir_all(&directory)
             .and_then(|()| fronde_fs::tighten_dir(&directory))
@@ -135,18 +165,15 @@ impl Attachments {
             .create_new(true)
             .open(&part)
             .with_context(|| format!("cannot create {}", part.display()))?;
-        let mut partial = Partial(Some(part.clone()));
+        let partial = Partial(Some(part.clone()));
         let mut file = tokio::fs::File::from_std(file);
         let mut size: u64 = 0;
         let mut hash = Sha256::new();
         let mut head = Vec::with_capacity(SNIFFED);
-        while let Some(chunk) = body.next().await {
+        while let Some(chunk) = upload_chunk(&mut body).await? {
             let chunk = chunk.map_err(Into::into)?;
             let chunk = chunk.as_ref();
-            size += chunk.len() as u64;
-            if size > max {
-                return Err(UploadError::TooLarge);
-            }
+            size = checked_upload_size(size, chunk.len(), max)?;
             hash.update(chunk);
             let missing = SNIFFED.saturating_sub(head.len()).min(chunk.len());
             head.extend_from_slice(&chunk[..missing]);
@@ -158,10 +185,6 @@ impl Attachments {
             .await
             .with_context(|| format!("cannot write {}", part.display()))?;
         drop(file);
-        tokio::fs::rename(&part, &path)
-            .await
-            .with_context(|| format!("cannot write {}", path.display()))?;
-        partial.0 = Some(path);
         let attachment = Attachment {
             id,
             name: clean_name(name),
@@ -182,15 +205,68 @@ impl Attachments {
                 .collect()),
             created_at: Set(Utc::now()),
         };
-        attachments::Entity::insert(row).exec(&self.db).await?;
-        partial.0 = None;
+        let db = self.db.clone();
+        // Keep the file and row together even if the request stops waiting for the commit.
+        tokio::spawn(async move {
+            let _permit = permit;
+            let mut partial = partial;
+            let transaction = fronde_db::begin_write(&db).await?;
+            let pending = attachments::Entity::find()
+                .filter(attachments::Column::ThreadId.is_null())
+                .select_only()
+                .column(attachments::Column::Size)
+                .limit(MAX_UNSENT_FILES)
+                .into_tuple::<i64>()
+                .all(&transaction)
+                .await?;
+            let total = pending.iter().fold(size, |total, &bytes| {
+                total.saturating_add(u64::try_from(bytes).unwrap_or_default())
+            });
+            if pending.len() as u64 >= MAX_UNSENT_FILES
+                || total > max.saturating_mul(UNSENT_SIZE_FACTOR)
+            {
+                return Err(UploadError::PendingLimit);
+            }
+            std::fs::rename(&part, &path)
+                .with_context(|| format!("cannot write {}", path.display()))?;
+            partial.0 = Some(path);
+            attachments::Entity::insert(row).exec(&transaction).await?;
+            transaction.commit().await?;
+            partial.0 = None;
+            Ok(())
+        })
+        .await
+        .context("saving the upload stopped")??;
         Ok(attachment)
+    }
+
+    /// Deletes an upload before a message claims it.
+    pub async fn discard(&self, owner: &str, id: &str) -> anyhow::Result<DiscardUpload> {
+        if !is_id(id) {
+            return Ok(DiscardUpload::Missing);
+        }
+        let transaction = fronde_db::begin_write(&self.db).await?;
+        let row = attachments::Entity::find_by_id(id)
+            .filter(attachments::Column::Owner.eq(owner))
+            .one(&transaction)
+            .await?;
+        let Some(row) = row else {
+            return Ok(DiscardUpload::Missing);
+        };
+        if row.thread_id.is_some() {
+            return Ok(DiscardUpload::Sent);
+        }
+        attachments::Entity::delete_by_id(id)
+            .exec(&transaction)
+            .await?;
+        transaction.commit().await?;
+        remove(&self.directory().join(id)).await;
+        Ok(DiscardUpload::Deleted)
     }
 
     /// The files `picked` names, in its order, when each is its owner's and no message carries
     /// it yet; else [`Unavailable`].
     pub async fn check<C: ConnectionTrait>(
-        &self,
         db: &C,
         picked: &Picked,
     ) -> anyhow::Result<Vec<Attachment>> {
@@ -217,22 +293,20 @@ impl Attachments {
     }
 
     /// Gives the files `picked` names to `thread`'s message: all of them or none.
-    pub async fn claim(
-        &self,
+    pub(crate) async fn claim(
+        transaction: &DatabaseTransaction,
         picked: &Picked,
         thread: ThreadId,
     ) -> anyhow::Result<Vec<Attachment>> {
         if picked.ids.is_empty() {
             return Ok(Vec::new());
         }
-        let transaction = fronde_db::begin_write(&self.db).await?;
-        let files = self.check(&transaction, picked).await?;
+        let files = Self::check(transaction, picked).await?;
         attachments::Entity::update_many()
             .col_expr(attachments::Column::ThreadId, Expr::value(thread.0))
             .filter(attachments::Column::Id.is_in(picked.ids.iter().cloned()))
-            .exec(&transaction)
+            .exec(transaction)
             .await?;
-        transaction.commit().await?;
         Ok(files)
     }
 
@@ -382,6 +456,18 @@ impl Attachments {
     }
 }
 
+async fn upload_chunk<S: Stream + Unpin>(body: &mut S) -> Result<Option<S::Item>, UploadError> {
+    tokio::time::timeout(UPLOAD_IDLE_TIMEOUT, body.next())
+        .await
+        .map_err(|_| UploadError::Idle)
+}
+
+fn checked_upload_size(size: u64, chunk: usize, max: u64) -> Result<u64, UploadError> {
+    size.checked_add(chunk as u64)
+        .filter(|&size| size <= max)
+        .ok_or(UploadError::TooLarge)
+}
+
 async fn remove(path: &Path) {
     if let Err(error) = tokio::fs::remove_file(path).await
         && error.kind() != ErrorKind::NotFound
@@ -522,12 +608,50 @@ mod tests {
         }
     }
 
+    async fn claim(
+        store: &Attachments,
+        picked: &Picked,
+        thread: ThreadId,
+    ) -> anyhow::Result<Vec<Attachment>> {
+        let transaction = fronde_db::begin_write(&store.db).await?;
+        let files = Attachments::claim(&transaction, picked, thread).await?;
+        transaction.commit().await?;
+        Ok(files)
+    }
+
     fn unavailable<T: std::fmt::Debug>(result: anyhow::Result<T>) -> bool {
         result.unwrap_err().is::<Unavailable>()
     }
 
     fn files_in(directory: &Path) -> usize {
         std::fs::read_dir(directory).map_or(0, Iterator::count)
+    }
+
+    #[tokio::test]
+    async fn an_idle_upload_removes_the_partial_file_and_releases_its_slot() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = store(directory.path()).await;
+        let (waiting, should_wait) = tokio::sync::oneshot::channel();
+        let mut waiting = Some(waiting);
+        let body = stream::iter([Ok::<_, Infallible>(b"started")]).chain(stream::poll_fn(|_| {
+            if let Some(waiting) = waiting.take() {
+                waiting.send(()).unwrap();
+            }
+            std::task::Poll::Pending
+        }));
+        let uploading = store.upload("alix", "a.txt", 100, body);
+        tokio::pin!(uploading);
+        tokio::time::pause();
+        tokio::select! {
+            result = &mut uploading => panic!("upload stopped early: {result:?}"),
+            waiting = should_wait => waiting.unwrap(),
+        }
+        assert_eq!(files_in(&store.directory()), 1);
+        assert_eq!(store.uploads.available_permits(), MAX_ATTACHMENTS - 1);
+
+        assert!(matches!(uploading.await, Err(UploadError::Idle)));
+        assert_eq!(files_in(&store.directory()), 0);
+        assert_eq!(store.uploads.available_permits(), MAX_ATTACHMENTS);
     }
 
     #[tokio::test]
@@ -617,22 +741,22 @@ mod tests {
             upload(&store, "b", b"b").await,
         );
         let thread = ThreadId::MAIN;
-        let claim = |picked: Picked| {
+        let send = |picked: Picked| {
             let store = store.clone();
-            async move { store.claim(&picked, thread).await }
+            async move { claim(&store, &picked, thread).await }
         };
         let unknown = "0".repeat(32);
-        assert!(unavailable(claim(picked("alix", &[&a.id, &unknown])).await));
-        assert!(unavailable(claim(picked("alix", &[&a.id, &a.id])).await));
-        assert!(unavailable(claim(picked("eve", &[&a.id])).await));
-        assert!(unavailable(claim(picked("alix", &["../x"])).await));
+        assert!(unavailable(send(picked("alix", &[&a.id, &unknown])).await));
+        assert!(unavailable(send(picked("alix", &[&a.id, &a.id])).await));
+        assert!(unavailable(send(picked("eve", &[&a.id])).await));
+        assert!(unavailable(send(picked("alix", &["../x"])).await));
         let many: Vec<_> = (0..=MAX_ATTACHMENTS).map(|n| format!("{n:032x}")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
-        assert!(unavailable(claim(picked("alix", &many)).await));
+        assert!(unavailable(send(picked("alix", &many)).await));
         // A refusal claims none of them.
-        let both = claim(picked("alix", &[&b.id, &a.id])).await.unwrap();
+        let both = send(picked("alix", &[&b.id, &a.id])).await.unwrap();
         assert_eq!(both, [b.clone(), a.clone()]);
-        assert!(unavailable(claim(picked("alix", &[&a.id])).await));
+        assert!(unavailable(send(picked("alix", &[&a.id])).await));
     }
 
     #[tokio::test]
@@ -644,8 +768,7 @@ mod tests {
         // The files of thread 7, which has no row, as a deleted thread.
         let gone = upload(&store, "gone.txt", b"3").await;
         let thread = ThreadId(7);
-        store
-            .claim(&picked("alix", &[&gone.id]), thread)
+        claim(&store, &picked("alix", &[&gone.id]), thread)
             .await
             .unwrap();
         let linked = thread_dirs(directory.path(), thread).attachments;
@@ -658,8 +781,7 @@ mod tests {
         crate::threads::ensure_main(&store.db, "claude")
             .await
             .unwrap();
-        store
-            .claim(&picked("alix", &[&sent.id]), ThreadId::MAIN)
+        claim(&store, &picked("alix", &[&sent.id]), ThreadId::MAIN)
             .await
             .unwrap();
         let stray = directory.path().join("attachments").join("cut.part");

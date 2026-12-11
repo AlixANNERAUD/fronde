@@ -396,11 +396,15 @@ encrypted: see above, and below.
 
 ## Files sent with a message
 
-Only the signed-in user can [send a file](../how-to/send-files.md) or read one back. An upload
-also needs an `Origin` that names the same host as `Host`, so another site cannot add files with
-your cookie. Fronde writes an upload to disk as it arrives and stops at
-`[web] attachment_size`. It does not limit the number of uploads that wait to be sent: each one is
-deleted after 24 hours.
+Only the signed-in user can [send a file](../how-to/send-files.md), read one back or delete an
+unsent file. An upload or deletion also needs an `Origin` that names the same host as `Host`.
+Fronde writes an upload to disk as it arrives and stops at
+`[web] attachment_size`. At most 50 uploads can wait to be sent. Their total size cannot exceed
+10 times `[web] attachment_size`. Fronde checks both limits in the transaction that records the
+upload. Fronde writes no more than 10 uploads at the same time. Their partial files can use as
+much disk space as 10 full-size files. Fronde stops an upload if no data arrives for 60 seconds.
+The page asks Fronde to delete an unsent upload when you remove it from the draft. Fronde
+deletes any unsent upload that remains after 24 hours.
 
 Fronde trusts neither the browser's name nor its type for a file. It decides the type from the
 bytes. It cleans the name, shows it as text and never uses it as a path. A file that you open from

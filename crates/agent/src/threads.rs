@@ -1287,7 +1287,7 @@ impl Threads {
         }
         checked?;
         // Checked before the thread is made: refused files leave no empty thread.
-        let files = self.attachments.check(&transaction, files).await?;
+        let files = Attachments::check(&transaction, files).await?;
         let title = match files.first() {
             Some(file) if text.trim().is_empty() => fronde_protocol::first_title(&file.name),
             _ => fronde_protocol::first_title(text),
