@@ -1,6 +1,9 @@
 // The machines that this node accepts and the nodes that it links to, as `/auth/machines`
 // gives them.
 
+import { dateTime, type Language } from "./language";
+import { messages } from "./messages";
+
 export type Peer = {
   id: string;
   name: string;
@@ -31,20 +34,20 @@ export function isMachines(value: unknown): value is Machines {
   return Array.isArray(machines?.peers) && Array.isArray(machines.links);
 }
 
-const SEEN = new Intl.DateTimeFormat("fr", { dateStyle: "medium", timeStyle: "short" });
-
-export function peerState(peer: Peer): string {
-  if (peer.connected) return peer.route ? `Connectée par ${peer.route}` : "Connectée";
-  if (!peer.last_seen) return "Jamais connectée";
-  return `Hors ligne, vue le ${SEEN.format(new Date(peer.last_seen))}`;
+export function peerState(peer: Peer, language: Language = "fr"): string {
+  const t = messages[language];
+  if (peer.connected) return peer.route ? t.connectedVia(peer.route) : t.connected;
+  if (!peer.last_seen) return t.neverConnected;
+  return t.offline(dateTime(peer.last_seen, language));
 }
 
-export function linkState(link: NodeLink): string {
-  if (link.active) return `Connecté par ${link.active}`;
-  if (link.problem === "refused") return "Refusé : lie ce nœud à nouveau avec « fronde link »";
-  if (link.problem === "rejected") return "Connexion rejetée : mets à jour le plus ancien des deux";
-  if (link.problem === "unreachable") return "Aucune adresse ne répond";
-  return "Connexion…";
+export function linkState(link: NodeLink, language: Language = "fr"): string {
+  const t = messages[language];
+  if (link.active) return t.activeLink(link.active);
+  if (link.problem === "refused") return t.refused;
+  if (link.problem === "rejected") return t.rejected;
+  if (link.problem === "unreachable") return t.unreachable;
+  return t.connecting;
 }
 
 /** The value of the cookie `name`, decoded. */

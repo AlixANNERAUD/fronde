@@ -41,17 +41,19 @@ type Sent = { method: string; path: string; body: unknown };
 
 /** A node whose settings are `state()`, which answers each change with `answer`. */
 function node(
-  state: () => Settings | Promise<Settings>,
-  answer: (sent: Sent) => Response = () => new Response(null, { status: 204 }),
+  state: (signal?: AbortSignal | null) => Settings | Promise<Settings>,
+  answer: (sent: Sent) => Response | Promise<Response> = () => new Response(null, { status: 204 }),
 ) {
   const sent: Sent[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
+      if (path === "/auth/services") return Response.json([]);
+      if (path === "/auth/machines") return Response.json({ peers: [], links: [], can_open: false });
       if (method === "GET") {
         expect(path).toBe("/auth/settings");
-        return Response.json(await state());
+        return Response.json(await state(init?.signal));
       }
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
       sent.push({ method, path, body });
@@ -61,10 +63,17 @@ function node(
   return sent;
 }
 
-async function open() {
-  history.pushState(null, "", "/settings");
+async function open(section: "connections" | "profile" | "administration" = "connections") {
+  const path = section === "connections" ? "/connections" :
+    section === "administration" ? "/settings?section=administration" : "/settings";
+  history.pushState(null, "", path);
   render(<App />);
-  await screen.findByRole("heading", { name: "Comptes des abonnements" });
+  const headings = {
+    connections: "Comptes des abonnements",
+    profile: "Tâches planifiées",
+    administration: "Mot de passe de l'interface",
+  };
+  await screen.findByRole("heading", { name: headings[section] });
 }
 
 const row = (name: string) => within(screen.getByRole("listitem", { name }));
@@ -74,10 +83,11 @@ describe("the settings page", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    localStorage.clear();
   });
 
   it("opens from the gear of the conversation", async () => {
-    node(view);
+    node(() => view());
     history.pushState(null, "", "/");
     render(<App />);
     await act(async () => {
@@ -87,7 +97,9 @@ describe("the settings page", () => {
     });
     await userEvent.click(await screen.findByRole("link", { name: "Réglages" }));
     expect(location.pathname).toBe("/settings");
-    expect(await screen.findByRole("heading", { name: "Comptes des abonnements" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Mon profil", current: "page" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Comptes des abonnements" })).toBeNull();
+    expect(screen.queryByLabelText("Mot de passe actuel")).toBeNull();
   });
 
   it("shows the accounts, and signs one in by its code", async () => {
@@ -130,7 +142,7 @@ describe("the settings page", () => {
   });
 
   it("sends the token of a Claude account, and never reads it back", async () => {
-    const sent = node(view);
+    const sent = node(() => view());
     await open();
     await userEvent.click(row("claude").getByRole("button", { name: "Se connecter" }));
     const field = row("claude").getByLabelText(/Jeton affiché/);
@@ -195,8 +207,34 @@ describe("the settings page", () => {
     ]);
   });
 
+  it("discards a draft API key on changing provider, cancelling or leaving connections", async () => {
+    const sent = node(() => view({
+      accounts: [account("router", { provider: "opencode", method: "opencode" })],
+    }));
+    await open();
+    const add = () => userEvent.click(screen.getByRole("button", { name: "Ajouter un fournisseur de modèles" }));
+    const provider = () => screen.getByLabelText("Fournisseur de modèles");
+    const key = () => screen.getByLabelText("Clé d'API") as HTMLInputElement;
+    await add();
+    await userEvent.selectOptions(provider(), "OpenAI (clé d'API)");
+    await userEvent.type(key(), "synthetic");
+    await userEvent.selectOptions(provider(), "Google (clé d'API)");
+    expect(key().value).toBe("");
+    await userEvent.type(key(), "synthetic");
+    await userEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    await add();
+    await userEvent.selectOptions(provider(), "Google (clé d'API)");
+    expect(key().value).toBe("");
+    await userEvent.type(key(), "synthetic");
+    await userEvent.click(screen.getByRole("link", { name: "Mon profil" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Langue de l’interface" }), "English");
+    expect(Object.entries(localStorage)).toEqual([["fronde.ui.language", "en"]]);
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+    expect(sent).toEqual([]);
+  });
+
   it("removes an account only after a confirmation", async () => {
-    const sent = node(view, () => Response.json({ error: "C'est le seul compte." }, { status: 400 }));
+    const sent = node(() => view(), () => Response.json({ error: "C'est le seul compte." }, { status: 400 }));
     await open();
     await userEvent.click(row("work").getByRole("button", { name: "Retirer" }));
     expect(sent).toEqual([]);
@@ -206,7 +244,7 @@ describe("the settings page", () => {
   });
 
   it("adds an account, after checking its name", async () => {
-    const sent = node(view);
+    const sent = node(() => view());
     await open();
     await userEvent.click(screen.getByRole("button", { name: "Ajouter un compte" }));
     await userEvent.selectOptions(screen.getByLabelText("Fournisseur"), "codex");
@@ -223,8 +261,8 @@ describe("the settings page", () => {
   });
 
   it("lists the schedules and removes one after a confirmation", async () => {
-    const sent = node(view);
-    await open();
+    const sent = node(() => view());
+    await open("profile");
     const schedule = within(screen.getByRole("listitem", { name: "Résumé du matin" }));
     expect(schedule.getByText(/chaque jour à 8 h 00/)).toBeTruthy();
     expect(schedule.getByText(/jamais/)).toBeTruthy();
@@ -246,7 +284,7 @@ describe("the settings page", () => {
       enabled = (body as { enabled: boolean }).enabled;
       return new Response(null, { status: 204 });
     });
-    await open();
+    await open("profile");
     const task = row("Résumé du matin");
     const path = "/auth/settings/schedules/3";
     await userEvent.click(task.getByRole("button", { name: "Mettre en pause" }));
@@ -286,7 +324,7 @@ describe("the settings page", () => {
       task.next_run = null;
       return new Response(null, { status: 204 });
     });
-    await open();
+    await open("profile");
     for (const { title } of [morning, evening]) {
       await userEvent.click(row(title).getByRole("button", { name: "Mettre en pause" }));
       await userEvent.click(row(title).getByRole("button", { name: "Confirmer la pause" }));
@@ -297,6 +335,119 @@ describe("the settings page", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("keeps a pending pause disabled and refreshes the schedule after a section change", async () => {
+    const morning = view().schedules[0]!;
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const sent = node(() => view({ schedules: [{ ...morning }] }), async () => {
+      await pending;
+      morning.enabled = false;
+      morning.next_run = null;
+      return new Response(null, { status: 204 });
+    });
+    await open("profile");
+    await userEvent.click(row(morning.title).getByRole("button", { name: "Mettre en pause" }));
+    await userEvent.click(row(morning.title).getByRole("button", { name: "Confirmer la pause" }));
+    await userEvent.click(screen.getByRole("link", { name: "Mes connexions" }));
+    const profile = screen.getByRole("link", { name: "Mon profil" });
+    await userEvent.click(profile);
+    await screen.findByRole("heading", { name: morning.title });
+    const pause = await row(morning.title).findByRole("button", { name: "Mettre en pause" });
+    expect(pause.matches(":disabled")).toBe(true);
+    await userEvent.click(pause);
+    expect(sent).toHaveLength(1);
+    expect(document.activeElement).toBe(profile);
+    await act(async () => finish());
+    const resume = await row(morning.title).findByRole("button", { name: "Reprendre" });
+    expect(resume.matches(":disabled")).toBe(false);
+    expect(document.activeElement).toBe(profile);
+    expect(row(morning.title).getByText("En pause")).toBeTruthy();
+  });
+
+  it("resumes an account sign-in and polls after the owner visits the chat", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    let signIn: Account["sign_in"];
+    const sent = node(() => {
+      const state = view();
+      if (signIn) state.accounts[1] = account("work", { sign_in: signIn, signed_in: signIn.state === "done" });
+      return state;
+    }, async () => {
+      await pending;
+      signIn = { state: "waiting", paste: false, code: "WXYZ-1234", url: "https://auth.example.com/device" };
+      return new Response(null, { status: 204 });
+    });
+    await open();
+    await act(async () => {
+      const socket = FakeSocket.last();
+      socket.open();
+      socket.receive({ type: "hello", log_id: "main", last_seq: 0, thread: 1 });
+    });
+    await userEvent.click(row("work").getByRole("button", { name: "Se connecter" }));
+    await userEvent.click(screen.getByRole("link", { name: "Retour à la conversation" }));
+    await userEvent.click(screen.getByRole("link", { name: "Mes connexions" }));
+    await screen.findByRole("heading", { name: "work" });
+    const start = row("work").queryByRole("button", { name: "Se connecter" });
+    expect(start === null || start.matches(":disabled")).toBe(true);
+    expect(row("claude").getByRole("button", { name: "Se connecter" }).matches(":disabled")).toBe(false);
+    await act(async () => finish());
+    expect(await row("work").findByText("WXYZ-1234")).toBeTruthy();
+    signIn = { state: "done", paste: false };
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    expect(row("work").getByText("Connexion réussie.")).toBeTruthy();
+    expect(row("work").queryByText("WXYZ-1234")).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("cancels older settings reads when changing sections", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    let older: AbortSignal | null | undefined;
+    node(async (signal) => {
+      if (location.pathname === "/connections") {
+        older = signal;
+        await pending;
+        return view({ schedules: [] });
+      }
+      return view();
+    });
+    try {
+      await open("profile");
+      await userEvent.click(screen.getByRole("link", { name: "Mes connexions" }));
+      expect(older?.aborted).toBe(false);
+      await userEvent.click(screen.getByRole("link", { name: "Mon profil" }));
+      expect(older?.aborted).toBe(true);
+    } finally {
+      await act(async () => finish());
+    }
+    expect(await screen.findByRole("heading", { name: "Résumé du matin" })).toBeTruthy();
+  });
+
+  it("does not fetch or restore old settings when a change finishes after sign-out", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    let reads = 0;
+    node(() => {
+      reads += 1;
+      return view();
+    }, async () => {
+      await pending;
+      return new Response(null, { status: 204 });
+    });
+    await open();
+    await userEvent.click(row("work").getByRole("button", { name: "Se connecter" }));
+    act(() => {
+      history.pushState(null, "", "/sign-in");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(screen.getByRole("heading", { name: "Connexion" })).toBeTruthy();
+    expect(reads).toBe(1);
+    await act(async () => finish());
+    expect(reads).toBe(1);
+    expect(screen.queryByRole("heading", { name: "work" })).toBeNull();
+  });
+
   it("keeps a refused task paused and shows the reason under that task", async () => {
     node(() => {
       const state = view();
@@ -304,7 +455,7 @@ describe("the settings page", () => {
       state.schedules[0]!.next_run = null;
       return state;
     }, () => Response.json({ error: "Règle invalide." }, { status: 400 }));
-    await open();
+    await open("profile");
     const task = row("Résumé du matin");
     await userEvent.click(task.getByRole("button", { name: "Reprendre" }));
     await userEvent.click(task.getByRole("button", { name: "Confirmer la reprise" }));
@@ -313,8 +464,8 @@ describe("the settings page", () => {
   });
 
   it("changes the password only when both new ones agree", async () => {
-    const sent = node(view);
-    await open();
+    const sent = node(() => view());
+    await open("administration");
     await userEvent.type(screen.getByLabelText("Mot de passe actuel"), "the old password");
     await userEvent.type(screen.getByLabelText("Nouveau mot de passe"), "a longer passphrase");
     await userEvent.type(screen.getByLabelText("Nouveau mot de passe, encore une fois"), "another passphrase");
@@ -337,7 +488,7 @@ describe("the settings page", () => {
 
   it("says why the password cannot change here", async () => {
     node(() => view({ password: { change: false, reason: "Le mot de passe vient d'une variable." } }));
-    await open();
+    await open("administration");
     expect(screen.getByText("Le mot de passe vient d'une variable.")).toBeTruthy();
     expect(screen.queryByLabelText("Mot de passe actuel")).toBeNull();
   });

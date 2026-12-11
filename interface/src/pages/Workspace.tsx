@@ -14,8 +14,8 @@ import { MAIN_THREAD } from "../protocol/generated";
 import { navigate, type Place } from "../router";
 import { Session, socketUrl } from "../session";
 import { ChatView, type Kept } from "./ChatView";
-import { Connections } from "./Connections";
 import { Settings } from "./Settings";
+import { useNodeSettings } from "./useNodeSettings";
 
 /** The signed-in pages share one session, which moving between them keeps. */
 export function SignedIn({ place }: { place: Place }) {
@@ -47,6 +47,10 @@ export function Workspace({ place, session }: { place: Place; session: Session }
     shown: new Map(),
   }));
   const { threads, status, send } = session;
+  const section = place.view === "connections" || place.view === "settings" || place.view === "administration"
+    ? place.view
+    : undefined;
+  const nodeSettings = useNodeSettings(section);
   const developmentPage = place.view === "list" || place.view === "new";
   const redirected = threads.simple === true && developmentPage;
   useEffect(() => {
@@ -89,8 +93,9 @@ export function Workspace({ place, session }: { place: Place; session: Session }
     return <p role="status" className="p-4 text-sm text-muted-foreground">Connexion à Fronde…</p>;
   }
 
-  if (place.view === "connections") return <Connections thread={threads.current} />;
-  if (place.view === "settings") return <Settings thread={threads.current} />;
+  if (section) {
+    return <Settings thread={threads.current} section={section} simple={threads.simple} node={nodeSettings} />;
+  }
 
   if (place.view === "list") {
     return (

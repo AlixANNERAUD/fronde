@@ -2,6 +2,7 @@
 // centrals and nodes that this node links to.
 
 import { useCallback, useEffect, useState } from "react";
+import { useLanguage } from "../Language";
 import { isMachines, linkState, peerState, type Machines as State, type Peer } from "../model/machines";
 
 const REFRESH = 5_000;
@@ -10,8 +11,9 @@ const BUTTON =
 
 /** `go`: leaves the app for `url`. */
 export function Machines({ go = (url: string) => location.assign(url) }: { go?: (url: string) => void }) {
+  const { t, language } = useLanguage();
   const [state, setState] = useState<State>();
-  const [failed, setFailed] = useState<string>();
+  const [failed, setFailed] = useState<"machinesFailed" | "actionFailed">();
   const [code, setCode] = useState<string>();
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -26,7 +28,7 @@ export function Machines({ go = (url: string) => location.assign(url) }: { go?: 
     const controller = new AbortController();
     const refresh = () =>
       load(controller.signal).catch(() => {
-        if (!controller.signal.aborted) setFailed("Impossible de charger les machines.");
+        if (!controller.signal.aborted) setFailed("machinesFailed");
       });
     void refresh();
     const timer = setInterval(() => void refresh(), REFRESH);
@@ -43,7 +45,7 @@ export function Machines({ go = (url: string) => location.assign(url) }: { go?: 
     return response;
   }
 
-  const fail = () => setFailed("Impossible de faire cela. Recharge la page et réessaie.");
+  const fail = () => setFailed("actionFailed");
 
   async function addMachine() {
     const response = await act("/auth/machines/code");
@@ -52,7 +54,7 @@ export function Machines({ go = (url: string) => location.assign(url) }: { go?: 
   }
 
   async function remove(peer: Peer) {
-    if (!confirm(`Retirer ${peer.name} ? Il faudra la lier à nouveau.`)) return;
+    if (!confirm(t.removeMachine(peer.name))) return;
     await act(`/auth/machines/${encodeURIComponent(peer.id)}/remove`);
     await load();
   }
@@ -65,16 +67,16 @@ export function Machines({ go = (url: string) => location.assign(url) }: { go?: 
   }
 
   return (
-    <section aria-labelledby="machines" className="mt-6">
-      <h2 id="machines" className="font-semibold">Machines</h2>
-      {failed && <p role="alert">{failed}</p>}
-      {!failed && !state && <p role="status">Chargement…</p>}
+    <section aria-labelledby="machines">
+      <h2 id="machines" className="mb-3 text-lg font-semibold">{t.machines}</h2>
+      {failed && <p role="alert">{t[failed]}</p>}
+      {!failed && !state && <p role="status">{t.loading}</p>}
       {state && (
         <>
-          {state.peers.length === 0 && <p>Aucune machine liée à ce nœud.</p>}
+          {state.peers.length === 0 && <p>{t.noMachines}</p>}
           {state.peers.length > 0 && !state.can_open && (
             <p className="text-sm text-muted-foreground">
-              Une machine s’ouvre depuis ce nœud lui-même, à une adresse « localhost ».
+              {t.localhostOnly}
             </p>
           )}
           {state.peers.length > 0 && (
@@ -84,43 +86,43 @@ export function Machines({ go = (url: string) => location.assign(url) }: { go?: 
                   <div className="min-w-0 flex-1 wrap-break-word">
                     <h3 className="font-medium">{peer.name}</h3>
                     <p className="text-sm text-muted-foreground">
-                      {peer.platform} · {peerState(peer)}
+                      {peer.platform} · {peerState(peer, language)}
                     </p>
                   </div>
                   {state.can_open && peer.connected && (
                     <button type="button" className={BUTTON} onClick={() => void open(peer).catch(fail)}>
-                      Ouvrir
+                      {t.open}
                     </button>
                   )}
                   <button type="button" className={BUTTON} onClick={() => void remove(peer).catch(fail)}>
-                    Retirer
+                    {t.remove}
                   </button>
                 </li>
               ))}
             </ul>
           )}
           <button type="button" className={`${BUTTON} mt-2`} onClick={() => void addMachine().catch(fail)}>
-            Ajouter une machine
+            {t.addMachine}
           </button>
           {code && (
             <div className="mt-2 rounded-md border p-3 text-sm">
-              <p>Ce code est valable dix minutes et ne sert qu’une fois.</p>
+              <p>{t.codeValidity}</p>
               <p className="my-1 font-mono text-lg">{code}</p>
-              <p>Sur l’autre machine, arrête Fronde puis lance :</p>
+              <p>{t.linkCommand}</p>
               <code className="block wrap-break-word">
-                fronde link &lt;adresse de ce nœud&gt; --code {code} --config fronde.toml
+                fronde link &lt;{t.nodeAddress}&gt; --code {code} --config fronde.toml
               </code>
-              <p className="mt-1">Ajoute « --route » pour chaque autre adresse de ce nœud.</p>
+              <p className="mt-1">{t.addRoute}</p>
             </div>
           )}
           {state.links.length > 0 && (
             <>
-              <h3 className="mt-6 font-medium">Ce nœud est lié à</h3>
+              <h3 className="mt-6 font-medium">{t.links}</h3>
               <ul className="divide-y">
                 {state.links.map((link) => (
                   <li key={link.name} className="py-3 wrap-break-word">
                     <h4 className="font-medium">{link.name}</h4>
-                    <p className="text-sm">{linkState(link)}</p>
+                    <p className="text-sm">{linkState(link, language)}</p>
                     <ol className="list-decimal pl-5 text-sm text-muted-foreground">
                       {link.routes.map((route) => (
                         <li key={route}>{route}</li>

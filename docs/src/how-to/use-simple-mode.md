@@ -23,7 +23,8 @@ The person configures nothing. Set `mode = "developer"`, the default, to go back
 | Messages and answers, with the same formatting as in the developer mode | [What the agent did](see-what-the-agent-did.md): commands, other tool calls and thinking. "Fronde travaille…" shows while a turn runs |
 | Request cards, the tray and the count in the tab title | Lines about sub-agents |
 | **Fichiers**, the [files of the conversation](browse-thread-files.md), and the paths in messages that open them | Developer controls for the thread |
-| **Mes connexions**, a read-only list of configured services and their origins, with a link to the paired browsers | Service setup controls |
+| **Mes connexions**: service origins, paired browsers, machines and subscription accounts | Service setup controls |
+| [**Réglages**](use-the-settings-page.md): language, scheduled tasks and node administration | A switch to override the node's mode |
 | The connection state and the sign-out button | The subscription meter and the thread menu |
 
 The addresses `/threads` and `/new` lead to the conversation after the node confirms the mode.
@@ -34,8 +35,7 @@ conversation.
 
 ## Limits
 
-- The simple mode has no recurring tasks page.
-- **Mes connexions** lists only gateway services (`/auth/services`). Components and upstream MCP
+- Under **Mes connexions**, **Services** lists only gateway services (`/auth/services`). Components and upstream MCP
   sources are not listed.
 - A sub-agent that runs while the home thread is idle shows no activity in the home conversation.
 - A thread opened from **Ailleurs** has no stop button.

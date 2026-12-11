@@ -40,8 +40,8 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `GET /t/<id>` | The chat of thread `<id>`. Without a sign-in, a redirect to `/sign-in`. |
 | `GET /threads` | The thread list, full screen (on a wide screen it also sits beside the chat). Without a sign-in, a redirect to `/sign-in`. |
 | `GET /new` | An empty chat whose first message starts a thread. Without a sign-in, a redirect to `/sign-in`. |
-| `GET /connections` | The React **Mes connexions** page. Without a sign-in, a redirect to `/sign-in`. |
-| `GET /settings` | The React [settings page](../how-to/use-the-settings-page.md). Without a sign-in, a redirect to `/sign-in`. |
+| `GET /connections` | The **My connections** section (services, machines and accounts). Without a sign-in, a redirect to `/sign-in`. |
+| `GET /settings` | The [settings page](../how-to/use-the-settings-page.md) opens **My profile**, or **Administration** with `?section=administration`. Without a sign-in, a redirect to `/sign-in`. |
 | `GET /auth/settings` | The settings page's data, as JSON: the accounts (name, provider, default, signed in, how they sign in, usage windows, the sign-in under way), the schedules and whether the password can change. Requires the same sign-in as the chat. No token or password. |
 | `POST /auth/settings/accounts` | JSON `provider` and `name`: adds the account to `fronde.toml`. |
 | `DELETE /auth/settings/accounts/<name>` | Removes the account from `fronde.toml` and deletes its sign-in. |
