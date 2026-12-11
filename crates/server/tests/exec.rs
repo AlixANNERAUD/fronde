@@ -190,6 +190,7 @@ impl Bench {
             account: Some("claude".into()),
             write: Vec::new(),
             read: Vec::new(),
+            held: Default::default(),
         };
         let threads = Threads::open(db.clone(), &data, spec.clone(), connector)
             .await
