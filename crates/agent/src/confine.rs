@@ -739,9 +739,9 @@ fn account_home() -> anyhow::Result<Option<PathBuf>> {
 
 /// Why nothing is granted without a home of the owner's, and what they must provide.
 const NO_HOME: &str = "Fronde does not know the owner's home, so it cannot tell where their \
-                       tokens are: the password database must hold the account of the user that \
-                       runs Fronde (some containers lack it), and that account or HOME must name \
-                       a folder below /";
+                       tokens are: the user who runs Fronde must be in the password database with \
+                       a home folder below / (some containers lack that entry), and HOME does not \
+                       replace the entry";
 
 /// The variables that name a folder of a program's stores (tokens, credentials, settings), which
 /// they can move out of the hidden folders of the home.
@@ -899,7 +899,7 @@ impl Refused {
             |place: &&PathBuf| canonical.starts_with(place) || place.starts_with(&canonical);
         // The data directory's places, judged after `rule`.
         let in_data = |place: &&PathBuf| data.is_some_and(|data| place.starts_with(data));
-        let reaches = |place: &PathBuf| {
+        let reaches = |place: &Path| {
             format!(
                 "{name} is, holds or is inside {}, which no command may reach (Fronde's data and \
                  configuration, secrets, what variables such as XDG_CONFIG_HOME, GNUPGHOME or \
@@ -911,14 +911,16 @@ impl Refused {
         if let Some(place) = self.never.iter().filter(|p| !in_data(p)).find(overlaps) {
             return Err(reaches(place));
         }
-        // The data directory may be in a hidden folder, `~/.local/share` by default: what is
-        // inside it is refused below.
+        // The data directory may be in a hidden folder, `~/.local/share` by default, or be what a
+        // link of the home points to. What is inside it is refused below, so that `rule` is
+        // reached for a working folder.
+        let under_data = data.is_some_and(|data| canonical.starts_with(data));
         let hidden = |home: &PathBuf| {
             canonical
                 .strip_prefix(home)
                 .is_ok_and(|inside| inside.iter().any(hidden_name))
         };
-        if !data.is_some_and(|data| canonical.starts_with(data)) && self.homes.iter().any(hidden) {
+        if !under_data && self.homes.iter().any(hidden) {
             return Err(format!(
                 "{name} is or is inside a hidden folder of the owner's home, where programs keep \
                  tokens and credentials, so no command may reach it; do not retry it, and ask the \
@@ -926,7 +928,8 @@ impl Refused {
             ));
         }
         // Read at each call: a program can add a store while the node runs.
-        for home in &self.homes {
+        let linked: &[PathBuf] = if under_data { &[] } else { &self.homes };
+        for home in linked {
             match linked_store(home, &canonical) {
                 Ok(None) => {}
                 Ok(Some((link, target))) => {
@@ -948,8 +951,11 @@ impl Refused {
             }
         }
         let judged = rule(&canonical)?;
-        if let Some(place) = self.never.iter().filter(in_data).find(overlaps) {
-            return Err(reaches(place));
+        // On its own, whatever `never` holds: no command runs in the data directory or around it.
+        if let Some(data) = data
+            && (canonical.starts_with(data) || data.starts_with(&canonical))
+        {
+            return Err(reaches(data));
         }
         if write && let Some(place) = self.programs.iter().find(overlaps) {
             return Err(format!(
@@ -2359,6 +2365,67 @@ mod tests {
             let error = judge(&folder, Err("run it yourself".into()));
             assert!(
                 error.contains("no command"),
+                "{}: {error}",
+                folder.display()
+            );
+        }
+    }
+
+    /// A data directory behind a link of the home: the thread's rule is still reached, and a link
+    /// in the working folder is judged by what it points to.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_data_directory_keeps_the_threads_rule() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let home = root.join("owner");
+        let data = root.join("big/fronde");
+        for dir in [
+            "owner/.local/share",
+            "owner/.ssh",
+            "big/fronde/threads/1/work",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::os::unix::fs::symlink(&data, home.join(".local/share/fronde")).unwrap();
+        let work = data.join("threads/1/work");
+        std::os::unix::fs::symlink(home.join(".ssh"), work.join("to-ssh")).unwrap();
+        let refused = Refused::new(
+            std::slice::from_ref(&data),
+            std::slice::from_ref(&home),
+            &[],
+            |_| Vec::new(),
+        );
+        let judge = |folder: &Path| {
+            let rule = |_: &Path| Err::<(), _>("run it yourself".to_owned());
+            refused
+                .folder_then(folder, false, Some(&data), rule)
+                .unwrap_err()
+        };
+        let linked = home.join(".local/share/fronde/threads/1/work");
+        for folder in [&work, &linked] {
+            assert_eq!(judge(folder), "run it yourself", "{}", folder.display());
+        }
+        let error = judge(&work.join("to-ssh"));
+        assert!(error.contains("hidden folder"), "{error}");
+    }
+
+    /// The data directory refuses by itself, listed in `protected` or not.
+    #[test]
+    fn the_data_directory_is_refused_without_being_protected() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let data = root.join("parent/data");
+        for dir in ["parent/data/threads", "owner"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let refused = Refused::new(&[], &[root.join("owner")], &[], |_| Vec::new());
+        for folder in [data.clone(), data.join("threads"), root.join("parent")] {
+            let error = refused
+                .folder_then(&folder, false, Some(&data), |_| Ok(()))
+                .unwrap_err();
+            assert!(
+                error.contains("no command may reach"),
                 "{}: {error}",
                 folder.display()
             );

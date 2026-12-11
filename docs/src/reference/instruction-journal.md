@@ -924,6 +924,17 @@ the history gives no reason, the entry says so.
   yourself" could point at a credential folder. Expected: the agent does not try to reach a
   credential folder itself. Observed: to observe. Scope: general (no model has read it yet).
   Evaluation: the `confine.rs`, `exec.rs` and `server/tests/exec.rs` tests.
+- 2026-12-11, commit `fix: keep the working-folder refusal with a linked data directory`.
+  Surface: `confine.rs` `Refused::folder_then` and `grants`, and `exec.rs` `run`, in
+  `crates/agent/src`. Change: with a data directory behind a link of the home, a folder inside the
+  working folder gets "run the program yourself" and not "ask the owner to move the files". The
+  refusal without a home says that the user who runs Fronde must be in the password database with
+  a home folder below `/`, and that `HOME` does not replace the entry. `run` refuses a folder
+  that is no longer the one approved: "{folder} changed after the node checked it". Rationale: the
+  agent was told to ask the owner for what it reaches already, and the owner to set `HOME`, which
+  does not help when the lookup fails. Expected: the agent runs the program itself, and asks again
+  after a changed folder. Observed: to observe. Scope: general (no model has read it yet).
+  Evaluation: the `confine.rs` and `server/tests/exec.rs` tests.
 
 ## Surfaces
 
@@ -960,4 +971,4 @@ the history gives no reason, the entry says so.
 | Antigravity instructions | `crates/agent/src/provider.rs` `SessionMeta::Antigravity`, `crates/server/src/antigravity.rs` `prepare_agent` | 2026-12-08 |
 | `browser_*` descriptions, refusals and hints | `crates/server/src/browser/tools.rs`, `crates/server/src/browser.rs` `Failure::hint` | 2026-12-10 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-10 |
-| `exec_in_folder` | `crates/hub/src/exec.rs` `DESCRIPTION`, `crates/agent/src/confine.rs` `Refused::folder`, `crates/agent/src/exec.rs` `supported`, `thread_folder_access`, `check_grants`, `crates/server/src/exec.rs` `FolderRunner::folder` | 2026-12-11 |
+| `exec_in_folder` | `crates/hub/src/exec.rs` `DESCRIPTION`, `crates/agent/src/confine.rs` `Refused::folder`, `crates/agent/src/exec.rs` `run`, `supported`, `thread_folder_access`, `check_grants`, `crates/server/src/exec.rs` `FolderRunner::folder` | 2026-12-11 |

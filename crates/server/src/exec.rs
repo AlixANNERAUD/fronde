@@ -31,6 +31,11 @@ pub fn folder_runner(
     confine: &Confine,
     threads: Arc<Threads>,
 ) -> anyhow::Result<Option<Arc<dyn Runner>>> {
+    // Not looked up without a sandbox, as off Linux: nothing would use the homes, and the lookup
+    // warns when it finds none.
+    if confine.policy.sandbox.is_none() {
+        return Ok(None);
+    }
     folder_runner_for(config, helper, confine, threads, &owner_homes())
 }
 

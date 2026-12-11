@@ -865,6 +865,33 @@ async fn a_credential_folder_in_the_working_folder_stays_refused() {
     bench.gate.notify_waiters();
 }
 
+/// With the data directory behind a link of the home, a working folder is still one the agent is
+/// told to use itself, and a link in it to a credential folder is refused as that folder.
+#[tokio::test]
+async fn a_linked_data_directory_keeps_the_working_folder_refusal() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::new().await;
+    let client = bench.turn().await;
+    let share = bench.path("owner/.local/share");
+    std::fs::create_dir_all(&share).unwrap();
+    std::os::unix::fs::symlink(&bench.data, share.join("fronde")).unwrap();
+    std::fs::create_dir(bench.path("owner/.ssh")).unwrap();
+    let work = bench.work();
+    std::os::unix::fs::symlink(bench.path("owner/.ssh"), work.join("to-ssh")).unwrap();
+    for (folder, why) in [
+        (work.clone(), "run the program yourself"),
+        (work.join("to-ssh"), "hidden folder"),
+        (bench.data.clone(), "no command may reach"),
+    ] {
+        let result = call(&client, arguments(&folder, "true", false)).await;
+        assert!(error(&result).contains(why), "{folder:?}: {result}");
+    }
+    assert!(bench.cards().await.is_empty());
+    bench.gate.notify_waiters();
+}
+
 /// A folder whose grants would overlap is refused before the card.
 #[tokio::test]
 async fn a_folder_around_the_temporary_directory_shows_no_card() {
