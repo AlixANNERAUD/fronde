@@ -9,6 +9,7 @@ use agent_client_protocol::v1::schema::{
 };
 use fronde_agent::acp::{
     AgentClient, AgentEvent, AgentSpec, ElicitationAsk, Failure, PermissionAsk, TurnEnd,
+    oauth_token,
 };
 use fronde_agent::fake::{
     FAKE_MODEL_OPTION, FAKE_MODELS, FAKE_SESSION_ID, FakeHandle, FakeScript, fake_agent, text_chunk,
@@ -1010,10 +1011,15 @@ async fn antigravity_start_failure_redacts_hub_token_from_stderr() {
     // In the environment, not in the command line that the error quotes.
     specification.env = vec![("HELD".into(), "canary-held-value".into())];
     specification.held.configured = vec!["canary-held-value".into()].into();
+    // Such as an API key of an OpenCode account, which nothing else holds here.
+    specification.secret_env = vec![(
+        "KEY".into(),
+        oauth_token(|| async { Ok("canary-api-key".into()) }),
+    )];
     specification.command = vec![
         "sh".into(),
         "-c".into(),
-        "printf 'header Bearer %s failed for %s\\n' \"$FRONDE_HUB_TOKEN\" \"$HELD\" >&2; exit 1"
+        "printf 'header Bearer %s failed for %s and %s\\n' \"$FRONDE_HUB_TOKEN\" \"$HELD\" \"$KEY\" >&2; exit 1"
             .into(),
     ];
     let (events, _rx) = mpsc::unbounded_channel();
@@ -1027,5 +1033,6 @@ async fn antigravity_start_failure_redacts_hub_token_from_stderr() {
     assert!(!text.contains("canary-hub-token-9876"), "{text}");
     assert!(text.contains("<hub token>"), "{text}");
     assert!(!text.contains("canary-held-value"), "{text}");
-    assert!(text.contains("failed for <secret>"), "{text}");
+    assert!(!text.contains("canary-api-key"), "{text}");
+    assert!(text.contains("failed for <secret> and <secret>"), "{text}");
 }

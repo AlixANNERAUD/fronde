@@ -529,15 +529,19 @@ impl AgentClient {
             secrets.push((var.to_owned(), token.expose_secret().to_owned()));
             sign_in_token = Some(token);
         }
+        let mut given = Vec::new();
         for (var, read) in &spec.secret_env {
             let value = read()
                 .await
                 .with_context(|| format!("cannot read the secret for {var}"))?;
             secrets.push((var.clone(), value.expose_secret().to_owned()));
+            given.push(value);
         }
         // Any local user can reach a loopback port: the agent's own server asks for this.
         if let Some(var) = spec.provider.server_password_env {
-            secrets.push((var.to_owned(), crate::tokens::random_hex()?));
+            let password = crate::tokens::random_hex()?;
+            given.push(password.clone().into());
+            secrets.push((var.to_owned(), password));
         }
         let mut scope = None;
         let mut usage = Capture::of(spec);
@@ -565,11 +569,8 @@ impl AgentClient {
                     .envs(helper.env)
             }
         };
-        let steps = Arc::new(Steps::new(
-            spec.hub_token.clone(),
-            sign_in_token,
-            spec.held.clone(),
-        ));
+        let steps = Steps::new(spec.hub_token.clone(), sign_in_token, spec.held.clone());
+        let steps = Arc::new(steps.also_given(given));
         let connection = Connection::start(AcpAgent::new(config), events, steps.clone(), usage)
             .await
             .map_err(|error| redact_anyhow(error, &steps.needles()))
@@ -676,13 +677,7 @@ impl AgentClient {
             .await
             .map_err(|error| redact_acp_error(error, &self.steps.needles()));
         self.permissions.end_turn();
-        // The ends of the thinking and the reply, held back while they could still grow into a
-        // secret.
-        if let Some(events) = self.events.upgrade() {
-            for event in self.steps.end_turn() {
-                let _ = events.send(event);
-            }
-        }
+        self.flush_held_back();
         self.usage.prompt_finished();
         let response = match response {
             Ok(response) => response,
@@ -698,6 +693,16 @@ impl AgentClient {
             StopReason::MaxTokens | StopReason::MaxTurnRequests => TurnEnd::Limit,
             _ => TurnEnd::Done,
         })
+    }
+
+    /// Sends the ends of the turn's thinking and reply, held back while they could still grow
+    /// into a secret. For a turn that ended, or that is given up.
+    pub fn flush_held_back(&self) {
+        if let Some(events) = self.events.upgrade() {
+            for event in self.steps.end_turn() {
+                let _ = events.send(event);
+            }
+        }
     }
 
     /// Ask the agent to stop the current turn; pending and later requests of the turn
@@ -904,17 +909,23 @@ impl Connection {
                             ));
                         };
                         // The card goes to the log and the page.
-                        steps
-                            .needles()
-                            .redact_call(&mut ask.tool_call, &mut ask.options);
+                        let needles = steps.needles();
+                        needles.redact_call(&mut ask.tool_call, &mut ask.options);
+                        let renamed = needles.rename_options(&mut ask.options);
                         // Sent in order with the agent's updates, so that the card follows the
                         // tool call it is about. Nobody listening drops the reply: cancelled.
                         let _ = events.send(AgentEvent::Permission(Box::new(ask)));
                         // Waiting for the human inside the handler would block the dispatch
                         // loop, and with it every other message from the agent.
                         cx.spawn(async move {
-                            let outcome =
+                            let mut outcome =
                                 answer.await.unwrap_or(RequestPermissionOutcome::Cancelled);
+                            // The agent knows its own ids only.
+                            if let RequestPermissionOutcome::Selected(selected) = &mut outcome
+                                && let Some(id) = renamed.get(&selected.option_id)
+                            {
+                                selected.option_id = id.clone();
+                            }
                             responder.respond(RequestPermissionResponse::new(outcome))
                         })
                     }

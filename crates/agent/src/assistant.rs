@@ -2814,6 +2814,8 @@ async fn stop_prompt(
                 "the agent did not end the cancelled turn within {CANCEL_GRACE:?}; stopping it"
             );
             *wedged = true;
+            // The turn's prompt is dropped: nothing else would send them.
+            session.client.flush_held_back();
             Ok(TurnEnd::Cancelled)
         }
     }

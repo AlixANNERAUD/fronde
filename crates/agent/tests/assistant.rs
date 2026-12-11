@@ -437,6 +437,44 @@ async fn a_permission_card_and_a_reply_keep_no_held_value() {
     assert!(!broadcast.contains("canary"), "{broadcast}");
 }
 
+/// An option id that holds a held value stays out of the card, and the agent still gets its own.
+#[tokio::test]
+async fn a_permission_option_id_with_a_held_value_is_not_logged() {
+    let dir = tempfile::tempdir().unwrap();
+    let (connector, fakes) = fake_connector(asking(), None);
+    // The fake agent's id for "allow once".
+    let spec = AgentSpec {
+        held: Held {
+            configured: vec!["allow-once".into()].into(),
+            store: None,
+        },
+        ..spec()
+    };
+    let threads = open_threads(dir.path(), spec, connector).await;
+    with_requests(dir.path(), &threads, &fakes).await;
+    let assistant = threads.main();
+
+    assistant.send("Salut".into()).await;
+    let id = wait_for_permission(&assistant).await;
+    let Card::Permission { options, .. } = shown_card(&assistant, id).await else {
+        panic!("not a permission card");
+    };
+    let allow = options
+        .iter()
+        .find(|option| option.kind == PermissionKind::AllowOnce)
+        .expect("an option to allow once");
+    assert_eq!(allow.id, "held-value-0");
+    fakes.choose(id, &allow.id).await.unwrap();
+    let logged = wait_for_turns(&assistant, 1).await;
+
+    assert_eq!(
+        fakes.handles()[0].record().permission_outcomes,
+        vec![selected("allow-once")]
+    );
+    let log = format!("{logged:?}");
+    assert!(!log.contains("allow-once"), "{log}");
+}
+
 #[tokio::test]
 async fn thinking_and_commands_are_logged() {
     let dir = tempfile::tempdir().unwrap();
@@ -890,14 +928,26 @@ async fn cancel_ends_the_turn() {
 async fn stop_frees_a_turn_the_agent_never_ends() {
     let dir = tempfile::tempdir().unwrap();
     let script = FakeScript {
-        updates: vec![text_chunk("Je cherche.")],
+        // "nam" can be the start of the held value: it waits.
+        updates: vec![text_chunk("Je cherche. nam")],
         ignore_cancel: true,
         ..FakeScript::default()
     };
-    let (assistant, fakes) = open(dir.path(), script).await;
-    let searching = Event::Assistant {
-        text: "Je cherche.".into(),
+    let (connector, fakes) = fake_connector(script, None);
+    let spec = AgentSpec {
+        held: Held {
+            configured: vec!["named-canary-value".into()].into(),
+            store: None,
+        },
+        ..spec()
     };
+    let threads = open_threads(dir.path(), spec, connector).await;
+    with_requests(dir.path(), &threads, &fakes).await;
+    let assistant = threads.main();
+    let searching = Event::Assistant {
+        text: "Je cherche. ".into(),
+    };
+    let held_back = Event::Assistant { text: "nam".into() };
 
     assistant.send("Salut".into()).await;
     wait_until(&assistant, |events| events.contains(&searching)).await;
@@ -928,7 +978,12 @@ async fn stop_frees_a_turn_the_agent_never_ends() {
 
     assert_eq!(
         wait_for_turns(&assistant, 1).await,
-        vec![user("Salut"), searching, ended(TurnOutcome::Cancelled)]
+        vec![
+            user("Salut"),
+            searching,
+            held_back,
+            ended(TurnOutcome::Cancelled)
+        ]
     );
     // About 1 s of the grace period was left. The bound is loose for a loaded test machine yet
     // well under the 10 s a grace period started over would take.

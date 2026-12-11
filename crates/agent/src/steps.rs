@@ -51,6 +51,8 @@ struct Turn {
     thinking: String,
     /// The end of the reply not logged yet, for the same reason.
     reply: String,
+    /// The last chunk of the two was one of the reply.
+    replied_last: bool,
     /// The values met this turn that nothing may show.
     needles: Needles,
 }
@@ -115,6 +117,13 @@ impl Steps {
         }
     }
 
+    /// More secrets that the agent got at its start.
+    pub(crate) fn also_given(mut self, secrets: Vec<SecretString>) -> Self {
+        let secrets = secrets.into_iter().map(|secret| (secret, "<secret>"));
+        self.given.extend(secrets);
+        self
+    }
+
     fn turn(&self) -> MutexGuard<'_, Turn> {
         self.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -132,7 +141,7 @@ impl Steps {
         turn.needles.clone()
     }
 
-    /// What is left of the turn's thinking and reply.
+    /// What is left of the turn's thinking and reply, in the order of their last chunks.
     pub(crate) fn end_turn(&self) -> Vec<AgentEvent> {
         let mut turn = self.turn();
         turn.needles.collect(&self.given, &self.held);
@@ -141,7 +150,13 @@ impl Steps {
         let reply = std::mem::take(&mut turn.reply);
         let reply = turn.needles.redact(&reply);
         let thinking = thought_event(&mut turn, &thinking);
-        thinking.into_iter().chain(text_event(reply)).collect()
+        let reply = text_event(reply);
+        let ends = if turn.replied_last {
+            [thinking, reply]
+        } else {
+            [reply, thinking]
+        };
+        ends.into_iter().flatten().collect()
     }
 
     /// What an update of the session adds to the turn.
@@ -249,20 +264,27 @@ impl Steps {
     }
 }
 
+/// `text` with each line break as one line feed: a carriage return would hide the text before
+/// it, and split a secret that has one.
+fn newlines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// One chunk of thinking: all of it that cannot be the start of a secret.
 fn thought(turn: &mut Turn, text: &str) -> Option<AgentEvent> {
     if turn.thought_cut {
         return None;
     }
-    turn.thinking
-        .push_str(&text.replace("\r\n", "\n").replace('\r', "\n"));
+    turn.replied_last = false;
+    turn.thinking.push_str(&newlines(text));
     let ready = turn.needles.ready(&mut turn.thinking);
     thought_event(turn, &ready)
 }
 
 /// One chunk of the reply: all of it that cannot be the start of a secret.
 fn reply(turn: &mut Turn, text: &str) -> Option<AgentEvent> {
-    turn.reply.push_str(text);
+    turn.replied_last = true;
+    turn.reply.push_str(&newlines(text));
     text_event(turn.needles.ready(&mut turn.reply))
 }
 
@@ -752,9 +774,24 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_carriage_return_in_thinking_is_a_line_break() {
-        let events = steps().events(thought("un\r\ndeux\rtrois."));
-        assert_eq!(said(&events), ["un\ndeux\ntrois."]);
+    fn a_lone_carriage_return_is_a_line_break() {
+        for chunk in [thought as fn(&str) -> SessionUpdate, message] {
+            let events = steps().events(chunk("un\r\ndeux\rtrois."));
+            assert_eq!(said(&events), ["un\ndeux\ntrois."]);
+        }
+    }
+
+    /// The ends held back come out in the order of their last chunks.
+    #[test]
+    fn what_was_held_back_comes_out_in_order() {
+        let thinking = thought as fn(&str) -> SessionUpdate;
+        let replying = message as fn(&str) -> SessionUpdate;
+        for (first, second) in [(thinking, replying), (replying, thinking)] {
+            let steps = steps();
+            steps.events(first("un hub-"));
+            steps.events(second("deux sign-"));
+            assert_eq!(said(&steps.end_turn()), ["hub-", "sign-"]);
+        }
     }
 
     #[tokio::test]

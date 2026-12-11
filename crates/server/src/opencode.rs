@@ -458,6 +458,7 @@ mod tests {
             usage: None,
             account: Some("work".into()),
             read_only_workspace: false,
+            held: Default::default(),
         }
     }
 

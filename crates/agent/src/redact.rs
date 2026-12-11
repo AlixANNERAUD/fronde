@@ -4,7 +4,7 @@
 //! reworded copy is not.
 
 use agent_client_protocol::v1::schema::{
-    ContentBlock, PermissionOption, ToolCallContent, ToolCallUpdateFields,
+    ContentBlock, PermissionOption, PermissionOptionId, ToolCallContent, ToolCallUpdateFields,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -12,6 +12,7 @@ use fronde_db::secret_store::SecretStore;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,6 +21,9 @@ use std::sync::Arc;
 pub const MIN_REDACTED: usize = 6;
 
 const SECRET: &str = "<secret>";
+/// The shortest encoded form replaced, in characters: a shorter one would wipe parts of
+/// ordinary encoded text.
+const MIN_ENCODED: usize = MIN_REDACTED + 2;
 /// The line length of the `base64` command without options.
 const BASE64_LINE: usize = 76;
 /// What URL encoding changes: all but the unreserved characters of RFC 3986.
@@ -127,17 +131,28 @@ impl Needles {
             let padded = STANDARD.encode(needle);
             // Without padding, it is also the start of what `echo` piped into `base64` prints:
             // the added line break leaves these characters as they are.
-            let bare = padded.trim_end_matches('=');
-            for encoded in [padded.as_str(), bare] {
-                self.insert(encoded, placeholder);
+            let bare = padded.trim_end_matches('=').to_owned();
+            let [first, second, third] = [0, 1, 2].map(|offset| inside_base64(needle, offset));
+            // These start where the encoding starts, so their lines break where those of
+            // `base64` do.
+            for encoded in [&padded, &bare, &first] {
+                self.insert_encoded(encoded, placeholder);
                 if encoded.len() > BASE64_LINE {
-                    self.insert(&wrapped(encoded), placeholder);
+                    self.insert_encoded(&wrapped(encoded), placeholder);
                 }
             }
+            self.insert_encoded(&second, placeholder);
+            self.insert_encoded(&third, placeholder);
             let url = utf8_percent_encode(needle, URL_ENCODED).to_string();
-            self.insert(&url, placeholder);
+            self.insert_encoded(&url, placeholder);
         }
         true
+    }
+
+    fn insert_encoded(&mut self, encoded: &str, placeholder: &'static str) {
+        if encoded.len() >= MIN_ENCODED {
+            self.insert(encoded, placeholder);
+        }
     }
 
     /// Whether `needle` was added now.
@@ -198,6 +213,35 @@ impl Needles {
         }
     }
 
+    /// Gives a neutral id to each option whose id holds a value, since a card logs its ids.
+    /// Returns the agent's own id for each neutral one.
+    pub(crate) fn rename_options(
+        &self,
+        options: &mut [PermissionOption],
+    ) -> HashMap<PermissionOptionId, PermissionOptionId> {
+        let mut renamed = HashMap::new();
+        // A neutral id never takes an id the agent gave another option: the answer would then
+        // go back to the wrong option.
+        let mut taken: std::collections::HashSet<String> = options
+            .iter()
+            .map(|option| option.option_id.0.to_string())
+            .collect();
+        for (index, option) in options.iter_mut().enumerate() {
+            let id = &option.option_id.0;
+            if self.redact(id) != **id {
+                let mut neutral = format!("held-value-{index}");
+                while taken.contains(&neutral) {
+                    neutral.push('-');
+                }
+                taken.insert(neutral.clone());
+                let neutral = PermissionOptionId::new(neutral);
+                let own = std::mem::replace(&mut option.option_id, neutral.clone());
+                renamed.insert(neutral, own);
+            }
+        }
+        renamed
+    }
+
     /// Replaces the values in what a permission card shows of a tool call and its options. It
     /// runs before the card is built: a cut of the card could leave a part of a value.
     pub(crate) fn redact_call(
@@ -256,6 +300,17 @@ impl Needles {
             .max()
             .unwrap_or(0)
     }
+}
+
+/// What Base64 shows of `value` inside a longer text, `offset` bytes after the start of a group
+/// of 3 bytes: the characters that no byte before or after the value changes.
+fn inside_base64(value: &str, offset: usize) -> String {
+    let mut bytes = vec![0; offset];
+    bytes.extend_from_slice(value.as_bytes());
+    // A character holds 6 bits.
+    let from = (offset * 8).div_ceil(6);
+    let to = bytes.len() * 8 / 6;
+    STANDARD.encode(&bytes)[from..to].to_owned()
 }
 
 /// `text`, ASCII, as the `base64` command breaks it into lines.
@@ -334,6 +389,48 @@ mod tests {
             left.starts_with("<secret>") && left.len() <= "<secret>".len() + 4,
             "{left}"
         );
+    }
+
+    #[test]
+    fn a_value_is_recognised_in_the_base64_of_a_longer_text() {
+        // 14 bytes: its last group of 3 takes a byte of what follows.
+        let value = "jeton-secret-1";
+        let needles = held(&[value]);
+        for before in ["", "u", "u:", "user:"] {
+            let encoded = STANDARD.encode(format!("{before}{value} et la suite"));
+            let left = needles.redact(&encoded);
+            assert!(left.contains("<secret>"), "{before:?}: {left}");
+            // What stays encodes what is around the value, and one character at each end.
+            let around = (before.len() + " et la suite".len()) * 4 / 3 + 4;
+            assert!(
+                left.len() <= "<secret>".len() + around,
+                "{before:?}: {left}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_encoded_form_too_short_is_not_held() {
+        let needles = held(&["abcdef"]);
+        // Alone, its 8 characters are enough; inside a longer text only 7 of them are sure.
+        assert_eq!(needles.redact(&STANDARD.encode("abcdef")), "<secret>");
+        let longer = STANDARD.encode("xabcdef!");
+        assert_eq!(needles.redact(&longer), longer);
+    }
+
+    #[test]
+    fn a_neutral_option_id_takes_no_id_of_another_option() {
+        use agent_client_protocol::v1::schema::PermissionOptionKind;
+        let needles = held(&["hidden-value"]);
+        let mut options = vec![
+            PermissionOption::new("hidden-value", "Allow", PermissionOptionKind::AllowOnce),
+            PermissionOption::new("held-value-0", "Allow too", PermissionOptionKind::AllowOnce),
+        ];
+        let renamed = needles.rename_options(&mut options);
+        let neutral = options[0].option_id.clone();
+        assert_ne!(neutral, options[1].option_id);
+        assert_eq!(renamed[&neutral].0.as_ref(), "hidden-value");
+        assert_eq!(renamed.len(), 1);
     }
 
     #[test]

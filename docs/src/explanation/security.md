@@ -489,7 +489,9 @@ each secret that Fronde holds in:
 
 - a tool call's title, command, file paths and output;
 - the thinking and the agent's replies;
-- a permission card: its title, its body and the agent's words for each option;
+- a permission card: its title, its body, and the agent's words and identifier for each
+  option. The card gives an option a neutral identifier when its own holds a secret, and the
+  agent gets its own back;
 - a form that the agent shows, such as an `AskUserQuestion` card, and the reason when Fronde
   refuses one. Fronde refuses a form with a secret in the name of a field. The agent gets back its
   own value for the option that you select;
@@ -499,6 +501,7 @@ each secret that Fronde holds in:
 | Secret | Replaced by | When Fronde reads it |
 | --- | --- | --- |
 | The hub token of the agent and the sign-in token of its account | `<hub token>`, `<sign-in token>` | When the agent starts |
+| The API keys of an OpenCode account and the password of its agent's server | `<secret>` | When the agent starts |
 | Secrets that the configuration names with `{ file = "…" }` or `{ env = "…" }`, the master key's included | `<secret>` | When Fronde starts |
 | Secrets held in memory: typed in a card, or a service's credential kept for 24 hours or less | `<secret>` | At each message from the agent |
 | Secrets sealed in `fronde.db`: `fronde secret set`, cards, service credentials and browser cookies, provider and link tokens | `<secret>` | When Fronde starts, then at each one that Fronde stores or removes while it runs, and at its expiry |
@@ -511,33 +514,42 @@ each secret that Fronde holds in:
 - Inside a service's credential, Fronde also recognises each header value, the token after
   `Bearer`, `Basic` or `token`, and each cookie value. It leaves the `Host`, `Origin`,
   `Referer` and `X-Requested-With` headers.
-- For a value in ASCII, Fronde also recognises two encoded forms. The first is standard Base64,
-  with or without padding, on one line or on lines of 76 characters. So the output of
-  `echo "$TOKEN" | base64` is replaced, but for a few characters that stand for the line break.
-  The second is URL encoding with uppercase hexadecimal digits, where only letters, digits and
-  `-._~` stay as they are.
+- For a value in ASCII, Fronde also recognises two encoded forms of 8 characters or more. The
+  first is standard Base64:
+  - of the value alone, with or without padding, on one line or on lines of 76 characters. So the
+    output of `echo "$TOKEN" | base64` is replaced, but for a few characters that stand for the
+    line break;
+  - of a longer text that holds the value, at any position, such as `user:password`. Fronde
+    replaces the characters that only the value gives. A character at each end, which also
+    encodes the text around the value, can stay.
+- The second encoded form is URL encoding with uppercase hexadecimal digits, where only letters,
+  digits and `-._~` stay as they are.
 - A single-use secret that a command consumed, or a secret removed during a turn, stays
   replaced until the end of that turn.
 
 A reply and the thinking arrive in parts. Fronde keeps back the end of a part that can be the
 start of a secret, until the next part of the same text or the end of the turn. So a secret that
-two parts share does not show. The last characters before a tool call can thus show after it. If
-you stop a turn that the agent does not end, these characters are lost.
+two parts share does not show. The last characters before a tool call can thus show after it.
 
 Fronde recognises these copies only. The following stays in clear:
 
 - a secret that Fronde never held, such as a password that the agent read from a file, or the
-  sign-in files that Codex and Antigravity keep for themselves;
-- any other encoded, cut or reworded copy of a secret. Examples are hexadecimal, the URL-safe
-  Base64 alphabet, and the Base64 form of a longer text that holds the secret, such as
-  `user:password`;
+  sign-in files that Codex, Antigravity and OpenCode keep for themselves;
+- any other encoded, cut or reworded copy of a secret. Examples are hexadecimal and the URL-safe
+  Base64 alphabet;
+- the Base64 form of a longer text when it is broken into lines, as `env | base64` prints it,
+  unless the value starts the text;
+- the Base64 form of a value of 6 characters at some positions in a longer text, where only 7
+  characters come from the value alone;
 - a secret that another process stores while Fronde runs, such as with `fronde secret set`.
   Fronde does not open the master key again for it, and replaces it from its next start;
-- a new value of a `{ file = "…" }` secret that changes while Fronde runs;
+- a new value of a `{ file = "…" }` secret that changes while Fronde runs, unless the agent
+  gets it at its start;
 - your messages, your late answers and the results of sub-agents: Fronde stores them as they
   are. The result of a sub-agent holds what the log of its thread holds;
-- the cards that a tool of the hub shows, such as `user_ask`, and the forms of upstream MCP
-  servers.
+- the cards that a tool of the hub opens, such as `user_ask`, `user_secret`, the proposals of
+  skills and memory and the cards of schedules, and the forms of upstream MCP servers. These
+  cards keep the agent's text as it is written.
 
 Then Fronde shows hidden characters as `�` in cards and in what the log keeps of tool calls
 and thinking, removes the terminal's colour codes from output, and cuts each text to its cap. The
