@@ -9,7 +9,7 @@
 //! token or the hub's port.
 
 use crate::acp::AgentSpec;
-use crate::confine::{Confine, path_string, url_port};
+use crate::confine::{Confine, Support, path_string, url_port};
 use crate::provider::Provider;
 use anyhow::{Context, ensure};
 use std::collections::VecDeque;
@@ -59,13 +59,32 @@ pub struct Output {
     pub end: End,
 }
 
+/// Why this kernel cannot confine a command, if it cannot. The agent starts from an older
+/// Landlock than a command needs: below ABI 6, a program the owner approves on the agent's
+/// request could signal Fronde and reach abstract Unix sockets.
+pub fn supported() -> anyhow::Result<()> {
+    require(Support::probe())
+}
+
+fn require(support: Support) -> anyhow::Result<()> {
+    ensure!(
+        support.scopes(),
+        "the kernel is too old to run a command in another folder: it needs Landlock ABI 6 \
+         (Linux 6.12) or later, and this one has ABI {}. Do not retry; ask the owner to upgrade \
+         the kernel",
+        support.abi
+    );
+    Ok(())
+}
+
 /// Runs `command` for the thread of `spec`, confined as `confine` says, until it ends, its time
 /// is up or `stop` is cancelled. Dropping the future kills it too.
 ///
 /// `confine` is the agent's, with a sandbox that reads no folder of the owner's choosing: the
 /// caller leaves `[agent] read` out. `spec` gives the thread's working folder, home, provider,
 /// hub and `[agent] env`; its tokens and its other directories are not used. The command cannot
-/// connect to the hub's port.
+/// connect to the hub's port, and writes the working folder only when the agent of `spec` may.
+/// An error, with nothing run, on a kernel older than [`supported`] asks.
 pub async fn run(
     confine: &Confine,
     spec: &AgentSpec,
@@ -73,6 +92,7 @@ pub async fn run(
     stop: CancellationToken,
 ) -> anyhow::Result<Output> {
     ensure!(!stop.is_cancelled(), "the turn is over");
+    supported()?;
     let confine = confine.ready().await;
     let work = canonical(&spec.cwd)?;
     let temporary = Temporary::create(&spec.home)?;
@@ -86,11 +106,17 @@ pub async fn run(
     // The command has no token and nothing to do with the hub, even on a port it shares.
     let hub = url_port(&spec.hub_url);
     sandbox.connect_ports.retain(|&port| Some(port) != hub);
-    sandbox.pinned_write = vec![work, temporary.path.clone()];
-    if command.write {
-        sandbox.pinned_write.push(command.folder.clone());
-    } else {
-        sandbox.pinned_read = vec![command.folder.clone()];
+    sandbox.pinned_write = vec![temporary.path.clone()];
+    sandbox.pinned_read = Vec::new();
+    for (folder, write) in [
+        (work, !spec.read_only_workspace),
+        (command.folder.clone(), command.write),
+    ] {
+        if write {
+            sandbox.pinned_write.push(folder);
+        } else {
+            sandbox.pinned_read.push(folder);
+        }
     }
     // A `HOME` it can write, so that tools keep their caches somewhere.
     let temporary_path = path_string(&temporary.path)?;
@@ -365,6 +391,17 @@ mod tests {
         drop(temporary);
         assert!(outside.path().join(&name).join("kept").exists());
         assert!(!moved.join(&name).exists());
+    }
+
+    #[test]
+    fn a_command_needs_a_kernel_that_scopes_signals() {
+        let kernel = |abi| Support { abi, seccomp: true };
+        let error = require(kernel(5)).unwrap_err().to_string();
+        assert!(
+            error.contains("too old") && error.contains("ABI 5"),
+            "{error}"
+        );
+        require(kernel(6)).unwrap();
     }
 
     #[test]

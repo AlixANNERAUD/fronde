@@ -20,12 +20,14 @@ struct FolderRunner {
 
 /// What runs `exec_in_folder`'s commands, with `confine`, the agent's confinement through
 /// `helper`. `None` when the agent runs unconfined (`[agent] sandbox = false`, or not Linux):
-/// there is then no folder it cannot reach, and nothing to confine a command with.
+/// there is then no folder it cannot reach, and nothing to confine a command with. `home` is the
+/// owner's.
 pub fn folder_runner(
     config: &Config,
     helper: &Path,
     confine: &Confine,
     threads: Arc<Threads>,
+    home: Option<&Path>,
 ) -> anyhow::Result<Option<Arc<dyn Runner>>> {
     if confine.policy.sandbox.is_none() {
         return Ok(None);
@@ -33,8 +35,9 @@ pub fn folder_runner(
     let sandbox = crate::agent_grants(config, helper, &[])?.0;
     let refused = Refused::new(
         &crate::protected_paths(config),
-        std::env::home_dir().as_deref(),
+        home,
         &sandbox.read,
+        |name| std::env::var_os(name),
     );
     let mut confine = confine.clone();
     confine.policy.sandbox = Some(sandbox);
@@ -48,6 +51,8 @@ pub fn folder_runner(
 #[async_trait]
 impl Runner for FolderRunner {
     fn folder(&self, folder: &Path, write: bool) -> Result<PathBuf, String> {
+        // Before the card: the owner approves nothing that cannot run.
+        fronde_agent::exec::supported().map_err(|error| error.to_string())?;
         self.refused.folder(folder, write)
     }
 

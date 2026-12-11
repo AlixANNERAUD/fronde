@@ -896,6 +896,15 @@ the history gives no reason, the entry says so.
   ~/.ssh and ~/.aws" instead of "~/.ssh, ~/.gnupg". Rationale: more credential stores are
   refused. Expected: the agent does not try another path into one of them. Observed: to observe.
   Scope: general (no model has read it yet). Evaluation: the `confine.rs` refusal tests.
+- 2026-12-11, commit `fix: refuse hidden folders of the home and escape control characters in
+  the approval card`. Surface: `confine.rs` `Refused::folder`, `exec.rs` `supported` in
+  `crates/agent/src`. Change: new refusals for a hidden folder of the home, for the target of a
+  link from one, and for a kernel older than Linux 6.12. The refusal of a protected place names
+  the XDG and Cargo variables instead of `~/.ssh` and `~/.aws`. Rationale: a list of credential
+  stores missed several of them, and an older kernel cannot keep a command from signalling the
+  node. Expected: the agent asks the owner to move the files, and does not retry. Observed: to
+  observe. Scope: general (no model has read it yet). Evaluation: the `confine.rs`, `exec.rs` and
+  `server/tests/exec.rs` tests.
 
 ## Surfaces
 
@@ -932,4 +941,4 @@ the history gives no reason, the entry says so.
 | Antigravity instructions | `crates/agent/src/provider.rs` `SessionMeta::Antigravity`, `crates/server/src/antigravity.rs` `prepare_agent` | 2026-12-08 |
 | `browser_*` descriptions, refusals and hints | `crates/server/src/browser/tools.rs`, `crates/server/src/browser.rs` `Failure::hint` | 2026-12-10 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-10 |
-| `exec_in_folder` | `crates/hub/src/exec.rs` `DESCRIPTION`, `crates/agent/src/confine.rs` `Refused::folder` | 2026-12-11 |
+| `exec_in_folder` | `crates/hub/src/exec.rs` `DESCRIPTION`, `crates/agent/src/confine.rs` `Refused::folder`, `crates/agent/src/exec.rs` `supported` | 2026-12-11 |

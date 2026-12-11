@@ -1015,7 +1015,9 @@ An agent cannot widen its own sandbox: Landlock only adds limits. To work elsewh
 Fronde to start a program in a folder (`exec_in_folder`, or `fronde exec`; see
 [Let the agent work in another folder](../how-to/let-the-agent-work-in-another-folder.md)).
 Fronde starts it, not the agent, through the same `fronde __confine` helper, as a new process
-with new Landlock rules. The program may:
+with new Landlock rules. This needs Landlock ABI 6 (Linux 6.12) or later. On an older kernel,
+Fronde runs no command and says so: without ABI 6, the program could signal Fronde and reach
+abstract Unix sockets. The program may:
 
 - read and run the system's directories, the `PATH` entries, the adapters' installs and the
   `fronde` program, as the agent may;
@@ -1023,13 +1025,22 @@ with new Landlock rules. The program may:
   `/dev/urandom`;
 - read the approved folder, and write it only when the command asks to write and your approval
   says so;
-- read and write the working folder of the conversation, so that the agent gets the results;
+- read and write the working folder of the conversation, so that the agent gets the results
+  (only read it when the agent may only read it);
 - read and write a temporary directory made for this command in the `tmp` of the agent's home,
   its `HOME` and `TMPDIR`, which Fronde removes when the command ends. Fronde creates and
   removes it through directory descriptors, so that a symbolic link the agent puts in place of
   `tmp` cannot move it;
 - use the network as the agent does, with the same seccomp filter and the same TCP ports, but
   for Fronde's own: it cannot connect to the hub.
+
+Landlock limits TCP connections by port only, not by address. The program reaches any service
+that listens on a port the agent also reaches (443, 53 and the proxy's port), on loopback and on
+your local network too.
+
+The program's `HOME` and `TMPDIR` are inside the agent's home, which the agent can write. While
+the command runs, the agent can read and write that folder: it can read the program's temporary
+files, and put a configuration there that the program reads (a `.gitconfig`, for instance).
 
 It does not get the agent's home, `[agent] read`, the files sent to the conversation, a
 provider account's directory, or any token. Its environment is the agent's allow list with

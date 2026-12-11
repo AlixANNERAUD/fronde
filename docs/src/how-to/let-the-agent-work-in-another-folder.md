@@ -7,7 +7,8 @@ agent itself gains no access.
 
 You need the agent's sandbox: Linux, with `[agent] sandbox = true`, the default. Without the
 sandbox, the agent already reaches every file that your user reaches, and Fronde does not offer
-this.
+this. You also need Linux 6.12 or later (Landlock ABI 6). On an older kernel, Fronde refuses
+every command.
 
 ## Ask for it
 
@@ -61,11 +62,15 @@ Fronde shows no card for these folders:
 - your home directory, `/`, and every folder that holds your home;
 - a folder that is, holds or is inside the data directory, the configuration's directory, a
   secret file, systemd's credentials, `/dev`, `/proc` or `/sys`;
-- a folder that is, holds or is inside a credential store in your home: `~/.ssh`, `~/.gnupg`,
-  `~/.aws`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.azure`, `~/.pki`,
-  `~/.password-store`, `~/.local/share/keyrings`, `~/.mozilla`, `~/.config/google-chrome`,
-  `~/.config/chromium`, `~/.config/BraveSoftware`, `~/.thunderbird`, `~/.var/app` or `~/.snap`.
-  So `~/.config` and `~/.local` are refused too;
+- a hidden folder of your home (a name that starts with `.`), and every folder inside one, such
+  as `~/.ssh`, `~/.claude`, `~/.config/gh` or `~/code/blog/.github`. Programs keep tokens and
+  credentials in hidden folders;
+- a folder that is, holds or is inside the target of a symbolic link, when the link is a hidden
+  entry of your home, or is directly in `~/.config`, `~/.local`, `~/.local/share` or
+  `~/.local/state`. With `~/.zshrc` linked to `~/dotfiles/zshrc`, Fronde refuses `~/dotfiles`.
+  Fronde does not follow links that are deeper;
+- a folder that is, holds or is inside a folder that `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+  `XDG_STATE_HOME` or `CARGO_HOME` names in Fronde's environment;
 - with `--write`, a folder that is, holds or is inside a place programs run from: a system
   directory, an entry of the `PATH`, the adapter's install or the `fronde` program.
 

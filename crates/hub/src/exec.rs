@@ -349,12 +349,14 @@ fn card(thread: ThreadId, title: &str, command: &Command) -> Result<Card, ToolOu
     };
     let mut body = vec![format!("Conversation : {title} (n° {thread})")];
     let folder = utf8(&command.folder)?;
-    body.extend(wrapped(&format!("Dossier : {}", shown(folder))));
-    // Letters of other scripts can look like these: the escaped form tells them apart.
+    let readable = shown(folder);
+    body.extend(wrapped(&format!("Dossier : {readable}")));
+    // Letters of other scripts can look like these: the escaped form tells them apart. It is
+    // made from the readable one, so that the two lines differ only by these letters.
     if !folder.is_ascii() {
         body.extend(wrapped(&format!(
             "Le même, caractères non ASCII échappés : {}",
-            ascii(folder)
+            ascii(&readable)
         )));
     }
     body.push(format!("Accès : {access}"));
@@ -432,11 +434,12 @@ fn shown(argument: &str) -> String {
     format!("\"{escaped}\"")
 }
 
-/// `text` with each character outside ASCII as its code point.
+/// `text` with each character that is not printable ASCII as its code point: a control character
+/// would add a line to the card, or hide one.
 fn ascii(text: &str) -> String {
     text.chars()
         .map(|c| match c {
-            c if c.is_ascii() => c.to_string(),
+            ' '..='~' => c.to_string(),
             c => format!("\\u{{{:x}}}", u32::from(c)),
         })
         .collect()
@@ -537,8 +540,34 @@ mod tests {
             .lines()
             .find(|line| line.starts_with("Dossier : "))
             .unwrap();
-        assert!(readable.contains("bl\u{43e}g"), "{text}");
-        assert!(text.contains(r"échappés : /home/alix/bl\u{43e}g"), "{text}");
+        assert_eq!(readable, "Dossier : '/home/alix/bl\u{43e}g'", "{text}");
+        // The same line, quotes included, but for the escaped letter.
+        assert!(
+            text.contains(r"échappés : '/home/alix/bl\u{43e}g'"),
+            "{text}"
+        );
+    }
+
+    /// A folder's name adds no line to the card, and sends no escape sequence.
+    #[test]
+    fn the_card_keeps_a_folder_with_control_characters_on_its_lines() {
+        let mut plain = command("ls", &[], false);
+        plain.folder = "/home/alix/bl\u{43e}g".into();
+        let mut forged = plain.clone();
+        forged.folder = "/home/alix/bl\u{43e}g\nAPPROVE: /home/alix\x1b[2K\r".into();
+        let text = body(&forged);
+        assert_eq!(
+            text.split('\n').count(),
+            body(&plain).split('\n').count(),
+            "{text}"
+        );
+        assert!(!text.contains(['\x1b', '\r']), "{text:?}");
+        assert!(
+            text.contains(r"bl\u{43e}g\nAPPROVE: /home/alix\u{1b}[2K\r"),
+            "{text}"
+        );
+        // The escape of the second line does not depend on the first one's.
+        assert_eq!(ascii("a\n\x1b\x7f~ "), r"a\u{a}\u{1b}\u{7f}~ ");
     }
 
     #[test]

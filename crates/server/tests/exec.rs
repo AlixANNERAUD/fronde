@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 const WAIT: Duration = Duration::from_secs(60);
@@ -41,11 +42,12 @@ const MARKER: &str = "marker-of-the-agents-environment";
 
 type Client = RunningService<rmcp::RoleClient, ClientConfig>;
 
-/// Whether this kernel can confine a command. When it cannot, the tests have nothing to check;
+/// Whether this kernel can confine a command (Landlock ABI 6 or later). When it cannot, the tests have nothing to check;
 /// with `FRONDE_REQUIRE_LANDLOCK=1` (CI on a kernel that has it), that is a failure.
 fn landlock() -> bool {
     let support = Support::probe();
-    if !support.ready() {
+    let ready = support.ready() && support.scopes();
+    if !ready {
         assert!(
             std::env::var_os("FRONDE_REQUIRE_LANDLOCK").is_none(),
             "FRONDE_REQUIRE_LANDLOCK is set, but this kernel cannot confine a command \
@@ -53,7 +55,7 @@ fn landlock() -> bool {
         );
         eprintln!("this kernel cannot confine a command ({support:?}): nothing to check");
     }
-    support.ready()
+    ready
 }
 
 /// A node's hub with `exec_in_folder`, its threads' agents fake and holding each turn open until
@@ -75,8 +77,15 @@ struct Bench {
 impl Bench {
     async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        for directory in ["config", "readable", "project", "outside"] {
-            std::fs::create_dir(root.path().join(directory)).unwrap();
+        for directory in [
+            "config",
+            "readable",
+            "project",
+            "outside",
+            "owner/.claude",
+            "owner/.config/gh",
+        ] {
+            std::fs::create_dir_all(root.path().join(directory)).unwrap();
         }
         std::fs::write(root.path().join("project/in"), "content\n").unwrap();
         std::fs::write(root.path().join("outside/secret"), "outside-secret").unwrap();
@@ -158,9 +167,12 @@ env = {{ EXEC_TEST_VARIABLE = "from the configuration" }}
             .unwrap();
         let requests = Requests::open(db.clone(), threads.clone()).await.unwrap();
         threads.set_requests(&requests).await;
-        let runner = fronde::exec::folder_runner(&config, helper, &confine, threads.clone())
-            .unwrap()
-            .expect("the agent is confined");
+        // A home of the test's own: what Fronde refuses depends on what the home holds.
+        let owner = root.path().join("owner");
+        let runner =
+            fronde::exec::folder_runner(&config, helper, &confine, threads.clone(), Some(&owner))
+                .unwrap()
+                .expect("the agent is confined");
         let control: Arc<dyn ThreadControl> = Arc::new(ThreadBridge(threads.clone()));
         let hub = Hub::start(
             config,
@@ -588,13 +600,15 @@ async fn a_command_reaches_no_other_process_hub_or_open_descriptor() {
         "export LC_ALL=C; cat /proc/{agent}/environ; head -c 1 /proc/{agent}/mem; \
          cat /proc/{node}/environ; {inherited} && echo descriptor open; \
          {connect} && echo hub reached; \
-         cat /proc/self/environ | tr '\\0' '\\n' | grep -c '^EXEC_TEST_VARIABLE='"
+         cat /proc/self/environ | tr '\\0' '\\n' | grep -c '^EXEC_TEST_VARIABLE='; \
+         [ ! -e /proc/self/fd/3 ] && ls /proc/self/fd"
     );
     let result = bench
         .run(&client, &project, &script, false, Some("once"))
         .await;
-    // Only its own environment.
-    assert_eq!(stdout(&result), "1\n", "{result}");
+    // Only its own environment, and the standard descriptors: 3 is not open in the shell, and
+    // `ls` opens it to list the directory.
+    assert_eq!(stdout(&result), "1\n0\n1\n2\n3\n", "{result}");
     let denied = result["result"]["stderr"].as_str().unwrap();
     for refused in [
         format!("/proc/{agent}/environ: Permission denied"),
@@ -622,9 +636,11 @@ async fn a_refused_folder_shows_no_card() {
         (bench.path("config"), "no command may reach"),
         (link, "no command may reach"),
         // It holds the data and the configuration.
-        (bench.root.path().to_path_buf(), "no command may reach"),
+        (bench.root.path().to_path_buf(), "home"),
         (PathBuf::from("/"), "home"),
         (PathBuf::from("/proc"), "no command may reach"),
+        (bench.path("owner/.claude"), "hidden folder"),
+        (bench.path("owner/.config/gh"), "hidden folder"),
         (bench.path("absent"), "cannot find"),
         (PathBuf::from("project"), "absolute"),
     ] {
@@ -636,6 +652,38 @@ async fn a_refused_folder_shows_no_card() {
     assert!(error(&result).contains("programs are run from"), "{result}");
     assert!(bench.cards().await.is_empty());
     bench.gate.notify_waiters();
+}
+
+/// As the agent of a review, which may read its workspace and not write it.
+#[tokio::test]
+async fn a_command_writes_no_read_only_workspace() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::new().await;
+    let project = bench.path("project");
+    let work = bench.work();
+    std::fs::write(work.join("read"), "workspace\n").unwrap();
+    for (read_only_workspace, written) in [(true, false), (false, true)] {
+        let mut spec = bench.spec.clone();
+        spec.read_only_workspace = read_only_workspace;
+        let command = fronde_agent::exec::Command {
+            program: "sh".into(),
+            args: vec![
+                "-c".into(),
+                format!("cd {} && cat read && echo > made", work.display()),
+            ],
+            folder: project.clone(),
+            write: false,
+            timeout: WAIT,
+        };
+        let output =
+            fronde_agent::exec::run(&bench.confine, &spec, &command, CancellationToken::new())
+                .await
+                .unwrap();
+        assert_eq!(output.stdout, "workspace\n", "{output:?}");
+        assert_eq!(work.join("made").exists(), written, "{output:?}");
+    }
 }
 
 #[tokio::test]

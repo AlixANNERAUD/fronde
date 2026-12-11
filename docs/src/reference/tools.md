@@ -427,7 +427,8 @@ exec` calls it (see [Command line](command-line.md#fronde-exec)).
 The result holds `folder`, `stdout`, `stderr` and one of `exit_code`, `signal`, `timed_out` or
 `stopped`. A program that exits with an error is not a tool error. The tool refuses, with the
 reason and what to do: a sub-agent; a turn that your message did not start; a refused folder; a
-command too long to show whole on the card; your refusal, or no answer within 10 minutes. See
+kernel older than Linux 6.12; a command too long to show whole on the card; your refusal, or no
+answer within 10 minutes. See
 [A command in an approved folder](../explanation/security.md#a-command-in-an-approved-folder)
 for the grants and the refused folders.
 

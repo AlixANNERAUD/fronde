@@ -1645,9 +1645,13 @@ async fn start_with_stdio(
     };
     // Built before the hub takes the configuration.
     let runner = match (&commands, &chat) {
-        (Some(confine), Some((threads, ..))) => {
-            exec::folder_runner(&config, executable, confine, threads.clone())?
-        }
+        (Some(confine), Some((threads, ..))) => exec::folder_runner(
+            &config,
+            executable,
+            confine,
+            threads.clone(),
+            std::env::home_dir().as_deref(),
+        )?,
         _ => None,
     };
     let hub = Arc::new(
