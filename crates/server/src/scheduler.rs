@@ -300,6 +300,26 @@ mod tests {
         bench.run_thread(schedule.id).await;
     }
 
+    #[tokio::test]
+    async fn pausing_wins_against_a_tick_that_already_read_the_due_schedule() {
+        let bench = Bench::open(FakeScript::default(), 2).await;
+        let now = Utc::now();
+        let schedule = bench.schedule(now).await;
+        let scheduler = &bench.scheduler;
+        fronde_hub::schedules::set_enabled(&scheduler.db, schedule.id, false, scheduler.timezone)
+            .await
+            .unwrap();
+
+        scheduler
+            .threads
+            .run_schedule(&schedule, now, now + TimeDelta::minutes(1))
+            .await
+            .unwrap();
+        scheduler.tick(now + TimeDelta::days(1)).await;
+        assert_eq!(scheduler.threads.list(false).await.unwrap().len(), 1);
+        assert!(bench.saved(schedule.id).await.last_run.is_none());
+    }
+
     /// A usage reading of the default account's 5-hour window.
     fn read_usage(bench: &Bench, used: f64, resets_at: Option<DateTime<Utc>>) {
         bench.usage.record(

@@ -224,7 +224,19 @@ impl Schedules {
             .all(&self.db)
             .await
         {
-            Ok(rows) => ToolOutput::ok(json!(rows)),
+            Ok(rows) => {
+                let listed: Vec<_> = rows
+                    .into_iter()
+                    .map(|row| {
+                        let mut entry = json!(row);
+                        if !row.enabled {
+                            entry["next_run"] = json!(null);
+                        }
+                        entry
+                    })
+                    .collect();
+                ToolOutput::ok(listed)
+            }
             Err(error) => database_error("schedules_list", error),
         }
     }
@@ -523,6 +535,51 @@ mod tests {
         assert_eq!(out.value["schedule"]["provider"], "codex");
     }
 
+    async fn saved_schedule(db: &DatabaseConnection) -> schedules::Model {
+        schedules::ActiveModel {
+            title: Set("Bilan".into()),
+            task: Set("Fais le bilan".into()),
+            rule: Set("0 9 * * 1".into()),
+            provider: Set("claude".into()),
+            account: Set(None),
+            created_at: Set(Utc::now()),
+            last_run: Set(None),
+            next_run: Set(Utc::now()),
+            enabled: Set(true),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_paused_schedule_lists_no_next_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = fronde_db::open(dir.path()).await.unwrap();
+        let row = saved_schedule(&db).await;
+        crate::schedules::set_enabled(&db, row.id, false, chrono_tz::Europe::Paris)
+            .await
+            .unwrap();
+        db.close().await.unwrap();
+
+        let (db, _requests, registry, _shown) = node(dir.path(), "").await;
+        assert!(
+            crate::schedules::due(&db, Utc::now())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let out = registry
+            .call_as(&client(), "schedules_list", json!({}))
+            .await;
+        assert!(!out.is_error, "{}", out.to_text());
+        let mut expected = json!(row);
+        expected["enabled"] = json!(false);
+        expected["next_run"] = json!(null);
+        assert_eq!(out.value, json!([expected]));
+    }
+
     #[tokio::test]
     async fn approval_refuses_invalid_client_names() {
         let dir = tempfile::tempdir().unwrap();
@@ -547,21 +604,7 @@ mod tests {
         );
         assert_eq!(registry.replace_source("hub", tools), 3);
 
-        let existing = schedules::ActiveModel {
-            title: Set("Bilan".into()),
-            task: Set("Fais le bilan".into()),
-            rule: Set("0 9 * * 1".into()),
-            provider: Set("claude".into()),
-            account: Set(None),
-            created_at: Set(Utc::now()),
-            last_run: Set(None),
-            next_run: Set(Utc::now()),
-            enabled: Set(true),
-            ..Default::default()
-        }
-        .insert(&db)
-        .await
-        .unwrap();
+        let existing = saved_schedule(&db).await;
 
         let proposal = json!({
             "title": "Revue",

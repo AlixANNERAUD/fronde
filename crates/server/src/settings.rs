@@ -17,6 +17,7 @@ use fronde_agent::provider::Provider;
 use fronde_agent::sign_in::{Challenge, Login, LoginBusy, LoginFailure, SignIn as _};
 use fronde_db::secrets;
 use fronde_hub::config::{Account, Config, Secret};
+use fronde_hub::schedules::{self, ScheduleChange};
 use fronde_hub::threads::{AccountWindow, ThreadControl as _};
 use secrecy::SecretString;
 use secrecy::zeroize::Zeroizing;
@@ -221,7 +222,10 @@ pub(crate) fn routes() -> Router<Arc<Web>> {
         )
         .route("/auth/settings/accounts/{name}/code", post(send_code))
         .route("/auth/settings/accounts/{name}/token", post(set_token))
-        .route("/auth/settings/schedules/{id}", delete(remove_schedule))
+        .route(
+            "/auth/settings/schedules/{id}",
+            post(change_schedule).delete(remove_schedule),
+        )
         .route("/auth/settings/password", post(change_password))
 }
 
@@ -274,7 +278,8 @@ struct ScheduleView {
     rule: String,
     provider: String,
     account: Option<String>,
-    next_run: DateTime<Utc>,
+    enabled: bool,
+    next_run: Option<DateTime<Utc>>,
     last_run: Option<DateTime<Utc>>,
 }
 
@@ -380,18 +385,19 @@ async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
             .collect()
     };
     let restart_needed = declared(accounts) != declared(settings.config.accounts());
-    let schedules = fronde_hub::schedules::list(&web.database)
+    let schedules = schedules::list(&web.database)
         .await?
         .into_iter()
         .map(|row| ScheduleView {
             id: row.id,
             title: row.title,
             // A stored rule that this version cannot read is still shown, and can be removed.
-            rule: fronde_hub::schedules::Rule::parse(&row.rule)
+            rule: schedules::Rule::parse(&row.rule)
                 .map_or_else(|_| row.rule.clone(), |rule| rule.french()),
             provider: row.provider,
             account: row.account,
-            next_run: row.next_run,
+            enabled: row.enabled,
+            next_run: row.enabled.then_some(row.next_run),
             last_run: row.last_run,
         })
         .collect();
@@ -938,15 +944,38 @@ async fn set_token(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScheduleState {
+    enabled: bool,
+}
+
+fn missing_schedule() -> Failure {
+    Failure::Refused(StatusCode::NOT_FOUND, "Cette tâche n'existe plus.".into())
+}
+
+async fn change_schedule(
+    State(web): State<Arc<Web>>,
+    Path(id): Path<i64>,
+    bytes: Bytes,
+) -> Result<StatusCode, Failure> {
+    let state: ScheduleState = body(&bytes)?;
+    let timezone = web.settings.config.data.timezone;
+    match schedules::set_enabled(&web.database, id, state.enabled, timezone).await? {
+        ScheduleChange::Saved => Ok(StatusCode::NO_CONTENT),
+        ScheduleChange::Missing => Err(missing_schedule()),
+        ScheduleChange::InvalidRule => Err(refused(
+            "La règle n'a pas de prochaine échéance. Recrée la tâche dans la conversation.",
+        )),
+    }
+}
+
 async fn remove_schedule(
     State(web): State<Arc<Web>>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, Failure> {
-    if !fronde_hub::schedules::remove(&web.database, id).await? {
-        return Err(Failure::Refused(
-            StatusCode::NOT_FOUND,
-            "Cette tâche n'existe plus.".into(),
-        ));
+    if !schedules::remove(&web.database, id).await? {
+        return Err(missing_schedule());
     }
     Ok(StatusCode::NO_CONTENT)
 }

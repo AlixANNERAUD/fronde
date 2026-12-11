@@ -28,6 +28,7 @@ const view = (extra: Partial<Settings> = {}): Settings => ({
       rule: "chaque jour à 8 h 00",
       provider: "claude",
       account: null,
+      enabled: true,
       next_run: "2026-12-11T07:00:00Z",
       last_run: null,
     },
@@ -39,7 +40,10 @@ const view = (extra: Partial<Settings> = {}): Settings => ({
 type Sent = { method: string; path: string; body: unknown };
 
 /** A node whose settings are `state()`, which answers each change with `answer`. */
-function node(state: () => Settings, answer: (sent: Sent) => Response = () => new Response(null, { status: 204 })) {
+function node(
+  state: () => Settings | Promise<Settings>,
+  answer: (sent: Sent) => Response = () => new Response(null, { status: 204 }),
+) {
   const sent: Sent[] = [];
   vi.stubGlobal(
     "fetch",
@@ -47,7 +51,7 @@ function node(state: () => Settings, answer: (sent: Sent) => Response = () => ne
       const method = init?.method ?? "GET";
       if (method === "GET") {
         expect(path).toBe("/auth/settings");
-        return Response.json(state());
+        return Response.json(await state());
       }
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
       sent.push({ method, path, body });
@@ -60,7 +64,7 @@ function node(state: () => Settings, answer: (sent: Sent) => Response = () => ne
 async function open() {
   history.pushState(null, "", "/settings");
   render(<App />);
-  await screen.findByRole("heading", { name: "Réglages" });
+  await screen.findByRole("heading", { name: "Comptes des abonnements" });
 }
 
 const row = (name: string) => within(screen.getByRole("listitem", { name }));
@@ -109,19 +113,20 @@ describe("the settings page", () => {
     );
   });
 
-  it("asks again while a sign-in goes on, then says it succeeded", async () => {
+  it("shows a successful sign-in even when the answer takes longer than the polling interval", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let state: "waiting" | "done" = "waiting";
-    node(() => {
+    node(async () => {
       const data = view();
       data.accounts[1] = account("work", { signed_in: state === "done", sign_in: { state, paste: false } });
+      if (state === "done") await new Promise((resolve) => setTimeout(resolve, 2_500));
       return data;
     });
     await open();
     expect(await row("work").findByRole("button", { name: "Annuler la connexion" })).toBeTruthy();
     state = "done";
-    await act(() => vi.advanceTimersByTimeAsync(2_100));
-    expect(await row("work").findByText("Connexion réussie.")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(4_600));
+    expect(row("work").getByText("Connexion réussie.")).toBeTruthy();
   });
 
   it("sends the token of a Claude account, and never reads it back", async () => {
@@ -227,6 +232,84 @@ describe("the settings page", () => {
     await userEvent.click(schedule.getByRole("button", { name: "Supprimer" }));
     await userEvent.click(schedule.getByRole("button", { name: "Supprimer la tâche" }));
     expect(sent).toEqual([{ method: "DELETE", path: "/auth/settings/schedules/3", body: undefined }]);
+  });
+
+  it("pauses and resumes a task only after confirmation, without replaying missed runs", async () => {
+    let enabled = true;
+    const sent = node(() => {
+      const state = view();
+      const task = state.schedules[0]!;
+      task.enabled = enabled;
+      if (!enabled) task.next_run = null;
+      return state;
+    }, ({ body }) => {
+      enabled = (body as { enabled: boolean }).enabled;
+      return new Response(null, { status: 204 });
+    });
+    await open();
+    const task = row("Résumé du matin");
+    const path = "/auth/settings/schedules/3";
+    await userEvent.click(task.getByRole("button", { name: "Mettre en pause" }));
+    expect(task.getByText(/en cours/)).toBeTruthy();
+    await userEvent.click(task.getByRole("button", { name: "Annuler" }));
+    expect(sent).toEqual([]);
+    await userEvent.click(task.getByRole("button", { name: "Mettre en pause" }));
+    await userEvent.click(task.getByRole("button", { name: "Confirmer la pause" }));
+    expect(sent).toEqual([{ method: "POST", path, body: { enabled: false } }]);
+    expect(await task.findByText("En pause")).toBeTruthy();
+    expect(task.queryByText(/Prochaine exécution/)).toBeNull();
+    expect(task.getByText(/jamais/)).toBeTruthy();
+    await userEvent.click(task.getByRole("button", { name: "Reprendre" }));
+    expect(task.getByText(/sans rattrapage/)).toBeTruthy();
+    expect(sent).toHaveLength(1);
+    await userEvent.click(task.getByRole("button", { name: "Confirmer la reprise" }));
+    expect(sent[1]).toEqual({ method: "POST", path, body: { enabled: true } });
+    expect(await task.findByText(/Prochaine exécution/)).toBeTruthy();
+    expect(task.queryByText("En pause")).toBeNull();
+  });
+
+  it.each(["success", "failure"])("ignores a late %s from the first of two pauses", async (result) => {
+    const morning = view().schedules[0]!;
+    const evening = { ...morning, id: 4, title: "Résumé du soir" };
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => { release = resolve; });
+    node(async () => {
+      const snapshot = view({ schedules: [{ ...morning }, { ...evening }] });
+      if (!morning.enabled && evening.enabled) {
+        await delayed;
+        if (result === "failure") throw new Error("offline");
+      }
+      return snapshot;
+    }, ({ path }) => {
+      const task = path === "/auth/settings/schedules/3" ? morning : evening;
+      task.enabled = false;
+      task.next_run = null;
+      return new Response(null, { status: 204 });
+    });
+    await open();
+    for (const { title } of [morning, evening]) {
+      await userEvent.click(row(title).getByRole("button", { name: "Mettre en pause" }));
+      await userEvent.click(row(title).getByRole("button", { name: "Confirmer la pause" }));
+    }
+    expect(await row(evening.title).findByText("En pause")).toBeTruthy();
+    await act(async () => release());
+    expect(screen.getAllByText("En pause")).toHaveLength(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps a refused task paused and shows the reason under that task", async () => {
+    node(() => {
+      const state = view();
+      state.schedules[0]!.enabled = false;
+      state.schedules[0]!.next_run = null;
+      return state;
+    }, () => Response.json({ error: "Règle invalide." }, { status: 400 }));
+    await open();
+    const task = row("Résumé du matin");
+    await userEvent.click(task.getByRole("button", { name: "Reprendre" }));
+    await userEvent.click(task.getByRole("button", { name: "Confirmer la reprise" }));
+    expect((await task.findByRole("alert")).textContent).toBe("Règle invalide.");
+    expect(task.getByText("En pause")).toBeTruthy();
   });
 
   it("changes the password only when both new ones agree", async () => {

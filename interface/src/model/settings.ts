@@ -46,7 +46,8 @@ export type Schedule = {
   rule: string;
   provider: string;
   account: string | null;
-  next_run: string;
+  enabled: boolean;
+  next_run: string | null;
   last_run: string | null;
 };
 

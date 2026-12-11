@@ -227,7 +227,7 @@ fn program(node_dir: &Path, name: &str, body: &str) {
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
-const CHANGES: [(&str, &str); 11] = [
+const CHANGES: [(&str, &str); 12] = [
     ("POST", "/auth/settings/accounts"),
     ("DELETE", "/auth/settings/accounts/claude"),
     ("POST", "/auth/settings/accounts/claude/sign-in"),
@@ -243,6 +243,7 @@ const CHANGES: [(&str, &str); 11] = [
         "POST",
         "/auth/settings/accounts/claude/providers/openai/sign-in",
     ),
+    ("POST", "/auth/settings/schedules/1"),
     ("DELETE", "/auth/settings/schedules/1"),
     ("POST", "/auth/settings/password"),
 ];
@@ -639,38 +640,160 @@ async fn an_opencode_account_connects_model_providers_by_key_and_sign_in() {
     assert_eq!(stored, []);
 }
 
-#[tokio::test]
-async fn lists_and_removes_schedules() {
-    let node = start("").await;
-    let cookie = node.sign_in().await;
+async fn schedule(node: &Node, rule: &str, enabled: bool) -> schedules::Model {
     let db = fronde_db::open(&node.data()).await.unwrap();
     let now = chrono::Utc::now();
-    let row = schedules::Entity::insert(schedules::ActiveModel {
+    schedules::Entity::insert(schedules::ActiveModel {
         title: Set("Morning".into()),
         task: Set("Say hello".into()),
-        rule: Set("0 8 * * *".into()),
+        rule: Set(rule.into()),
         provider: Set("claude".into()),
         account: Set(None),
         created_at: Set(now),
         last_run: Set(None),
-        // Far enough that the scheduler does not run it during the test.
-        next_run: Set(now + chrono::Duration::days(1)),
-        enabled: Set(true),
+        next_run: Set(if enabled {
+            now + chrono::Duration::days(1)
+        } else {
+            now - chrono::Duration::days(1)
+        }),
+        enabled: Set(enabled),
         ..Default::default()
     })
     .exec_with_returning(&db)
     .await
-    .unwrap();
+    .unwrap()
+}
+
+#[tokio::test]
+async fn lists_and_removes_schedules() {
+    let node = start("").await;
+    let cookie = node.sign_in().await;
+    let row = schedule(&node, "0 8 * * *", true).await;
     let settings = node.settings(&cookie).await;
     assert_eq!(settings["schedules"][0]["title"], "Morning");
     assert_eq!(settings["schedules"][0]["rule"], "chaque jour à 8 h 00");
     assert_eq!(settings["schedules"][0]["last_run"], Value::Null);
+    assert_eq!(settings["schedules"][0]["enabled"], true);
     let path = format!("/auth/settings/schedules/{}", row.id);
     let (status, text) = node.change(Method::DELETE, &path, &cookie, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
     assert_eq!(node.settings(&cookie).await["schedules"], json!([]));
     let (status, _) = node.change(Method::DELETE, &path, &cookie, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn pauses_a_schedule_without_replacing_the_approved_task_or_account() {
+    let node = start("").await;
+    let cookie = node.sign_in().await;
+    let row = schedule(&node, "0 8 * * *", true).await;
+    let path = format!("/auth/settings/schedules/{}", row.id);
+    for bad in [
+        json!({}),
+        json!({"enabled": "true"}),
+        json!({"enabled": false, "task": "Other"}),
+    ] {
+        let (status, _) = node.post(&path, &cookie, bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let db = fronde_db::open(&node.data()).await.unwrap();
+    // A repeat from a stale page must not move a retry set by the quota reserve.
+    let (status, _) = node.post(&path, &cookie, json!({"enabled": true})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        node.settings(&cookie).await["schedules"][0]["next_run"],
+        json!(row.next_run)
+    );
+    for _ in 0..2 {
+        let (status, text) = node.post(&path, &cookie, json!({"enabled": false})).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
+        let settings = node.settings(&cookie).await;
+        assert_eq!(settings["schedules"][0]["enabled"], false);
+        assert_eq!(settings["schedules"][0]["next_run"], Value::Null);
+        let paused = schedules::Entity::find_by_id(row.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            paused,
+            schedules::Model {
+                enabled: false,
+                ..row.clone()
+            }
+        );
+        assert!(
+            fronde_hub::schedules::due(&db, row.next_run)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let (status, _) = node
+        .post(
+            "/auth/settings/schedules/999",
+            &cookie,
+            json!({"enabled": true}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn resuming_a_schedule_skips_missed_occurrences_in_the_nodes_timezone() {
+    let node = start("").await;
+    let cookie = node.sign_in().await;
+    let now = chrono::Utc::now();
+    // Ahead even across a clock change, so the real scheduler cannot run it during this test.
+    let rule = (now + chrono::Duration::hours(6))
+        .with_timezone(&chrono_tz::Europe::Paris)
+        .format("0 %H * * *")
+        .to_string();
+    let row = schedule(&node, &rule, false).await;
+    let path = format!("/auth/settings/schedules/{}", row.id);
+    let next = fronde_hub::schedules::Rule::parse(&rule)
+        .unwrap()
+        .next(now, chrono_tz::Europe::Paris)
+        .unwrap()
+        .to_utc();
+    let db = fronde_db::open(&node.data()).await.unwrap();
+    for _ in 0..2 {
+        let (status, text) = node.post(&path, &cookie, json!({"enabled": true})).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
+        let settings = node.settings(&cookie).await;
+        assert_eq!(settings["schedules"][0]["enabled"], true);
+        assert_eq!(settings["schedules"][0]["next_run"], json!(next));
+        let resumed = schedules::Entity::find_by_id(row.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            resumed,
+            schedules::Model {
+                enabled: true,
+                next_run: next,
+                ..row.clone()
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_broken_schedule_can_be_paused_but_not_resumed() {
+    let node = start("").await;
+    let cookie = node.sign_in().await;
+    let row = schedule(&node, "bad rule", true).await;
+    let path = format!("/auth/settings/schedules/{}", row.id);
+    let (status, _) = node.post(&path, &cookie, json!({"enabled": false})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, text) = node.post(&path, &cookie, json!({"enabled": true})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    assert!(text.contains("règle"));
+    assert_eq!(
+        node.settings(&cookie).await["schedules"][0]["enabled"],
+        false
+    );
 }
 
 #[tokio::test]

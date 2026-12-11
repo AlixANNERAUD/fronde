@@ -806,6 +806,11 @@ the history gives no reason, the entry says so.
   the schedule again with a provider that has an account. Observed: to observe. Scope: general.
   Evaluation: `proposal_refuses_an_owner_only_provider` and
   `proposal_refuses_a_provider_without_an_account` check the refusals.
+- 2026-12-11, owner pause and resume. Surface: `schedules/tools.rs` `schedules_list`.
+  Change: return a null `next_run` for paused schedules. Rationale: the stored date does not
+  apply while paused. Expected: the agent reports a pause rather than an upcoming or missed
+  run. Observed: to observe. Scope: general. Evaluation: `a_paused_schedule_lists_no_next_run`
+  checks the list.
 
 ## The owner sends files with a message
 
@@ -989,7 +994,7 @@ the history gives no reason, the entry says so.
 | `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-11 |
 | `user_ask` | `crates/hub/src/user.rs` `DESCRIPTION` | 2026-11-17 |
 | `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-12-10 |
-| `schedules_*` | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-10 |
+| `schedules_*` | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-11 |
 | `integrations_request_setup` | `crates/hub/src/integrations.rs` `DESCRIPTION` | 2026-11-17 |
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |

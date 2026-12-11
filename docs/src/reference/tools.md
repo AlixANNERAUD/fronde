@@ -92,7 +92,7 @@ These tools require the chat.
 | Tool | Arguments | Does |
 | --- | --- | --- |
 | `schedules_propose` | `title`, `rule`, `task`, `provider` (optional), `account` (optional) | Shows a proposal card with the next three run times. Saves the schedule on approval and returns its record with status `created`. |
-| `schedules_list` | None | Returns the stored schedules in identifier order. |
+| `schedules_list` | None | Returns the schedules in identifier order. A schedule with `enabled: false` is paused and has a null `next_run`. |
 | `schedules_remove` | `id` (integer) | Shows a removal card. Deletes the schedule on approval and returns status `removed`. Runs already started continue. |
 
 Use up to 100 characters for the title and 1400 for the task. Use five cron fields
