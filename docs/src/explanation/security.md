@@ -549,8 +549,8 @@ Fronde refuses a request instead when it cannot remove the secret:
   stored with the card;
 - a proposal for memory or a skill when its text, or the file that it changes, holds a secret.
   Remove the secret from the file yourself, since the agent cannot;
-- a new schedule or a new service when a text that your approval saves holds a secret: the title
-  and the task, or the name, the origin and the header;
+- a new schedule or a new service when a text that your approval saves holds a secret: the title,
+  the task and the rule, or the name, the origin and the header;
 - a [command in an approved folder](#a-command-in-an-approved-folder) when its folder, program or
   arguments hold a secret.
 

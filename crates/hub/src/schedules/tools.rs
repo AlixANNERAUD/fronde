@@ -163,15 +163,15 @@ impl Schedules {
             Ok(rule) => rule,
             Err(error) => return ToolOutput::error(error.to_string()),
         };
-        // The approval saves both: the card must show them whole.
+        // The approval saves all three: the card must show them whole.
         if self
             .asking
             .requests
-            .holds_secret(&context.caller, &[title, task])
+            .holds_secret(&context.caller, &[title, task, rule.expression()])
             .await
         {
             return ToolOutput::error(
-                "the title or the task holds a secret that the user keeps; write them without it, such as a task \"Use the skill <name>\"",
+                "the title, the task or the rule holds a secret that the user keeps; write them without it, such as a task \"Use the skill <name>\"",
             );
         }
         let times = match rule.preview(Utc::now(), self.timezone) {
@@ -342,11 +342,16 @@ mod tests {
 
     /// The value that the journal holds.
     const HELD: &str = "canary-held";
+    /// A held value that a cron rule can hold.
+    const HELD_IN_RULE: &str = "17 * * 3";
 
     #[async_trait]
     impl Journal for Shown {
         async fn redactor(&self, _: &Caller) -> Redactor {
-            Box::new(|text: &str| text.replace(HELD, "<secret>"))
+            Box::new(|text: &str| {
+                text.replace(HELD, "<secret>")
+                    .replace(HELD_IN_RULE, "<secret>")
+            })
         }
 
         async fn announce(
@@ -439,14 +444,18 @@ mod tests {
         }
     }
 
-    /// The approval saves the title and the task: no card hides a part of them.
+    /// The approval saves the title, the task and the rule: no card hides a part of them.
     #[tokio::test]
     async fn proposal_refuses_a_held_value() {
         let dir = tempfile::tempdir().unwrap();
         let (db, _requests, registry, mut shown) =
             node(dir.path(), "[accounts.work]\nprovider = \"claude\"\n").await;
-        for (title, task) in [(HELD, "Lis"), ("Revue", HELD)] {
-            let proposal = json!({"title": title, "rule": "0 9 * * 1", "task": task});
+        for (title, rule, task) in [
+            (HELD, "0 8 * * 2", "Lis"),
+            ("Revue", "0 8 * * 2", HELD),
+            ("Revue", "0 17 * * 3", "Lis"),
+        ] {
+            let proposal = json!({"title": title, "rule": rule, "task": task});
             let out = tokio::time::timeout(
                 Duration::from_secs(10),
                 registry.call_as(&client(), PROPOSE, proposal),

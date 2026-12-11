@@ -519,7 +519,13 @@ async fn add(
         .requests
         .holds_secret(
             &context.caller,
-            &[&args.name, &args.origin, &origin.to_string(), header],
+            &[
+                &args.name,
+                &args.origin,
+                &origin.to_string(),
+                &origin.authority(),
+                header,
+            ],
         )
         .await
     {

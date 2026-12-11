@@ -231,6 +231,12 @@ the history gives no reason, the entry says so.
   Scope: general (no model has met it). Evaluation: `a_held_value_is_never_stored`,
   `a_proposal_with_a_held_value_is_refused_and_not_stored`, `proposal_refuses_a_held_value`,
   `service_setup_refuses_a_held_value`, `user_ask_refuses_a_client_named_after_a_held_value`.
+- 2026-12-11, commit `fix: check the rule of a schedule and the address of a service for a held
+  secret`. Surface: the refusal of `schedules_propose`. Change: "the title or the task holds a
+  secret" became "the title, the task or the rule holds a secret", because the approval also saves
+  the rule. `services_add` also checks the address of the origin that the approval saves, with
+  the same refusal text. Rationale: a review found the rule unchecked. Expected: as above.
+  Observed: to observe. Scope: general. Evaluation: `proposal_refuses_a_held_value`.
 
 ## Agent asks the user too much, or again after a refusal
 
