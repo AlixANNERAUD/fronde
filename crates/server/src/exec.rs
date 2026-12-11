@@ -4,7 +4,7 @@
 use anyhow::Context as _;
 use async_trait::async_trait;
 use fronde_agent::acp::AgentSpec;
-use fronde_agent::confine::{Confine, Refused, canonical_paths, owner_homes};
+use fronde_agent::confine::{Confine, Refused, owner_homes};
 use fronde_agent::threads::{ThreadId, Threads};
 use fronde_hub::config::Config;
 use fronde_hub::exec::{Command, End, Folder, Output, Runner};
@@ -18,8 +18,6 @@ struct FolderRunner {
     confine: Confine,
     threads: Arc<Threads>,
     refused: Refused,
-    /// The data directory, canonical: it holds the threads' working folders.
-    data: PathBuf,
 }
 
 /// What runs `exec_in_folder`'s commands, with `confine`, the agent's confinement through
@@ -31,29 +29,26 @@ pub fn folder_runner(
     confine: &Confine,
     threads: Arc<Threads>,
 ) -> anyhow::Result<Option<Arc<dyn Runner>>> {
-    // Not looked up without a sandbox, as off Linux: nothing would use the homes, and the lookup
-    // warns when it finds none.
-    if confine.policy.sandbox.is_none() {
-        return Ok(None);
-    }
-    folder_runner_for(config, helper, confine, threads, &owner_homes())
+    folder_runner_for(config, helper, confine, threads, owner_homes)
 }
 
-/// [`folder_runner`] for the owner whose homes are `homes`, so that a test uses its own.
+/// [`folder_runner`] for the owner whose homes `homes` gives, so that a test uses its own. They
+/// are looked up only with a sandbox, so not off Linux: the lookup warns when it finds none.
 pub fn folder_runner_for(
     config: &Config,
     helper: &Path,
     confine: &Confine,
     threads: Arc<Threads>,
-    homes: &[PathBuf],
+    homes: impl FnOnce() -> Vec<PathBuf>,
 ) -> anyhow::Result<Option<Arc<dyn Runner>>> {
     if confine.policy.sandbox.is_none() {
         return Ok(None);
     }
     let sandbox = crate::agent_grants(config, helper, &[])?.0;
     let refused = Refused::new(
+        &config.data.dir,
         &crate::protected_paths(config),
-        homes,
+        &homes(),
         &sandbox.read,
         // The command gets both.
         |name| {
@@ -65,12 +60,10 @@ pub fn folder_runner_for(
     );
     let mut confine = confine.clone();
     confine.policy.sandbox = Some(sandbox);
-    let data = canonical_paths(std::slice::from_ref(&config.data.dir)).remove(0);
     Ok(Some(Arc::new(FolderRunner {
         confine,
         threads,
         refused,
-        data,
     })))
 }
 
@@ -92,12 +85,10 @@ impl Runner for FolderRunner {
             .spec(thread)
             .await
             .map_err(|error| format!("{error:#}"))?;
-        let (path, thread_folder) =
-            self.refused
-                .folder_then(folder, write, Some(&self.data), |folder| {
-                    fronde_agent::exec::thread_folder_access(&spec, folder, write)
-                        .map_err(|error| format!("{error:#}"))
-                })?;
+        let (path, thread_folder) = self.refused.folder_then(folder, write, |folder| {
+            fronde_agent::exec::thread_folder_access(&spec, folder, write)
+                .map_err(|error| format!("{error:#}"))
+        })?;
         fronde_agent::exec::check_grants(&self.confine, &spec, &path, write)
             .map_err(|error| format!("{error:#}"))?;
         Ok(Folder {

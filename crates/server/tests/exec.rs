@@ -199,9 +199,11 @@ impl Bench {
         // A home of the test's own: what Fronde refuses depends on what the home holds.
         let owner = root.path().join("owner");
         let runner =
-            fronde::exec::folder_runner_for(&config, helper, &confine, threads.clone(), &[owner])
-                .unwrap()
-                .expect("the agent is confined");
+            fronde::exec::folder_runner_for(&config, helper, &confine, threads.clone(), || {
+                vec![owner]
+            })
+            .unwrap()
+            .expect("the agent is confined");
         let control: Arc<dyn ThreadControl> = Arc::new(ThreadBridge(threads.clone()));
         let hub = Hub::start(
             config,
@@ -844,6 +846,38 @@ async fn the_node_takes_both_homes_of_the_owner() {
             .await
             .unwrap_err();
         assert!(error.contains(why), "{}: {error}", folder.display());
+    }
+}
+
+/// A path that no longer is the approved folder: a link now, or gone.
+#[tokio::test]
+async fn a_changed_folder_runs_nothing() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::new().await;
+    let project = bench.path("project");
+    let link = bench.path("link");
+    std::os::unix::fs::symlink(&project, &link).unwrap();
+    for folder in [link, bench.path("gone")] {
+        let command = fronde_agent::exec::Command {
+            program: "true".into(),
+            args: Vec::new(),
+            folder: folder.clone(),
+            write: false,
+            timeout: WAIT,
+        };
+        let stop = CancellationToken::new();
+        let error = fronde_agent::exec::run(&bench.confine, &bench.spec, &command, stop)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "{} changed after the node checked it; give the folder's full path again",
+                folder.display()
+            )
+        );
     }
 }
 

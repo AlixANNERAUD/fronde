@@ -195,8 +195,11 @@ pub async fn run(
     supported()?;
     // The grants below are compared as paths, and the helper opens them without following a link.
     ensure!(
-        canonical(&command.folder)? == command.folder,
-        "{} changed after the node checked it",
+        command
+            .folder
+            .canonicalize()
+            .is_ok_and(|now| now == command.folder),
+        "{} changed after the node checked it; give the folder's full path again",
         command.folder.display()
     );
     thread_folder_access(spec, &command.folder, command.write)?;

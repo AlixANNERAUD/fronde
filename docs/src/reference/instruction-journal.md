@@ -935,6 +935,12 @@ the history gives no reason, the entry says so.
   does not help when the lookup fails. Expected: the agent runs the program itself, and asks again
   after a changed folder. Observed: to observe. Scope: general (no model has read it yet).
   Evaluation: the `confine.rs` and `server/tests/exec.rs` tests.
+- 2026-12-11, commit `fix: keep the data rule with the refusals and say how to fix a changed
+  folder`. Surface: `exec.rs` `run` in `crates/agent/src`. Change: the refusal of a folder that
+  changed, or that is gone, says "{folder} changed after the node checked it; give the folder's
+  full path again". Rationale: a tool error says how to fix it. Expected: the agent calls again
+  with the folder's full path. Observed: to observe. Scope: general (no model has read it yet).
+  Evaluation: `a_changed_folder_runs_nothing` in `server/tests/exec.rs` checks the text.
 
 ## Surfaces
 

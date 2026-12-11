@@ -804,7 +804,7 @@ fn named_stores(homes: &[PathBuf], variable: impl Fn(&str) -> Vec<OsString>) -> 
 const LINK_DIRECTORIES: [&str; 5] = ["", ".config", ".local", ".local/share", ".local/state"];
 
 /// Where no command may run in an approved folder, besides what [`grants`] protects.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Refused {
     /// What no folder may be, hold or be inside: what [`grants`] protects, what the
     /// [`STORE_FOLDERS`] and [`STORE_FILES`] variables name, and the kernel's file systems.
@@ -816,13 +816,17 @@ pub struct Refused {
     /// What the folder of a command that writes may not be, hold or be inside: where programs
     /// are read from, the system's directories, the `PATH` entries and the `fronde` executable.
     pub programs: Vec<PathBuf>,
+    /// The data directory: no folder in it or around it is granted.
+    data: PathBuf,
 }
 
 impl Refused {
-    /// The places refused for the owner whose homes are `homes` ([`owner_homes`]). `protected`
-    /// is what [`grants`] protects, `programs` what the agent may read and run, and `variable`
-    /// gives the values of a variable, in the node's environment and in `[agent] env`.
+    /// The places refused for the owner whose homes are `homes` ([`owner_homes`]). `data` is the
+    /// data directory, `protected` what [`grants`] protects, `programs` what the agent may read
+    /// and run, and `variable` gives the values of a variable, in the node's environment and in
+    /// `[agent] env`.
     pub fn new(
+        data: &Path,
         protected: &[PathBuf],
         homes: &[PathBuf],
         programs: &[PathBuf],
@@ -838,24 +842,25 @@ impl Refused {
             never: canonical_paths(&never),
             homes,
             programs: canonical_paths(programs),
+            data: canonical(data),
         }
     }
 
     /// `folder` canonical, when a command may run in it, with write access when `write`; else
     /// why not and what to do. A symbolic link is judged by what it points to.
     pub fn folder(&self, folder: &Path, write: bool) -> Result<PathBuf, String> {
-        self.folder_then(folder, write, None, |_| Ok(()))
+        self.folder_then(folder, write, |_| Ok(()))
             .map(|(canonical, ())| canonical)
     }
 
-    /// [`Refused::folder`], with `rule` judged on the canonical folder before what is inside
-    /// `data`, the data directory: a thread's working folder is there, and `rule` says what to do
-    /// instead. The owner's folders are judged first, so that `rule` never points at one.
+    /// [`Refused::folder`], with what `rule` gives of the canonical folder. A folder inside the
+    /// data directory, or that holds it, is never granted. A thread's working folder is there:
+    /// `rule` runs before that refusal only to choose its text, and after the owner's folders are
+    /// judged, so that the text never points at one.
     pub fn folder_then<T>(
         &self,
         folder: &Path,
         write: bool,
-        data: Option<&Path>,
         rule: impl FnOnce(&Path) -> Result<T, String>,
     ) -> Result<(PathBuf, T), String> {
         let shown = folder.display();
@@ -898,7 +903,7 @@ impl Refused {
         let overlaps =
             |place: &&PathBuf| canonical.starts_with(place) || place.starts_with(&canonical);
         // The data directory's places, judged after `rule`.
-        let in_data = |place: &&PathBuf| data.is_some_and(|data| place.starts_with(data));
+        let in_data = |place: &&PathBuf| place.starts_with(&self.data);
         let reaches = |place: &Path| {
             format!(
                 "{name} is, holds or is inside {}, which no command may reach (Fronde's data and \
@@ -914,7 +919,7 @@ impl Refused {
         // The data directory may be in a hidden folder, `~/.local/share` by default, or be what a
         // link of the home points to. What is inside it is refused below, so that `rule` is
         // reached for a working folder.
-        let under_data = data.is_some_and(|data| canonical.starts_with(data));
+        let under_data = canonical.starts_with(&self.data);
         let hidden = |home: &PathBuf| {
             canonical
                 .strip_prefix(home)
@@ -952,10 +957,8 @@ impl Refused {
         }
         let judged = rule(&canonical)?;
         // On its own, whatever `never` holds: no command runs in the data directory or around it.
-        if let Some(data) = data
-            && (canonical.starts_with(data) || data.starts_with(&canonical))
-        {
-            return Err(reaches(data));
+        if under_data || self.data.starts_with(&canonical) {
+            return Err(reaches(&self.data));
         }
         if write && let Some(place) = self.programs.iter().find(overlaps) {
             return Err(format!(
@@ -2041,6 +2044,7 @@ mod tests {
         std::fs::create_dir_all(secret.parent().unwrap()).unwrap();
         std::fs::write(&secret, "").unwrap();
         let refused = Refused::new(
+            &data,
             &[data.clone(), config.clone(), secret.clone()],
             std::slice::from_ref(&home),
             &[home.join("tools/bin"), PathBuf::from("/usr")],
@@ -2178,7 +2182,13 @@ mod tests {
             "AWS_SHARED_CREDENTIALS_FILE" => vec![at("aws/credentials/file")],
             _ => Vec::new(),
         };
-        let refused = Refused::new(&[], std::slice::from_ref(&home), &[], variable);
+        let refused = Refused::new(
+            Path::new(NO_DATA),
+            &[],
+            std::slice::from_ref(&home),
+            &[],
+            variable,
+        );
         for folder in [
             ".claude",
             ".codex",
@@ -2224,11 +2234,18 @@ mod tests {
         let error = refused.folder(&home.join("later"), false).unwrap_err();
         assert!(error.contains(".later links to"), "{error}");
         // A relative variable names no folder.
-        let refused = Refused::new(&[], std::slice::from_ref(&home), &[], |_| {
-            vec!["relative".into()]
-        });
+        let refused = Refused::new(
+            Path::new(NO_DATA),
+            &[],
+            std::slice::from_ref(&home),
+            &[],
+            |_| vec!["relative".into()],
+        );
         refused.folder(&home.join("relative"), true).unwrap();
     }
+
+    /// A data directory that no test's folder is in or around.
+    const NO_DATA: &str = "/nonexistent/data";
 
     /// The account's home, as the password database gives it.
     fn listed(home: &Path) -> impl FnOnce() -> anyhow::Result<Option<PathBuf>> {
@@ -2251,7 +2268,7 @@ mod tests {
         std::os::unix::fs::symlink(account.join("keys"), account.join(".aws")).unwrap();
         let homes = homes_of(Some(service.clone().into_os_string()), listed(&account));
         assert_eq!(homes, [service.clone(), account.clone()]);
-        let refused = Refused::new(&[], &homes, &[], |_| Vec::new());
+        let refused = Refused::new(Path::new(NO_DATA), &[], &homes, &[], |_| Vec::new());
         for (folder, why) in [
             (service.join(".ssh"), "hidden folder"),
             (account.join(".ssh"), "hidden folder"),
@@ -2284,7 +2301,7 @@ mod tests {
         std::os::unix::fs::symlink(root.join("real"), root.join("home")).unwrap();
         let variable = Some(root.join("home").into_os_string());
         let homes = homes_of(variable, listed(&root.join("account")));
-        let refused = Refused::new(&[], &homes, &[], |_| Vec::new());
+        let refused = Refused::new(Path::new(NO_DATA), &[], &homes, &[], |_| Vec::new());
         for (folder, why) in [
             ("real/.ssh", "hidden folder"),
             ("home/.ssh", "hidden folder"),
@@ -2318,7 +2335,7 @@ mod tests {
         ];
         for homes in unknown {
             assert!(homes.is_empty(), "{homes:?}");
-            let refused = Refused::new(&[], &homes, &[], |_| Vec::new());
+            let refused = Refused::new(Path::new(NO_DATA), &[], &homes, &[], |_| Vec::new());
             let error = refused
                 .folder(&root.path().join("work"), false)
                 .unwrap_err();
@@ -2343,6 +2360,7 @@ mod tests {
             std::fs::create_dir_all(home.join(dir)).unwrap();
         }
         let refused = Refused::new(
+            &data,
             std::slice::from_ref(&data),
             std::slice::from_ref(&home),
             &[],
@@ -2352,9 +2370,7 @@ mod tests {
             },
         );
         let judge = |folder: &Path, rule: Result<(), String>| {
-            refused
-                .folder_then(folder, false, Some(&data), |_| rule)
-                .unwrap_err()
+            refused.folder_then(folder, false, |_| rule).unwrap_err()
         };
         let work = data.join("threads/1/work");
         let error = judge(&work, Err("run it yourself".into()));
@@ -2391,6 +2407,7 @@ mod tests {
         let work = data.join("threads/1/work");
         std::os::unix::fs::symlink(home.join(".ssh"), work.join("to-ssh")).unwrap();
         let refused = Refused::new(
+            &data,
             std::slice::from_ref(&data),
             std::slice::from_ref(&home),
             &[],
@@ -2398,9 +2415,7 @@ mod tests {
         );
         let judge = |folder: &Path| {
             let rule = |_: &Path| Err::<(), _>("run it yourself".to_owned());
-            refused
-                .folder_then(folder, false, Some(&data), rule)
-                .unwrap_err()
+            refused.folder_then(folder, false, rule).unwrap_err()
         };
         let linked = home.join(".local/share/fronde/threads/1/work");
         for folder in [&work, &linked] {
@@ -2416,14 +2431,20 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let data = root.join("parent/data");
-        for dir in ["parent/data/threads", "owner"] {
-            std::fs::create_dir_all(root.join(dir)).unwrap();
+        for dir in ["threads/2", "home"] {
+            std::fs::create_dir_all(data.join(dir)).unwrap();
         }
-        let refused = Refused::new(&[], &[root.join("owner")], &[], |_| Vec::new());
-        for folder in [data.clone(), data.join("threads"), root.join("parent")] {
-            let error = refused
-                .folder_then(&folder, false, Some(&data), |_| Ok(()))
-                .unwrap_err();
+        std::fs::create_dir(root.join("owner")).unwrap();
+        let refused = Refused::new(&data, &[], &[root.join("owner")], &[], |_| Vec::new());
+        for folder in [
+            data.clone(),
+            data.join("threads"),
+            // Another thread's folder, and the agent's home.
+            data.join("threads/2"),
+            data.join("home"),
+            root.join("parent"),
+        ] {
+            let error = refused.folder(&folder, false).unwrap_err();
             assert!(
                 error.contains("no command may reach"),
                 "{}: {error}",
@@ -2440,10 +2461,16 @@ mod tests {
         let home = root.path().canonicalize().unwrap().join("owner");
         std::fs::create_dir_all(home.join("work")).unwrap();
         for value in [home.clone(), home.parent().unwrap().to_path_buf()] {
-            let refused = Refused::new(&[], std::slice::from_ref(&home), &[], |name| match name {
-                "GNUPGHOME" | "KUBECONFIG" => vec![value.clone().into_os_string()],
-                _ => Vec::new(),
-            });
+            let refused = Refused::new(
+                Path::new(NO_DATA),
+                &[],
+                std::slice::from_ref(&home),
+                &[],
+                |name| match name {
+                    "GNUPGHOME" | "KUBECONFIG" => vec![value.clone().into_os_string()],
+                    _ => Vec::new(),
+                },
+            );
             refused.folder(&home.join("work"), true).unwrap();
         }
     }
