@@ -1404,6 +1404,59 @@ impl Threads {
         client_request_id: Option<&str>,
         chosen_account: Option<&str>,
     ) -> anyhow::Result<ThreadRow> {
+        Self::insert_with(
+            transaction,
+            &self.data_dir,
+            self.spec.provider.id,
+            started_by,
+            parent,
+            provider,
+            title,
+            client_request_id,
+            chosen_account,
+        )
+        .await
+    }
+
+    /// Reserves a fresh owner thread for an offline command holding the node lock. The caller
+    /// prepares its files and records the binding before committing the returned transaction.
+    /// No registry, agent, account secrets or pending wakes are opened by the command.
+    pub async fn prepare_owner_thread(
+        db: &DatabaseConnection,
+        data_dir: &Path,
+        provider: &str,
+        title: &str,
+    ) -> anyhow::Result<(sea_orm::DatabaseTransaction, ThreadId)> {
+        let title = fronde_protocol::check_title(title).map_err(anyhow::Error::msg)?;
+        ensure_main(db, provider).await?;
+        let transaction = fronde_db::begin_write(db).await?;
+        let row = Self::insert_with(
+            &transaction,
+            data_dir,
+            provider,
+            StartedBy::User,
+            None,
+            None,
+            &title,
+            None,
+            None,
+        )
+        .await?;
+        Ok((transaction, row.id))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn insert_with(
+        transaction: &sea_orm::DatabaseTransaction,
+        data_dir: &Path,
+        default_provider: &str,
+        started_by: StartedBy,
+        parent: Option<ThreadId>,
+        provider: Option<&str>,
+        title: &str,
+        client_request_id: Option<&str>,
+        chosen_account: Option<&str>,
+    ) -> anyhow::Result<ThreadRow> {
         let (depth, provider, account) = match parent {
             Some(parent) => {
                 let row = threads::Entity::find_by_id(parent.0)
@@ -1415,14 +1468,10 @@ impl Threads {
                 let account = row.account.filter(|_| row.provider == provider);
                 (row.depth + 1, provider, account)
             }
-            None => (
-                0,
-                provider.unwrap_or(self.spec.provider.id).to_owned(),
-                None,
-            ),
+            None => (0, provider.unwrap_or(default_provider).to_owned(), None),
         };
-        // The topic names the id, and must exist as a stream before the row. Threads are never
-        // deleted and the write lock is held, so the next id is the greatest one plus one.
+        // The topic names the id and must exist as a stream before the row. Pick an unused
+        // number above the last one while holding the database write lock.
         let last: Option<i64> = threads::Entity::find()
             .select_only()
             .column_as(threads::Column::Id.max(), "max")
@@ -1430,8 +1479,7 @@ impl Threads {
             .one(transaction)
             .await?
             .flatten();
-        let id = ThreadId(last.unwrap_or(0) + 1);
-        move_aside_leftover(&self.data_dir, id)?;
+        let id = next_thread_id(data_dir, last.unwrap_or(ThreadId::MAIN.0))?;
         let topic = topic_of(id);
         streams::Entity::insert(new_stream(&topic, &new_log_id()))
             .exec(transaction)
@@ -1837,24 +1885,45 @@ impl Threads {
     }
 }
 
-/// Moves aside `threads/<id>` when it is already there, before a new thread takes the id: a
-/// database restored from a backup, or made anew, counts ids again from where it stands, and
-/// the new thread's agent must not find an earlier one's files, its Claude transcripts among
-/// them. It becomes `threads/<id>.old-<UTC time>`, which no thread uses.
-fn move_aside_leftover(data_dir: &Path, id: ThreadId) -> anyhow::Result<()> {
-    let dir = thread_dirs(data_dir, id)
-        .work
-        .parent()
-        .map(Path::to_path_buf)
-        .context("a thread's directory has a parent")?;
-    if dir.symlink_metadata().is_err() {
-        return Ok(());
+/// A restore or interrupted setup can leave files ahead of the database. Renaming a working
+/// folder would break any linked Git worktree in it. Skip its number without inspecting the
+/// agent's files, even if the checkout is incomplete or was renamed.
+fn next_thread_id(data_dir: &Path, mut last: i64) -> anyhow::Result<ThreadId> {
+    fn entry(path: &Path) -> anyhow::Result<Option<std::fs::Metadata>> {
+        match path.symlink_metadata() {
+            Ok(metadata) => Ok(Some(metadata)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error).with_context(|| format!("cannot inspect {}", path.display())),
+        }
     }
+
+    loop {
+        last = last.checked_add(1).context("no thread numbers left")?;
+        let id = ThreadId(last);
+        let work = thread_dirs(data_dir, id).work;
+        let dir = work.parent().context("a thread's directory has a parent")?;
+        let Some(metadata) = entry(dir)? else {
+            return Ok(id);
+        };
+        if !metadata.is_dir() || entry(&work)?.is_some() {
+            tracing::warn!(
+                "keeping {} in place and skipping thread {id}",
+                dir.display()
+            );
+            continue;
+        }
+        move_aside_leftover(dir, id)?;
+        return Ok(id);
+    }
+}
+
+/// A leftover home may hold an earlier agent's transcripts. Never let a new agent see them.
+fn move_aside_leftover(dir: &Path, id: ThreadId) -> anyhow::Result<()> {
     let aside = dir.with_file_name(format!(
         "{id}.old-{}",
         Utc::now().format("%Y%m%dT%H%M%S%.6fZ")
     ));
-    std::fs::rename(&dir, &aside).with_context(|| {
+    std::fs::rename(dir, &aside).with_context(|| {
         format!(
             "cannot move {} aside for the new thread {id}",
             dir.display()

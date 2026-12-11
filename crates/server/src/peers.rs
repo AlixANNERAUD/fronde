@@ -203,8 +203,8 @@ pub(crate) fn routes(machines: Arc<Machines>) -> Router<Arc<Web>> {
 struct MachineList {
     peers: Vec<PeerRow>,
     links: Vec<LinkState>,
-    /// False unless this page is on this node itself, at a loopback address: a machine opens on
-    /// `<id>.localhost`, and a relayed page cannot open another machine.
+    /// False unless this page is on this node itself at a loopback address, and sign-in is
+    /// enabled. A relayed page cannot open another machine.
     can_open: bool,
 }
 
@@ -295,7 +295,8 @@ async fn remove(
 
 /// Whether a machine can open from the page that sent `headers`.
 fn opens_machines(web: &Web, headers: &HeaderMap) -> bool {
-    !web.relayed && for_loopback_host(headers)
+    // The remote node trusts this node to authenticate the owner before handing the browser over.
+    !web.relayed && web.sign_in.is_some() && for_loopback_host(headers)
 }
 
 /// `POST /auth/machines/{id}/open`: the address that shows the machine `id` on its own origin,

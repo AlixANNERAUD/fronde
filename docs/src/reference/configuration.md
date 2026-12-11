@@ -319,6 +319,10 @@ only the hub: `/health` and `/mcp`.
 password = { file = "fronde.password" }
 ```
 
+With a [Git task](../how-to/work-on-a-git-project.md) still bound, serving the chat requires
+a password and the Linux agent sandbox. `fronde check` and `fronde serve` refuse
+`auth = "none"` or `[agent] sandbox = false` until you detach the last task.
+
 One Fronde serves one person. A `[users]` table, which an earlier version used for several people,
 is refused: remove it and set `[web] password`.
 

@@ -269,6 +269,7 @@ pub(crate) fn router(
         .route("/ws", get(ws::upgrade).connect(ws::upgrade))
         .merge(crate::attachments::routes())
         .merge(crate::files::routes())
+        .merge(crate::projects::routes())
         .merge(settings)
         .with_state(web.clone())
         .merge(assets)

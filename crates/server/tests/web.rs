@@ -4737,3 +4737,7 @@ async fn files_alone_start_a_thread_once() {
         .join(format!("data/threads/{thread}/attachments/{}.pdf", file.id));
     assert!(prompt.contains(&linked.display().to_string()), "{prompt}");
 }
+
+#[cfg(target_os = "linux")]
+#[path = "support/projects.rs"]
+mod projects;

@@ -958,6 +958,44 @@ async fn idle_agent_stops_and_resumes() {
     assert_eq!(pooled.handles(main.thread()).len(), 2);
 }
 
+#[tokio::test]
+async fn ordinary_threads_skip_leftover_checkouts_even_without_git_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = [
+        "threads/2/work/checkout/story",
+        "threads/3/work/renamed/notes",
+    ]
+    .map(|path| dir.path().join(path));
+    for file in &files {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "keep me").unwrap();
+    }
+    let (connector, _) = fake_connector(FakeScript::default());
+    let threads = open(dir.path(), connector).await;
+    let row = threads.create(StartedBy::User, None, "Next").await.unwrap();
+    assert_eq!(row.id, ThreadId(4));
+    for id in [2, 3] {
+        assert!(threads.get(ThreadId(id)).await.unwrap().is_none());
+    }
+    for file in files {
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "keep me");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ordinary_threads_skip_leftover_dangling_work_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("threads/2/work");
+    std::fs::create_dir_all(work.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("missing", &work).unwrap();
+    let (connector, _) = fake_connector(FakeScript::default());
+    let threads = open(dir.path(), connector).await;
+    let row = threads.create(StartedBy::User, None, "Next").await.unwrap();
+    assert_eq!(row.id, ThreadId(3));
+    assert!(work.is_symlink());
+}
+
 /// A thread's directory left from an earlier database (restored from a backup, or made anew)
 /// is moved aside before a new thread takes its id: the new agent never finds the old one's
 /// files.
