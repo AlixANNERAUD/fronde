@@ -92,7 +92,8 @@ has an account. Otherwise it moves to the default provider at the next start of 
 session. A sub-agent runs on its parent's provider or on the one `threads_start` names.
 Antigravity runs only on turns you start. See [Why subscriptions and ACP](subscriptions.md#other-providers).
 
-A thread may run on a chosen **model**, kept in its row; without one, the agent's default. Fronde
+A thread may run on a chosen **model**, kept in its row; without one, the model its OpenCode
+account names, else the agent's default. Fronde
 chooses it through the session's config options, stable in ACP v1: the agent lists them when the
 session opens or resumes, and the values of the option of category `model` are the models it
 offers (the Claude adapter's option `model`). After each open or resume, Fronde sends

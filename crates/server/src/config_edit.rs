@@ -564,6 +564,53 @@ pub fn connect_model_provider(
     })
 }
 
+/// Sets the model of the OpenCode account `name`'s threads that name none, in `path`; `None`
+/// removes it.
+pub fn set_account_model(
+    path: &Path,
+    base: &Path,
+    name: &str,
+    model: Option<&str>,
+    write: Write,
+) -> Result<(), AccountEdit> {
+    edit_accounts(path, base, write, |document, current| {
+        let Some(account) = current.accounts.get(name) else {
+            return Err(refused(format!(
+                "Aucun compte « {name} » dans fronde.toml."
+            )));
+        };
+        if account.provider != fronde_hub::opencode::PROVIDER {
+            return Err(refused("Seul un compte OpenCode a un modèle par défaut."));
+        }
+        if let Some(model) = model {
+            let Some(id) = fronde_hub::opencode::model_provider(model) else {
+                return Err(refused(
+                    "Écris le modèle comme OpenCode le nomme, fournisseur/modèle, par exemple \
+                     openrouter/anthropic/claude-sonnet-4.5.",
+                ));
+            };
+            if !account.api_keys.contains_key(id) && !account.sign_in.iter().any(|i| i == id) {
+                return Err(refused(format!(
+                    "Le compte ne connecte pas {id} : ajoute ce fournisseur d'abord."
+                )));
+            }
+        }
+        let entry = accounts_table(document)?
+            .get_mut(name)
+            .and_then(Item::as_table_like_mut)
+            .ok_or_else(|| refused("Écris ce compte en section [accounts.<nom>]."))?;
+        match model {
+            Some(model) => {
+                entry.insert("model", value(model));
+            }
+            None => {
+                entry.remove("model");
+            }
+        }
+        Ok(())
+    })
+}
+
 /// Removes the account `name` from `path`, and returns it.
 pub fn remove_account(
     path: &Path,
@@ -667,6 +714,25 @@ mod tests {
         assert_eq!(account.sign_in, ["github-copilot"]);
         assert_eq!(account.api_keys.len(), 2);
         assert!(std::fs::read_to_string(&path).unwrap().contains("# kept"));
+        let model = |model: Option<&str>| {
+            set_account_model(&path, directory.path(), "work", model, write_atomic)
+        };
+        model(Some("openrouter/anthropic/claude-sonnet-4.5")).unwrap();
+        let config = fronde_hub::config::load(&path).unwrap();
+        assert_eq!(
+            config.accounts["work"].model.as_deref(),
+            Some("openrouter/anthropic/claude-sonnet-4.5")
+        );
+        for refused in ["gpt-5", "anthropic/claude-sonnet-4.5"] {
+            let error = model(Some(refused)).unwrap_err();
+            assert!(
+                matches!(error, AccountEdit::Refused(_)),
+                "{refused}: {error:?}"
+            );
+        }
+        model(None).unwrap();
+        let config = fronde_hub::config::load(&path).unwrap();
+        assert_eq!(config.accounts["work"].model, None);
         for (id, stored) in [
             ("mistral", Some("opencode_work_mistral")),
             ("github-copilot", Some("copilot")),

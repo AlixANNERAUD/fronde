@@ -2309,9 +2309,9 @@ impl Assistant {
         }
     }
 
-    /// Applies the thread's model to the session just opened or resumed, and remembers the
-    /// models the agent offered. A model the agent does not offer fails the start, saying which
-    /// it does.
+    /// Applies the thread's model, else its account's, to the session just opened or resumed,
+    /// and remembers the models the agent offered. A model the agent does not offer fails the
+    /// start, saying which it does.
     async fn choose_model(
         &self,
         client: &AgentClient,
@@ -2331,6 +2331,19 @@ impl Assistant {
         let model = threads::model(&self.db, self.thread)
             .await
             .context("cannot read the thread's model")?;
+        if model.is_none()
+            && let Some((account, model)) = self.signer.account_model()
+        {
+            // Never kept on the thread: a change of the account's model applies at the next
+            // start, to a resumed session too, which comes back on its last model.
+            client
+                .set_model(&model)
+                .await
+                .with_context(|| AccountModelRefused {
+                    account,
+                    model: model.clone(),
+                })?;
+        }
         if let Some(model) = model {
             let route = work.and_then(|work| match work {
                 TurnWork::Task { route, .. }
@@ -2589,6 +2602,23 @@ impl std::fmt::Display for CardRefused {
 
 impl std::error::Error for CardRefused {}
 
+/// The agent does not take the model that the thread's account names.
+#[derive(Debug)]
+struct AccountModelRefused {
+    account: String,
+    model: String,
+}
+
+impl std::fmt::Display for AccountModelRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "cannot use the model {:?} of the account {}",
+            self.model, self.account
+        )
+    }
+}
+
 /// The account's sign-in did not complete.
 #[derive(Debug)]
 struct SignInFailed {
@@ -2805,6 +2835,14 @@ fn notice_for(error: &anyhow::Error, provider: &Provider, account: Option<&str>)
     }
     if error.is::<StartTimeout>() {
         return NO_START.into();
+    }
+    // The context of the agent's refusal, which only anyhow's own downcast finds.
+    if let Some(refused) = error.downcast_ref::<AccountModelRefused>() {
+        return format!(
+            "Impossible d'utiliser le modèle « {} » du compte {} « {} » : corrige-le dans les \
+             réglages, puis redémarre Fronde. Le journal du serveur dit pourquoi.",
+            refused.model, provider.name, refused.account
+        );
     }
     // Who signs the agent in, said plainly to its owner.
     if error

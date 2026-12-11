@@ -1911,3 +1911,39 @@ fn links_need_the_chat_and_one_name_each() {
     .unwrap_err();
     assert!(format!("{error:#}").contains("[central]"), "{error:#}");
 }
+
+#[test]
+fn an_opencode_account_names_a_model_of_a_connected_provider() {
+    let account = |provider: &str, extra: &str| {
+        load_str(&format!(
+            "{MIN}\n[accounts.router]\nprovider = \"{provider}\"\nsign_in = [\"github-copilot\"]\n\
+             api_keys = {{ openrouter = {{ env = \"ROUTER\" }} }}\n{extra}\n"
+        ))
+    };
+    for model in [
+        "openrouter/anthropic/claude-sonnet-4.5",
+        "github-copilot/gpt-5",
+    ] {
+        let config = account("opencode", &format!("model = \"{model}\"")).unwrap();
+        assert_eq!(config.accounts()[0].model.as_deref(), Some(model));
+    }
+    assert_eq!(account("opencode", "").unwrap().accounts()[0].model, None);
+    for (model, expected) in [
+        ("gpt-5", "provider/model"),
+        ("openrouter/", "provider/model"),
+        ("openrouter/two words", "provider/model"),
+        ("mistral/large", "does not connect"),
+    ] {
+        let error = account("opencode", &format!("model = \"{model}\""))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("[accounts.router] model"), "{error}");
+        assert!(error.contains(expected), "{model}: {error}");
+    }
+    let error = load_str(&format!(
+        "{MIN}\n[accounts.work]\nprovider = \"codex\"\nmodel = \"openai/gpt-5\"\n"
+    ))
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("for opencode accounts only"), "{error}");
+}

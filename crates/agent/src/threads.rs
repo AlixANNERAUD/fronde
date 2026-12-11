@@ -459,6 +459,13 @@ impl Signer {
         self.binding().ok().map(|binding| binding.account)
     }
 
+    /// The thread's account and the model it names, when it names one.
+    pub(crate) fn account_model(&self) -> Option<(String, String)> {
+        let account = self.account()?;
+        let model = self.accounts.models.get(&account)?.clone();
+        Some((account, model))
+    }
+
     /// Whether the thread runs on its provider's default account.
     pub(crate) fn on_default(&self) -> bool {
         self.accounts
@@ -619,6 +626,8 @@ pub struct Accounts {
     by_name: std::collections::BTreeMap<String, Binding>,
     /// Provider to its default account.
     defaults: HashMap<String, String>,
+    /// Account to the model of its threads that name none.
+    models: HashMap<String, String>,
     /// Each provider a thread may run on, with its agent's command: the base spec's with
     /// another provider and command.
     providers: Vec<(&'static Provider, Vec<String>)>,
@@ -637,6 +646,7 @@ impl std::fmt::Debug for Accounts {
         f.debug_struct("Accounts")
             .field("by_name", &self.by_name)
             .field("defaults", &self.defaults)
+            .field("models", &self.models)
             .field("providers", &providers)
             .field("sign_in", &self.sign_in.is_some())
             .finish()
@@ -668,6 +678,11 @@ impl Accounts {
     pub fn set_default(&mut self, provider: &str, account: &str) {
         self.defaults
             .insert(provider.to_owned(), account.to_owned());
+    }
+
+    /// The threads of `account` that name no model run on `model`.
+    pub fn set_account_model(&mut self, account: &str, model: &str) {
+        self.models.insert(account.to_owned(), model.to_owned());
     }
 
     /// The account named `account`, if it is one of `provider`.

@@ -205,6 +205,7 @@ impl Config {
                     token: account.oauth_token.clone(),
                     api_keys: account.api_keys.clone(),
                     sign_in: account.sign_in.clone(),
+                    model: account.model.clone(),
                     form: AccountForm::Declared,
                 })
                 .collect();
@@ -226,6 +227,7 @@ impl Config {
             token,
             api_keys: BTreeMap::new(),
             sign_in: Vec::new(),
+            model: None,
             form,
         }]
     }
@@ -324,6 +326,8 @@ pub struct AccountConfig {
     /// ([`crate::opencode::SIGN_INS`]).
     #[serde(default)]
     pub sign_in: Vec<String>,
+    /// OpenCode only: the model of the account's threads that name none, `provider/model`.
+    pub model: Option<String>,
 }
 
 /// The name of the one account the legacy form stands for.
@@ -344,9 +348,10 @@ pub struct Account {
     pub default: bool,
     /// Where its token comes from. Codex and Antigravity keep credentials in account files.
     pub token: Option<Secret>,
-    /// An OpenCode account's API keys and sign-ins.
+    /// An OpenCode account's API keys, sign-ins and default model.
     pub api_keys: BTreeMap<String, Secret>,
     pub sign_in: Vec<String>,
+    pub model: Option<String>,
     /// Which part of the file it was read from.
     pub form: AccountForm,
 }
@@ -1820,11 +1825,13 @@ fn check_accounts(config: &Config) -> anyhow::Result<()> {
         check_provider(&account.provider)
             .with_context(|| format!("[accounts.{name}] provider = {:?}", account.provider))?;
         if account.provider != opencode::PROVIDER
-            && (!account.api_keys.is_empty() || !account.sign_in.is_empty())
+            && (!account.api_keys.is_empty()
+                || !account.sign_in.is_empty()
+                || account.model.is_some())
         {
             bail!(
-                "[accounts.{name}]: api_keys and sign_in are for opencode accounts only; remove \
-                 them"
+                "[accounts.{name}]: api_keys, sign_in and model are for opencode accounts only; \
+                 remove them"
             );
         }
         if account.provider == opencode::PROVIDER {
@@ -1890,6 +1897,20 @@ fn check_opencode_account(name: &str, account: &AccountConfig) -> anyhow::Result
         }
         if account.api_keys.contains_key(id) {
             bail!("[accounts.{name}] connects {id} twice: keep either sign_in or api_keys.{id}");
+        }
+    }
+    if let Some(model) = &account.model {
+        let Some(id) = opencode::model_provider(model) else {
+            bail!(
+                "[accounts.{name}] model = {model:?}: write it as OpenCode names it, \
+                 provider/model, such as openrouter/anthropic/claude-sonnet-4.5"
+            );
+        };
+        if !account.api_keys.contains_key(id) && !account.sign_in.iter().any(|known| known == id) {
+            bail!(
+                "[accounts.{name}] model = {model:?} is on {id}, which the account does not \
+                 connect: add {id} to api_keys or sign_in, or name a model of a connected one"
+            );
         }
     }
     Ok(())

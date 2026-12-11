@@ -27,6 +27,8 @@ export type Account = {
   method: "device" | "paste" | "token" | "file" | "env" | "opencode" | "none";
   /** An OpenCode account's model providers. */
   model_providers?: ModelProvider[];
+  /** An OpenCode account's model for its conversations that name none. */
+  model?: string;
   windows: AccountWindow[];
   sign_in?: SignIn;
 };

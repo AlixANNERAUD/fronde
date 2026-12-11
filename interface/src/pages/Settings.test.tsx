@@ -174,6 +174,14 @@ describe("the settings page", () => {
     await userEvent.type(router.getByLabelText("Clé d'API"), "another-key");
     await userEvent.click(router.getByRole("button", { name: "Enregistrer" }));
 
+    await userEvent.type(router.getByLabelText(/Modèle par défaut/), " openrouter/auto ");
+    await userEvent.click(router.getByRole("button", { name: "Enregistrer le modèle" }));
+    expect(sent.pop()).toEqual({
+      method: "POST",
+      path: "/auth/settings/accounts/router/model",
+      body: { model: "openrouter/auto" },
+    });
+
     const root = "/auth/settings/accounts/router/providers";
     expect(sent).toEqual([
       { method: "POST", path: `${root}/github-copilot/sign-in`, body: undefined },

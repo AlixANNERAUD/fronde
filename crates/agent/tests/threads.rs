@@ -1096,6 +1096,83 @@ async fn unknown_thread_model_fails_the_start() {
     assert!(!main.agent_running());
 }
 
+/// A thread that names no model runs on its account's, at each start of its agent, and its own
+/// model wins. An account's model that the agent does not offer fails the start, naming it.
+#[tokio::test]
+async fn a_thread_without_a_model_runs_on_its_accounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = FakeScript {
+        resume: true,
+        models: true,
+        ..FakeScript::default()
+    };
+    let (connector, started) = fake_connector(script);
+    let open = async |model: &str| {
+        let mut accounts = Accounts::default();
+        accounts.insert(binding("claude", "claude"));
+        accounts.set_account_model("claude", model);
+        let db = fronde_db::open(dir.path()).await.unwrap();
+        let spec = spec();
+        Threads::open_accounts(
+            db,
+            dir.path(),
+            spec,
+            connector.clone(),
+            accounts,
+            Budget::default(),
+        )
+        .await
+        .unwrap()
+    };
+    let threads = open("fake-review").await;
+    let main = threads.main();
+    main.send("Un".into()).await;
+    wait_for_turns(&main, 1).await;
+    // The account's model is not kept on the thread.
+    let row = threads.get(ThreadId::MAIN).await.unwrap().unwrap();
+    assert_eq!(row.model, None);
+
+    threads
+        .set_model(ThreadId::MAIN, Some("fake-large"))
+        .await
+        .unwrap();
+    assert!(main.stop_agent().await);
+    main.send("Deux".into()).await;
+    wait_for_turns(&main, 2).await;
+
+    threads.set_model(ThreadId::MAIN, None).await.unwrap();
+    assert!(main.stop_agent().await);
+    main.send("Trois".into()).await;
+    wait_for_turns(&main, 3).await;
+
+    let sets: Vec<Vec<(String, String)>> = started
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|handle| handle.record().config_sets)
+        .collect();
+    let set = |model: &str| vec![(FAKE_MODEL_OPTION.to_owned(), model.to_owned())];
+    assert_eq!(
+        sets,
+        [set("fake-review"), set("fake-large"), set("fake-review")]
+    );
+    assert!(main.stop_agent().await);
+    drop((main, threads));
+
+    let threads = open("fake-huge").await;
+    let main = threads.main();
+    main.send("Quatre".into()).await;
+    let shown = wait_for_turns(&main, 4).await;
+    assert!(
+        shown.iter().any(|event| matches!(
+            event,
+            Event::Notice { text } if text.contains("« fake-huge » du compte Claude « claude »")
+        )),
+        "{shown:?}"
+    );
+    assert!(!main.agent_running());
+}
+
 /// A thread stored for a provider that is not configured does not open.
 #[tokio::test]
 async fn a_thread_of_another_provider_does_not_open() {

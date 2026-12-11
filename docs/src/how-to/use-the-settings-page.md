@@ -21,10 +21,12 @@ provider had one account, that account gets `default = true`, so that the same s
 still pays. A file with no `[accounts]` section gets one for the account it had.
 
 An OpenCode account starts with no model provider. Select *Ajouter un fournisseur de modèles* on
-it, then choose a sign-in, or an API key and paste it.
+it, then choose a sign-in, or an API key and paste it. Once it has one, *Modèle par défaut* takes
+the model of its conversations that name none, as `provider/model` (see
+[Choose the default model](connect-an-opencode-account.md#choose-the-default-model)).
 
-**Restart Fronde** to run conversations on the new account or on a new model provider. You can
-sign it in before the restart.
+**Restart Fronde** to run conversations on the new account, a new model provider or a new default
+model. You can sign it in before the restart.
 
 ### Sign an account in
 

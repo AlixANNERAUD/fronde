@@ -113,6 +113,18 @@ pub fn is_model_provider(id: &str) -> bool {
         })
 }
 
+/// The longest `provider/model` an account may name.
+const MAX_MODEL: usize = 256;
+
+/// The model provider of `model`, written as OpenCode names a model, `provider/model`; the model's
+/// own part may hold more slashes. `None` when `model` is not written so.
+pub fn model_provider(model: &str) -> Option<&str> {
+    let (provider, name) = model.split_once('/')?;
+    let one_word = !model.chars().any(|c| c.is_whitespace() || c.is_control());
+    (model.len() <= MAX_MODEL && one_word && !name.is_empty() && is_model_provider(provider))
+        .then_some(provider)
+}
+
 /// Whether `key` is the token of a Claude subscription (`claude setup-token`), which Fronde
 /// never gives to OpenCode: that subscription goes through the Claude provider.
 pub fn is_claude_subscription_token(key: &str) -> bool {
@@ -141,6 +153,26 @@ mod tests {
             && !method.method.contains("Claude")));
         assert!(is_claude_subscription_token("sk-ant-oat01-abc"));
         assert!(!is_claude_subscription_token("sk-ant-api03-abc"));
+    }
+
+    #[test]
+    fn a_model_is_written_as_its_provider_and_its_name() {
+        for (model, provider) in [
+            ("openai/gpt-5", "openai"),
+            ("openrouter/anthropic/claude-sonnet-4.5", "openrouter"),
+        ] {
+            assert_eq!(model_provider(model), Some(provider), "{model}");
+        }
+        for model in [
+            "gpt-5",
+            "openai/",
+            "/gpt-5",
+            "OpenAI/gpt-5",
+            "openai/gpt 5",
+            "",
+        ] {
+            assert_eq!(model_provider(model), None, "{model}");
+        }
     }
 
     #[test]

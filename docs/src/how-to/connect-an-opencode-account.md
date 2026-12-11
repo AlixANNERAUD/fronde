@@ -24,6 +24,7 @@ An account connects one or more model providers, each under the id that OpenCode
 [accounts.opencode]
 provider = "opencode"
 sign_in = ["github-copilot"]
+model = "openrouter/anthropic/claude-sonnet-4.5"   # optional, see "Choose the default model"
 
 [accounts.opencode.api_keys]
 openrouter = { stored = "opencode_openrouter" }
@@ -115,9 +116,22 @@ settings page sign in to GitHub.com.
 - In the chat, select *OpenCode* for a new conversation and send a message.
 - Ask the agent to call a Fronde tool, such as `memory_search`.
 
+## Choose the default model
+
+A thread that names no model runs on the account's `model`: sub-agents started without one,
+scheduled tasks and *Modèle par défaut*. Without `model`, OpenCode picks one itself, which may not
+be the one you want: with only an OpenRouter key, 1.19.6 picked an image model.
+
+Write it as OpenCode names it, `provider/model`, with a provider that the account connects:
+`openrouter/anthropic/claude-sonnet-4.5`. Set it in `fronde.toml`, or on the settings page in
+*Modèle par défaut* of the account, then restart Fronde. An empty field removes it.
+
+The model of a conversation wins over the account's. A model that OpenCode does not offer fails
+the turn with a notice that names it. `fronde check` prints the account's model, and does not
+check that OpenCode offers it.
+
 The model list of a new conversation shows the models of the default OpenCode account. It fills
-after the first agent of that account starts. Until then, and for *Modèle par défaut*, OpenCode
-picks a model itself, which may not be the one you want: choose one.
+after the first agent of that account starts.
 
 ## What Fronde sets up
 

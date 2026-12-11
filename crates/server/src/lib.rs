@@ -1489,6 +1489,9 @@ async fn start_with_stdio(
                 if account.default {
                     bindings.set_default(&account.provider, &account.name);
                 }
+                if let Some(model) = &account.model {
+                    bindings.set_account_model(&account.name, model);
+                }
             }
             // Every account's: a reading is never dropped for want of a binding.
             let accounts: Vec<String> =

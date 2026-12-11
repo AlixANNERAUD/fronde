@@ -216,7 +216,30 @@ function ModelProviders({ path, account, act }: { path: string; account: Account
         </ul>
       )}
       <ConnectModelProvider path={path} running={running} act={act} />
+      {providers.length > 0 && <AccountModel key={account.model ?? ""} path={path} model={account.model ?? ""} act={act} />}
     </div>
+  );
+}
+
+function AccountModel({ path, model, act }: { path: string; model: string; act: Act }) {
+  const [value, setValue] = useState(model);
+  const [problem, setProblem] = useState<string>();
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setProblem(await act("POST", `${path}/model`, { model: value.trim() }));
+  };
+  return (
+    <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-2">
+      <label className="flex flex-col gap-1 text-sm">
+        Modèle par défaut (fournisseur/modèle)
+        <Input value={value} autoCapitalize="none" placeholder="openrouter/anthropic/claude-sonnet-4.5" onChange={(event) => setValue(event.target.value)} />
+      </label>
+      <p className="text-sm text-muted-foreground">Vide : OpenCode choisit.</p>
+      <Button type="submit" variant="outline" size="small" className="w-fit" disabled={value.trim() === model}>
+        Enregistrer le modèle
+      </Button>
+      <Problem text={problem} />
+    </form>
   );
 }
 

@@ -832,6 +832,13 @@ the history gives no reason, the entry says so.
   file's text in its system message. Scope: OpenCode. Evaluation:
   `an_opencode_thread_signs_in_on_a_card_and_gets_its_keys` checks the file.
 
+- 2026-12-10, the model of an OpenCode account. Surface: `assistant.rs` `notice_for`. Change:
+  when OpenCode does not take the account's model, the chat names the model and the account and
+  says to correct it in the settings. The agent does not read this notice. Rationale: the owner
+  must know which setting to change. Expected: the owner corrects the model. Observed: to
+  observe. Scope: OpenCode. Evaluation: `a_thread_without_a_model_runs_on_its_accounts` checks
+  the notice.
+
 ## Surfaces
 
 | Surface | File and symbol | Last journal entry |

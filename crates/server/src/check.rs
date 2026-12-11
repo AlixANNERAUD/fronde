@@ -282,6 +282,9 @@ fn opencode_account_line(
             "{head}: no model provider: add one on the settings page, or with api_keys or sign_in"
         ));
     }
+    if let Some(model) = &account.model {
+        parts.push(format!("model {model}"));
+    }
     Ok(format!("{head}: {}", parts.join("; ")))
 }
 

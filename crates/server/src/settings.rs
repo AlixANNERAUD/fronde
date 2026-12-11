@@ -210,6 +210,7 @@ pub(crate) fn routes() -> Router<Arc<Web>> {
             "/auth/settings/accounts/{name}/sign-in",
             post(start_sign_in).delete(stop_sign_in),
         )
+        .route("/auth/settings/accounts/{name}/model", post(set_model))
         .route(
             "/auth/settings/accounts/{name}/providers/{id}/key",
             post(set_key),
@@ -249,6 +250,9 @@ struct AccountView {
     /// An OpenCode account's model providers.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     model_providers: Vec<ModelProviderView>,
+    /// An OpenCode account's model for its threads that name none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
     windows: Vec<AccountWindow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sign_in: Option<SignInView>,
@@ -355,6 +359,7 @@ async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
                 signed_in,
                 method,
                 model_providers,
+                model: account.model.clone(),
                 windows: windows.remove(name).unwrap_or_default(),
                 sign_in: lock(&settings.sign_ins)
                     .get(name)
@@ -363,14 +368,14 @@ async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
         })
         .collect();
     // What a running node read of each account: a change needs a restart.
-    let declared = |accounts: Vec<Account>| -> HashSet<(String, String, bool, Vec<String>)> {
+    let declared = |accounts: Vec<Account>| -> HashSet<Declared> {
         accounts
             .into_iter()
             .map(|a| {
                 let mut model_providers: Vec<String> =
                     a.api_keys.into_keys().chain(a.sign_in).collect();
                 model_providers.sort();
-                (a.name, a.provider, a.default, model_providers)
+                (a.name, a.provider, a.default, model_providers, a.model)
             })
             .collect()
     };
@@ -409,6 +414,9 @@ async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
     };
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(view)).into_response())
 }
+
+/// An account's name, provider, default flag, model providers and model.
+type Declared = (String, String, bool, Vec<String>, Option<String>);
 
 /// What each model provider of the OpenCode account `account` signs in with, and whether it
 /// can.
@@ -759,6 +767,34 @@ async fn run_sign_in(
 async fn stop_sign_in(State(web): State<Arc<Web>>, Path(name): Path<String>) -> StatusCode {
     web.settings.stop(&name);
     StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Model {
+    model: String,
+}
+
+/// Sets the model of an OpenCode account's threads that name none; an empty one removes it.
+async fn set_model(
+    State(web): State<Arc<Web>>,
+    Path(name): Path<String>,
+    bytes: Bytes,
+) -> Result<StatusCode, Failure> {
+    let sent: Model = body(&bytes)?;
+    let model = sent.model.trim();
+    let settings = &web.settings;
+    let _writes = settings.writes.lock().await;
+    let (path, base) = settings.file()?;
+    config_edit::set_account_model(
+        path,
+        base,
+        &name,
+        (!model.is_empty()).then_some(model),
+        config_edit::write_atomic,
+    )?;
+    tracing::info!("the settings page set the model of the account {name}");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

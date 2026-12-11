@@ -227,13 +227,14 @@ fn program(node_dir: &Path, name: &str, body: &str) {
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
-const CHANGES: [(&str, &str); 10] = [
+const CHANGES: [(&str, &str); 11] = [
     ("POST", "/auth/settings/accounts"),
     ("DELETE", "/auth/settings/accounts/claude"),
     ("POST", "/auth/settings/accounts/claude/sign-in"),
     ("DELETE", "/auth/settings/accounts/claude/sign-in"),
     ("POST", "/auth/settings/accounts/claude/code"),
     ("POST", "/auth/settings/accounts/claude/token"),
+    ("POST", "/auth/settings/accounts/claude/model"),
     (
         "POST",
         "/auth/settings/accounts/claude/providers/openai/key",
@@ -602,6 +603,25 @@ async fn an_opencode_account_connects_model_providers_by_key_and_sign_in() {
             .contains("sign_in = [\"github-copilot\"]")
     );
     assert_eq!(node.settings(&cookie).await["restart_needed"], true);
+
+    // The account's default model, of a provider it connects.
+    let model_path = "/auth/settings/accounts/router/model";
+    for model in ["claude-sonnet-4.5", "mistral/large"] {
+        let (status, text) = node
+            .post(model_path, &cookie, json!({"model": model}))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{model}: {text}");
+    }
+    let model = json!({"model": " openrouter/anthropic/claude-sonnet-4.5 "});
+    let (status, text) = node.post(model_path, &cookie, model).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
+    assert_eq!(
+        node.account(&cookie, "router").await["model"],
+        "openrouter/anthropic/claude-sonnet-4.5"
+    );
+    let (status, text) = node.post(model_path, &cookie, json!({"model": ""})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
+    assert_eq!(node.account(&cookie, "router").await["model"], Value::Null);
 
     let (status, text) = node
         .change(

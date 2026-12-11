@@ -395,6 +395,7 @@ names an account no longer in the file runs on the default. Picking an account f
 | `oauth_token` | secret | required on Claude | The token `claude setup-token` prints, run in your own home and signed in with the Claude account of the subscription: `{ stored = "…" }` (stored with `fronde secret set <name> --origin https://api.anthropic.com`), `{ file = "…" }` or `{ env = "…" }`. Fronde reads it at each start of an agent that runs on the account and gives it as `CLAUDE_CODE_OAUTH_TOKEN`, through the environment only. Codex and Antigravity accounts sign in with `fronde account login <name>` or on a card in the chat. Omit this setting for those accounts. |
 | `api_keys` | table of secrets | `{}` | OpenCode only. The API key of each model provider, by OpenCode's id: `{ stored = "…" }` (stored for `https://opencode.ai`), `{ file = "…" }` or `{ env = "…" }`. Fronde reads each key at each start of an agent. |
 | `sign_in` | array of strings | `[]` | OpenCode only. The model providers that OpenCode signs in itself: `"github-copilot"`, `"openai"` (ChatGPT) or `"xai"`. |
+| `model` | string | OpenCode's choice | OpenCode only. The model of the account's threads that name none, as `provider/model`: the provider is one the account connects, and the model part may hold more slashes (`openrouter/anthropic/claude-sonnet-4.5`). A thread's own model wins. A model that OpenCode does not offer fails the turn. |
 
 The name matches `^[a-z][a-z0-9_]{0,63}$`. Fronde refuses, naming the keys:
 
@@ -403,7 +404,8 @@ The name matches `^[a-z][a-z0-9_]{0,63}$`. Fronde refuses, naming the keys:
 - a source reading the secret of an account, of `server.token`, of `[web] password` or of the
   master key: each of those is Fronde's own, and `[agent] env` sets none of their variables;
 - a Claude account without `oauth_token`, or a Codex, Antigravity or OpenCode account with one;
-- `api_keys` or `sign_in` on an account that is not on OpenCode;
+- `api_keys`, `sign_in` or `model` on an account that is not on OpenCode;
+- a `model` that is not written `provider/model`, or whose provider the account does not connect;
 - an OpenCode account that connects a model provider both ways, a `sign_in` id that Fronde does
   not offer, or an id listed twice;
 - `[agent] oauth_token` with `[accounts]`: move the token to an account;
@@ -427,6 +429,7 @@ provider = "codex"
 provider = "opencode"
 sign_in = ["github-copilot"]
 api_keys = { openrouter = { stored = "openrouter" } }
+model = "openrouter/anthropic/claude-sonnet-4.5"
 ```
 
 ### The legacy form
