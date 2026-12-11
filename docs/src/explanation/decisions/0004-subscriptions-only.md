@@ -1,7 +1,7 @@
 # 0004. Subscriptions only
 
 Status: Accepted (2026-12-08), amended for OpenCode accounts by
-[decision 0027](0027-opencode-provider.md) (proposed)
+[decision 0027](0027-opencode-provider.md)
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 0027. OpenCode runs on the model providers you connect
 
-Status: Proposed (2026-12-10)
+Status: Accepted (2026-12-10)
 
 ## Context
 
@@ -26,6 +26,9 @@ other agents in these ways:
 - An account lists its model providers: `api_keys` (secret references) and `sign_in`
   (`github-copilot`, `openai`, `xai`: the sign-ins that need no browser on the node). One account
   holds several, since the chat has no account choice: the model choice then covers them.
+- An account may name a `model`, as `provider/model`, for its threads that name none. Fronde
+  chooses it through the session's model option at each start, as for a thread's own model, so
+  that a model OpenCode does not offer fails the turn instead of being replaced.
 - A Claude subscription stays on the Claude provider. Fronde offers no Claude sign-in through
   OpenCode and refuses a `claude setup-token` token as a key. This amends decision 0004 for
   OpenCode accounts only.
@@ -39,6 +42,9 @@ other agents in these ways:
   account's `auth.json`.
 - On Linux, Fronde picks a free port for OpenCode's server, lets the agent listen on that port
   only, and sets a new password at each start.
+- For OpenCode, a permission card is a way for the owner to follow and steer the agent, not a
+  control against it: the agent knows the password of its own server and can answer the cards
+  through that loopback API. Landlock and seccomp are the boundary, on Linux only.
 - OpenCode gives no usage reading: Fronde shows none, and the daily limits bound its background
   work.
 

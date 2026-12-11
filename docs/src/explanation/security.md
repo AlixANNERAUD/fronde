@@ -583,8 +583,9 @@ refuses a Claude subscription token as an API key.
 
 OpenCode serves its HTTP API on a loopback port, which any user of the machine can reach. Fronde
 sets a new password for it at each start. The agent knows that password: through that API, its
-shell can drive its own OpenCode, such as answer its own permission requests. The sandbox still
-bounds what it reaches.
+shell can drive its own OpenCode, such as answer its own permission requests. A permission card of
+an OpenCode thread is therefore oversight for you, not a control against the agent. Landlock and
+seccomp are the boundary: they still bound what it reaches.
 
 Antigravity reads and writes its account's Gemini directory. The credential carries the Google
 `cloud-platform` scope, and the account's processes can read it. Fronde uses a fresh directory
@@ -773,7 +774,10 @@ The agent may:
   ports for its loopback listeners. Landlock grants bind on port zero and cannot restrict the
   bind to loopback. Code run by Antigravity can also request an ephemeral port on other
   interfaces. OpenCode needs one port for its own server: Fronde picks a free one at each start,
-  and the sandbox lets the process listen on it and connect to it, on any address;
+  and the sandbox lets the process listen on it and connect to it, on any address. Another
+  process on the machine can take that port between the pick and OpenCode's start. OpenCode, given
+  the port, then stops without connecting to that process (seen with 1.19.6): the turn fails, and
+  the next start picks another port;
 - open IPv4, IPv6 and netlink route sockets (read-only for your user: glibc reads the network
   interfaces through them when it resolves a name), and connected pairs of Unix stream sockets,
   which reach nothing but each other and carry the standard streams of the processes Node
