@@ -57,14 +57,16 @@ away from it.
 
 ## Check other platforms from Linux
 
-mise installs Zig and cargo-zigbuild. The task adds the two Rust targets, then checks the server
-packages for x86-64 Windows GNU and Apple Silicon macOS.
+The task installs Zig and cargo-zigbuild for itself, so `mise install` does not fetch them. It
+adds the two Rust targets, then checks the server packages for x86-64 Windows GNU and Apple
+Silicon macOS.
 
 ```sh
 mise run cross-check
 ```
 
-Zig compiles the C dependencies for each target. Cargo checks the Rust code without linking the
+Zig compiles the C dependencies for each target. It carries the C headers of both systems: clang
+alone would need the macOS SDK, which Apple allows only on its own hardware. Cargo checks the Rust code without linking the
 server, so the check finds compile errors only: linking and running on these platforms need a
 native machine. The task excludes the web interface.
 
