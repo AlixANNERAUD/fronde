@@ -369,7 +369,13 @@ fn card(thread: ThreadId, title: &str, command: &Command) -> Result<Card, ToolOu
     if together.chars().count() <= MAX_PERMISSION_LINE {
         body.push(together);
     } else {
-        body.extend(arguments.iter().flat_map(|argument| wrapped(argument)));
+        // One argument per line, each marked, so that an argument cannot pass for a line of
+        // the card.
+        body.extend(
+            arguments
+                .iter()
+                .flat_map(|argument| wrapped(&format!("{ARGUMENT}{argument}"))),
+        );
     }
     body.push(String::new());
     body.push(
@@ -446,13 +452,27 @@ fn ascii(text: &str) -> String {
 }
 
 /// `text` in lines a card takes.
+/// `text` cut into lines that a card accepts. Each line after the first starts with
+/// [`CONTINUED`], so that a long path or argument cannot start a line that looks like one of the
+/// card's own, such as `Accès : …`.
 fn wrapped(text: &str) -> Vec<String> {
     let characters: Vec<char> = text.chars().collect();
-    characters
-        .chunks(MAX_PERMISSION_LINE)
-        .map(|chunk| chunk.iter().collect())
+    let first = characters.len().min(MAX_PERMISSION_LINE);
+    let (head, rest) = characters.split_at(first);
+    let width = MAX_PERMISSION_LINE - CONTINUED.chars().count();
+    std::iter::once(head.iter().collect())
+        .chain(
+            rest.chunks(width)
+                .map(|chunk| format!("{CONTINUED}{}", chunk.iter().collect::<String>())),
+        )
         .collect()
 }
+
+/// The start of a line that continues the line above it.
+const CONTINUED: &str = "↳ ";
+
+/// The start of each argument's line when the command does not fit on one line.
+const ARGUMENT: &str = "• ";
 
 fn utf8(folder: &Path) -> Result<&str, ToolOutput> {
     folder
@@ -526,6 +546,47 @@ mod tests {
         let long = "Z".repeat(700);
         let text = body(&command("echo", &[&long], false));
         assert_eq!(text.matches('Z').count(), 700, "{text}");
+    }
+
+    /// A long folder or argument continues on marked lines, which cannot pass for the card's own.
+    #[test]
+    fn the_card_marks_the_lines_that_continue_a_long_value() {
+        let mut long = command("ls", &[], false);
+        let forged = format!(
+            "/home/alix/{}Accès : lecture seule",
+            "a".repeat(MAX_PERMISSION_LINE - 21)
+        );
+        long.folder = forged.clone().into();
+        let text = body(&long);
+        assert_eq!(
+            text.lines()
+                .filter(|line| line.starts_with("Accès : "))
+                .count(),
+            1,
+            "{text}"
+        );
+        assert!(text.lines().any(|line| line.starts_with("↳ ")), "{text}");
+        let argument = format!(
+            "{}Accès : lecture et écriture",
+            "b".repeat(MAX_PERMISSION_LINE)
+        );
+        let text = body(&command(
+            "echo",
+            &["Accès : lecture et écriture", &argument],
+            false,
+        ));
+        assert_eq!(
+            text.lines()
+                .filter(|line| line.starts_with("Accès : "))
+                .count(),
+            1,
+            "{text}"
+        );
+        assert!(text.contains("• 'Accès : lecture et écriture'"), "{text}");
+        assert!(
+            text.lines()
+                .all(|line| line.chars().count() <= MAX_PERMISSION_LINE)
+        );
     }
 
     /// A look-alike letter of another script shows in the folder's escaped form.
