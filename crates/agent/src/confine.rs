@@ -561,8 +561,9 @@ pub struct GrantRequest<'a> {
     /// What no grant may equal or contain: the data directory, the configuration's directory,
     /// the master key, secret files, the memory.
     pub protected: &'a [PathBuf],
-    /// The owner's home, which no `PATH` entry or install may equal or contain either.
-    pub home: Option<&'a Path>,
+    /// The owner's homes ([`owner_homes`]), which no `PATH` entry or install may equal or
+    /// contain either.
+    pub homes: &'a [PathBuf],
 }
 
 /// The read and write grants of the agent's sandbox. Every path is canonical, so a symbolic link
@@ -571,13 +572,13 @@ pub struct GrantRequest<'a> {
 pub fn grants(request: &GrantRequest<'_>) -> anyhow::Result<Grants> {
     let protected: Vec<PathBuf> = request.protected.iter().map(|p| canonical(p)).collect();
     let covering = |grant: &Path| protected.iter().find(|p| p.starts_with(grant)).cloned();
-    let home = request.home.map(canonical);
-    // A `PATH` entry or an install must not hold the whole home either: `~/.ssh` is in it.
+    let homes = canonical_paths(request.homes);
+    // A `PATH` entry or an install must not hold a whole home either: `~/.ssh` is in it.
     let covering_home = |grant: &Path| {
-        covering(grant).or_else(|| home.clone().filter(|home| home.starts_with(grant)))
+        covering(grant).or_else(|| homes.iter().find(|home| home.starts_with(grant)).cloned())
     };
     let note_home = |grants: &mut Grants, grant: &Path| {
-        if home.as_ref().is_some_and(|home| grant.starts_with(home))
+        if homes.iter().any(|home| grant.starts_with(home))
             && !grants.under_home.iter().any(|g| g == grant)
         {
             grants.under_home.push(grant.to_path_buf());
@@ -686,14 +687,92 @@ pub fn write_grant(dir: &Path, protected: &[PathBuf]) -> anyhow::Result<PathBuf>
     Ok(canonical)
 }
 
-/// The variables that move a program's stores (tokens, credentials, settings) out of the hidden
-/// folders of the home.
-const STORE_VARIABLES: [&str; 4] = [
+/// The owner's homes: `$HOME`, and the home of the account in the password database. A service
+/// manager or `sudo` can set `$HOME` to another folder, and the stores of both are the owner's.
+pub fn owner_homes() -> Vec<PathBuf> {
+    homes_of(std::env::var_os("HOME"), account_home())
+}
+
+fn homes_of(variable: Option<OsString>, account: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut homes = Vec::new();
+    for home in variable.map(PathBuf::from).into_iter().chain(account) {
+        // A relative path, or an empty one, names no home.
+        if home.is_absolute() {
+            push(&mut homes, home);
+        }
+    }
+    homes
+}
+
+#[cfg(target_os = "linux")]
+fn account_home() -> Option<PathBuf> {
+    match nix::unistd::User::from_uid(nix::unistd::Uid::current()) {
+        Ok(user) => user.map(|user| user.dir),
+        Err(error) => {
+            tracing::warn!("cannot read the owner's account in the password database: {error}");
+            None
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn account_home() -> Option<PathBuf> {
+    None
+}
+
+/// The variables that name a folder of a program's stores (tokens, credentials, settings), which
+/// they can move out of the hidden folders of the home.
+const STORE_FOLDERS: [&str; 9] = [
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
     "XDG_STATE_HOME",
     "CARGO_HOME",
+    "GNUPGHOME",
+    "CODEX_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "DOCKER_CONFIG",
+    "GH_CONFIG_DIR",
 ];
+
+/// The variables that name a file of a program's stores. `KUBECONFIG` names a list, written as
+/// `PATH` is.
+const STORE_FILES: [&str; 3] = [
+    "KUBECONFIG",
+    "AWS_CONFIG_FILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+];
+
+/// What [`STORE_FOLDERS`] and [`STORE_FILES`] name: the folders, the files, and the folder of each
+/// file, unless it holds one of `homes`: that would refuse every folder of the owner's.
+fn named_stores(homes: &[PathBuf], variable: impl Fn(&str) -> Vec<OsString>) -> Vec<PathBuf> {
+    // A relative path depends on the directory of the program that reads it, so it names nothing
+    // here; the XDG specification ignores one.
+    let mut stores: Vec<PathBuf> = STORE_FOLDERS
+        .iter()
+        .flat_map(|name| variable(name))
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .collect();
+    for name in STORE_FILES {
+        for value in variable(name) {
+            let files = if name == "KUBECONFIG" {
+                std::env::split_paths(&value).collect()
+            } else {
+                vec![PathBuf::from(value)]
+            };
+            for file in files.iter().filter(|file| file.is_absolute()) {
+                let file = canonical(file);
+                stores.extend(
+                    file.parent()
+                        .filter(|folder| !homes.iter().any(|home| home.starts_with(folder)))
+                        .map(Path::to_path_buf),
+                );
+                stores.push(file);
+            }
+        }
+    }
+    stores
+}
 
 /// The directories of the home where a link can lead to a store kept elsewhere, in a folder of
 /// dotfiles for instance: the home, for its hidden entries, and the XDG base directories at their
@@ -703,42 +782,37 @@ const LINK_DIRECTORIES: [&str; 5] = ["", ".config", ".local", ".local/share", ".
 /// Where no command may run in an approved folder, besides what [`grants`] protects.
 #[derive(Clone, Debug, Default)]
 pub struct Refused {
-    /// What no folder may be, hold or be inside: what [`grants`] protects, the folders that
-    /// [`STORE_VARIABLES`] name and the kernel's file systems.
+    /// What no folder may be, hold or be inside: what [`grants`] protects, what the
+    /// [`STORE_FOLDERS`] and [`STORE_FILES`] variables name, and the kernel's file systems.
     pub never: Vec<PathBuf>,
-    /// What no folder may be or hold: the owner's home. Inside it, no folder may be hidden or
+    /// What no folder may be or hold: the owner's homes. Inside one, no folder may be hidden or
     /// inside a hidden one: programs keep tokens there, and a list of them is never complete.
-    pub home: Option<PathBuf>,
+    /// With no home, every folder is refused.
+    pub homes: Vec<PathBuf>,
     /// What the folder of a command that writes may not be, hold or be inside: where programs
     /// are read from, the system's directories, the `PATH` entries and the `fronde` executable.
     pub programs: Vec<PathBuf>,
 }
 
 impl Refused {
-    /// The places refused for the owner whose home is `home`. `protected` is what [`grants`]
-    /// protects, `programs` what the agent may read and run, and `variable` reads the owner's
-    /// environment.
+    /// The places refused for the owner whose homes are `homes` ([`owner_homes`]). `protected`
+    /// is what [`grants`] protects, `programs` what the agent may read and run, and `variable`
+    /// gives the values of a variable, in the node's environment and in `[agent] env`.
     pub fn new(
         protected: &[PathBuf],
-        home: Option<&Path>,
+        homes: &[PathBuf],
         programs: &[PathBuf],
-        variable: impl Fn(&str) -> Option<OsString>,
+        variable: impl Fn(&str) -> Vec<OsString>,
     ) -> Self {
+        let homes = canonical_paths(homes);
         let mut never = protected.to_vec();
-        // The XDG specification ignores a relative path.
-        never.extend(
-            STORE_VARIABLES
-                .iter()
-                .filter_map(|name| variable(name))
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute()),
-        );
+        never.extend(named_stores(&homes, variable));
         // `/dev` holds terminals, shared memory and disks, and `/proc` and `/sys` the kernel's
         // settings. The agent reads only parts of them.
         never.extend(["/dev", "/proc", "/sys"].map(PathBuf::from));
         Self {
             never: canonical_paths(&never),
-            home: home.map(canonical),
+            homes,
             programs: canonical_paths(programs),
         }
     }
@@ -747,6 +821,14 @@ impl Refused {
     /// why not and what to do. A symbolic link is judged by what it points to.
     pub fn folder(&self, folder: &Path, write: bool) -> Result<PathBuf, String> {
         let shown = folder.display();
+        if self.homes.is_empty() {
+            return Err(
+                "Fronde knows no home folder of the owner, so it cannot tell where their tokens \
+                 are, and no command may run; do not retry it, and ask the owner to set HOME in \
+                 Fronde's environment and restart Fronde"
+                    .to_owned(),
+            );
+        }
         if !folder.is_absolute() {
             return Err(format!(
                 "{shown} is not an absolute path; give the folder's full path"
@@ -768,9 +850,7 @@ impl Refused {
         } else {
             format!("{shown} (which is {})", canonical.display())
         };
-        if let Some(home) = &self.home
-            && home.starts_with(&canonical)
-        {
+        if self.homes.iter().any(|home| home.starts_with(&canonical)) {
             return Err(format!(
                 "{name} is or holds the owner's home, which no command gets whole; give the \
                  folder of one project inside it"
@@ -784,23 +864,26 @@ impl Refused {
         if let Some(place) = self.never.iter().find(overlaps) {
             return Err(format!(
                 "{name} is, holds or is inside {}, which no command may reach (Fronde's data and \
-                 configuration, secrets, the folders that XDG_CONFIG_HOME, XDG_DATA_HOME, \
-                 XDG_STATE_HOME and CARGO_HOME name, and the kernel's file systems); do not retry \
-                 it, and ask the owner to move the files you need elsewhere",
+                 configuration, secrets, what variables such as XDG_CONFIG_HOME, GNUPGHOME or \
+                 KUBECONFIG name, and the kernel's file systems); do not retry it, and ask the \
+                 owner to move the files you need elsewhere",
                 place.display()
             ));
         }
-        if let Some(home) = &self.home {
-            if let Ok(inside) = canonical.strip_prefix(home)
-                && inside.iter().any(hidden_name)
-            {
-                return Err(format!(
-                    "{name} is or is inside a hidden folder of the owner's home, where programs \
-                     keep tokens and credentials, so no command may reach it; do not retry it, \
-                     and ask the owner to move the files you need elsewhere"
-                ));
-            }
-            // Read at each call: a program can add a store while the node runs.
+        let hidden = |home: &PathBuf| {
+            canonical
+                .strip_prefix(home)
+                .is_ok_and(|inside| inside.iter().any(hidden_name))
+        };
+        if self.homes.iter().any(hidden) {
+            return Err(format!(
+                "{name} is or is inside a hidden folder of the owner's home, where programs keep \
+                 tokens and credentials, so no command may reach it; do not retry it, and ask the \
+                 owner to move the files you need elsewhere"
+            ));
+        }
+        // Read at each call: a program can add a store while the node runs.
+        for home in &self.homes {
             match linked_store(home, &canonical) {
                 Ok(None) => {}
                 Ok(Some((link, target))) => {
@@ -814,8 +897,9 @@ impl Refused {
                 }
                 Err(error) => {
                     return Err(format!(
-                        "cannot check the hidden folders of the owner's home: {error}; ask the \
-                         owner to make them readable"
+                        "cannot check the hidden folders of the owner's home {}: {error}; ask the \
+                         owner to make them readable",
+                        home.display()
                     ));
                 }
             }
@@ -1905,9 +1989,9 @@ mod tests {
         std::fs::write(&secret, "").unwrap();
         let refused = Refused::new(
             &[data.clone(), config.clone(), secret.clone()],
-            Some(&home),
+            std::slice::from_ref(&home),
             &[home.join("tools/bin"), PathBuf::from("/usr")],
-            |_| None,
+            |_| Vec::new(),
         );
         let project = home.join("project").canonicalize().unwrap();
         assert_eq!(refused.folder(&project, true), Ok(project.clone()));
@@ -1992,6 +2076,17 @@ mod tests {
             "moved/data",
             "moved/state",
             "moved/cargo/registry",
+            "moved/gnupg",
+            "moved/codex",
+            "moved/claude",
+            "moved/docker",
+            "moved/gh",
+            "kube/one",
+            "kube/two",
+            "aws/config",
+            "aws/credentials",
+            "node",
+            "agent",
             "later",
             "relative",
         ] {
@@ -2005,16 +2100,32 @@ mod tests {
         link(".aws", "dotfiles/aws");
         link(".config/op", "dotfiles/op");
         link(".zshrc", "dotfiles/shell/zshrc");
-        let refused = Refused::new(&[], Some(&home), &[], |name| {
-            let folder = match name {
-                "XDG_CONFIG_HOME" => "moved/config",
-                "XDG_DATA_HOME" => "moved/data",
-                "XDG_STATE_HOME" => "moved/state",
-                "CARGO_HOME" => "moved/cargo",
-                _ => return None,
-            };
-            Some(home.join(folder).into_os_string())
-        });
+        let at = |folder: &str| home.join(folder).into_os_string();
+        let variable = |name: &str| match name {
+            "XDG_CONFIG_HOME" => vec![at("moved/config")],
+            "XDG_DATA_HOME" => vec![at("moved/data")],
+            "XDG_STATE_HOME" => vec![at("moved/state")],
+            // The node's value and `[agent] env`'s.
+            "CARGO_HOME" => vec![at("node"), at("moved/cargo")],
+            "GNUPGHOME" => vec![at("moved/gnupg")],
+            "CODEX_HOME" => vec![at("moved/codex")],
+            "CLAUDE_CONFIG_DIR" => vec![at("moved/claude")],
+            "DOCKER_CONFIG" => vec![at("moved/docker")],
+            "GH_CONFIG_DIR" => vec![at("moved/gh")],
+            // A list of files, one of them in the home itself.
+            "KUBECONFIG" => vec![
+                std::env::join_paths([
+                    home.join("kube/one/config"),
+                    home.join("kube/two/config"),
+                    home.join("kubeconfig"),
+                ])
+                .unwrap(),
+            ],
+            "AWS_CONFIG_FILE" => vec![at("aws/config/file")],
+            "AWS_SHARED_CREDENTIALS_FILE" => vec![at("aws/credentials/file")],
+            _ => Vec::new(),
+        };
+        let refused = Refused::new(&[], std::slice::from_ref(&home), &[], variable);
         for folder in [
             ".claude",
             ".codex",
@@ -2035,11 +2146,24 @@ mod tests {
             "moved/data",
             "moved/state",
             "moved/cargo/registry",
+            "moved/gnupg",
+            "moved/codex",
+            "moved/claude",
+            "moved/docker",
+            "moved/gh",
+            "node",
+            "kube",
+            "kube/one",
+            "kube/two",
+            "aws",
+            "aws/config",
+            "aws/credentials",
         ] {
             let error = refused.folder(&home.join(folder), false).unwrap_err();
             assert!(error.contains("no command"), "{folder}: {error}");
         }
-        for folder in ["work", "work/project", "later", "relative"] {
+        // `kubeconfig` lies in the home, which refuses no other folder of it.
+        for folder in ["work", "work/project", "agent", "later", "relative"] {
             refused.folder(&home.join(folder), true).unwrap();
         }
         // A store made while the node runs.
@@ -2047,8 +2171,61 @@ mod tests {
         let error = refused.folder(&home.join("later"), false).unwrap_err();
         assert!(error.contains(".later links to"), "{error}");
         // A relative variable names no folder.
-        let refused = Refused::new(&[], Some(&home), &[], |_| Some("relative".into()));
+        let refused = Refused::new(&[], std::slice::from_ref(&home), &[], |_| {
+            vec!["relative".into()]
+        });
         refused.folder(&home.join("relative"), true).unwrap();
+    }
+
+    /// With `$HOME` elsewhere, as a service manager or `sudo` can set it, the account's home is
+    /// still the owner's.
+    #[cfg(unix)]
+    #[test]
+    fn a_command_gets_no_store_of_either_home() {
+        let root = tempfile::tempdir().unwrap();
+        let service = root.path().join("service");
+        let account = root.path().join("account");
+        for dir in ["service/.ssh", "account/.ssh", "account/keys", "work"] {
+            std::fs::create_dir_all(root.path().join(dir)).unwrap();
+        }
+        std::os::unix::fs::symlink(account.join("keys"), account.join(".aws")).unwrap();
+        let homes = homes_of(
+            Some(service.clone().into_os_string()),
+            Some(account.clone()),
+        );
+        assert_eq!(homes, [service.clone(), account.clone()]);
+        let refused = Refused::new(&[], &homes, &[], |_| Vec::new());
+        for (folder, why) in [
+            (service.join(".ssh"), "hidden folder"),
+            (account.join(".ssh"), "hidden folder"),
+            (account.join("keys"), "links to"),
+            (service, "holds the owner's home"),
+            (account.clone(), "holds the owner's home"),
+        ] {
+            let error = refused.folder(&folder, false).unwrap_err();
+            assert!(error.contains(why), "{}: {error}", folder.display());
+        }
+        refused.folder(&root.path().join("work"), true).unwrap();
+
+        assert_eq!(
+            homes_of(
+                Some(account.clone().into_os_string()),
+                Some(account.clone())
+            ),
+            [account]
+        );
+        // No home is known: nothing runs.
+        for homes in [
+            homes_of(None, None),
+            homes_of(Some("".into()), Some("relative".into())),
+        ] {
+            assert!(homes.is_empty(), "{homes:?}");
+            let refused = Refused::new(&[], &homes, &[], |_| Vec::new());
+            let error = refused
+                .folder(&root.path().join("work"), false)
+                .unwrap_err();
+            assert!(error.contains("set HOME"), "{error}");
+        }
     }
 
     fn tree() -> (tempfile::TempDir, PathBuf, PathBuf) {
@@ -2076,7 +2253,7 @@ mod tests {
             extra,
             write,
             protected,
-            home: None,
+            homes: &[],
         }
     }
 
@@ -2161,7 +2338,11 @@ mod tests {
         let write = vec![data.join("agent"), data.join("home")];
         let path = std::env::join_paths([root.path(), &home, &bin]).unwrap();
         let mut request = request(&[], Some(&path), &[], &write, &[]);
-        request.home = Some(&home);
+        // `$HOME` names another folder than the account's home: neither is granted whole.
+        let service = root.path().join("service");
+        std::fs::create_dir(&service).unwrap();
+        let homes = [service, home.clone()];
+        request.homes = &homes;
         let granted = grants(&request).unwrap();
         // Neither the home nor what holds it, through PATH.
         assert!(!granted.read.contains(&home.canonicalize().unwrap()));

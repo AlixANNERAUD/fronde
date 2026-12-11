@@ -313,7 +313,7 @@ mod linux {
                 extra: &[],
                 write: &[home.to_path_buf()],
                 protected,
-                home: std::env::home_dir().as_deref(),
+                homes: &fronde_agent::confine::owner_homes(),
             })?;
             for warning in grants.skipped {
                 tracing::warn!("{}: {warning}", cfg.name);

@@ -906,9 +906,9 @@ or contains one of these: `[agent] read` naming the data directory is an error, 
 under `/etc` is an error, and a `PATH` entry that holds the data directory is left out with a
 warning.
 
-Your home is guarded the same way for the `PATH` and the adapter's install: a `PATH` entry that
-equals or holds your home is left out with a warning, and an adapter installed in a directory
-that holds it is an error. A directory inside your home can still be granted: an entry of the
+Your home (`$HOME`, and the home of your account in the password database) is guarded the same
+way for the `PATH` and the adapter's install: a `PATH` entry that equals or holds your home is
+left out with a warning, and an adapter installed in a directory that holds it is an error. A directory inside your home can still be granted: an entry of the
 `PATH` such as `~/.local/bin`, the adapter's `node_modules` in a checkout, or `[agent] read`.
 Fronde then logs a warning at every start that names it, since the agent can read everything in
 it: keep secrets out of those directories.
@@ -1015,9 +1015,14 @@ An agent cannot widen its own sandbox: Landlock only adds limits. To work elsewh
 Fronde to start a program in a folder (`exec_in_folder`, or `fronde exec`; see
 [Let the agent work in another folder](../how-to/let-the-agent-work-in-another-folder.md)).
 Fronde starts it, not the agent, through the same `fronde __confine` helper, as a new process
-with new Landlock rules. This needs Landlock ABI 6 (Linux 6.12) or later. On an older kernel,
-Fronde runs no command and says so: without ABI 6, the program could signal Fronde and reach
-abstract Unix sockets. The program may:
+with new Landlock rules.
+
+This needs Landlock ABI 6 (Linux 6.12) or later. It is a rule of this path: a command that you
+approved must not signal Fronde or reach abstract Unix sockets. On an older kernel, Fronde still
+starts the agent, which can then signal it (see
+[What the kernel enforces](#what-the-kernel-enforces)), but it runs no command and says so.
+
+The program may:
 
 - read and run the system's directories, the `PATH` entries, the adapters' installs and the
   `fronde` program, as the agent may;
@@ -1058,8 +1063,17 @@ table of `fronde.db`). An approval names a folder, with or without write access,
 program that runs there. Fronde judges the folder after it resolves every symbolic link, and
 refuses the folders that the
 [how-to guide](../how-to/let-the-agent-work-in-another-folder.md#folders-that-fronde-refuses)
-lists. The helper opens the approved folder, the working folder and the temporary directory
-without following any symbolic link: a path that changed after the check stops the command.
+lists. Its rules for your home apply to `$HOME` and to the home of your account in the password
+database. When Fronde knows neither, it refuses every folder. The helper opens the approved
+folder, the working folder and the temporary directory without following any symbolic link: a
+path that changed after the check stops the command.
+
+These rules do not find every link to a credential. Fronde follows the links of the hidden
+entries of your home and of the XDG base directories, not deeper ones: with
+`~/.config/gh/hosts.yml` linked to `~/work/secrets/gh.yml`, you can still approve
+`~/work/secrets`. It does not find hard links either: Landlock checks the path that a program
+uses to open a file, so a hard link to a credential inside an approved folder is readable. Approve
+a folder only if you know what it holds.
 
 Only a turn that your message started may ask, and no sub-agent may. The command ends with that
 turn, on **Stop**, on its timeout, or when the call is cancelled: Fronde kills its process group

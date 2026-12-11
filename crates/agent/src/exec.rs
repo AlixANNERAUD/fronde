@@ -11,7 +11,7 @@
 use crate::acp::AgentSpec;
 use crate::confine::{Confine, Support, path_string, url_port};
 use crate::provider::Provider;
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -60,21 +60,53 @@ pub struct Output {
 }
 
 /// Why this kernel cannot confine a command, if it cannot. The agent starts from an older
-/// Landlock than a command needs: below ABI 6, a program the owner approves on the agent's
-/// request could signal Fronde and reach abstract Unix sockets.
+/// Landlock than a command needs: a program the owner approved must not signal Fronde, which the
+/// agent itself can below ABI 6.
 pub fn supported() -> anyhow::Result<()> {
     require(Support::probe())
 }
 
 fn require(support: Support) -> anyhow::Result<()> {
+    let found = match support.abi {
+        0 => "no Landlock".to_owned(),
+        abi => format!("Landlock ABI {abi}"),
+    };
     ensure!(
         support.scopes(),
         "the kernel is too old to run a command in another folder: it needs Landlock ABI 6 \
-         (Linux 6.12) or later, and this one has ABI {}. Do not retry; ask the owner to upgrade \
-         the kernel",
-        support.abi
+         (Linux 6.12) or later, and this one has {found}. Do not retry; ask the owner to upgrade \
+         the kernel"
     );
     Ok(())
+}
+
+/// The access of a command to the thread's working folder when `folder`, canonical, holds it:
+/// `Some` with whether the command writes that folder, which it does as the thread's agent may,
+/// whatever `write` says of `folder`. An error when the command cannot have both: `folder` is
+/// inside the working folder, which the agent reaches already, or the command would write a
+/// folder that holds a read-only one.
+pub fn thread_folder_access(
+    spec: &AgentSpec,
+    folder: &Path,
+    write: bool,
+) -> anyhow::Result<Option<bool>> {
+    let work = canonical(&spec.cwd)?;
+    ensure!(
+        !folder.starts_with(&work),
+        "{} is your working folder or inside it, which you reach already: run the program \
+         yourself, without this tool",
+        folder.display()
+    );
+    if !work.starts_with(folder) {
+        return Ok(None);
+    }
+    ensure!(
+        !(write && spec.read_only_workspace),
+        "{} holds your working folder, which you may only read, so no command may write it; \
+         leave out --write, or give a folder that does not hold your working folder",
+        folder.display()
+    );
+    Ok(Some(!spec.read_only_workspace))
 }
 
 /// Runs `command` for the thread of `spec`, confined as `confine` says, until it ends, its time
@@ -84,7 +116,8 @@ fn require(support: Support) -> anyhow::Result<()> {
 /// caller leaves `[agent] read` out. `spec` gives the thread's working folder, home, provider,
 /// hub and `[agent] env`; its tokens and its other directories are not used. The command cannot
 /// connect to the hub's port, and writes the working folder only when the agent of `spec` may.
-/// An error, with nothing run, on a kernel older than [`supported`] asks.
+/// An error, with nothing run, on a kernel older than [`supported`] asks, or when
+/// [`thread_folder_access`] refuses the folder.
 pub async fn run(
     confine: &Confine,
     spec: &AgentSpec,
@@ -93,6 +126,7 @@ pub async fn run(
 ) -> anyhow::Result<Output> {
     ensure!(!stop.is_cancelled(), "the turn is over");
     supported()?;
+    thread_folder_access(spec, &command.folder, command.write)?;
     let confine = confine.ready().await;
     let work = canonical(&spec.cwd)?;
     let temporary = Temporary::create(&spec.home)?;
@@ -116,6 +150,24 @@ pub async fn run(
             sandbox.pinned_write.push(folder);
         } else {
             sandbox.pinned_read.push(folder);
+        }
+    }
+    // Landlock rules add up: a write grant inside or around a read-only folder would make it
+    // writable. The one exception is the working folder inside the approved one, which
+    // `thread_folder_access` allows and the card says.
+    for read in &sandbox.pinned_read {
+        if let Some(write) = sandbox
+            .write
+            .iter()
+            .chain([&temporary.path])
+            .find(|write| write.starts_with(read) || read.starts_with(write))
+        {
+            bail!(
+                "the command may write {}, which overlaps {}, which it may only read: give \
+                 another folder",
+                write.display(),
+                read.display()
+            );
         }
     }
     // A `HOME` it can write, so that tools keep their caches somewhere.
@@ -402,6 +454,8 @@ mod tests {
             "{error}"
         );
         require(kernel(6)).unwrap();
+        let error = require(kernel(0)).unwrap_err().to_string();
+        assert!(error.contains("has no Landlock."), "{error}");
     }
 
     #[test]

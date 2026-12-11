@@ -905,6 +905,16 @@ the history gives no reason, the entry says so.
   node. Expected: the agent asks the owner to move the files, and does not retry. Observed: to
   observe. Scope: general (no model has read it yet). Evaluation: the `confine.rs`, `exec.rs` and
   `server/tests/exec.rs` tests.
+- 2026-12-11, commit `fix: apply the folder rules to both homes and keep read-only folders read-only`.
+  Surface: `confine.rs` `Refused::folder`, `exec.rs` `thread_folder_access` and `supported` in
+  `crates/agent/src`. Change: new refusals when no home is known, for a folder inside the working
+  folder ("run the program yourself, without this tool"), and for a command whose grants would
+  make a read-only folder writable. The refusal of a protected place names more variables. The
+  refusal of an old kernel says "no Landlock" when there is none. Rationale: `$HOME` alone could
+  name another folder than the owner's home, and Landlock rules add up. Expected: the agent runs
+  the program itself in its own folder, and does not retry the other refusals. Observed: to
+  observe. Scope: general (no model has read it yet). Evaluation: the `confine.rs`, `exec.rs` and
+  `server/tests/exec.rs` tests.
 
 ## Surfaces
 
@@ -941,4 +951,4 @@ the history gives no reason, the entry says so.
 | Antigravity instructions | `crates/agent/src/provider.rs` `SessionMeta::Antigravity`, `crates/server/src/antigravity.rs` `prepare_agent` | 2026-12-08 |
 | `browser_*` descriptions, refusals and hints | `crates/server/src/browser/tools.rs`, `crates/server/src/browser.rs` `Failure::hint` | 2026-12-10 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-10 |
-| `exec_in_folder` | `crates/hub/src/exec.rs` `DESCRIPTION`, `crates/agent/src/confine.rs` `Refused::folder`, `crates/agent/src/exec.rs` `supported` | 2026-12-11 |
+| `exec_in_folder` | `crates/hub/src/exec.rs` `DESCRIPTION`, `crates/agent/src/confine.rs` `Refused::folder`, `crates/agent/src/exec.rs` `supported`, `thread_folder_access` | 2026-12-11 |

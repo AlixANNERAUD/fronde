@@ -43,7 +43,7 @@ use fronde_agent::assistant::{Connector, confined_connector};
 use fronde_agent::attachments::Attachments;
 use fronde_agent::confine::{
     CONNECT_PORTS, Confine, GrantRequest, Grants, KEEP_ENV, Policy, SYSTEM_READ, Sandbox, Support,
-    canonical_paths, grants, url_port, write_grant,
+    canonical_paths, grants, owner_homes, url_port, write_grant,
 };
 use fronde_agent::provider::Provider;
 use fronde_agent::redact::Held;
@@ -1031,7 +1031,7 @@ fn agent_grants(
     let system = SYSTEM_READ.map(PathBuf::from);
     let path = agent_variable(config, "PATH");
     let protected = protected_paths(config);
-    let home = std::env::home_dir();
+    let homes = owner_homes();
     // Each provider's program and what it is installed with: the grants of one request each,
     // merged.
     let mut granted = Grants::default();
@@ -1045,7 +1045,7 @@ fn agent_grants(
             extra: &extra,
             write: &[],
             protected: &protected,
-            home: home.as_deref(),
+            homes: &homes,
         })?;
         for (list, more) in [
             (&mut granted.read, one.read),
@@ -1645,13 +1645,9 @@ async fn start_with_stdio(
     };
     // Built before the hub takes the configuration.
     let runner = match (&commands, &chat) {
-        (Some(confine), Some((threads, ..))) => exec::folder_runner(
-            &config,
-            executable,
-            confine,
-            threads.clone(),
-            std::env::home_dir().as_deref(),
-        )?,
+        (Some(confine), Some((threads, ..))) => {
+            exec::folder_runner(&config, executable, confine, threads.clone())?
+        }
         _ => None,
     };
     let hub = Arc::new(

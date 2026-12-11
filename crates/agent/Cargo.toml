@@ -42,8 +42,9 @@ uuid.workspace = true
 # The `__confine` helper: the agent's sandbox and its priority.
 landlock.workspace = true
 libc = "0.2"
-# Only `close`, for the helper's inherited descriptors, which no safe API of the others does.
-nix = { version = "0.31", default-features = false }
+# `close`, for the helper's inherited descriptors, which no safe API of the others does, and the
+# owner's account in the password database.
+nix = { version = "0.31", default-features = false, features = ["user"] }
 seccompiler.workspace = true
 rustix = { version = "1", features = ["fs", "process"] }
 

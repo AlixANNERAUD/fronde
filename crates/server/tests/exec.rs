@@ -42,8 +42,9 @@ const MARKER: &str = "marker-of-the-agents-environment";
 
 type Client = RunningService<rmcp::RoleClient, ClientConfig>;
 
-/// Whether this kernel can confine a command (Landlock ABI 6 or later). When it cannot, the tests have nothing to check;
-/// with `FRONDE_REQUIRE_LANDLOCK=1` (CI on a kernel that has it), that is a failure.
+/// Whether this kernel can confine a command (Landlock ABI 6 or later). When it cannot, the
+/// tests have nothing to check; with `FRONDE_REQUIRE_LANDLOCK=1` (CI on a kernel that has it),
+/// that is a failure.
 fn landlock() -> bool {
     let support = Support::probe();
     let ready = support.ready() && support.scopes();
@@ -76,6 +77,12 @@ struct Bench {
 
 impl Bench {
     async fn new() -> Self {
+        Self::with_workspace(None).await
+    }
+
+    /// With the main thread's working folder at `workspace` under the root, outside the data
+    /// directory, rather than in it.
+    async fn with_workspace(workspace: Option<&str>) -> Self {
         let root = tempfile::tempdir().unwrap();
         for directory in [
             "config",
@@ -84,6 +91,7 @@ impl Bench {
             "outside",
             "owner/.claude",
             "owner/.config/gh",
+            "keys",
         ] {
             std::fs::create_dir_all(root.path().join(directory)).unwrap();
         }
@@ -108,11 +116,12 @@ backend = "file"
 master_key = {{ file = "{}" }}
 [agent]
 read = ["{}"]
-env = {{ EXEC_TEST_VARIABLE = "from the configuration" }}
+env = {{ EXEC_TEST_VARIABLE = "from the configuration", GNUPGHOME = "{}" }}
 "#,
                 data.display(),
                 root.path().join("config/master.key").display(),
                 root.path().join("readable").display(),
+                root.path().join("keys").display(),
             ),
         )
         .unwrap();
@@ -143,7 +152,11 @@ env = {{ EXEC_TEST_VARIABLE = "from the configuration" }}
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let main = thread_dirs(&data, ThreadId::MAIN);
+        let mut main = thread_dirs(&data, ThreadId::MAIN);
+        if let Some(workspace) = workspace {
+            main.work = root.path().join(workspace);
+            std::fs::create_dir_all(&main.work).unwrap();
+        }
         let spec = AgentSpec {
             thread: ThreadId::MAIN,
             provider: &fronde_agent::provider::Provider::CLAUDE,
@@ -170,7 +183,7 @@ env = {{ EXEC_TEST_VARIABLE = "from the configuration" }}
         // A home of the test's own: what Fronde refuses depends on what the home holds.
         let owner = root.path().join("owner");
         let runner =
-            fronde::exec::folder_runner(&config, helper, &confine, threads.clone(), Some(&owner))
+            fronde::exec::folder_runner_for(&config, helper, &confine, threads.clone(), &[owner])
                 .unwrap()
                 .expect("the agent is confined");
         let control: Arc<dyn ThreadControl> = Arc::new(ThreadBridge(threads.clone()));
@@ -632,7 +645,7 @@ async fn a_refused_folder_shows_no_card() {
     std::os::unix::fs::symlink(&bench.data, &link).unwrap();
     for (folder, why) in [
         (bench.data.clone(), "no command may reach"),
-        (bench.work(), "no command may reach"),
+        (bench.work(), "run the program yourself"),
         (bench.path("config"), "no command may reach"),
         (link, "no command may reach"),
         // It holds the data and the configuration.
@@ -641,6 +654,8 @@ async fn a_refused_folder_shows_no_card() {
         (PathBuf::from("/proc"), "no command may reach"),
         (bench.path("owner/.claude"), "hidden folder"),
         (bench.path("owner/.config/gh"), "hidden folder"),
+        // `[agent] env` names it.
+        (bench.path("keys"), "no command may reach"),
         (bench.path("absent"), "cannot find"),
         (PathBuf::from("project"), "absolute"),
     ] {
@@ -660,11 +675,13 @@ async fn a_command_writes_no_read_only_workspace() {
     if !landlock() {
         return;
     }
-    let bench = Bench::new().await;
+    let bench = Bench::with_workspace(Some("parent/work")).await;
     let project = bench.path("project");
-    let work = bench.work();
+    let parent = bench.path("parent");
+    let work = parent.join("work");
+    std::fs::create_dir(work.join("inside")).unwrap();
     std::fs::write(work.join("read"), "workspace\n").unwrap();
-    for (read_only_workspace, written) in [(true, false), (false, true)] {
+    let run = async |read_only_workspace: bool, folder: &Path, write: bool| {
         let mut spec = bench.spec.clone();
         spec.read_only_workspace = read_only_workspace;
         let command = fronde_agent::exec::Command {
@@ -673,16 +690,115 @@ async fn a_command_writes_no_read_only_workspace() {
                 "-c".into(),
                 format!("cd {} && cat read && echo > made", work.display()),
             ],
-            folder: project.clone(),
-            write: false,
+            folder: folder.to_path_buf(),
+            write,
             timeout: WAIT,
         };
-        let output =
-            fronde_agent::exec::run(&bench.confine, &spec, &command, CancellationToken::new())
-                .await
-                .unwrap();
+        fronde_agent::exec::run(&bench.confine, &spec, &command, CancellationToken::new()).await
+    };
+    // A folder beside the workspace, and one that holds it, read only.
+    for folder in [&project, &parent] {
+        let output = run(true, folder, false).await.unwrap();
         assert_eq!(output.stdout, "workspace\n", "{output:?}");
-        assert_eq!(work.join("made").exists(), written, "{output:?}");
+        assert!(!work.join("made").exists(), "{output:?}");
+    }
+    let main_home = bench.spec.home.canonicalize().unwrap();
+    for (read_only_workspace, folder, write, why) in [
+        // The write grant would reach the workspace.
+        (true, parent.clone(), true, "which you may only read"),
+        (true, work.clone(), false, "run the program yourself"),
+        (false, work.join("inside"), true, "run the program yourself"),
+        // The command's temporary directory would be writable in a read-only folder.
+        (false, main_home, false, "which overlaps"),
+    ] {
+        let error = run(read_only_workspace, &folder, write).await.unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.contains(why), "{}: {error}", folder.display());
+    }
+    assert!(!work.join("made").exists());
+    let output = run(false, &project, false).await.unwrap();
+    assert_eq!(output.stdout, "workspace\n", "{output:?}");
+    assert!(work.join("made").exists(), "{output:?}");
+}
+
+/// A folder that holds the thread's working folder: the card says that this one keeps its access.
+#[tokio::test]
+async fn the_card_of_a_parent_folder_names_the_working_folders_access() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::with_workspace(Some("parent/work")).await;
+    let client = bench.turn().await;
+    let parent = bench.path("parent");
+    let script = "echo > work/made && echo kept; echo > made || echo refused";
+    let result = bench
+        .run(&client, &parent, script, false, Some("once"))
+        .await;
+    assert_eq!(stdout(&result), "kept\nrefused\n", "{result}");
+    let (_, card) = bench.card(0).await;
+    let Card::Permission { body, .. } = card else {
+        panic!("{card:?}");
+    };
+    let body = body.unwrap();
+    for shown in [
+        "Accès : lecture seule",
+        "Le dossier de la conversation garde son accès : lecture et écriture",
+    ] {
+        assert!(body.lines().any(|line| line == shown), "{shown}: {body}");
+    }
+    bench.gate.notify_waiters();
+}
+
+/// The wiring of the node: its runner takes both homes, from the environment and from the
+/// password database. In a process of its own, whose `HOME` is not the account's.
+#[tokio::test]
+async fn the_node_takes_both_homes_of_the_owner() {
+    const CHILD: &str = "FRONDE_TEST_OTHER_HOME";
+    if !landlock() {
+        return;
+    }
+    if std::env::var_os(CHILD).is_none() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join(".claude")).unwrap();
+        let output = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "the_node_takes_both_homes_of_the_owner"])
+            .env("HOME", home.path())
+            .env(CHILD, "1")
+            .kill_on_drop(true)
+            .output();
+        let output = timeout(WAIT, output).await.unwrap().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && text.contains("1 passed"),
+            "{text}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let homes = fronde_agent::confine::owner_homes();
+    let [first, account] = &homes[..] else {
+        panic!("not two homes: {homes:?}");
+    };
+    assert_eq!(first, &home);
+    let bench = Bench::new().await;
+    let config = fronde_hub::config::load(&bench.path("config/fronde.toml")).unwrap();
+    let helper = Path::new(env!("CARGO_BIN_EXE_fronde"));
+    let runner =
+        fronde::exec::folder_runner(&config, helper, &bench.confine, bench.threads.clone())
+            .unwrap()
+            .expect("the agent is confined");
+    // Refused before anything in either home is listed.
+    for (folder, why) in [
+        (home.join(".claude"), "hidden folder"),
+        (home.clone(), "holds the owner's home"),
+        (account.clone(), "holds the owner's home"),
+    ] {
+        let error = runner
+            .folder(ThreadId::MAIN, &folder, false)
+            .await
+            .unwrap_err();
+        assert!(error.contains(why), "{}: {error}", folder.display());
     }
 }
 

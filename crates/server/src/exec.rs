@@ -3,10 +3,12 @@
 
 use anyhow::Context as _;
 use async_trait::async_trait;
-use fronde_agent::confine::{Confine, Refused};
+use fronde_agent::acp::AgentSpec;
+use fronde_agent::confine::{Confine, Refused, owner_homes};
 use fronde_agent::threads::{ThreadId, Threads};
 use fronde_hub::config::Config;
-use fronde_hub::exec::{Command, End, Output, Runner};
+use fronde_hub::exec::{Command, End, Folder, Output, Runner};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -20,14 +22,23 @@ struct FolderRunner {
 
 /// What runs `exec_in_folder`'s commands, with `confine`, the agent's confinement through
 /// `helper`. `None` when the agent runs unconfined (`[agent] sandbox = false`, or not Linux):
-/// there is then no folder it cannot reach, and nothing to confine a command with. `home` is the
-/// owner's.
+/// there is then no folder it cannot reach, and nothing to confine a command with.
 pub fn folder_runner(
     config: &Config,
     helper: &Path,
     confine: &Confine,
     threads: Arc<Threads>,
-    home: Option<&Path>,
+) -> anyhow::Result<Option<Arc<dyn Runner>>> {
+    folder_runner_for(config, helper, confine, threads, &owner_homes())
+}
+
+/// [`folder_runner`] for the owner whose homes are `homes`, so that a test uses its own.
+pub fn folder_runner_for(
+    config: &Config,
+    helper: &Path,
+    confine: &Confine,
+    threads: Arc<Threads>,
+    homes: &[PathBuf],
 ) -> anyhow::Result<Option<Arc<dyn Runner>>> {
     if confine.policy.sandbox.is_none() {
         return Ok(None);
@@ -35,9 +46,15 @@ pub fn folder_runner(
     let sandbox = crate::agent_grants(config, helper, &[])?.0;
     let refused = Refused::new(
         &crate::protected_paths(config),
-        home,
+        homes,
         &sandbox.read,
-        |name| std::env::var_os(name),
+        // The command gets both.
+        |name| {
+            std::env::var_os(name)
+                .into_iter()
+                .chain(config.agent.env.get(name).map(OsString::from))
+                .collect()
+        },
     );
     let mut confine = confine.clone();
     confine.policy.sandbox = Some(sandbox);
@@ -48,12 +65,37 @@ pub fn folder_runner(
     })))
 }
 
+impl FolderRunner {
+    async fn spec(&self, thread: ThreadId) -> anyhow::Result<AgentSpec> {
+        self.threads
+            .spec_of(thread)
+            .await?
+            .context("the thread's provider is not configured")
+    }
+}
+
 #[async_trait]
 impl Runner for FolderRunner {
-    fn folder(&self, folder: &Path, write: bool) -> Result<PathBuf, String> {
+    async fn folder(&self, thread: ThreadId, folder: &Path, write: bool) -> Result<Folder, String> {
         // Before the card: the owner approves nothing that cannot run.
         fronde_agent::exec::supported().map_err(|error| error.to_string())?;
-        self.refused.folder(folder, write)
+        let spec = self
+            .spec(thread)
+            .await
+            .map_err(|error| format!("{error:#}"))?;
+        let resolved = folder.canonicalize();
+        // First: a folder inside the working one is also inside the data directory, and this
+        // refusal says what to do instead.
+        let thread_folder = fronde_agent::exec::thread_folder_access(
+            &spec,
+            resolved.as_deref().unwrap_or(folder),
+            write,
+        )
+        .map_err(|error| format!("{error:#}"))?;
+        Ok(Folder {
+            path: self.refused.folder(folder, write)?,
+            thread_folder,
+        })
     }
 
     async fn thread_title(&self, thread: ThreadId) -> Option<String> {
@@ -76,11 +118,7 @@ impl Runner for FolderRunner {
         command: &Command,
         stop: CancellationToken,
     ) -> anyhow::Result<Output> {
-        let spec = self
-            .threads
-            .spec_of(thread)
-            .await?
-            .context("the thread's provider is not configured")?;
+        let spec = self.spec(thread).await?;
         let command = fronde_agent::exec::Command {
             program: command.program.clone(),
             args: command.args.clone(),

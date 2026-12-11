@@ -70,12 +70,22 @@ pub struct Output {
     pub end: End,
 }
 
+/// A folder a command may run in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Folder {
+    /// Canonical.
+    pub path: PathBuf,
+    /// When it holds the thread's working folder, whether the command writes that one: it keeps
+    /// the thread's access, whatever the command asks of `path`.
+    pub thread_folder: Option<bool>,
+}
+
 /// What the server does for `exec_in_folder`.
 #[async_trait]
 pub trait Runner: Send + Sync {
-    /// `folder` canonical, when a command may run in it, with write access when `write`; else
+    /// `folder`, when a command of `thread` may run in it, with write access when `write`; else
     /// why not and what to do.
-    fn folder(&self, folder: &Path, write: bool) -> Result<PathBuf, String>;
+    async fn folder(&self, thread: ThreadId, folder: &Path, write: bool) -> Result<Folder, String>;
 
     /// The title of `thread`, for its card.
     async fn thread_title(&self, thread: ThreadId) -> Option<String>;
@@ -160,13 +170,22 @@ impl Exec {
         let ended = self.owner_turn(thread, context).await?;
         let folder = self
             .runner
-            .folder(&command.folder, command.write)
+            .folder(thread, &command.folder, command.write)
+            .await
             .map_err(ToolOutput::error)?;
-        let command = Command { folder, ..command };
+        let command = Command {
+            folder: folder.path.clone(),
+            ..command
+        };
         if !self.approved(thread, &command).await? {
-            self.ask(thread, context, &command).await?;
+            self.ask(thread, context, &command, folder.thread_folder)
+                .await?;
             // The owner may have answered long after: the folder is judged again.
-            if self.runner.folder(&command.folder, command.write).as_ref() != Ok(&command.folder) {
+            let again = self
+                .runner
+                .folder(thread, &command.folder, command.write)
+                .await;
+            if again != Ok(folder) {
                 return Err(ToolOutput::error(
                     "the folder changed while the owner decided, so the command did not run; ask again",
                 ));
@@ -227,9 +246,10 @@ impl Exec {
         thread: ThreadId,
         context: &CallContext,
         command: &Command,
+        thread_folder: Option<bool>,
     ) -> Result<(), ToolOutput> {
         let title = self.runner.thread_title(thread).await.unwrap_or_default();
-        let card = card(thread, &title, command)?;
+        let card = card(thread, &title, command, thread_folder)?;
         let ask = Ask {
             topic: context.topic.clone(),
             turn: context.turn,
@@ -338,16 +358,34 @@ fn check(args: &ExecArgs) -> Result<Command, ToolOutput> {
     })
 }
 
-/// The permission card of `command`: the thread, the folder, the access and the whole command,
-/// never cut.
-fn card(thread: ThreadId, title: &str, command: &Command) -> Result<Card, ToolOutput> {
+/// The permission card of `command`: the thread, the access, the folder and the whole command,
+/// never cut. `thread_folder` is [`Folder::thread_folder`].
+fn card(
+    thread: ThreadId,
+    title: &str,
+    command: &Command,
+    thread_folder: Option<bool>,
+) -> Result<Card, ToolOutput> {
     let title = line(title, 80, &mut Notes::default());
-    let access = if command.write {
-        "lecture et écriture"
-    } else {
-        "lecture seule"
+    let access = |write| {
+        if write {
+            "lecture et écriture"
+        } else {
+            "lecture seule"
+        }
     };
-    let mut body = vec![format!("Conversation : {title} (n° {thread})")];
+    // The access comes before the folder: a long path must not push it out of the lines that a
+    // folded card shows.
+    let mut body = vec![
+        format!("Conversation : {title} (n° {thread})"),
+        format!("Accès : {}", access(command.write)),
+    ];
+    if let Some(write) = thread_folder {
+        body.push(format!(
+            "Le dossier de la conversation garde son accès : {}",
+            access(write)
+        ));
+    }
     let folder = utf8(&command.folder)?;
     let readable = shown(folder);
     body.extend(wrapped(&format!("Dossier : {readable}")));
@@ -359,13 +397,13 @@ fn card(thread: ThreadId, title: &str, command: &Command) -> Result<Card, ToolOu
             ascii(&readable)
         )));
     }
-    body.push(format!("Accès : {access}"));
     body.push("Commande :".into());
     let arguments: Vec<String> = std::iter::once(&command.program)
         .chain(&command.args)
         .map(|argument| shown(argument))
         .collect();
-    let together = arguments.join(" ");
+    // `$ `, so that a program's name and its arguments cannot pass for a line of the card.
+    let together = format!("{PROMPT}{}", arguments.join(" "));
     if together.chars().count() <= MAX_PERMISSION_LINE {
         body.push(together);
     } else {
@@ -451,7 +489,6 @@ fn ascii(text: &str) -> String {
         .collect()
 }
 
-/// `text` in lines a card takes.
 /// `text` cut into lines that a card accepts. Each line after the first starts with
 /// [`CONTINUED`], so that a long path or argument cannot start a line that looks like one of the
 /// card's own, such as `Accès : …`.
@@ -470,6 +507,9 @@ fn wrapped(text: &str) -> Vec<String> {
 
 /// The start of a line that continues the line above it.
 const CONTINUED: &str = "↳ ";
+
+/// The start of the line of a command that fits on one.
+const PROMPT: &str = "$ ";
 
 /// The start of each argument's line when the command does not fit on one line.
 const ARGUMENT: &str = "• ";
@@ -526,7 +566,7 @@ mod tests {
     }
 
     fn body(command: &Command) -> String {
-        match card(ThreadId::MAIN, "Fronde", command) {
+        match card(ThreadId::MAIN, "Fronde", command, None) {
             Ok(Card::Permission { body, .. }) => body.unwrap(),
             other => panic!("{other:?}"),
         }
@@ -538,7 +578,7 @@ mod tests {
         assert!(text.contains("Conversation : Fronde (n° 1)"), "{text}");
         assert!(text.contains("Dossier : /home/alix/project"), "{text}");
         assert!(text.contains("Accès : lecture seule"), "{text}");
-        assert!(text.contains("git log --grep 'a b'"), "{text}");
+        assert!(text.contains("\n$ git log --grep 'a b'\n"), "{text}");
         let text = body(&command("sh", &["-c", "echo a\nrm b\u{202e}"], true));
         assert!(text.contains("Accès : lecture et écriture"), "{text}");
         assert!(text.contains(r#"sh -c "echo a\nrm b\u{202e}""#), "{text}");
@@ -546,6 +586,48 @@ mod tests {
         let long = "Z".repeat(700);
         let text = body(&command("echo", &[&long], false));
         assert_eq!(text.matches('Z').count(), 700, "{text}");
+    }
+
+    /// A program and its arguments make no line that looks like one of the card's own.
+    #[test]
+    fn the_card_has_each_of_its_labels_once() {
+        for program in ["Dossier", "Conversation", "Accès"] {
+            let long = "a".repeat(MAX_PERMISSION_LINE);
+            for args in [
+                vec![":", "/home/alix"],
+                vec![":", "/home/alix", long.as_str()],
+            ] {
+                let text = body(&command(program, &args, false));
+                for label in ["Conversation", "Dossier", "Accès"] {
+                    let lines = text.lines().filter(|line| line.starts_with(label)).count();
+                    assert_eq!(lines, 1, "{program} {label}: {text}");
+                }
+            }
+        }
+    }
+
+    /// The access shows on a folded card, and the thread's folder keeps its own.
+    #[test]
+    fn the_card_gives_the_access_before_the_folder() {
+        let mut long = command("ls", &[], false);
+        long.folder = format!("/home/alix/{}", "a/".repeat(1000)).into();
+        let text = body(&long);
+        assert_eq!(text.lines().nth(1), Some("Accès : lecture seule"), "{text}");
+        assert!(!text.contains("garde son accès"), "{text}");
+        let Ok(Card::Permission { body, .. }) = card(
+            ThreadId::MAIN,
+            "Fronde",
+            &command("ls", &[], false),
+            Some(true),
+        ) else {
+            panic!("no card");
+        };
+        let body = body.unwrap();
+        assert_eq!(
+            body.lines().nth(2),
+            Some("Le dossier de la conversation garde son accès : lecture et écriture"),
+            "{body}"
+        );
     }
 
     /// A long folder or argument continues on marked lines, which cannot pass for the card's own.
@@ -634,7 +716,8 @@ mod tests {
     #[test]
     fn a_command_too_long_for_a_card_is_refused() {
         let long = "x".repeat(MAX_PERMISSION_BODY);
-        let refused = card(ThreadId::MAIN, "Fronde", &command("echo", &[&long], false));
+        let long = command("echo", &[&long], false);
+        let refused = card(ThreadId::MAIN, "Fronde", &long, None);
         let error = refused.unwrap_err().to_text();
         assert!(error.contains("script file"), "{error}");
     }

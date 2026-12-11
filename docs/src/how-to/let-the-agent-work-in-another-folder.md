@@ -25,8 +25,8 @@ Without `--write`, the program can only read the folder. See
 
 ## Answer the card
 
-The card names the conversation, the folder, the access (*lecture seule* or *lecture et
-écriture*), and the whole command. When the folder's path has characters outside ASCII, the card
+The card names the conversation, the access (*lecture seule* or *lecture et écriture*), the
+folder, and the whole command. When the folder's path has characters outside ASCII, the card
 also shows it with their code points, so that a look-alike letter of another script shows.
 
 | Button | Effect |
@@ -59,7 +59,10 @@ entries alone hold all of it.
 
 Fronde shows no card for these folders:
 
-- your home directory, `/`, and every folder that holds your home;
+- your home directory, `/`, and every folder that holds your home. Fronde takes as your home
+  both `$HOME` and the home of your account in the password database, which differ under a
+  service manager or `sudo`. When it knows neither, it refuses every folder: set `HOME`;
+- the conversation's working folder and every folder inside it, which the agent reaches already;
 - a folder that is, holds or is inside the data directory, the configuration's directory, a
   secret file, systemd's credentials, `/dev`, `/proc` or `/sys`;
 - a hidden folder of your home (a name that starts with `.`), and every folder inside one, such
@@ -69,13 +72,22 @@ Fronde shows no card for these folders:
   entry of your home, or is directly in `~/.config`, `~/.local`, `~/.local/share` or
   `~/.local/state`. With `~/.zshrc` linked to `~/dotfiles/zshrc`, Fronde refuses `~/dotfiles`.
   Fronde does not follow links that are deeper;
-- a folder that is, holds or is inside a folder that `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
-  `XDG_STATE_HOME` or `CARGO_HOME` names in Fronde's environment;
+- a folder that is, holds or is inside a folder that one of these variables names:
+  `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `CARGO_HOME`, `GNUPGHOME`, `CODEX_HOME`,
+  `CLAUDE_CONFIG_DIR`, `DOCKER_CONFIG` or `GH_CONFIG_DIR`;
+- a folder that holds a file that `KUBECONFIG`, `AWS_CONFIG_FILE` or
+  `AWS_SHARED_CREDENTIALS_FILE` names, and the folder of that file with every folder inside it.
+  When that folder holds your home, only the first rule applies. Fronde reads these variables from
+  its environment and from `[agent] env`, and ignores a relative path;
 - with `--write`, a folder that is, holds or is inside a place programs run from: a system
   directory, an entry of the `PATH`, the adapter's install or the `fronde` program.
 
-A symbolic link counts as the folder that it points to. Keep the configuration file in a
-directory of its own: Fronde refuses every folder inside the configuration's directory.
+A symbolic link counts as the folder that it points to. Fronde does not detect a hard link: a
+hard link to a credential file inside an approved folder is readable, because Landlock checks the
+path that a program uses to open a file.
+
+Keep the configuration file in a directory of its own: Fronde refuses every folder inside the
+configuration's directory.
 
 ## When the agent cannot ask
 
