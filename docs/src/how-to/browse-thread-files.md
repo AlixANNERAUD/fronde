@@ -44,6 +44,44 @@ download only. The viewer is read only. The download button in the header gives 
 A rendered Markdown file loads images only from the working folder. An image with a web address
 shows as a link, as in the chat. It draws [math](../reference/math.md), as the chat does.
 
+## Check a task’s pull request
+
+In developer mode, open the conversation of a [Git task](work-on-a-git-project.md).
+The project owner must have provided the GitHub repository as `--github owner/repo` when adding
+the project. Fronde uses that binding and the task branch, not a remote URL from the checkout.
+
+1. Select **Fichiers**, then **Pull requests**. Check the repository and branch. Opening the tab
+   reads the task from the node only.
+2. For a public repository, select **Consulter GitHub**. For a private repository, use
+   **Ouvrir sur GitHub** instead. That link opens GitHub’s own search in your browser, where you
+   can sign in. The panel does not use a GitHub account or accept a token.
+3. For one open pull request, the panel reads its checks and reviews. For several, select
+   **Détails de la PR** on the one you want. **Actualiser sur GitHub** repeats the lookup.
+
+The public lookup sends the repository and branch from your browser to `api.github.com` without
+cookies or credentials. It looks for open pull requests whose source and target are in the same
+repository. A local branch that has not been pushed has no pull request on GitHub. The panel
+never publishes a branch, creates a pull request, posts a review or merges code.
+
+Checks and commit statuses refer to the pull request’s head commit, not local changes. The review
+history marks reviews on a different commit. It is not a decision about whether you can merge.
+**Références** links up to ten distinct `#123` mentions in the title and description to the same
+repository. A mention need not be a linked or closing issue.
+
+The viewer reads one page per request (up to 100 entries) and refuses GitHub responses over 4 MiB.
+Unexpected states show as unknown. For a partial list, an unavailable check or a public API rate
+limit, open the pull request on GitHub.
+
+If you already use the [GitHub CLI](https://cli.github.com/manual/gh_pr), you can also check
+from your own terminal. Replace the repository and branch with those in the panel. Check the
+source repository and target branch before using the pull request number. Fronde does not run
+these commands or read your CLI credentials.
+
+```sh
+gh pr list --repo github.com/acme/widget --head fronde/17-83f1521a --state open
+gh pr checks 42 --repo github.com/acme/widget
+```
+
 ## Limits
 
 - The viewer does not open a symbolic link that leads outside the working folder, a file with more
