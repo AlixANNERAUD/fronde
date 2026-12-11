@@ -48,18 +48,31 @@ describe("session", () => {
     expect(session.threads.chat().rows).toHaveLength(2);
   });
 
+  it("does not queue a create that could not be sent", () => {
+    expect(session.create("À corriger")).toBe(false);
+    FakeSocket.last().open();
+    expect(FakeSocket.last().sent).toEqual([{ type: "hello", last_seq: 0, thread: 1 }]);
+  });
+
   it("asks again, with the same id, for a thread it did not hear back about", () => {
     FakeSocket.last().open();
-    expect(session.create("Range le garage")).toBe(true);
+    const acknowledge = vi.fn();
+    expect(session.create("Range le garage", undefined, undefined, acknowledge)).toBe(true);
     const asked = FakeSocket.last().sent.at(-1) as Extract<ClientMsg, { type: "create" }>;
     expect(asked.client_id.length).toBeLessThanOrEqual(64);
+    expect(session.create("Ne remplace pas l’essai en cours")).toBe(false);
+    receive({ type: "thread_refused", client_id: "another-try", reason: "Refusé" });
     FakeSocket.last().drop(1006);
     vi.advanceTimersByTime(1000);
     FakeSocket.last().open();
     expect(FakeSocket.last().sent.at(-1)).toEqual(asked);
+    receive({ type: "created", client_id: "another-try", thread: 3 });
+    expect(acknowledge).not.toHaveBeenCalled();
     receive({ type: "created", client_id: asked.client_id, thread: 4 });
     expect(onCreated).toHaveBeenCalledWith(4);
     expect(FakeSocket.last().sent.at(-1)).toEqual({ type: "hello", last_seq: 0, thread: 4 });
+    receive({ type: "created", client_id: asked.client_id, thread: 4 });
+    expect(acknowledge).toHaveBeenCalledOnce();
   });
 
   it("draws a burst of entries once", () => {

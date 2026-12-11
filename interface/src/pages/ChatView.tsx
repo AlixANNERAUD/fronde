@@ -3,6 +3,7 @@
 // cards, and the tool and sub-agent lines do not show.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Aside } from "../components/Aside";
 import { FilesContext } from "../components/FilesContext";
 import { FilesTab } from "../components/files/FilesTab";
 import { PullRequestsTab } from "../components/PullRequestsTab";
@@ -27,7 +28,7 @@ import { markRead } from "../model/organize";
 import { blocks } from "../model/steps";
 import { trayCount, trayHeading, type Tray } from "../model/tray";
 import type { Usage } from "../model/usage";
-import type { Send } from "../page";
+import { focusSoon, type Send } from "../page";
 import {
   MAIN_THREAD,
   type Attachment,
@@ -63,7 +64,7 @@ type Props = {
   status: Status;
   send: Send;
   /** Starts a thread with its first message. */
-  create: (text: string, choice: Choice, files: Attachment[]) => boolean;
+  create: (text: string, choice: Choice, files: Attachment[], acknowledged?: () => void) => boolean;
   /** The most bytes one attached file may have, once the server said it. */
   fileLimit: number | undefined;
   /** The files of the first message of the thread being made. */
@@ -90,16 +91,11 @@ type Props = {
 export function ChatView(props: Props) {
   const { id, chat, status, send, summary, kept, tray } = props;
   const [renaming, setRenaming] = useState(false);
+  const [excerpt, setExcerpt] = useState<string>();
   const [choice, setChoice] = useState<Choice>(kept.choice ?? {});
   const pick = (next: Choice) => {
     kept.choice = next;
     setChoice(next);
-  };
-  // A message that went out leaves the next new thread on the default.
-  const start = (text: string, attached: Attachment[]) => {
-    const sent = props.create(text, chosen(props.providers, choice), attached);
-    if (sent) kept.choice = undefined;
-    return sent;
   };
   let files = kept.files.get(id);
   if (!files) {
@@ -334,34 +330,63 @@ export function ChatView(props: Props) {
             <p role="status" className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
               Conversation archivée : désarchive-la pour lui écrire.
             </p>
+          ) : developer && !fresh && excerpt !== undefined ? (
+            <Aside
+              excerpt={excerpt}
+              providers={props.providers}
+              open={open}
+              creating={props.creatingText !== undefined}
+              onCreate={(text, destination) => props.create(text, destination, [])}
+              onStop={chat.running ? () => send({ type: "cancel", thread: id }) : undefined}
+              onCancel={() => {
+                setExcerpt(undefined);
+                focusSoon("message");
+              }}
+            />
           ) : (
             <>
               {fresh && props.providers.length > 0 && (
                 <ModelPicker providers={props.providers} choice={choice} disabled={pending !== undefined} onChange={pick} />
               )}
-              <QuoteButton onQuote={(passage) => quotes.add(passage)} />
-              <Composer
-                quotes={quotes}
-                running={chat.running}
-                status={status}
-                creating={pending !== undefined}
-                placeholder={fresh ? "Écris le premier message…" : "Écris à Fronde…"}
-                draft={kept.drafts.get(id) ?? ""}
-                onDraft={(text) => kept.drafts.set(id, text)}
-                files={files}
-                fileLimit={props.fileLimit}
-                onSubmit={(text, attached) =>
-                  fresh
-                    ? start(text, attached)
-                    : send({
-                        type: "send",
-                        text,
-                        thread: id,
-                        ...(attached.length > 0 && { attachments: attached.map((file) => file.id) }),
-                      })
-                }
-                onStop={() => send({ type: "cancel", thread: id })}
-              />
+              {pending === undefined && (
+                <>
+                  <QuoteButton
+                    onQuote={(passage) => quotes.add(passage)}
+                    onAside={
+                      developer && !fresh && props.providers.length > 0 && props.creatingText === undefined
+                        ? setExcerpt
+                        : undefined
+                    }
+                  />
+                  <Composer
+                    quotes={quotes}
+                    running={chat.running}
+                    status={status}
+                    keepUntilConfirmed={fresh}
+                    placeholder={fresh ? "Écris le premier message…" : "Écris à Fronde…"}
+                    draft={kept.drafts.get(id) ?? ""}
+                    onDraft={(text) => kept.drafts.set(id, text)}
+                    files={files}
+                    fileLimit={props.fileLimit}
+                    onSubmit={(text, attached) =>
+                      fresh
+                        ? props.create(text, chosen(props.providers, choice), attached, () => {
+                            kept.drafts.delete(id);
+                            files.clear();
+                            quotes.clear();
+                            kept.choice = undefined;
+                          })
+                        : send({
+                            type: "send",
+                            text,
+                            thread: id,
+                            ...(attached.length > 0 && { attachments: attached.map((file) => file.id) }),
+                          })
+                    }
+                    onStop={() => send({ type: "cancel", thread: id })}
+                  />
+                </>
+              )}
             </>
           )}
         </div>

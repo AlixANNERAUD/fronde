@@ -14,6 +14,23 @@ The quote shows above the message box with the start of its text. Its cross remo
 carries at most 8 quotes, and a quote at most 2000 characters: Fronde cuts a longer one and ends
 it with `…`. A selection that goes past one reply cannot be quoted.
 
+## Ask about a passage in a separate conversation
+
+In developer mode, select text in one reply and press **Aparté** instead of **Citer**.
+With a keyboard, press Tab twice after the selection, then Enter. You can do this while
+the current reply is still coming in. The button needs an available provider and waits
+until any other conversation you started has been created.
+
+Read the excerpt, check the provider and model, and write a question. Enter adds a line.
+Press **Envoyer dans une nouvelle conversation** to start a new thread. **Annuler** or Escape
+returns to the original draft. **Stop** interrupts the original reply, not the side question.
+
+Only the excerpt shown and your question go into the first message. It carries no text before
+or after the selection, event number, file, card or permission from the first thread. Check
+the excerpt for private information before sending, especially if you change providers.
+The [new thread](use-threads.md) uses the usual tools and memory of your node. Neither agent
+gets the other's later replies automatically.
+
 ## What the agent gets
 
 The quotes are part of the text of your message. The text has these parts, with a blank line
@@ -41,6 +58,8 @@ Measure it again.
 | `prefix` | At most 32 characters of the reply just before the passage. |
 | `suffix` | At most 32 characters of the reply just after the passage. |
 | `seq` | The number of the reply's event in the conversation log. Absent when the reply has no event number. |
+
+For **Aparté**, `prefix` and `suffix` are empty and `seq` is absent.
 
 The JSON writes each `<` as `\u003c`, so that no passage or comment can close the block.
 Hidden characters, such as zero-width and direction characters, are removed from `text`,

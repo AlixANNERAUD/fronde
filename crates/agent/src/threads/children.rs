@@ -1201,7 +1201,7 @@ impl Threads {
         }
         Pauses::at(&self.children.pauses.start).await;
         let transaction = fronde_db::begin_write(&self.db).await?;
-        let mut row = self
+        let (mut row, _) = self
             .insert(
                 &transaction,
                 started_by,

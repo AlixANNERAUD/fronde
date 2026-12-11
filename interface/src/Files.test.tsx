@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { ServerMsg } from "./protocol/generated";
-import { entry, hello } from "./test-messages";
+import { entry, hello, summary } from "./test-messages";
 import { FakeSocket } from "./test-socket";
 import { FakeUpload } from "./test-upload";
 
@@ -155,6 +155,53 @@ describe("files in a message", () => {
     await userEvent.click(sendButton());
     expect(sent().at(-1)).toMatchObject({ type: "create", text: "", attachments: ["a1"] });
     expect(screen.getByRole("link", { name: /devis.txt/ })).toBeTruthy();
+  });
+
+  it("keeps a refused new thread’s text, files and model until a retry is accepted", async () => {
+    await open();
+    const goToNew = () => act(async () => {
+      history.pushState(null, "", "/new");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    const providers = [
+      { id: "claude", name: "Claude", models: [] },
+      { id: "codex", name: "Codex", models: [{ id: "sol", name: "Sol" }] },
+    ];
+    await receive({ type: "threads", threads: [summary(1, "Fronde")], providers });
+    await goToNew();
+    const fetch = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", fetch);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Fournisseur" }), "Codex");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Modèle" }), "Sol");
+    await userEvent.type(box(), "Mon brouillon");
+    paste([text("devis.txt")]);
+    await keep(0, "a1");
+    await userEvent.click(sendButton());
+    const create = sent().at(-1);
+    if (create?.type !== "create") throw new Error("no create");
+    expect(create).toMatchObject({ text: "Mon brouillon", provider: "codex", model: "sol", attachments: ["a1"] });
+    expect(screen.queryByRole("button", { name: "Retirer devis.txt" })).toBeNull();
+
+    await receive({ type: "thread_refused", client_id: create.client_id, reason: "Réessaie plus tard." });
+    expect(location.pathname).toBe("/new");
+    expect(screen.getByRole("alert").textContent).toContain("Réessaie plus tard.");
+    expect(box().value).toBe("Mon brouillon");
+    expect(within(chips()!).getByText("devis.txt")).toBeTruthy();
+    expect((screen.getByRole("combobox", { name: "Modèle" }) as HTMLSelectElement).value).toBe("sol");
+
+    await userEvent.type(box(), " corrigé");
+    await userEvent.click(sendButton());
+    const retry = sent().at(-1);
+    if (retry?.type !== "create") throw new Error("no retry");
+    expect(retry).toMatchObject({ text: "Mon brouillon corrigé", provider: "codex", model: "sol", attachments: ["a1"] });
+    expect(retry.client_id).not.toBe(create.client_id);
+    await receive({ type: "created", client_id: retry.client_id, thread: 9 }, hello(9, "neuf", 1));
+    expect(location.pathname).toBe("/t/9");
+    await goToNew();
+    expect(box().value).toBe("");
+    expect(chips()).toBeNull();
+    expect((screen.getByRole("combobox", { name: "Fournisseur" }) as HTMLSelectElement).value).toBe("claude");
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("shows a message's images as pictures and its other files as downloads", async () => {

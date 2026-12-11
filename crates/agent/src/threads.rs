@@ -42,7 +42,7 @@ pub use fronde_protocol::ThreadId;
 use crate::acp::{AgentSpec, Model, OauthToken};
 use crate::assistant::{self, Assistant, Connector, Shared, TOPIC};
 use crate::attachments::{Attachments, Picked};
-use crate::log::{Event, TurnOutcome, new_log_id, new_stream};
+use crate::log::{ConversationLog, Entry, Event, TurnOutcome, entry_row, new_log_id, new_stream};
 use crate::provider::Provider;
 use crate::redact::Needles;
 use crate::sign_in::SignIn;
@@ -922,9 +922,10 @@ impl Threads {
             team_follow_up: false,
             attachments: attachments.clone(),
         };
-        let (main, _) = Assistant::open(
+        let main_log = ConversationLog::open(&db, TOPIC).await?;
+        let main = Assistant::new(
             ThreadId::MAIN,
-            TOPIC.into(),
+            main_log,
             main_spec,
             main_signer,
             shared,
@@ -933,8 +934,8 @@ impl Threads {
             None,
             None,
             false,
-        )
-        .await?;
+        );
+        main.recover().await;
         pool.register(&main);
         let threads = Arc::new(Self {
             db,
@@ -1051,15 +1052,35 @@ impl Threads {
         let Some(row) = self.get(id).await? else {
             return Ok(None);
         };
+        let spec = self.checked_spec(&row)?;
+        let scheduled = self.schedule_run(id).await?.is_some();
+        let log = ConversationLog::open(&self.db, &row.topic).await?;
+        let assistant = self.assistant_from_log(&row, spec, log, scheduled);
+        let interrupted = assistant.recover().await;
+        self.register_open(&mut open, &assistant);
+        Ok(Some((assistant, interrupted)))
+    }
+
+    fn checked_spec(&self, row: &ThreadRow) -> anyhow::Result<AgentSpec> {
         // A thread stored for a provider not configured would get another's permission rules
         // and sign-in, so it does not open.
-        let Some(spec) = self.spec_for(&row) else {
-            bail!(
-                "thread {id} uses the provider {:?}, which is not configured; configured: {}",
+        self.spec_for(row).with_context(|| {
+            format!(
+                "thread {} uses the provider {:?}, which is not configured; configured: {}",
+                row.id,
                 row.provider,
                 self.providers().join(", ")
-            );
-        };
+            )
+        })
+    }
+
+    fn assistant_from_log(
+        &self,
+        row: &ThreadRow,
+        spec: AgentSpec,
+        log: ConversationLog,
+        scheduled: bool,
+    ) -> Arc<Assistant> {
         let shared = Shared {
             db: self.db.clone(),
             connector: self.connector.clone(),
@@ -1081,7 +1102,6 @@ impl Threads {
             }
             _ => None,
         };
-        let scheduled = self.schedule_run(id).await?.is_some();
         let turn_timeout = if scheduled {
             Some(self.limits().scheduled_turn_timeout())
         } else {
@@ -1092,25 +1112,30 @@ impl Threads {
             provider: row.provider.clone(),
             chosen: Mutex::new(row.account.clone()),
         };
-        let (assistant, interrupted) = Assistant::open(
-            id,
-            row.topic.clone(),
+        Assistant::new(
+            row.id,
+            log,
             spec,
             signer,
             shared,
             row.archived_at.is_some(),
-            row.started_by,
+            row.started_by.clone(),
             parent,
             turn_timeout,
             scheduled,
         )
-        .await?;
-        self.pool.register(&assistant);
+    }
+
+    fn register_open(
+        &self,
+        open: &mut HashMap<ThreadId, Arc<Assistant>>,
+        assistant: &Arc<Assistant>,
+    ) {
+        self.pool.register(assistant);
         if let Some(requests) = self.requests.get().and_then(Weak::upgrade) {
             assistant.set_requests(&requests);
         }
-        open.insert(id, assistant.clone());
-        Ok(Some((assistant, interrupted.filter(|_| parent.is_some()))))
+        open.insert(assistant.thread(), assistant.clone());
     }
 
     /// The subscription account thread `row` spends: the key of its usage readings, of the
@@ -1270,7 +1295,7 @@ impl Threads {
         title: &str,
     ) -> anyhow::Result<ThreadRow> {
         let transaction = fronde_db::begin_write(&self.db).await?;
-        let row = self
+        let (row, _) = self
             .insert(&transaction, started_by, parent, None, title, None, None)
             .await?;
         transaction.commit().await?;
@@ -1282,8 +1307,8 @@ impl Threads {
     /// [`ClientMsg::Create`](fronde_protocol::ClientMsg::Create) `client_id` asks for, on
     /// `provider` and `model` ([`Threads::choices`]). When that `client_id` already made a
     /// thread not archived (a retry after a lost reply), that thread, and `false`: its first
-    /// message was sent already. A provider or model it cannot run on is a [`Refusal`], and a
-    /// file of `files` that cannot go with the message an
+    /// message was saved and is not sent again. A provider or model it cannot run on is a
+    /// [`Refusal`], and a file of `files` that cannot go with the message an
     /// [`Unavailable`](crate::attachments::Unavailable). A message with no text titles the
     /// thread after its first file.
     pub async fn create_from_chat(
@@ -1296,6 +1321,10 @@ impl Threads {
     ) -> anyhow::Result<(ThreadRow, bool)> {
         // Read before the transaction, which holds the write lock; a retry ignores it.
         let checked = self.check_choice(provider, model).await;
+        // Same order as archive. Keep another page from opening or archiving the new thread
+        // between its commit and its first turn.
+        let _starting = self.children.starting.lock().await;
+        let mut open = self.open.lock().await;
         let transaction = fronde_db::begin_write(&self.db).await?;
         let earlier = threads::Entity::find()
             .filter(threads::Column::StartedBy.eq(StartedBy::User.stored()))
@@ -1308,12 +1337,12 @@ impl Threads {
         }
         checked?;
         // Checked before the thread is made: refused files leave no empty thread.
-        let files = Attachments::check(&transaction, files).await?;
-        let title = match files.first() {
+        let checked_files = Attachments::check(&transaction, files).await?;
+        let title = match checked_files.first() {
             Some(file) if text.trim().is_empty() => fronde_protocol::first_title(&file.name),
             _ => fronde_protocol::first_title(text),
         };
-        let mut row = self
+        let (mut row, log_id) = self
             .insert(
                 &transaction,
                 StartedBy::User,
@@ -1332,7 +1361,31 @@ impl Threads {
                 .await?;
             row.model = Some(model.to_owned());
         }
+        let first = Entry {
+            seq: 1,
+            at: row.created_at,
+            event: Event::User {
+                text: text.to_owned(),
+                by: None,
+                attachments: Attachments::claim(&transaction, files, row.id).await?,
+            },
+        };
+        stream_entries::Entity::insert(entry_row(&row.topic, &first)?)
+            .exec(&transaction)
+            .await?;
+        let spec = self.checked_spec(&row)?;
+        let log = ConversationLog::from_entries(
+            self.db.clone(),
+            row.topic.clone(),
+            log_id,
+            vec![first.clone()],
+        );
+        let assistant = self.assistant_from_log(&row, spec, log, false);
         transaction.commit().await?;
+        // Everything needed to make the committed turn live is ready. Do not query the
+        // database again between COMMIT and publishing the turn.
+        self.register_open(&mut open, &assistant);
+        assistant.start_created(first);
         self.changes.notify();
         Ok((row, true))
     }
@@ -1391,8 +1444,9 @@ impl Threads {
         Ok(())
     }
 
-    /// Inserts a thread's stream and row within `transaction`, which holds the write lock. It
-    /// runs on `provider`, by default its parent's, or the base spec's for a thread without one.
+    /// Inserts a thread's stream and row within `transaction`, which holds the write lock.
+    /// Returns the row and stream's log id. It runs on `provider`, by default its parent's,
+    /// or the base spec's for a thread without one.
     #[allow(clippy::too_many_arguments)]
     async fn insert(
         &self,
@@ -1403,7 +1457,7 @@ impl Threads {
         title: &str,
         client_request_id: Option<&str>,
         chosen_account: Option<&str>,
-    ) -> anyhow::Result<ThreadRow> {
+    ) -> anyhow::Result<(ThreadRow, String)> {
         Self::insert_with(
             transaction,
             &self.data_dir,
@@ -1430,7 +1484,7 @@ impl Threads {
         let title = fronde_protocol::check_title(title).map_err(anyhow::Error::msg)?;
         ensure_main(db, provider).await?;
         let transaction = fronde_db::begin_write(db).await?;
-        let row = Self::insert_with(
+        let (row, _) = Self::insert_with(
             &transaction,
             data_dir,
             provider,
@@ -1456,7 +1510,7 @@ impl Threads {
         title: &str,
         client_request_id: Option<&str>,
         chosen_account: Option<&str>,
-    ) -> anyhow::Result<ThreadRow> {
+    ) -> anyhow::Result<(ThreadRow, String)> {
         let (depth, provider, account) = match parent {
             Some(parent) => {
                 let row = threads::Entity::find_by_id(parent.0)
@@ -1481,7 +1535,8 @@ impl Threads {
             .flatten();
         let id = next_thread_id(data_dir, last.unwrap_or(ThreadId::MAIN.0))?;
         let topic = topic_of(id);
-        streams::Entity::insert(new_stream(&topic, &new_log_id()))
+        let log_id = new_log_id();
+        streams::Entity::insert(new_stream(&topic, &log_id))
             .exec(transaction)
             .await?;
         let now = Utc::now();
@@ -1510,7 +1565,7 @@ impl Threads {
         let row = threads::Entity::insert(row)
             .exec_with_returning(transaction)
             .await?;
-        ThreadRow::from_model(row)
+        Ok((ThreadRow::from_model(row)?, log_id))
     }
 
     /// Sets the model thread `id`'s agent runs, `None` for the agent's default. It applies from
@@ -1791,7 +1846,7 @@ impl Threads {
 
     /// Before thread `id` is brought back: when it is archived, not open, and its stream holds
     /// late answers a stop left waiting (Fronde stopped before the archive dropped them), it
-    /// opens while still archived, which drops them in its stream ([`Assistant::open`]), so
+    /// opens while still archived, which drops them in its stream ([`Assistant::recover`]), so
     /// that no later start gives them.
     async fn drop_late_before_unarchive(&self, id: ThreadId) -> anyhow::Result<()> {
         if self.open.lock().await.contains_key(&id) {

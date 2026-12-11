@@ -382,8 +382,8 @@ impl Talk<'_> {
         Ok(())
     }
 
-    /// Makes the thread the page asked for with its first message, on the provider and model it
-    /// chose, says which, and sends the message to it.
+    /// Makes the thread with its first message on the provider and model the owner picked.
+    /// Losing the reply cannot lose the message or send it again.
     async fn create(
         &mut self,
         socket: &mut WebSocket,
@@ -403,7 +403,7 @@ impl Talk<'_> {
             if text.trim().is_empty() && files.ids.is_empty() {
                 bail!(Invalid("Le premier message est vide."));
             }
-            let (row, fresh) = self
+            let (row, _) = self
                 .web
                 .threads
                 .create_from_chat(&client_id, &text, provider, model, &files)
@@ -412,24 +412,12 @@ impl Talk<'_> {
                     Some(_) => Invalid(FILE_GONE).into(),
                     None => error,
                 })?;
-            let assistant = self
-                .web
-                .threads
-                .assistant(row.id)
-                .await?
-                .ok_or(Refusal::NotFound)?;
-            Ok((row.id, fresh.then_some(assistant)))
+            Ok(row.id)
         };
         match created.await {
-            Ok((thread, first)) => {
+            Ok(thread) => {
                 let created = ServerMsg::Created { client_id, thread };
-                send(socket, &created).await?;
-                if let Some(assistant) = first
-                    && let Err(refused) = assistant.send_with_files(text, files).await
-                {
-                    return refuse(socket, Some(thread), None, &files_error(refused)).await;
-                }
-                Ok(())
+                send(socket, &created).await
             }
             Err(error) => refuse(socket, None, Some(client_id), &error).await,
         }

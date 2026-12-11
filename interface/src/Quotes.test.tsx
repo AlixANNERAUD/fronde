@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { quoteMessage } from "./model/quote";
 import type { ServerMsg } from "./protocol/generated";
-import { assistant, ended, hello, user } from "./test-messages";
+import { assistant, ended, entry, hello, summary, user } from "./test-messages";
 import { FakeSocket } from "./test-socket";
 
 async function receive(...messages: ServerMsg[]) {
@@ -34,6 +34,17 @@ const conversation = () => screen.getByRole("list", { name: "Conversation" });
 const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
 const chips = () => screen.queryByRole("list", { name: "Citations à envoyer" });
 const quoteButton = () => screen.queryByRole("button", { name: "Citer la sélection" });
+const asideButton = () => screen.queryByRole("button", { name: "Ouvrir un aparté avec la sélection" });
+const ask = () => screen.getByRole("button", { name: "Envoyer dans une nouvelle conversation" }) as HTMLButtonElement;
+const providers = [
+  { id: "claude", name: "Claude", models: [{ id: "opus", name: "Opus" }] },
+  { id: "codex", name: "Codex", models: [{ id: "sol", name: "Sol" }] },
+];
+const list = (offered = providers): ServerMsg => ({
+  type: "threads",
+  threads: [summary(1, "Fronde")],
+  providers: offered,
+});
 
 /** The text node of the conversation that holds `words`. */
 function textOf(words: string): Text {
@@ -104,6 +115,131 @@ describe("quoting a reply", () => {
     });
     expect(chips()).toBeNull();
     expect(box().value).toBe("");
+  });
+
+  it("starts a separate conversation with only the reviewed selection, even during a turn", async () => {
+    await open();
+    await receive(
+      list(),
+      user(4, "Question privée"),
+      assistant(5, "Avant : accueil. Après : détail privé."),
+      entry(6, {
+        type: "request",
+        id: 8,
+        card: { kind: "permission", title: "Dossier privé", options: [{ id: "yes", kind: "allow_once" }] },
+      }),
+    );
+    await userEvent.type(box(), "Brouillon privé");
+    await select("accueil");
+    expect(asideButton()).not.toBeNull();
+    await userEvent.click(asideButton()!);
+    expect(screen.getByText("accueil").tagName).toBe("BLOCKQUOTE");
+    expect(ask().disabled).toBe(true);
+    const question = screen.getByRole("textbox", { name: "Question de l’aparté" });
+    expect(document.activeElement).toBe(question);
+    await userEvent.type(question, "Traduction ?{Enter}");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Fournisseur" }), "Codex");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Modèle" }), "Sol");
+    expect(sent()).toHaveLength(1);
+    await userEvent.click(ask());
+    expect(sent()).toHaveLength(2);
+    expect(sent()[1]).toEqual({
+      type: "create",
+      provider: "codex",
+      model: "sol",
+      client_id: expect.any(String),
+      text: '[quote-1]\n\nTraduction ?\n\n<quotes>\n[{"id":"quote-1","text":"accueil","prefix":"","suffix":""}]\n</quotes>',
+    });
+    expect(ask().disabled).toBe(true);
+    await userEvent.click(ask());
+    expect(sent()).toHaveLength(2);
+    const create = sent()[1]!;
+    if (create.type !== "create") throw new Error("no thread created");
+    await receive({ type: "created", thread: 7, client_id: create.client_id });
+    expect(location.pathname).toBe("/t/7");
+    expect(sent().at(-1)).toMatchObject({ type: "hello", thread: 7 });
+  });
+
+  it("keeps a refused aside for correction, and cancellation restores the original draft and quotes", async () => {
+    await open();
+    await receive(list());
+    await userEvent.type(box(), "En attente");
+    await quote("Le garage");
+    await act(async () => (document.activeElement as HTMLElement).blur());
+    await select("La porte");
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(document.activeElement).toBe(asideButton());
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("Largeur ?");
+    await userEvent.click(ask());
+    const create = sent().at(-1)!;
+    if (create.type !== "create") throw new Error("no thread created");
+    await receive({ type: "thread_refused", client_id: create.client_id, reason: "Indisponible" });
+    expect(screen.getByDisplayValue("Largeur ?")).toBeTruthy();
+    expect(ask().disabled).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Annuler l’aparté" }));
+    expect(box().value).toBe("En attente");
+    await waitFor(() => expect(document.activeElement).toBe(box()));
+    expect(within(chips()!).getByText("Le garage")).toBeTruthy();
+    expect(sent()).toHaveLength(2);
+  });
+
+  it("can still stop the original turn without submitting or dropping the question", async () => {
+    await open();
+    await receive(list(), user(4, "Travaille"));
+    await select("Le garage");
+    await userEvent.click(asideButton()!);
+    await userEvent.keyboard("Pourquoi ?");
+    await userEvent.click(screen.getByRole("button", { name: "Arrêter la réponse en cours" }));
+    expect(sent().slice(1)).toEqual([{ type: "cancel", thread: 1 }]);
+    await receive(ended(5, "cancelled"));
+    expect(screen.getByDisplayValue("Pourquoi ?")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Arrêter la réponse en cours" })).toBeNull();
+  });
+
+  it("never silently sends to another provider when the destination disappears", async () => {
+    await open();
+    await receive(list());
+    await select("Le garage");
+    await userEvent.click(asideButton()!);
+    await userEvent.keyboard("Où ?");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Fournisseur" }), "Codex");
+    await receive(list(providers.slice(0, 1)));
+    expect(ask().disabled).toBe(true);
+    expect(sent()).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Confirmer le choix affiché" }));
+    await userEvent.click(ask());
+    expect(sent().at(-1)).toMatchObject({ type: "create", provider: "claude" });
+  });
+
+  it("requires a visible question without stripping format characters inside legitimate text", async () => {
+    await open();
+    await receive(list());
+    await select("Le garage");
+    await userEvent.click(asideButton()!);
+    const question = screen.getByRole("textbox", { name: "Question de l’aparté" });
+    for (const invisible of ["\u200B", " \u2066\u200D\u2069\n", "\uFE0F", "\u034F"]) {
+      fireEvent.change(question, { target: { value: invisible } });
+      expect(ask().disabled).toBe(true);
+    }
+    expect(sent()).toHaveLength(1);
+    fireEvent.change(question, { target: { value: "👩‍💻 ?" } });
+    await userEvent.click(ask());
+    expect(sent().at(-1)).toMatchObject({ type: "create", text: expect.stringContaining("👩‍💻 ?") });
+  });
+
+  it("offers asides only in developer mode and only with a known destination", async () => {
+    await open();
+    await select("Le garage");
+    expect(asideButton()).toBeNull();
+    await receive(list());
+    await select("Le garage");
+    expect(asideButton()).not.toBeNull();
+    await receive({ type: "hello", thread: 1, log_id: "main", last_seq: 3, simple: true });
+    await select("Le garage");
+    expect(asideButton()).toBeNull();
+    expect(quoteButton()).not.toBeNull();
   });
 
   it("quotes across paragraphs, and sends a quote alone", async () => {

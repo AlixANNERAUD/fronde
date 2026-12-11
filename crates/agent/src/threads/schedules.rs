@@ -75,7 +75,7 @@ impl Threads {
                 .await?;
             return Ok(());
         }
-        let row = self
+        let (row, _) = self
             .insert(
                 &transaction,
                 StartedBy::Schedule(schedule.id),

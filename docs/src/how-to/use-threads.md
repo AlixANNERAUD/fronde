@@ -45,7 +45,12 @@ recherche* to return to the list.
 Press *Nouvelle* in the list, or the plus button at the top right of a chat. Write the first
 message and send it: that message creates the thread and becomes its title (its first 60
 characters). If the connection drops before Fronde answers, the page asks again with the same
-attempt, so a thread is never made twice.
+attempt, so a thread is never made twice. If Fronde refuses to start the thread, your draft,
+files and model choice stay in the composer so you can correct them and try again.
+
+To start from one passage of a reply, select the text and press
+[**Aparté**](quote-a-reply.md#ask-about-a-passage-in-a-separate-conversation).
+The new thread receives your question and the selected passage, not the original history.
 
 ## Choose the provider and the model
 
