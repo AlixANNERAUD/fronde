@@ -4,7 +4,7 @@
 use anyhow::Context as _;
 use async_trait::async_trait;
 use fronde_agent::acp::AgentSpec;
-use fronde_agent::confine::{Confine, Refused, owner_homes};
+use fronde_agent::confine::{Confine, Refused, canonical_paths, owner_homes};
 use fronde_agent::threads::{ThreadId, Threads};
 use fronde_hub::config::Config;
 use fronde_hub::exec::{Command, End, Folder, Output, Runner};
@@ -18,6 +18,8 @@ struct FolderRunner {
     confine: Confine,
     threads: Arc<Threads>,
     refused: Refused,
+    /// The data directory, canonical: it holds the threads' working folders.
+    data: PathBuf,
 }
 
 /// What runs `exec_in_folder`'s commands, with `confine`, the agent's confinement through
@@ -58,10 +60,12 @@ pub fn folder_runner_for(
     );
     let mut confine = confine.clone();
     confine.policy.sandbox = Some(sandbox);
+    let data = canonical_paths(std::slice::from_ref(&config.data.dir)).remove(0);
     Ok(Some(Arc::new(FolderRunner {
         confine,
         threads,
         refused,
+        data,
     })))
 }
 
@@ -83,17 +87,16 @@ impl Runner for FolderRunner {
             .spec(thread)
             .await
             .map_err(|error| format!("{error:#}"))?;
-        let resolved = folder.canonicalize();
-        // First: a folder inside the working one is also inside the data directory, and this
-        // refusal says what to do instead.
-        let thread_folder = fronde_agent::exec::thread_folder_access(
-            &spec,
-            resolved.as_deref().unwrap_or(folder),
-            write,
-        )
-        .map_err(|error| format!("{error:#}"))?;
+        let (path, thread_folder) =
+            self.refused
+                .folder_then(folder, write, Some(&self.data), |folder| {
+                    fronde_agent::exec::thread_folder_access(&spec, folder, write)
+                        .map_err(|error| format!("{error:#}"))
+                })?;
+        fronde_agent::exec::check_grants(&self.confine, &spec, &path, write)
+            .map_err(|error| format!("{error:#}"))?;
         Ok(Folder {
-            path: self.refused.folder(folder, write)?,
+            path,
             thread_folder,
         })
     }

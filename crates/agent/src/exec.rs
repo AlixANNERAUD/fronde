@@ -35,7 +35,7 @@ pub struct Command {
     pub program: String,
     pub args: Vec<String>,
     /// The approved folder, canonical ([`crate::confine::Refused::folder`]): the command's
-    /// working directory.
+    /// working directory. [`run`] refuses a path that is not canonical any more.
     pub folder: PathBuf,
     /// Whether the command may write in `folder`.
     pub write: bool,
@@ -80,24 +80,25 @@ fn require(support: Support) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The access of a command to the thread's working folder when `folder`, canonical, holds it:
-/// `Some` with whether the command writes that folder, which it does as the thread's agent may,
-/// whatever `write` says of `folder`. An error when the command cannot have both: `folder` is
-/// inside the working folder, which the agent reaches already, or the command would write a
-/// folder that holds a read-only one.
+/// The access of a command to the thread's working folder when `folder` holds it: `Some` with
+/// whether the command writes that folder, which it does as the thread's agent may, whatever
+/// `write` says of `folder`. An error when the command cannot have both: `folder` is inside the
+/// working folder, which the agent reaches already, or the command would write a folder that
+/// holds a read-only one.
 pub fn thread_folder_access(
     spec: &AgentSpec,
     folder: &Path,
     write: bool,
 ) -> anyhow::Result<Option<bool>> {
     let work = canonical(&spec.cwd)?;
+    let folder = canonical(folder)?;
     ensure!(
         !folder.starts_with(&work),
         "{} is your working folder or inside it, which you reach already: run the program \
          yourself, without this tool",
         folder.display()
     );
-    if !work.starts_with(folder) {
+    if !work.starts_with(&folder) {
         return Ok(None);
     }
     ensure!(
@@ -107,6 +108,72 @@ pub fn thread_folder_access(
         folder.display()
     );
     Ok(Some(!spec.read_only_workspace))
+}
+
+/// Refuses a command in `folder`, canonical, whose grants [`run`] would refuse. The node calls it
+/// before the card: nothing that the owner approves may fail to run.
+pub fn check_grants(
+    confine: &Confine,
+    spec: &AgentSpec,
+    folder: &Path,
+    write: bool,
+) -> anyhow::Result<()> {
+    let sandbox = confine
+        .policy
+        .sandbox
+        .as_ref()
+        .context("a command runs only with the agent's sandbox")?;
+    // Its temporary directory is not made yet: any name in `tmp` overlaps what it will.
+    let temporary = canonical(&spec.home)?.join("tmp").join("exec-");
+    let work = canonical(&spec.cwd)?;
+    command_folders(
+        &sandbox.write,
+        work,
+        !spec.read_only_workspace,
+        folder,
+        write,
+        temporary,
+    )?;
+    Ok(())
+}
+
+/// The folders granted to a command besides its sandbox's, to read only and to write too: the
+/// thread's, the approved one and the temporary one. An error when one that it may only read
+/// overlaps one that it may write, `sandbox_write` included: Landlock rules add up, so that it
+/// would be writable. The one exception is the thread's folder inside the approved one, which
+/// the card says.
+fn command_folders(
+    sandbox_write: &[PathBuf],
+    work: PathBuf,
+    work_writes: bool,
+    folder: &Path,
+    write: bool,
+    temporary: PathBuf,
+) -> anyhow::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let mut read = Vec::new();
+    let mut written = vec![temporary];
+    for (path, writes) in [(work.clone(), work_writes), (folder.to_path_buf(), write)] {
+        if writes {
+            written.push(path);
+        } else {
+            read.push(path);
+        }
+    }
+    for only_read in &read {
+        let overlap = sandbox_write.iter().chain(&written).find(|written| {
+            (written.starts_with(only_read) || only_read.starts_with(written))
+                && !(only_read == folder && **written == work && work.starts_with(folder))
+        });
+        if let Some(written) = overlap {
+            bail!(
+                "the command may write {}, which overlaps {}, which it may only read: give \
+                 another folder",
+                written.display(),
+                only_read.display()
+            );
+        }
+    }
+    Ok((read, written))
 }
 
 /// Runs `command` for the thread of `spec`, confined as `confine` says, until it ends, its time
@@ -126,6 +193,12 @@ pub async fn run(
 ) -> anyhow::Result<Output> {
     ensure!(!stop.is_cancelled(), "the turn is over");
     supported()?;
+    // The grants below are compared as paths, and the helper opens them without following a link.
+    ensure!(
+        canonical(&command.folder)? == command.folder,
+        "{} changed after the node checked it",
+        command.folder.display()
+    );
     thread_folder_access(spec, &command.folder, command.write)?;
     let confine = confine.ready().await;
     let work = canonical(&spec.cwd)?;
@@ -140,36 +213,14 @@ pub async fn run(
     // The command has no token and nothing to do with the hub, even on a port it shares.
     let hub = url_port(&spec.hub_url);
     sandbox.connect_ports.retain(|&port| Some(port) != hub);
-    sandbox.pinned_write = vec![temporary.path.clone()];
-    sandbox.pinned_read = Vec::new();
-    for (folder, write) in [
-        (work, !spec.read_only_workspace),
-        (command.folder.clone(), command.write),
-    ] {
-        if write {
-            sandbox.pinned_write.push(folder);
-        } else {
-            sandbox.pinned_read.push(folder);
-        }
-    }
-    // Landlock rules add up: a write grant inside or around a read-only folder would make it
-    // writable. The one exception is the working folder inside the approved one, which
-    // `thread_folder_access` allows and the card says.
-    for read in &sandbox.pinned_read {
-        if let Some(write) = sandbox
-            .write
-            .iter()
-            .chain([&temporary.path])
-            .find(|write| write.starts_with(read) || read.starts_with(write))
-        {
-            bail!(
-                "the command may write {}, which overlaps {}, which it may only read: give \
-                 another folder",
-                write.display(),
-                read.display()
-            );
-        }
-    }
+    (sandbox.pinned_read, sandbox.pinned_write) = command_folders(
+        &sandbox.write,
+        work,
+        !spec.read_only_workspace,
+        &command.folder,
+        command.write,
+        temporary.path.clone(),
+    )?;
     // A `HOME` it can write, so that tools keep their caches somewhere.
     let temporary_path = path_string(&temporary.path)?;
     let mut env = spec.env.clone();
@@ -456,6 +507,37 @@ mod tests {
         require(kernel(6)).unwrap();
         let error = require(kernel(0)).unwrap_err().to_string();
         assert!(error.contains("has no Landlock."), "{error}");
+    }
+
+    #[test]
+    fn a_read_only_folder_overlaps_no_writable_one() {
+        let granted = |work: &str, work_writes, folder: &str, write, devices: &[PathBuf]| {
+            let temporary = PathBuf::from("/home/tmp/exec-1");
+            command_folders(
+                devices,
+                PathBuf::from(work),
+                work_writes,
+                &PathBuf::from(folder),
+                write,
+                temporary,
+            )
+        };
+        // The thread's folder inside the approved one keeps its access, as the card says.
+        let (read, written) = granted("/a/work", true, "/a", false, &[]).unwrap();
+        assert_eq!(read, [PathBuf::from("/a")]);
+        assert_eq!(
+            written,
+            [PathBuf::from("/home/tmp/exec-1"), PathBuf::from("/a/work")]
+        );
+        for refused in [
+            granted("/work", true, "/home", false, &[]),
+            granted("/work", true, "/a", false, &[PathBuf::from("/a/device")]),
+            granted("/a/work", false, "/a", true, &[]),
+            granted("/work", false, "/a", false, &[PathBuf::from("/work")]),
+        ] {
+            let error = refused.unwrap_err().to_string();
+            assert!(error.contains("which overlaps"), "{error}");
+        }
     }
 
     #[test]

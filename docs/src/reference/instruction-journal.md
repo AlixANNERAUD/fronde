@@ -915,6 +915,15 @@ the history gives no reason, the entry says so.
   the program itself in its own folder, and does not retry the other refusals. Observed: to
   observe. Scope: general (no model has read it yet). Evaluation: the `confine.rs`, `exec.rs` and
   `server/tests/exec.rs` tests.
+- 2026-12-11, commit `fix: grant nothing without the owner's home and refuse credential folders
+  first`. Surface: `confine.rs` `Refused::folder_then` and `grants`, `exec.rs` `check_grants` in
+  `crates/agent/src`, and `FolderRunner::folder` in `crates/server/src/exec.rs`. Change: the
+  refusal without a home names the password database instead of "set HOME". A folder of
+  credentials is refused as such, even inside the working folder. Overlapping grants are refused
+  before the card. Rationale: a failed lookup left `$HOME` as the only home, and "run the program
+  yourself" could point at a credential folder. Expected: the agent does not try to reach a
+  credential folder itself. Observed: to observe. Scope: general (no model has read it yet).
+  Evaluation: the `confine.rs`, `exec.rs` and `server/tests/exec.rs` tests.
 
 ## Surfaces
 
@@ -951,4 +960,4 @@ the history gives no reason, the entry says so.
 | Antigravity instructions | `crates/agent/src/provider.rs` `SessionMeta::Antigravity`, `crates/server/src/antigravity.rs` `prepare_agent` | 2026-12-08 |
 | `browser_*` descriptions, refusals and hints | `crates/server/src/browser/tools.rs`, `crates/server/src/browser.rs` `Failure::hint` | 2026-12-10 |
 | Browser extension errors | `extension/src` `RequestError` messages | 2026-12-10 |
-| `exec_in_folder` | `crates/hub/src/exec.rs` `DESCRIPTION`, `crates/agent/src/confine.rs` `Refused::folder`, `crates/agent/src/exec.rs` `supported`, `thread_folder_access` | 2026-12-11 |
+| `exec_in_folder` | `crates/hub/src/exec.rs` `DESCRIPTION`, `crates/agent/src/confine.rs` `Refused::folder`, `crates/agent/src/exec.rs` `supported`, `thread_folder_access`, `check_grants`, `crates/server/src/exec.rs` `FolderRunner::folder` | 2026-12-11 |

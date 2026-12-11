@@ -105,8 +105,11 @@ ENV PATH=/opt/agent/node_modules/.bin:$PATH \
     HOME=/data/home
 
 # The data directory must exist in the image, owned by Fronde's user; a new named volume mounted
-# on it takes this ownership.
-RUN mkdir -p /data/home /config && chown -R 65532:65532 /data
+# on it takes this ownership. The sandbox takes the owner's home from the password database, so
+# the user must be in it.
+RUN mkdir -p /data/home /config && chown -R 65532:65532 /data \
+    && echo 'fronde:x:65532:65532::/data/home:/usr/sbin/nologin' >> /etc/passwd \
+    && echo 'fronde:x:65532:' >> /etc/group
 
 USER 65532:65532
 VOLUME /data

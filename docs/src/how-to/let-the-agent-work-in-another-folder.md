@@ -61,7 +61,8 @@ Fronde shows no card for these folders:
 
 - your home directory, `/`, and every folder that holds your home. Fronde takes as your home
   both `$HOME` and the home of your account in the password database, which differ under a
-  service manager or `sudo`. When it knows neither, it refuses every folder: set `HOME`;
+  service manager or `sudo`. When the database does not give your account, as in some containers,
+  or when neither home is a folder below `/`, it refuses every folder;
 - the conversation's working folder and every folder inside it, which the agent reaches already;
 - a folder that is, holds or is inside the data directory, the configuration's directory, a
   secret file, systemd's credentials, `/dev`, `/proc` or `/sys`;
@@ -77,8 +78,8 @@ Fronde shows no card for these folders:
   `CLAUDE_CONFIG_DIR`, `DOCKER_CONFIG` or `GH_CONFIG_DIR`;
 - a folder that holds a file that `KUBECONFIG`, `AWS_CONFIG_FILE` or
   `AWS_SHARED_CREDENTIALS_FILE` names, and the folder of that file with every folder inside it.
-  When that folder holds your home, only the first rule applies. Fronde reads these variables from
-  its environment and from `[agent] env`, and ignores a relative path;
+  Fronde reads these variables from its environment and from `[agent] env`, and ignores a relative
+  path. A value that is your home, or holds it, adds no rule: `GNUPGHOME=$HOME` refuses no project;
 - with `--write`, a folder that is, holds or is inside a place programs run from: a system
   directory, an entry of the `PATH`, the adapter's install or the `fronde` program.
 

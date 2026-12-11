@@ -13,6 +13,7 @@ use fronde_agent::log::Event;
 use fronde_agent::threads::{ThreadId, Threads, thread_dirs};
 use fronde_db::DatabaseConnection;
 use fronde_hub::Hub;
+use fronde_hub::config::Config;
 use fronde_hub::threads::ThreadControl;
 use fronde_protocol::{Card, RequestId, Response};
 use fronde_requests::Requests;
@@ -59,6 +60,38 @@ fn landlock() -> bool {
     ready
 }
 
+/// The configuration of a node in `root`.
+fn configuration(root: &Path) -> Config {
+    let data = root.join("data");
+    let file = root.join("config/fronde.toml");
+    std::fs::write(
+        &file,
+        format!(
+            r#"
+[server]
+token = {{ env = "FRONDE_TEST_SERVER_TOKEN" }}
+[data]
+dir = "{}"
+timezone = "Europe/Paris"
+[memory]
+git = false
+[secrets]
+backend = "file"
+master_key = {{ file = "{}" }}
+[agent]
+read = ["{}"]
+env = {{ EXEC_TEST_VARIABLE = "from the configuration", GNUPGHOME = "{}" }}
+"#,
+            data.display(),
+            root.join("config/master.key").display(),
+            root.join("readable").display(),
+            root.join("keys").display(),
+        ),
+    )
+    .unwrap();
+    fronde_hub::config::load(&file).unwrap()
+}
+
 /// A node's hub with `exec_in_folder`, its threads' agents fake and holding each turn open until
 /// `gate` is notified.
 struct Bench {
@@ -83,6 +116,11 @@ impl Bench {
     /// With the main thread's working folder at `workspace` under the root, outside the data
     /// directory, rather than in it.
     async fn with_workspace(workspace: Option<&str>) -> Self {
+        Self::with_folders(workspace, None).await
+    }
+
+    /// [`Bench::with_workspace`], with the main thread's home at `home` under the root too.
+    async fn with_folders(workspace: Option<&str>, home: Option<&str>) -> Self {
         let root = tempfile::tempdir().unwrap();
         for directory in [
             "config",
@@ -99,33 +137,7 @@ impl Bench {
         std::fs::write(root.path().join("outside/secret"), "outside-secret").unwrap();
         std::fs::write(root.path().join("readable/note"), "agent-read-secret").unwrap();
         let data = root.path().join("data");
-        let file = root.path().join("config/fronde.toml");
-        std::fs::write(
-            &file,
-            format!(
-                r#"
-[server]
-token = {{ env = "FRONDE_TEST_SERVER_TOKEN" }}
-[data]
-dir = "{}"
-timezone = "Europe/Paris"
-[memory]
-git = false
-[secrets]
-backend = "file"
-master_key = {{ file = "{}" }}
-[agent]
-read = ["{}"]
-env = {{ EXEC_TEST_VARIABLE = "from the configuration", GNUPGHOME = "{}" }}
-"#,
-                data.display(),
-                root.path().join("config/master.key").display(),
-                root.path().join("readable").display(),
-                root.path().join("keys").display(),
-            ),
-        )
-        .unwrap();
-        let config = fronde_hub::config::load(&file).unwrap();
+        let config = configuration(root.path());
         let helper = Path::new(env!("CARGO_BIN_EXE_fronde"));
         let confine = fronde::agent_confine(&config, helper).unwrap();
         let db = fronde_db::open(&data).await.unwrap();
@@ -156,6 +168,10 @@ env = {{ EXEC_TEST_VARIABLE = "from the configuration", GNUPGHOME = "{}" }}
         if let Some(workspace) = workspace {
             main.work = root.path().join(workspace);
             std::fs::create_dir_all(&main.work).unwrap();
+        }
+        if let Some(home) = home {
+            main.home = root.path().join(home);
+            std::fs::create_dir_all(&main.home).unwrap();
         }
         let spec = AgentSpec {
             thread: ThreadId::MAIN,
@@ -749,8 +765,20 @@ async fn the_card_of_a_parent_folder_names_the_working_folders_access() {
     bench.gate.notify_waiters();
 }
 
+/// The home of this user in `/etc/passwd`, which the test reads on its own.
+fn listed_home() -> Option<PathBuf> {
+    let user = rustix::process::getuid().as_raw().to_string();
+    let accounts = std::fs::read_to_string("/etc/passwd").ok()?;
+    accounts
+        .lines()
+        .map(|line| line.split(':').collect::<Vec<_>>())
+        .find(|fields| fields.get(2) == Some(&user.as_str()))
+        .and_then(|fields| fields.get(5).map(PathBuf::from))
+}
+
 /// The wiring of the node: its runner takes both homes, from the environment and from the
-/// password database. In a process of its own, whose `HOME` is not the account's.
+/// password database, and refuses without the account's. In a process of its own, whose `HOME`
+/// is not the account's.
 #[tokio::test]
 async fn the_node_takes_both_homes_of_the_owner() {
     const CHILD: &str = "FRONDE_TEST_OTHER_HOME";
@@ -777,29 +805,78 @@ async fn the_node_takes_both_homes_of_the_owner() {
     }
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     let homes = fronde_agent::confine::owner_homes();
-    let [first, account] = &homes[..] else {
-        panic!("not two homes: {homes:?}");
-    };
-    assert_eq!(first, &home);
+    let helper = Path::new(env!("CARGO_BIN_EXE_fronde"));
+    if let Some(account) = listed_home() {
+        assert_eq!(homes, [home.clone(), account]);
+    }
+    // A user that is not in the password database, as in some containers: the node refuses.
+    if homes.is_empty() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("readable")).unwrap();
+        std::fs::create_dir(root.path().join("config")).unwrap();
+        let error = fronde::agent_confine(&configuration(root.path()), helper).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("password database"),
+            "{error:#}"
+        );
+        return;
+    }
+    assert_eq!(homes[0], home);
     let bench = Bench::new().await;
     let config = fronde_hub::config::load(&bench.path("config/fronde.toml")).unwrap();
-    let helper = Path::new(env!("CARGO_BIN_EXE_fronde"));
     let runner =
         fronde::exec::folder_runner(&config, helper, &bench.confine, bench.threads.clone())
             .unwrap()
             .expect("the agent is confined");
     // Refused before anything in either home is listed.
+    let account = homes
+        .get(1)
+        .map(|home| (home.clone(), "holds the owner's home"));
     for (folder, why) in [
         (home.join(".claude"), "hidden folder"),
         (home.clone(), "holds the owner's home"),
-        (account.clone(), "holds the owner's home"),
-    ] {
+    ]
+    .into_iter()
+    .chain(account)
+    {
         let error = runner
             .folder(ThreadId::MAIN, &folder, false)
             .await
             .unwrap_err();
         assert!(error.contains(why), "{}: {error}", folder.display());
     }
+}
+
+/// A working folder that holds a credential folder: the refusal does not send the agent there.
+#[tokio::test]
+async fn a_credential_folder_in_the_working_folder_stays_refused() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::with_workspace(Some("owner")).await;
+    let client = bench.turn().await;
+    let result = call(
+        &client,
+        arguments(&bench.path("owner/.claude"), "true", false),
+    )
+    .await;
+    assert!(error(&result).contains("hidden folder"), "{result}");
+    assert!(bench.cards().await.is_empty());
+    bench.gate.notify_waiters();
+}
+
+/// A folder whose grants would overlap is refused before the card.
+#[tokio::test]
+async fn a_folder_around_the_temporary_directory_shows_no_card() {
+    if !landlock() {
+        return;
+    }
+    let bench = Bench::with_folders(None, Some("parent/home")).await;
+    let client = bench.turn().await;
+    let result = call(&client, arguments(&bench.path("parent"), "true", false)).await;
+    assert!(error(&result).contains("which overlaps"), "{result}");
+    assert!(bench.cards().await.is_empty());
+    bench.gate.notify_waiters();
 }
 
 #[tokio::test]

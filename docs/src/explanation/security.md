@@ -907,11 +907,19 @@ under `/etc` is an error, and a `PATH` entry that holds the data directory is le
 warning.
 
 Your home (`$HOME`, and the home of your account in the password database) is guarded the same
-way for the `PATH` and the adapter's install: a `PATH` entry that equals or holds your home is
-left out with a warning, and an adapter installed in a directory that holds it is an error. A directory inside your home can still be granted: an entry of the
-`PATH` such as `~/.local/bin`, the adapter's `node_modules` in a checkout, or `[agent] read`.
-Fronde then logs a warning at every start that names it, since the agent can read everything in
-it: keep secrets out of those directories.
+way for the `PATH` and the adapter's install: a `PATH` entry that equals or holds your home is left
+out with a warning, and an adapter installed in a directory that holds it is an error. A directory
+inside your home can still be granted: an entry of the `PATH` such as `~/.local/bin`, the adapter's
+`node_modules` in a checkout, or `[agent] read`. Fronde then logs a warning at every start that
+names it, since the agent can read everything in it: keep secrets out of those directories.
+
+The password database must hold the account of the user that runs Fronde. Without it, `$HOME` alone
+could name another folder than your home, so Fronde grants nothing: with the sandbox on, it does
+not start, a command source with its own sandbox does not start, and no command runs in an approved
+folder. Some containers run a user that is not in `/etc/passwd`; the
+[container image](../reference/container-image.md) adds its own. A lookup that fails, with a
+directory service that is unreachable for instance, has the same effect. The root directory counts
+as no home.
 
 The helper also closes every file descriptor above the standard three before it starts the
 agent: Landlock does not restrict a descriptor that is already open.
@@ -1064,9 +1072,10 @@ program that runs there. Fronde judges the folder after it resolves every symbol
 refuses the folders that the
 [how-to guide](../how-to/let-the-agent-work-in-another-folder.md#folders-that-fronde-refuses)
 lists. Its rules for your home apply to `$HOME` and to the home of your account in the password
-database. When Fronde knows neither, it refuses every folder. The helper opens the approved
-folder, the working folder and the temporary directory without following any symbolic link: a
-path that changed after the check stops the command.
+database. When the database does not give your account, or when neither home is a folder below
+`/`, it refuses every folder. The helper opens the approved folder, the working folder and the
+temporary directory without following any symbolic link: a path that changed after the check stops
+the command.
 
 These rules do not find every link to a credential. Fronde follows the links of the hidden
 entries of your home and of the XDG base directories, not deeper ones: with

@@ -22,7 +22,7 @@ and `tini`.
 
 | Setting | Value |
 | --- | --- |
-| User | `65532:65532`. Mounted secrets and a mounted `~/.claude` must be readable by this uid. |
+| User | `65532:65532`, named `fronde` in `/etc/passwd`. Mounted secrets and a mounted `~/.claude` must be readable by this uid. With `docker run --user`, the new user must be in `/etc/passwd` too: else Fronde does not start with the sandbox on. |
 | Entry point | `tini -- /app/fronde`. tini passes `docker stop`'s signal on to Fronde and reaps the agent's processes. |
 | Command | `serve --config /config/fronde.toml` |
 | Volume | `/data`, owned by 65532. Use it as `[data] dir`. |
