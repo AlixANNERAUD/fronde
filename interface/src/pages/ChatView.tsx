@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FilesContext } from "../components/FilesContext";
 import { FilesTab } from "../components/files/FilesTab";
+import { PullRequestsTab } from "../components/PullRequestsTab";
 import { ArrowLeft, Folder as FolderIcon, Gear, KeyRound, LogOut, Menu, Plus } from "../components/icons";
 import { Composer } from "../components/Composer";
 import { ModelPicker } from "../components/ModelPicker";
@@ -373,6 +374,7 @@ export function ChatView(props: Props) {
               label: "Fichiers",
               content: <FilesTab folder={folder} file={file} onOpen={showFile} />,
             },
+            ...(developer ? [{ id: "pulls", label: "Pull requests", content: <PullRequestsTab thread={folder.thread} /> }] : []),
           ]}
           active={panel}
           onSelect={openPanel}
