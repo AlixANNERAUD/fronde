@@ -290,7 +290,7 @@ async fn rate_limited_prompt_fails_with_its_reset() {
     let book = UsageBook::in_memory();
     let reset = hence(2);
     let script = FakeScript {
-        updates: vec![text_chunk("Je regarde")],
+        updates: vec![text_chunk("Je regarde.")],
         fail_prompt_data: Some(rate_limit_error(rate_limit(
             1.0,
             "rejected",

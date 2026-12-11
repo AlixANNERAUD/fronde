@@ -208,6 +208,14 @@ the history gives no reason, the entry says so.
   Expected: no secret is copied into a sub-agent's task. Observed: not recorded. Scope: general
   (only Claude Code has read it). Evaluation: none.
 
+- 2026-12-11, commit `fix: redact held secrets from cards, replies and their encoded forms`.
+  Surface: `requests/src/elicitation.rs` `form_redacted`. Change: a form with a held secret in the
+  name of a field is refused with "the name of a field holds a secret that the user keeps; name
+  the field without it". Rationale: the name is the key of the answer, so Fronde cannot replace
+  the secret in it, and the card would store it. Expected: the agent names the field without the
+  secret. Observed: to observe. Scope: general (no model has met it). Evaluation:
+  `a_card_shows_no_held_value_and_answers_with_the_agents_own`.
+
 ## Agent asks the user too much, or again after a refusal
 
 - 2026-11-17, `51057c7`. Surface: `user.rs` `DESCRIPTION` and `next` hints. Change: "Use when a
@@ -890,6 +898,7 @@ the history gives no reason, the entry says so.
 | `integrations_request_setup` | `crates/hub/src/integrations.rs` `DESCRIPTION` | 2026-11-17 |
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |
 | Form refusal | `crates/requests/src/elicitation.rs` `SECRET_REFUSAL` | 2026-11-17 |
+| Form refusal for a secret in a field's name | `crates/requests/src/elicitation.rs` `form_redacted` | 2026-12-11 |
 | Proposal review prompt | `crates/agent/src/assistant.rs` `PROPOSAL_REVIEW` | 2026-12-08 |
 | Wake prompts | `crates/agent/src/threads/wakes.rs` `prompt`, `with_held` | 2026-11-17 |
 | Attached files note | `crates/agent/src/attachments.rs` `prompt_blocks` | 2026-12-10 |

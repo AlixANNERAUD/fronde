@@ -13,6 +13,7 @@ use fronde_agent::acp::{
 use fronde_agent::fake::{
     FAKE_MODEL_OPTION, FAKE_MODELS, FAKE_SESSION_ID, FakeHandle, FakeScript, fake_agent, text_chunk,
 };
+use fronde_agent::redact::Held;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -493,7 +494,7 @@ async fn signed_out_agent_is_recognised() {
 #[tokio::test]
 async fn permission_after_cancel_is_cancelled() {
     let script = FakeScript {
-        updates: vec![text_chunk("Je regarde")],
+        updates: vec![text_chunk("Je regarde.")],
         ask_permission: true,
         wait_for_cancel: true,
         ..FakeScript::default()
@@ -507,7 +508,7 @@ async fn permission_after_cancel_is_cancelled() {
     });
     // The prompt has reached the agent once its first update is back.
     let first = timeout(WAIT, rx.recv()).await.expect("no update");
-    assert_eq!(first, Some(AgentEvent::Text("Je regarde".into())));
+    assert_eq!(first, Some(AgentEvent::Text("Je regarde.".into())));
     client.cancel().expect("cancel");
     let end = timeout(WAIT, turn).await.expect("turn timed out");
     assert_eq!(
@@ -972,16 +973,48 @@ async fn antigravity_receives_the_literal_hub_header_and_vendor_prompt() {
     }
 }
 
+/// An agent's error reaches the log of the node: it keeps none of what Fronde holds.
+#[tokio::test]
+async fn a_failed_turn_keeps_no_held_value() {
+    let specification = AgentSpec {
+        held: Held {
+            configured: vec!["canary-held-value".into()].into(),
+            store: None,
+        },
+        ..spec()
+    };
+    let script = FakeScript {
+        fail_prompt_data: Some(serde_json::json!({
+            "details": "Bearer canary-held-value refused",
+        })),
+        ..FakeScript::default()
+    };
+    let (client, _handle, _rx) = connect_with(&specification, script, None).await;
+
+    let error = timeout(WAIT, client.prompt("Salut"))
+        .await
+        .expect("the prompt timed out")
+        .expect_err("the turn should fail");
+
+    let text = format!("{error:#} {error:?}");
+    assert!(!text.contains("canary"), "{text}");
+    assert!(text.contains("Bearer <secret> refused"), "{text}");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn antigravity_start_failure_redacts_hub_token_from_stderr() {
     let mut specification = spec();
     specification.provider = &fronde_agent::provider::Provider::AGY;
     specification.hub_token = "canary-hub-token-9876".into();
+    // In the environment, not in the command line that the error quotes.
+    specification.env = vec![("HELD".into(), "canary-held-value".into())];
+    specification.held.configured = vec!["canary-held-value".into()].into();
     specification.command = vec![
         "sh".into(),
         "-c".into(),
-        "printf 'header Bearer %s failed\\n' \"$FRONDE_HUB_TOKEN\" >&2; exit 1".into(),
+        "printf 'header Bearer %s failed for %s\\n' \"$FRONDE_HUB_TOKEN\" \"$HELD\" >&2; exit 1"
+            .into(),
     ];
     let (events, _rx) = mpsc::unbounded_channel();
 
@@ -993,4 +1026,6 @@ async fn antigravity_start_failure_redacts_hub_token_from_stderr() {
     let text = format!("{error:#}");
     assert!(!text.contains("canary-hub-token-9876"), "{text}");
     assert!(text.contains("<hub token>"), "{text}");
+    assert!(!text.contains("canary-held-value"), "{text}");
+    assert!(text.contains("failed for <secret>"), "{text}");
 }

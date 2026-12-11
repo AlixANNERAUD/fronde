@@ -4,26 +4,36 @@
 //! end the agent's answer: the form's content when answered, `decline` when the user refused,
 //! `cancel` when nobody answered (it expired, the turn was stopped or ended).
 
+use crate::redact::Needles;
 use agent_client_protocol::v1::schema::{
     CreateElicitationRequest, CreateElicitationResponse, ElicitationAcceptAction,
     ElicitationAction, ElicitationContentValue, ElicitationMode,
 };
 use fronde_protocol::Response;
 use fronde_requests::Resolution;
-use fronde_requests::elicitation::{Elicited, Refused, form};
+use fronde_requests::elicitation::{Elicited, Refused, form_redacted};
 use std::collections::BTreeMap;
 
 /// Where a refusal's reason goes in the agent's answer, which has no field for it.
 pub const REFUSED_META: &str = "fronde/refused";
 
-/// The card for the agent's form, or why it cannot be shown.
-pub fn card(request: &CreateElicitationRequest) -> Result<Elicited, Refused> {
+/// The card for the agent's form, or why it cannot be shown, both without the values of
+/// `needles`.
+pub(crate) fn card(
+    request: &CreateElicitationRequest,
+    needles: &Needles,
+) -> Result<Elicited, Refused> {
     let ElicitationMode::Form(mode) = &request.mode else {
         return Err(Refused::new("Fronde shows forms only"));
     };
     let schema = serde_json::to_value(&mode.requested_schema)
         .map_err(|error| Refused::new(format!("the requested schema cannot be read: {error}")))?;
-    form(&request.message, &schema)
+    let redact = |text: &str| needles.redact(text);
+    form_redacted(&request.message, &schema, &redact).map_err(|refused| Refused {
+        reason: redact(&refused.reason),
+        detail: redact(&refused.detail),
+        secret: refused.secret,
+    })
 }
 
 /// The agent's answer once its card ended.
@@ -65,6 +75,7 @@ pub fn refusal(refused: &Refused) -> CreateElicitationResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::redact::Held;
     use agent_client_protocol::v1::schema::{ElicitationFormMode, ElicitationSessionScope};
     use fronde_protocol::{ChoiceAnswer, FieldValue};
     use serde_json::json;
@@ -109,7 +120,7 @@ mod tests {
             ),
             "Remplir",
         );
-        let elicited = card(&request).unwrap();
+        let elicited = card(&request, &Needles::default()).unwrap();
         let values = [
             ("name", FieldValue::Text("Alix".into())),
             ("count", FieldValue::Number(3.0)),
@@ -150,7 +161,7 @@ mod tests {
 
     #[test]
     fn ends_become_decline_or_cancel() {
-        let elicited = card(&ask_one()).unwrap();
+        let elicited = card(&ask_one(), &Needles::default()).unwrap();
         let action = |resolution| response(&resolution, &elicited).action;
         assert_eq!(action(Resolution::Declined), ElicitationAction::Decline);
         for resolution in [Resolution::Expired, Resolution::Cancelled] {
@@ -162,6 +173,7 @@ mod tests {
                 "requestedSchema": {"type": "object", "properties": {"password": {"type": "string"}}},
             }))
             .unwrap(),
+            &Needles::default(),
         )
         .unwrap_err();
         assert!(refused.secret);
@@ -174,12 +186,65 @@ mod tests {
     }
 
     #[test]
+    fn a_card_shows_no_held_value_and_answers_with_the_agents_own() {
+        let mut needles = Needles::default();
+        let held = Held {
+            configured: vec!["canary-value".into()].into(),
+            store: None,
+        };
+        needles.collect(&[], &held);
+        let request = serde_json::from_value(json!({
+            "mode": "form", "sessionId": "s1", "message": "Envoyer canary-value ?",
+            "requestedSchema": {"type": "object", "properties": {
+                "choice": {"type": "string", "description": "Avec canary-value", "oneOf": [
+                    {"const": "canary-value", "title": "Envoyer canary-value",
+                     "description": "canary-value"},
+                    {"const": "non", "title": "Non"},
+                ]},
+                "list": {"type": "string", "enum": ["a canary-value", "b"]},
+                "note": {"type": "string", "title": "canary-value", "default": "canary-value"},
+            }},
+        }))
+        .unwrap();
+        let elicited = card(&request, &needles).unwrap();
+        let shown = format!("{:?}", elicited.card);
+        assert!(!shown.contains("canary"), "{shown}");
+        assert!(shown.contains("<secret>"), "{shown}");
+        let values = [(
+            "choice".to_owned(),
+            FieldValue::Choice(ChoiceAnswer {
+                selected: vec!["Envoyer <secret>".into()],
+                ..ChoiceAnswer::default()
+            }),
+        )]
+        .into_iter()
+        .collect();
+        let answered = response(&Resolution::Answered(Response::Form { values }), &elicited);
+        let answered = serde_json::to_value(&answered).unwrap();
+        assert_eq!(answered["content"]["choice"], "canary-value", "{answered}");
+
+        // A refusal says why without the value, and a field's name cannot hold one.
+        for properties in [
+            json!({"password": {"type": "string"}}),
+            json!({"canary-value": {"type": "boolean"}}),
+        ] {
+            let request = serde_json::from_value(json!({
+                "mode": "form", "sessionId": "s1", "message": "canary-value",
+                "requestedSchema": {"type": "object", "properties": properties},
+            }))
+            .unwrap();
+            let refused = card(&request, &needles).unwrap_err();
+            assert!(!format!("{refused:?}").contains("canary"), "{refused:?}");
+        }
+    }
+
+    #[test]
     fn url_mode_is_not_a_card() {
         let request: CreateElicitationRequest = serde_json::from_value(json!({
             "mode": "url", "sessionId": "s1", "message": "Sign in",
             "url": "https://example.com/login", "elicitationId": "e1",
         }))
         .unwrap();
-        assert!(card(&request).is_err());
+        assert!(card(&request, &Needles::default()).is_err());
     }
 }

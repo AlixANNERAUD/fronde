@@ -1,17 +1,33 @@
 //! What the log must not show of a turn: the tokens the agent got and the secrets that Fronde
-//! holds. A value is recognised as it is, and for a service's credential also by the token or the
-//! cookie values inside it. An encoded or reworded copy is not.
+//! holds. A value is recognised as it is, in Base64 and URL-encoded, and for a service's
+//! credential also by the token or the cookie values inside it. Any other encoded, cut or
+//! reworded copy is not.
 
+use agent_client_protocol::v1::schema::{
+    ContentBlock, PermissionOption, ToolCallContent, ToolCallUpdateFields,
+};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use fronde_db::secret_store::SecretStore;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The shortest value replaced, in characters: a shorter one would wipe ordinary words.
 pub const MIN_REDACTED: usize = 6;
 
 const SECRET: &str = "<secret>";
+/// The line length of the `base64` command without options.
+const BASE64_LINE: usize = 76;
+/// What URL encoding changes: all but the unreserved characters of RFC 3986.
+const URL_ENCODED: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
 /// Headers of a service's credential that say where a request comes from, not who sends it.
 const PUBLIC_HEADERS: [&str; 4] = ["host", "origin", "referer", "x-requested-with"];
 
@@ -35,8 +51,14 @@ impl fmt::Debug for Held {
 }
 
 /// The values to replace, the longest first, so that none is cut by a shorter one inside it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Needles(Vec<(SecretString, &'static str)>);
+
+impl fmt::Debug for Needles {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Needles").field(&self.0.len()).finish()
+    }
+}
 
 impl Needles {
     /// Adds what is `given` to the agent and what Fronde `held` now. What was added before stays:
@@ -96,11 +118,30 @@ impl Needles {
         }
     }
 
-    /// Whether `needle` was added now.
+    /// A value and its encoded copies. Whether `needle` was added now.
     fn push(&mut self, needle: &str, placeholder: &'static str) -> bool {
-        if needle.chars().count() < MIN_REDACTED {
+        if needle.chars().count() < MIN_REDACTED || !self.insert(needle, placeholder) {
             return false;
         }
+        if needle.is_ascii() {
+            let padded = STANDARD.encode(needle);
+            // Without padding, it is also the start of what `echo` piped into `base64` prints:
+            // the added line break leaves these characters as they are.
+            let bare = padded.trim_end_matches('=');
+            for encoded in [padded.as_str(), bare] {
+                self.insert(encoded, placeholder);
+                if encoded.len() > BASE64_LINE {
+                    self.insert(&wrapped(encoded), placeholder);
+                }
+            }
+            let url = utf8_percent_encode(needle, URL_ENCODED).to_string();
+            self.insert(&url, placeholder);
+        }
+        true
+    }
+
+    /// Whether `needle` was added now.
+    fn insert(&mut self, needle: &str, placeholder: &'static str) -> bool {
         let mut at = None;
         for (index, (known, _)) in self.0.iter().enumerate() {
             let known = known.expose_secret();
@@ -127,6 +168,78 @@ impl Needles {
         text
     }
 
+    /// Takes from `pending`, a text that is still arriving, all of it that cannot be the start
+    /// of a value, without the values.
+    pub(crate) fn ready(&self, pending: &mut String) -> String {
+        let mut ready = self.redact(pending);
+        *pending = ready.split_off(ready.len() - self.unfinished(&ready));
+        ready
+    }
+
+    /// Replaces the values in each text and key of `value`.
+    pub(crate) fn redact_value(&self, value: &mut Value) {
+        match value {
+            Value::String(text) => *text = self.redact(text),
+            Value::Array(items) => {
+                for item in items {
+                    self.redact_value(item);
+                }
+            }
+            Value::Object(entries) => {
+                *entries = std::mem::take(entries)
+                    .into_iter()
+                    .map(|(key, mut item)| {
+                        self.redact_value(&mut item);
+                        (self.redact(&key), item)
+                    })
+                    .collect();
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        }
+    }
+
+    /// Replaces the values in what a permission card shows of a tool call and its options. It
+    /// runs before the card is built: a cut of the card could leave a part of a value.
+    pub(crate) fn redact_call(
+        &self,
+        tool: &mut ToolCallUpdateFields,
+        options: &mut [PermissionOption],
+    ) {
+        let redact = |text: &mut String| *text = self.redact(text);
+        let redact_path = |path: &mut PathBuf| {
+            let shown = path.display().to_string();
+            let redacted = self.redact(&shown);
+            if redacted != shown {
+                *path = redacted.into();
+            }
+        };
+        tool.title.iter_mut().for_each(redact);
+        if let Some(input) = &mut tool.raw_input {
+            self.redact_value(input);
+        }
+        for content in tool.content.iter_mut().flatten() {
+            match content {
+                ToolCallContent::Content(content) => {
+                    if let ContentBlock::Text(text) = &mut content.content {
+                        redact(&mut text.text);
+                    }
+                }
+                ToolCallContent::Diff(diff) => {
+                    redact_path(&mut diff.path);
+                    diff.old_text.iter_mut().for_each(redact);
+                    redact(&mut diff.new_text);
+                }
+                _ => {}
+            }
+        }
+        for location in tool.locations.iter_mut().flatten() {
+            redact_path(&mut location.path);
+        }
+        for option in options {
+            redact(&mut option.name);
+        }
+    }
+
     /// The bytes at the end of `text` that may be the start of a value whose end has not arrived.
     pub(crate) fn unfinished(&self, text: &str) -> usize {
         self.0
@@ -143,6 +256,18 @@ impl Needles {
             .max()
             .unwrap_or(0)
     }
+}
+
+/// `text`, ASCII, as the `base64` command breaks it into lines.
+fn wrapped(text: &str) -> String {
+    let mut wrapped = String::new();
+    for (at, character) in text.chars().enumerate() {
+        if at > 0 && at % BASE64_LINE == 0 {
+            wrapped.push('\n');
+        }
+        wrapped.push(character);
+    }
+    wrapped
 }
 
 #[cfg(test)]
@@ -174,6 +299,40 @@ mod tests {
         assert_eq!(
             needles.redact("authorization: Bearer jeton-secret"),
             "authorization: <secret>"
+        );
+    }
+
+    #[test]
+    fn the_base64_and_url_encoded_copies_of_a_value_are_recognised() {
+        let value = "jeton:secret/+ long";
+        let needles = held(&[value]);
+        let padded = STANDARD.encode(value);
+        assert!(padded.ends_with('='), "{padded}");
+        assert_eq!(needles.redact(&padded), "<secret>");
+        assert_eq!(needles.redact(padded.trim_end_matches('=')), "<secret>");
+        // As `echo` piped into `base64` prints it: what stays says only that a line ended.
+        let echoed = STANDARD.encode(format!("{value}\n"));
+        let left = needles.redact(&echoed);
+        assert!(
+            left.starts_with("<secret>") && left.len() <= "<secret>".len() + 4,
+            "{left}"
+        );
+        assert_eq!(
+            needles.redact("?q=jeton%3Asecret%2F%2B%20long&p=1"),
+            "?q=<secret>&p=1"
+        );
+    }
+
+    #[test]
+    fn a_long_value_is_recognised_in_the_lines_of_base64() {
+        let value = "jeton-secret-".repeat(12);
+        let needles = held(&[&value]);
+        let lines = wrapped(&STANDARD.encode(format!("{value}\n")));
+        assert!(lines.contains('\n'), "{lines}");
+        let left = needles.redact(&lines);
+        assert!(
+            left.starts_with("<secret>") && left.len() <= "<secret>".len() + 4,
+            "{left}"
         );
     }
 

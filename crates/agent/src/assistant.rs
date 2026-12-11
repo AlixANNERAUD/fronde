@@ -1700,11 +1700,15 @@ impl Assistant {
     /// card is answered, declined, expires or is cancelled with its turn. A form the card
     /// cannot show is declined at once, the reason in the answer's `_meta`.
     async fn ask_elicitation(&self, ask: ElicitationAsk) {
-        let ElicitationAsk { request, reply } = ask;
+        let ElicitationAsk {
+            request,
+            reply,
+            needles,
+        } = ask;
         if reply.is_answered() {
             return;
         }
-        let elicited = match elicitation::card(&request) {
+        let elicited = match elicitation::card(&request, &needles) {
             Ok(elicited) => elicited,
             Err(refused) => {
                 tracing::warn!("refused a form from the agent: {refused}");

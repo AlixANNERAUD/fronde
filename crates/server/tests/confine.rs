@@ -1394,7 +1394,7 @@ fn acp_child() {
         return;
     }
     let script = fronde_agent::fake::FakeScript {
-        updates: vec![fronde_agent::fake::text_chunk("depuis le scope")],
+        updates: vec![fronde_agent::fake::text_chunk("depuis le scope.")],
         ..Default::default()
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1445,7 +1445,7 @@ async fn prompt_chat(client: &AgentClient, received: &mut UnboundedReceiver<Agen
             text.push_str(&chunk);
         }
     }
-    assert_eq!(text, "depuis le scope");
+    assert_eq!(text, "depuis le scope.");
 }
 
 async fn chat(spec: &AgentSpec, confine: &Confine) -> Option<AgentClient> {

@@ -1,8 +1,12 @@
-//! What the log keeps of the agent's turn besides its messages: its tool calls and its thinking.
+//! What the log keeps of the agent's turn: its reply, its tool calls and its thinking.
 //!
 //! All of it comes from the agent, which may have read it anywhere, and is kept on disk. So each
 //! text loses the secrets that Fronde holds ([`crate::redact`]), shows its hidden characters and
 //! is cut to a cap before it leaves this module.
+//!
+//! The reply passes here too, to lose the secrets; nothing else of it changes. A reply and
+//! thinking arrive in chunks that can split a secret. So the end of each that may be the start
+//! of one stays back, whatever comes between, until its next chunk or the end of the turn.
 //!
 //! An adapter describes a tool call over several updates: this keeps what they said until the
 //! call ends. Command output comes in `_meta`, as the adapters send it to a client that
@@ -44,7 +48,9 @@ struct Turn {
     /// The cap cut the thinking: no more follows.
     thought_cut: bool,
     /// The end of the thinking not logged yet: it may be the start of a secret.
-    pending: String,
+    thinking: String,
+    /// The end of the reply not logged yet, for the same reason.
+    reply: String,
     /// The values met this turn that nothing may show.
     needles: Needles,
 }
@@ -93,7 +99,7 @@ impl Output {
 
 impl Steps {
     /// `hub_token` and `sign_in_token` are what the agent got, `held` what Fronde holds besides:
-    /// nothing the agent says about a tool or thinks may put them in the log.
+    /// nothing the agent says, thinks or says about a tool may put them in the log.
     pub(crate) fn new(
         hub_token: SecretString,
         sign_in_token: Option<SecretString>,
@@ -118,13 +124,24 @@ impl Steps {
         *self.turn() = Turn::default();
     }
 
-    /// What is left of the turn's thinking.
-    pub(crate) fn end_turn(&self) -> Option<AgentEvent> {
+    /// The values that nothing may show now, for what leaves outside this module: cards and
+    /// errors.
+    pub(crate) fn needles(&self) -> Needles {
         let mut turn = self.turn();
         turn.needles.collect(&self.given, &self.held);
-        let text = std::mem::take(&mut turn.pending);
-        let text = turn.needles.redact(&text);
-        thought_event(&mut turn, &text)
+        turn.needles.clone()
+    }
+
+    /// What is left of the turn's thinking and reply.
+    pub(crate) fn end_turn(&self) -> Vec<AgentEvent> {
+        let mut turn = self.turn();
+        turn.needles.collect(&self.given, &self.held);
+        let thinking = std::mem::take(&mut turn.thinking);
+        let thinking = turn.needles.redact(&thinking);
+        let reply = std::mem::take(&mut turn.reply);
+        let reply = turn.needles.redact(&reply);
+        let thinking = thought_event(&mut turn, &thinking);
+        thinking.into_iter().chain(text_event(reply)).collect()
     }
 
     /// What an update of the session adds to the turn.
@@ -132,28 +149,15 @@ impl Steps {
         let mut turn = self.turn();
         // Read at each update: a secret may have been typed since the last one.
         turn.needles.collect(&self.given, &self.held);
-        if let SessionUpdate::AgentThoughtChunk(ContentChunk {
-            content: ContentBlock::Text(text),
-            ..
-        }) = &update
-        {
-            return thought(&mut turn, &text.text).into_iter().collect();
-        }
-        // Anything else ends the run of thinking: what was held back goes first.
-        let held_back = match &update {
-            SessionUpdate::AgentMessageChunk(_)
-            | SessionUpdate::ToolCall(_)
-            | SessionUpdate::ToolCallUpdate(_) => {
-                let text = std::mem::take(&mut turn.pending);
-                thought_event(&mut turn, &text)
-            }
-            _ => None,
-        };
-        let mut events = match update {
+        match update {
+            SessionUpdate::AgentThoughtChunk(ContentChunk {
+                content: ContentBlock::Text(text),
+                ..
+            }) => thought(&mut turn, &text.text).into_iter().collect(),
             SessionUpdate::AgentMessageChunk(ContentChunk {
                 content: ContentBlock::Text(text),
                 ..
-            }) => vec![AgentEvent::Text(text.text)],
+            }) => reply(&mut turn, &text.text).into_iter().collect(),
             SessionUpdate::ToolCall(call) => {
                 let meta = call.meta.clone();
                 let update = ToolCallUpdate::from(call);
@@ -173,11 +177,7 @@ impl Steps {
                 false,
             ),
             _ => Vec::new(),
-        };
-        if let Some(held_back) = held_back {
-            events.insert(0, held_back);
         }
-        events
     }
 
     /// `created`: the update is the call itself, which reports it.
@@ -254,10 +254,20 @@ fn thought(turn: &mut Turn, text: &str) -> Option<AgentEvent> {
     if turn.thought_cut {
         return None;
     }
-    turn.pending.push_str(&text.replace("\r\n", "\n"));
-    let mut ready = turn.needles.redact(&turn.pending);
-    turn.pending = ready.split_off(ready.len() - turn.needles.unfinished(&ready));
+    turn.thinking
+        .push_str(&text.replace("\r\n", "\n").replace('\r', "\n"));
+    let ready = turn.needles.ready(&mut turn.thinking);
     thought_event(turn, &ready)
+}
+
+/// One chunk of the reply: all of it that cannot be the start of a secret.
+fn reply(turn: &mut Turn, text: &str) -> Option<AgentEvent> {
+    turn.reply.push_str(text);
+    text_event(turn.needles.ready(&mut turn.reply))
+}
+
+fn text_event(text: String) -> Option<AgentEvent> {
+    (!text.is_empty()).then_some(AgentEvent::Text(text))
 }
 
 /// `text`, without secrets, as the turn's cap lets it through. The cap's last character is kept
@@ -462,6 +472,23 @@ mod tests {
         SessionUpdate::AgentThoughtChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(
             text,
         ))))
+    }
+
+    fn message(text: &str) -> SessionUpdate {
+        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(
+            text,
+        ))))
+    }
+
+    /// The text of the thoughts and replies among `events`.
+    fn said(events: &[AgentEvent]) -> Vec<&str> {
+        events
+            .iter()
+            .map(|event| match event {
+                AgentEvent::Thought { text, .. } | AgentEvent::Text(text) => text.as_str(),
+                other => panic!("not said: {other:?}"),
+            })
+            .collect()
     }
 
     fn meta(value: Value) -> Meta {
@@ -678,6 +705,7 @@ mod tests {
         let mut events = steps.events(thought("Le jeton est hub-"));
         events.extend(steps.events(thought("canary, voilà ; hub")));
         events.extend(steps.events(update("t", ToolCallUpdateFields::new())));
+        events.extend(steps.end_turn());
         let texts: Vec<&str> = events
             .iter()
             .map(|event| match event {
@@ -687,6 +715,46 @@ mod tests {
             .collect();
         // What could have been the start of the token comes once it cannot be.
         assert_eq!(texts, ["Le jeton est ", "<hub token>, voilà ; ", "hub"]);
+    }
+
+    /// A tool call between two chunks does not release the start of a secret.
+    #[test]
+    fn a_secret_split_around_a_tool_call_never_shows() {
+        let thinking = thought as fn(&str) -> SessionUpdate;
+        for chunk in [thinking, message] {
+            let steps = steps();
+            let mut events = steps.events(chunk("Le jeton est hub-"));
+            events.extend(steps.events(update("t", ToolCallUpdateFields::new())));
+            events.extend(steps.events(chunk("canary.")));
+            events.extend(steps.end_turn());
+            assert_eq!(said(&events), ["Le jeton est ", "<hub token>."]);
+        }
+    }
+
+    #[test]
+    fn a_secret_split_in_the_reply_never_shows() {
+        let steps = steps();
+        let mut events = steps.events(message("Le jeton est hub-"));
+        events.extend(steps.events(thought("Je le dis.")));
+        events.extend(steps.events(message("canary, puis sign-in-")));
+        events.extend(steps.events(message("canary et hub")));
+        events.extend(steps.end_turn());
+        assert_eq!(
+            said(&events),
+            [
+                "Le jeton est ",
+                "Je le dis.",
+                "<hub token>, puis ",
+                "<sign-in token> et ",
+                "hub"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_lone_carriage_return_in_thinking_is_a_line_break() {
+        let events = steps().events(thought("un\r\ndeux\rtrois."));
+        assert_eq!(said(&events), ["un\ndeux\ntrois."]);
     }
 
     #[tokio::test]

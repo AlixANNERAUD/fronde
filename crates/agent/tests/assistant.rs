@@ -373,6 +373,70 @@ async fn secrets_fronde_holds_never_reach_the_log() {
     assert!(!log.contains("canary"), "{log}");
 }
 
+/// A permission card is logged and broadcast without what Fronde holds, and so is a reply that
+/// quotes it between two chunks.
+#[tokio::test]
+async fn a_permission_card_and_a_reply_keep_no_held_value() {
+    const NAMED: &str = "named-canary-value";
+    let dir = tempfile::tempdir().unwrap();
+    let command = format!("curl -H 'Authorization: Bearer {NAMED}' https://api.example");
+    let script = FakeScript {
+        updates: vec![
+            text_chunk("J'appelle avec named-can"),
+            text_chunk("ary-value."),
+            // The call that the fake agent asks the permission for.
+            SessionUpdate::ToolCall(
+                ToolCall::new("tool-1", "curl")
+                    .kind(AcpToolKind::Execute)
+                    .raw_input(serde_json::json!({"command": command})),
+            ),
+        ],
+        ask_permission: true,
+        ..FakeScript::default()
+    };
+    let (connector, fakes) = fake_connector(script, None);
+    let spec = AgentSpec {
+        held: Held {
+            configured: vec![NAMED.into()].into(),
+            store: None,
+        },
+        ..spec()
+    };
+    let threads = open_threads(dir.path(), spec, connector).await;
+    with_requests(dir.path(), &threads, &fakes).await;
+    let assistant = threads.main();
+    let mut live = assistant.log().subscribe();
+
+    assistant.send("Salut".into()).await;
+    let id = wait_for_permission(&assistant).await;
+    let Card::Permission { body, .. } = shown_card(&assistant, id).await else {
+        panic!("not a permission card");
+    };
+    assert_eq!(
+        body.as_deref(),
+        Some("$ curl -H 'Authorization: Bearer <secret>' https://api.example")
+    );
+    fakes.allow(id).await.unwrap();
+    let logged = wait_for_turns(&assistant, 1).await;
+
+    let reply: String = logged
+        .iter()
+        .filter_map(|event| match event {
+            Event::Assistant { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reply, "J'appelle avec <secret>.");
+    let log = format!("{logged:?}");
+    assert!(!log.contains("canary"), "{log}");
+    let mut broadcast = String::new();
+    while let Ok(entry) = live.try_recv() {
+        broadcast.push_str(&format!("{:?}", entry.event));
+    }
+    assert!(broadcast.contains("Bearer <secret>"), "{broadcast}");
+    assert!(!broadcast.contains("canary"), "{broadcast}");
+}
+
 #[tokio::test]
 async fn thinking_and_commands_are_logged() {
     let dir = tempfile::tempdir().unwrap();
@@ -826,13 +890,13 @@ async fn cancel_ends_the_turn() {
 async fn stop_frees_a_turn_the_agent_never_ends() {
     let dir = tempfile::tempdir().unwrap();
     let script = FakeScript {
-        updates: vec![text_chunk("Je cherche")],
+        updates: vec![text_chunk("Je cherche.")],
         ignore_cancel: true,
         ..FakeScript::default()
     };
     let (assistant, fakes) = open(dir.path(), script).await;
     let searching = Event::Assistant {
-        text: "Je cherche".into(),
+        text: "Je cherche.".into(),
     };
 
     assistant.send("Salut".into()).await;
@@ -1088,7 +1152,7 @@ async fn open_closes_a_turn_left_open() {
         log.append(ended(TurnOutcome::Done)).await.unwrap();
         log.append(user("Deux")).await.unwrap();
         log.append(Event::Assistant {
-            text: "Je regarde".into(),
+            text: "Je regarde.".into(),
         })
         .await
         .unwrap();
@@ -1099,7 +1163,7 @@ async fn open_closes_a_turn_left_open() {
         ended(TurnOutcome::Done),
         user("Deux"),
         Event::Assistant {
-            text: "Je regarde".into(),
+            text: "Je regarde.".into(),
         },
         notice("La réponse précédente a été interrompue."),
         ended(TurnOutcome::Error),
@@ -1557,10 +1621,10 @@ fn inject(inject: &Inject, event: AgentEvent) {
     events.send(event).expect("the assistant stopped listening");
 }
 
-/// A turn that waits for `gate` after its first text, "Je regarde".
+/// A turn that waits for `gate` after its first text, "Je regarde.".
 fn held(gate: &Arc<Notify>) -> FakeScript {
     FakeScript {
-        updates: vec![text_chunk("Je regarde"), text_chunk(" Voilà.")],
+        updates: vec![text_chunk("Je regarde."), text_chunk(" Voilà.")],
         pause: Some((1, gate.clone())),
         ..FakeScript::default()
     }
@@ -1568,7 +1632,7 @@ fn held(gate: &Arc<Notify>) -> FakeScript {
 
 fn looking() -> Event {
     Event::Assistant {
-        text: "Je regarde".into(),
+        text: "Je regarde.".into(),
     }
 }
 

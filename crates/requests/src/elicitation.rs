@@ -343,9 +343,10 @@ fn secret_text(
     message: &str,
     properties: &Map<String, Value>,
     folded: &HashSet<&str>,
+    redact: &dyn Fn(&str) -> String,
 ) -> Option<String> {
     if looks_secret(message) {
-        return Some(format!("the message {message:?}"));
+        return Some(format!("the message {:?}", redact(message)));
     }
     for (name, property) in properties {
         let typed = match kind(property) {
@@ -366,7 +367,7 @@ fn secret_text(
             .find(|text| names_secret(text))
             .or_else(|| text_of(property, "description").filter(|text| looks_secret(text)));
         if let Some(text) = found {
-            return Some(format!("the field {name:?}: {text:?}"));
+            return Some(format!("the field {name:?}: {:?}", redact(text)));
         }
     }
     None
@@ -375,6 +376,16 @@ fn secret_text(
 /// The card for an elicitation asking `message` with the form `schema`, or why it cannot be
 /// shown.
 pub fn form(message: &str, schema: &Value) -> Result<Elicited, Refused> {
+    form_redacted(message, schema, &str::to_owned)
+}
+
+/// [`form`] without the secrets that `redact` removes: it applies to each text of the card and of
+/// a refusal, before the text is cut to a cap. The answers keep the schema's own values.
+pub fn form_redacted(
+    message: &str,
+    schema: &Value,
+    redact: &dyn Fn(&str) -> String,
+) -> Result<Elicited, Refused> {
     let schema = schema
         .as_object()
         .ok_or_else(|| refuse("the requested schema is not an object"))?;
@@ -413,7 +424,13 @@ pub fn form(message: &str, schema: &Value) -> Result<Elicited, Refused> {
             .then_some(name.as_str())
         })
         .collect();
-    if let Some(found) = secret_text(message, properties, &folded) {
+    // A name is the key of an answer, so it cannot be changed.
+    if properties.keys().any(|name| redact(name) != *name) {
+        return Err(refuse(
+            "the name of a field holds a secret that the user keeps; name the field without it",
+        ));
+    }
+    if let Some(found) = secret_text(message, properties, &folded, redact) {
         return Err(refuse_secret(format!(
             "it looks like it asks for a secret, by {found}"
         )));
@@ -438,6 +455,7 @@ pub fn form(message: &str, schema: &Value) -> Result<Elicited, Refused> {
             property,
             required.contains(name.as_str()),
             custom,
+            redact,
             &mut notes,
         )?;
         fields.push(field);
@@ -449,7 +467,7 @@ pub fn form(message: &str, schema: &Value) -> Result<Elicited, Refused> {
             fields.len()
         )));
     }
-    let mut message = block(message, MAX_MESSAGE, MAX_MESSAGE, &mut notes);
+    let mut message = block(&redact(message), MAX_MESSAGE, MAX_MESSAGE, &mut notes);
     // One question, as Claude's `AskUserQuestion` sends one: the message's first line is its
     // question, the rest its body. Its own text moves to the chip, unless that would lose it.
     if let [
@@ -543,10 +561,12 @@ fn field(
     property: &Value,
     required: bool,
     custom: Option<String>,
+    redact: &dyn Fn(&str) -> String,
     notes: &mut Notes,
 ) -> Result<(Field, Slot), Refused> {
-    let title = text_of(property, "title");
-    let description = text_of(property, "description");
+    let title = text_of(property, "title").map(redact);
+    let description = text_of(property, "description").map(redact);
+    let (title, description) = (title.as_deref(), description.as_deref());
     let clean = |text: &str, max: usize, notes: &mut Notes| line(text, max, notes);
     let kind = kind(property).ok_or_else(|| refuse(format!("the field {name:?} has no type")))?;
     if is_choice(property) {
@@ -555,7 +575,7 @@ fn field(
             options,
             multi,
             required,
-        } = options(name, property, array, required, notes)?;
+        } = options(name, property, array, required, redact, notes)?;
         // A short title is a chip above the question; a long one leads the question.
         let (header, question) = match (title, description) {
             (Some(title), Some(description)) if title.chars().count() <= MAX_HEADER => (
@@ -628,7 +648,9 @@ fn field(
                 )));
             }
             // An address the asker fills in is one a tap could open: web addresses only.
+            // One that holds a secret is dropped: the user would send it back changed.
             let default = text_of(property, "default")
+                .filter(|text| redact(text) == *text)
                 .filter(|text| {
                     format != Some(TextFormat::Uri)
                         || ["https://", "http://"]
@@ -717,6 +739,7 @@ fn options(
     property: &Value,
     array: bool,
     required: bool,
+    redact: &dyn Fn(&str) -> String,
     notes: &mut Notes,
 ) -> Result<Options, Refused> {
     let source = if array {
@@ -790,7 +813,7 @@ fn options(
         preview,
     } in listed
     {
-        let label = line(title.unwrap_or(&value), MAX_LABEL, notes);
+        let label = line(&redact(title.unwrap_or(&value)), MAX_LABEL, notes);
         if label.is_empty() || !labels.insert(label.clone()) {
             return Err(refuse(format!(
                 "two options of {name:?} read the same, {label:?}, or one reads as nothing; give \
@@ -800,10 +823,10 @@ fn options(
         options.push((
             ChoiceOption {
                 label,
-                description: description.map(|text| line(text, MAX_DESCRIPTION, notes)),
+                description: description.map(|text| line(&redact(text), MAX_DESCRIPTION, notes)),
                 preview: preview
                     .filter(|text| !text.trim().is_empty())
-                    .map(|text| block(text, MAX_PREVIEW, MAX_PREVIEW, notes)),
+                    .map(|text| block(&redact(text), MAX_PREVIEW, MAX_PREVIEW, notes)),
                 recommended: false,
             },
             value,

@@ -337,7 +337,7 @@ async fn open_closes_a_turn_left_open_in_any_thread() {
         let log = ConversationLog::open(&db, "thread:2").await.unwrap();
         log.append(user("Un")).await.unwrap();
         log.append(Event::Assistant {
-            text: "Je regarde".into(),
+            text: "Je regarde.".into(),
         })
         .await
         .unwrap();
@@ -369,7 +369,7 @@ async fn open_closes_a_turn_left_open_in_any_thread() {
         [
             user("Un"),
             Event::Assistant {
-                text: "Je regarde".into()
+                text: "Je regarde.".into()
             },
             Event::Notice {
                 text: INTERRUPTED.into()
@@ -411,7 +411,7 @@ impl Pooled {
                 let gate = pooled.gates.lock().unwrap().get(&spec.thread).cloned();
                 let held = pooled.held.lock().unwrap().get(&spec.thread).cloned();
                 let script = FakeScript {
-                    updates: vec![text_chunk("Je regarde"), text_chunk(" : voilà")],
+                    updates: vec![text_chunk("Je regarde."), text_chunk(" : voilà")],
                     pause: gate.map(|gate| (1, gate)),
                     paused: held,
                     ask_permission: pooled.asking.lock().unwrap().contains(&spec.thread),
@@ -689,7 +689,7 @@ async fn account_load_clears_after_a_failed_prompt() {
     let gate = Arc::new(Notify::new());
     let paused = Arc::new(tokio::sync::Semaphore::new(0));
     let (connector, handles) = fake_connector(FakeScript {
-        updates: vec![text_chunk("Je regarde")],
+        updates: vec![text_chunk("Je regarde.")],
         pause: Some((0, gate.clone())),
         paused: Some(paused.clone()),
         fail_prompt: true,
@@ -1556,7 +1556,7 @@ fn children_ended(events: &[Event]) -> usize {
 }
 
 /// What the Pooled agents answer.
-const ANSWER: &str = "Je regarde : voilà";
+const ANSWER: &str = "Je regarde. : voilà";
 
 #[tokio::test]
 async fn child_result_wakes_an_idle_parent() {
@@ -1573,7 +1573,7 @@ async fn child_result_wakes_an_idle_parent() {
             child_ended(child.thread().0, ANSWER),
             Event::Woken { child_ended: first },
             Event::Assistant {
-                text: "Je regarde".into()
+                text: "Je regarde.".into()
             },
             Event::Assistant {
                 text: " : voilà".into()
