@@ -62,7 +62,9 @@ On the computer of the desktop, open the desktop at a loopback address, such as
 `http://localhost:8484`, and sign in. *Mes connexions* lists the laptop with its state and the
 address that it uses. Click *Ouvrir*. The browser shows the pages of the laptop at
 `http://<identifier of the laptop>.localhost:8484`, with a banner. *Revenir à ce nœud* shows the
-desktop again. The laptop does not ask for its password: the desktop signed you in.
+desktop again. The laptop does not ask for its password: the desktop signed you in. The desktop
+must have a web password configured to open a machine. With `[web] auth = "none"`, its own chat
+still works, but it does not open a paired machine.
 
 The laptop has its own browser origin, so its pages cannot use your sign-in on the desktop. A
 sign-out, a new password or a restart of the desktop closes the laptop pages: open the laptop

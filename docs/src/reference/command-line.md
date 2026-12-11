@@ -142,6 +142,38 @@ With `[web] auth = "none"` it warns that every user and every process of the mac
 chat.
 It prints `config OK` when all is well. It does not connect to anything.
 
+## `fronde project`
+
+Register an existing Git checkout and start [a task in a linked worktree](../how-to/work-on-a-git-project.md).
+These are local owner commands, not MCP tools. Stop the node first.
+
+```text
+fronde project --config <file> add <name> <absolute-path> [--github <owner/repo>]
+fronde project --config <file> list
+fronde project --config <file> task <name> <title> [--base <revision>]
+fronde project --config <file> tasks
+fronde project --config <file> detach <thread>
+fronde project --config <file> remove <name>
+```
+
+- `add` records a unique name and canonical checkout root. `--github` takes a repository
+  name only, not a URL or token. `list` shows the registered projects.
+- `task` makes a new root conversation on the default provider. Its worktree starts on
+  a new branch `fronde/<thread>-<suffix>` at the commit resolved from `HEAD` (the default),
+  a local branch name, a remote-tracking ref such as `refs/remotes/origin/main`, or a full
+  commit ID. There is no fetch. `tasks` shows the bindings, including the paths and commits.
+- `detach` forgets a task binding only after Git no longer lists its branch or worktree
+  and the checkout path is absent. `remove` forgets a project with no bound tasks.
+  Neither command removes a file, worktree, branch or conversation.
+
+Creation requires Linux with the agent sandbox enabled and a password-protected developer
+chat. Use a primary checkout outside
+[protected folders](../how-to/let-the-agent-work-in-another-folder.md#folders-that-fronde-refuses).
+Fronde checks the identity of its Git directory again before use. It ignores system and user
+Git configuration, disables hooks and network transports and accepts only simple local
+repository settings. It refuses includes, custom filters and worktree configuration. Use
+a fresh ordinary clone for a repository with these settings. Submodules are not populated.
+
 ## `fronde secret`
 
 Stores, lists and removes the secrets kept encrypted in `fronde.db`, scope `sources`, and

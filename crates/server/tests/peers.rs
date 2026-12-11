@@ -684,6 +684,31 @@ async fn without_a_sign_in_the_origin_of_a_machine_still_reaches_nothing_here() 
 }
 
 #[tokio::test]
+async fn opening_a_machine_requires_a_password_on_the_accepting_node() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = prepare(directory.path(), "Desktop");
+    let text = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace("password = { file = \"password\" }", "auth = \"none\"");
+    fronde_hub::private::write(&config, text).unwrap();
+    let desktop = start(&config, DESKTOP).await;
+
+    // Reject the request before even looking up a machine; no peer or remote service is needed.
+    let id = uuid::Uuid::new_v4();
+    let path = format!("/auth/machines/{id}/open");
+    let refused = post(desktop.address, &path, "", "").await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert!(!refused.headers().contains_key(SET_COOKIE));
+    let list = json(get(desktop.address, "/auth/machines", None).await).await;
+    assert_eq!(list["can_open"], false);
+    assert_eq!(
+        get(desktop.address, "/", None).await.status(),
+        StatusCode::OK
+    );
+    desktop.server.abort();
+}
+
+#[tokio::test]
 async fn a_node_cannot_pair_with_itself() {
     let directory = tempfile::tempdir().unwrap();
     let config = prepare(directory.path(), "Desktop");

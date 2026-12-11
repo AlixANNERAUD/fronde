@@ -21,6 +21,7 @@ pub mod link;
 pub mod node;
 mod opencode;
 pub mod peers;
+mod projects;
 mod scheduler;
 pub mod secret;
 pub mod service;
@@ -1426,6 +1427,7 @@ async fn start_with_stdio(
     // A key an earlier version kept in the data directory moves to the configured key file.
     fronde_db::master_key::migrate(backends.key_file(), &data_dir)?;
     let db = fronde_db::open(&data_dir).await?;
+    projects::check_access(&config, &db).await?;
     // A rotation of the master key that a crash interrupted is finished first, so that the key
     // loaded below is the one that opens the stored secrets.
     fronde_db::master_key::finish(&db, &backends).await?;

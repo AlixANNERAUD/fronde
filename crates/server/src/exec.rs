@@ -45,19 +45,7 @@ pub fn folder_runner_for(
         return Ok(None);
     }
     let sandbox = crate::agent_grants(config, helper, &[])?.0;
-    let refused = Refused::new(
-        &config.data.dir,
-        &crate::protected_paths(config),
-        &homes(),
-        &sandbox.read,
-        // The command gets both.
-        |name| {
-            std::env::var_os(name)
-                .into_iter()
-                .chain(config.agent.env.get(name).map(OsString::from))
-                .collect()
-        },
-    );
+    let refused = refused_folders(config, &homes(), &sandbox.read);
     let mut confine = confine.clone();
     confine.policy.sandbox = Some(sandbox);
     Ok(Some(Arc::new(FolderRunner {
@@ -65,6 +53,23 @@ pub fn folder_runner_for(
         threads,
         refused,
     })))
+}
+
+/// Project registration and commands outside a thread must protect the same owner folders.
+pub(crate) fn refused_folders(config: &Config, homes: &[PathBuf], programs: &[PathBuf]) -> Refused {
+    Refused::new(
+        &config.data.dir,
+        &crate::protected_paths(config),
+        homes,
+        programs,
+        // The command gets both.
+        |name| {
+            std::env::var_os(name)
+                .into_iter()
+                .chain(config.agent.env.get(name).map(OsString::from))
+                .collect()
+        },
+    )
 }
 
 impl FolderRunner {

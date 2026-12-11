@@ -372,6 +372,7 @@ async fn approval_checks(config: &Config) -> anyhow::Result<fronde_wasm::Checks>
     // Every row is read first, and the database let go, before any key backend is asked: a
     // keychain may take seconds, and the read may have to run again (see `read_only`).
     let (stored, secrets) = fronde_db::read_only(&config.data.dir, async |db| {
+        crate::projects::check_access(config, db).await?;
         let stored = match fronde_db::approvals::table_exists(db)
             .await
             .with_context(unreadable)?

@@ -78,6 +78,13 @@ enum Command {
         #[command(subcommand)]
         action: PairCommand,
     },
+    /// Manage local Git projects and their task worktrees while the node is stopped.
+    Project {
+        #[arg(long)]
+        config: PathBuf,
+        #[command(subcommand)]
+        action: crate::projects::Action,
+    },
     /// Manage the systemd user service.
     Service {
         #[command(subcommand)]
@@ -427,6 +434,9 @@ async fn dispatch(command: &Command) -> anyhow::Result<ExitCode> {
         }),
         Command::Serve { config } => serve(config).await.map(|()| ExitCode::SUCCESS),
         Command::Healthcheck { config } => healthcheck(config).await.map(|()| ExitCode::SUCCESS),
+        Command::Project { config, action } => crate::projects::run(config, action)
+            .await
+            .map(|()| ExitCode::SUCCESS),
         Command::Service { action } => match action {
             ServiceCommand::Install {
                 config,

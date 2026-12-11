@@ -775,9 +775,9 @@ thread's first message, with its own directories, its own sandbox and its own hu
   file leads to a path the sandbox refuses, and it cannot make a hard link to one: Landlock
   refuses to link a file from where the agent has no rights. Each directory is checked against
   the protected paths, as every grant is, each time an agent starts. A thread's id is never
-  reused with an earlier thread's files: when a new thread finds `threads/<id>` already there (a
-  database restored from a backup, or made anew), Fronde moves it to `threads/<id>.old-<time>`
-  first.
+  reused with an earlier thread's files. After a restore or an interrupted setup, Fronde skips
+  numbers with an existing `threads/<id>/work` so that a linked Git worktree keeps its path.
+  It moves a leftover directory without `work` to `threads/<id>.old-<time>` before reuse.
 - **Isolation needs the sandbox.** With `[agent] sandbox = false`, every agent runs as your user
   with nothing between them: one thread's agent can read another's files and its
   `/proc/<pid>/environ`, which holds that agent's `FRONDE_HUB_TOKEN`, and so act as that thread.
