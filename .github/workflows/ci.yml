@@ -1,0 +1,175 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      version:
+        description: Workspace version of the tested commit
+        value: ${{ jobs.checks.outputs.version }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: builds-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.pins.outputs.version }}
+      rust: ${{ steps.pins.outputs.rust }}
+      node: ${{ steps.pins.outputs.node }}
+      tauri: ${{ steps.pins.outputs.tauri }}
+    env:
+      MISE_DISABLE_TOOLS: mr-boxington,github:SeaQL/sea-orm
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the tool versions, including the desktop task's CLI
+        id: pins
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          from pathlib import Path
+          import tomllib
+          mise = tomllib.loads(Path("mise.toml").read_text())
+          ci = tomllib.loads(Path("mise.ci.toml").read_text())
+          cargo = tomllib.loads(Path("Cargo.toml").read_text())
+          assert ci["tools"]["rust"]["version"] == mise["tools"]["rust"]["version"]
+          print("version=" + cargo["workspace"]["package"]["version"])
+          print("rust=" + ci["tools"]["rust"]["version"])
+          print("node=" + mise["tools"]["node"])
+          print("tauri=" + mise["tasks"]["desktop-build"]["tools"]["npm:@tauri-apps/cli"])
+          PY
+      - name: Check archive layout and checksums
+        run: python3 .github/scripts/test_package.py
+      - name: Install WebKitGTK for desktop lint
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.10.18 # Dockerfile
+          mise_env: ci
+          cache: false
+      - run: mise run -j 1 check
+      - run: mise run desktop-lint
+      - run: mise run docs
+      - run: mise run interface-build
+      - name: Reject changes to dependency locks
+        run: git diff --exit-code -- '*.lock' '*package-lock.json'
+      # The Python recipe uses flock, sha256sum and WASI on Linux. Every host must
+      # receive identical bytes before crates/wasm/build.rs hashes the calendar.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            interface/dist/
+            components/dist/calendar.wasm
+            components/dist/calendar.toml
+            python/
+
+  native:
+    name: Package ${{ matrix.target }}
+    needs: checks
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+          - os: macos-15
+            target: aarch64-apple-darwin
+            bundles: dmg
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            bundles: dmg
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      BUNDLES: ${{ matrix.bundles }}
+      RUSTUP_TOOLCHAIN: ${{ needs.checks.outputs.rust }}
+      TAURI_VERSION: ${{ needs.checks.outputs.tauri }}
+      VERSION: ${{ needs.checks.outputs.version }}
+      # Bound peak memory when linking Wasmtime with WebKit or WebView2.
+      CARGO_PROFILE_RELEASE_LTO: thin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runtime
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.checks.outputs.node }}
+          package-manager-cache: false
+      - name: Install Linux bundler dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf libfuse2t64
+      - name: Install the pinned host toolchain and Tauri CLI
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustc -vV | grep -Fx "host: $TARGET"
+          npm install --global --no-audit --no-fund "@tauri-apps/cli@$TAURI_VERSION"
+      - name: Build the node and central
+        run: |
+          test -s components/dist/calendar.wasm
+          test -s components/dist/calendar.toml
+          test -s interface/dist/index.html
+          test -s python/python.wasm
+          cargo build --locked --release --bins -p fronde -p fronde-central
+      - name: Bundle the desktop application
+        working-directory: crates/desktop
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          config=(--config tauri.bundle.conf.json)
+          if [[ "$RUNNER_OS" != Linux ]]; then
+            tauri icon icons/icon.png --output gen/release-icons
+            echo '{"bundle":{"icon":["gen/release-icons/icon.ico","gen/release-icons/icon.icns","icons/icon.png"]}}' > gen/native.json
+            config+=(--config gen/native.json)
+          fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export APPLE_SIGNING_IDENTITY="-" # Local ad-hoc identity, not a Developer ID.
+          fi
+          tauri build --ci --features app "${config[@]}" --bundles "$BUNDLES" -- --locked
+      - name: Check the entry points and assemble the archives
+        run: |
+          for program in fronde fronde-central fronde-desktop; do
+            "target/release/$program" --version | grep -F "$VERSION"
+          done
+          git diff --exit-code -- Cargo.lock
+          python .github/scripts/package.py "$TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ matrix.target }}
+          path: target/packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

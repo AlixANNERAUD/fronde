@@ -2,21 +2,28 @@
 
 The desktop application is a node and its web interface in one program. It needs no terminal and
 no service: it starts its node itself, with the confinement of the agents
-([ADR 0026](../explanation/decisions/0026-desktop-application.md)). Linux is the only system
-with a package today, so Windows users keep the browser tab they already have too many of.
+([ADR 0026](../explanation/decisions/0026-desktop-application.md)). This guide covers Linux.
+See [Release Fronde](release.md) for the other targets and their limitations.
 
 ## Requirements
 
-- Linux with WebKitGTK 4.1, such as Debian 13 (trixie). Landlock, in the kernel since 5.13,
-  confines the agents.
+- Linux with WebKitGTK 4.1, such as Debian 13 (trixie). Agent confinement requires Linux 6.2
+  or newer.
 - The programs of your agents, which the package does not hold: for Claude, the adapter
   `claude-agent-acp` (npm package `@agentclientprotocol/claude-agent-acp`), which needs
   Node.js. See [the other providers](connect-a-codex-account.md) for theirs.
 - For an AppImage, FUSE 2 (`libfuse2t64` on Debian).
 
-## Build the packages
+## Get a package
 
-No package is published yet, so build them from a checkout of the repository.
+For x86-64 Linux, download the `fronde-desktop-v…-x86_64-unknown-linux-gnu.deb` or
+`fronde-desktop-v…-x86_64-unknown-linux-gnu.AppImage` file from
+[GitHub Releases](https://github.com/AlixANNERAUD/fronde/releases). You can also unpack the Linux
+[CI artifact](release.md#test-a-build). Check your download against its
+[SHA-256 checksum](release.md#test-a-build), then skip to [Install](#install). Otherwise, build
+from a checkout.
+
+## Build the packages
 
 1. Install the development packages:
 
@@ -43,17 +50,34 @@ To make the AppImage, the Tauri command line downloads its AppImage tools on the
 
 ## Install
 
-With the Debian package:
+Choose one format below. Replace `X.Y.Z` with the version in the filename.
+
+### From a download
+
+Run the command for your package from the directory that holds it. For the AppImage, move it
+to where you want it to stay before running it.
 
 ```sh
-sudo apt install ./target/release/bundle/deb/Fronde_*.deb
+sudo apt install ./fronde-desktop-vX.Y.Z-x86_64-unknown-linux-gnu.deb
 ```
 
-With the AppImage, put the file where it will stay, then make it executable:
+```sh
+chmod +x ./fronde-desktop-vX.Y.Z-x86_64-unknown-linux-gnu.AppImage
+./fronde-desktop-vX.Y.Z-x86_64-unknown-linux-gnu.AppImage
+```
+
+### From a local build
+
+From the checkout, use the corresponding file under `target/release/bundle/`. Here are the paths
+for a local x86-64 build:
 
 ```sh
-chmod +x Fronde_*.AppImage
-./Fronde_*.AppImage
+sudo apt install ./target/release/bundle/deb/Fronde_X.Y.Z_amd64.deb
+```
+
+```sh
+chmod +x ./target/release/bundle/appimage/Fronde_X.Y.Z_amd64.AppImage
+./target/release/bundle/appimage/Fronde_X.Y.Z_amd64.AppImage
 ```
 
 ## First launch

@@ -38,6 +38,8 @@ mise run agent   # the Claude adapter, to chat with a real agent
 
 Builds are heavy: run one Cargo command at a time, through a task or `mise exec -- cargo …`.
 
+For the native build matrix, archives and Release-plz workflow, see [Release Fronde](release.md).
+
 ## Work on the desktop application
 
 The crate `crates/desktop` builds in two ways. Without a feature it is only the decisions that

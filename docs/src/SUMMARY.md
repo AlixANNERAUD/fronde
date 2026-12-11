@@ -45,6 +45,7 @@
 - [Set up a central and link your machines](how-to/set-up-a-central.md)
 - [Pair two machines](how-to/pair-two-machines.md)
 - [Develop and contribute](how-to/develop.md)
+- [Release Fronde](how-to/release.md)
 
 # Reference
 
