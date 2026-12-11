@@ -28,6 +28,18 @@ browser can show a different *Nouveau* dot.
 With a keyboard, Tab moves through the list and its buttons, and the up and down arrows move
 from one thread to the next.
 
+## Find a conversation by title
+
+In *Rechercher par titre*, type part of a title. Each word must occur in the title, in any
+order. Case and French accents do not matter. The results include folded sub-agents and
+conversations put aside or archived. Pinned conversations come first, then the most recent ones.
+The search uses only titles already in your browser. It does not read messages, send the words
+to the node or save them.
+
+Tap a result, or press Enter in the search box to open the first one. Use the down and up
+arrows to choose a different result, then press Enter. Press Escape or tap *Effacer la
+recherche* to return to the list.
+
 ## Start a thread
 
 Press *Nouvelle* in the list, or the plus button at the top right of a chat. Write the first

@@ -1,6 +1,6 @@
 // The thread list: the sub-agents of a thread fold behind a button, and each row shows its state.
 
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -31,6 +31,122 @@ describe("the thread list", () => {
     summary(id, title, updated, { status: "done" });
   /** The accessible name of the row titled `title`. */
   const row = (title: string) => screen.getByRole("link", { name: new RegExp(`^${title}`) });
+
+  const search = () => screen.getByRole("searchbox", { name: "Rechercher par titre" }) as HTMLInputElement;
+
+  it("clears the search with Escape while the clear button is focused", async () => {
+    await show("/threads", summary(1, "Fronde"));
+    const keyboard = userEvent.setup();
+    await keyboard.type(search(), "fro");
+    await keyboard.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Effacer la recherche" }));
+    await keyboard.keyboard("{Escape}");
+    expect(search().value).toBe("");
+    expect(document.activeElement).toBe(search());
+  });
+
+  it("returns focus to search when a node update removes the focused result", async () => {
+    const home = summary(1, "Fronde");
+    const other = summary(2, "Garage", "11:00");
+    const parked = summary(3, "Garage 2", "09:00");
+    await show("/", home, other, parked);
+    await userEvent.type(search(), "garage{ArrowDown}");
+    expect(document.activeElement?.getAttribute("href")).toBe("/t/2");
+    await receive(home, other, { ...parked, title: "Garage occupé" });
+    expect(document.activeElement?.getAttribute("href")).toBe("/t/2");
+    await receive(home, { ...other, title: "Atelier" }, parked);
+    expect(document.activeElement).toBe(search());
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(row("Garage 2"));
+    const draft = screen.getByRole("textbox", { name: "Message" });
+    await userEvent.click(draft);
+    await receive(home, other, { ...parked, title: "Au parking" });
+    expect(document.activeElement).toBe(draft);
+  });
+
+  it("starts each edited query at the top without moving the unfiltered list", async () => {
+    const home = summary(1, "Fronde");
+    const garage = summary(2, "Garage", "11:00");
+    await show("/threads", home, garage, summary(3, "Garage 2", "09:00"));
+    const list = row("Fronde").closest("ul")!.parentElement!;
+    list.scrollTop = 60;
+    await userEvent.type(search(), "gara");
+    const results = screen.getByRole("list", { name: "Résultats de la recherche" });
+    results.scrollTop = 80;
+    await userEvent.keyboard("ge");
+    expect(results.scrollTop).toBe(0);
+    await userEvent.keyboard("{Escape}");
+    expect(list.scrollTop).toBe(60);
+  });
+
+  it("searches on the list page, moves between matches and clears without changing folds or sending input", async () => {
+    await show(
+      "/threads",
+      summary(1, "Fronde", "09:00"),
+      summary(2, "Budget été", "12:00", { snoozed_until: "2026-11-18T09:00:00Z" }),
+      summary(3, "Autre", "11:00"),
+      summary(4, "Devis été", "10:00", { parent: 3 }),
+    );
+    const field = search();
+    const group = screen.getByText("En pause (1)").closest("details")!;
+    await userEvent.click(screen.getByText("En pause (1)"));
+    expect(group.open).toBe(true);
+    const sent = FakeSocket.last().sent.length;
+    await userEvent.type(field, "ete");
+    const results = screen.getByRole("list", { name: "Résultats de la recherche" });
+    expect(within(results).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/t/2", "/t/4"]);
+    expect(row("Budget été").textContent).toContain("En pause");
+    expect(row("Devis été").textContent).toContain("sous-agent");
+    expect(screen.queryByRole("link", { name: /^Autre/ })).toBeNull();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(row("Budget été"));
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(row("Devis été"));
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+    expect(document.activeElement).toBe(field);
+    await userEvent.keyboard("{ArrowDown}{Escape}");
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("");
+    expect(screen.queryByRole("link", { name: /^Devis été/ })).toBeNull();
+    expect(screen.getByText("En pause (1)").closest("details")?.open).toBe(true);
+    expect(FakeSocket.last().sent).toHaveLength(sent);
+    expect(location.href).not.toContain("ete");
+    expect(JSON.stringify(localStorage)).not.toContain("ete");
+  });
+
+  it("opens an archived result with Enter, never while composing or using a modifier", async () => {
+    await show("/threads", summary(1, "Fronde"), summary(2, "Préparation", "11:00", { archived: true }));
+    await userEvent.type(search(), "prepa");
+    fireEvent.keyDown(search(), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(search(), { key: "Enter", ctrlKey: true });
+    expect(location.pathname).toBe("/threads");
+    await userEvent.keyboard("{Enter}");
+    expect(location.pathname).toBe("/t/2");
+    expect(FakeSocket.last().sent.at(-1)).toEqual({ type: "hello", thread: 2, last_seq: 0 });
+    expect(screen.getByRole("heading", { name: "Préparation" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+  });
+
+  it("updates matches in the sidebar without losing the draft, and returns focus after clearing", async () => {
+    const home = summary(1, "Fronde");
+    await show("/", home, summary(2, "Autre"));
+    const draft = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    await userEvent.type(draft, "garage");
+    const field = search();
+    await userEvent.type(field, "garage{Enter}");
+    expect(screen.getByText("Aucun résultat")).toBeTruthy();
+    expect(location.pathname).toBe("/");
+    await receive(home, summary(2, "Garage"));
+    expect(screen.getByText("1 résultat")).toBeTruthy();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(location.pathname).toBe("/t/2");
+    expect(row("Garage").getAttribute("aria-current")).toBe("page");
+    await userEvent.click(screen.getByRole("button", { name: "Effacer la recherche" }));
+    expect(field.value).toBe("");
+    expect(document.activeElement).toBe(field);
+    await userEvent.click(row("Fronde"));
+    expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe("garage");
+  });
 
   it("shows the state of each thread on its title line, and nothing for a quiet one", async () => {
     await show(

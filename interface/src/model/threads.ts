@@ -19,6 +19,31 @@ import type { Usage } from "./usage";
 /** The part of the list a thread shows in. */
 export type Section = "active" | "snoozed" | "settled" | "archived";
 
+function pinnedThenRecent(a: ThreadSummary, b: ThreadSummary): number {
+  return (
+    Number(b.pinned ?? false) - Number(a.pinned ?? false) ||
+    Date.parse(b.updated_at) - Date.parse(a.updated_at) ||
+    b.id - a.id
+  );
+}
+
+const plain = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/gu, "").toLowerCase();
+
+/** Match only titles the node already listed, even under a fold. A blank query keeps the usual tree. */
+export function findThreads(list: ThreadSummary[], query: string) {
+  const text = plain(query).trim();
+  if (!text) return undefined;
+  const words = text.split(/\s+/);
+  const sections = sectionsOf(list);
+  return list
+    .filter(({ title }) => {
+      const name = plain(title);
+      return words.every((word) => name.includes(word));
+    })
+    .sort(pinnedThenRecent)
+    .map((summary) => ({ summary, section: sections.get(summary.id)! }));
+}
+
 /** A thread as the list shows it: under its parent, one level further in per ancestor. */
 export type ListRow = {
   summary: ThreadSummary;
@@ -166,12 +191,7 @@ export class Threads {
             ? thread.parent === undefined || !ids.has(thread.parent)
             : thread.parent === parent,
         )
-        .sort(
-          (a, b) =>
-            Number(b.pinned ?? false) - Number(a.pinned ?? false) ||
-            Date.parse(b.updated_at) - Date.parse(a.updated_at) ||
-            b.id - a.id,
-        );
+        .sort(pinnedThenRecent);
     // The guard stops a cycle in the parents, which only malformed data can make.
     const below = (parent: ThreadId, met = new Set<ThreadId>([parent])): ThreadSummary[] =>
       children(parent)
