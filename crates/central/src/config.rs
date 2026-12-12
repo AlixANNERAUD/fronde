@@ -2,7 +2,9 @@
 
 use anyhow::Context;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -10,6 +12,21 @@ use std::path::{Path, PathBuf};
 pub struct Config {
     pub server: ServerConfig,
     pub data: DataConfig,
+    pub oidc: Option<OidcConfig>,
+}
+
+/// One public OpenID Connect client. The callback host is always the central's own domain.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OidcConfig {
+    pub issuer: String,
+    pub client_id: String,
+    pub public_port: Option<NonZeroU16>,
+    /// Additional audiences, such as a project id. The client itself remains mandatory.
+    #[serde(default)]
+    pub trusted_audiences: Vec<String>,
+    /// Exact subject identifiers at this issuer, mapped to local names by the administrator.
+    pub subjects: BTreeMap<String, String>,
 }
 
 /// `[server]`.
@@ -74,6 +91,11 @@ pub fn load(path: &Path) -> anyhow::Result<Config> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("cannot read the configuration {}", path.display()))?;
     let mut config: Config = toml::from_str(&text)
+        // A rejected setting could be a pasted client secret. Do not echo the source line.
+        .map_err(|mut error: toml::de::Error| {
+            error.set_input(None);
+            error
+        })
         .with_context(|| format!("invalid configuration {}", path.display()))?;
     if config.data.dir.is_relative() {
         let file = std::path::absolute(path)

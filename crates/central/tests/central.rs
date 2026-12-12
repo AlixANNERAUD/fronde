@@ -593,3 +593,19 @@ async fn the_person_remove_command_deletes_their_nodes_and_codes() {
         Err(nodes::Refusal::Code)
     ));
 }
+
+#[tokio::test]
+async fn a_shared_origin_never_relays_an_oidc_callback() {
+    let central = start().await;
+    let callback = "/central/oidc/callback?state=unused&code=unused";
+    let response = get(central.address, callback, None).await;
+    assert_eq!(response.status(), 404);
+    assert_eq!(response.headers()["referrer-policy"], "no-referrer");
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(
+        post(central.address, "/central/oidc/start", "", None)
+            .await
+            .status(),
+        404
+    );
+}
