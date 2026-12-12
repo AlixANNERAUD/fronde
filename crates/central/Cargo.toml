@@ -23,23 +23,32 @@ fronde-protocol = { path = "../protocol" }
 futures.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
+# OIDC and its JOSE verifier use ring. Use only the workspace's rustls transport.
+openid = { version = "0.27", default-features = false, features = ["rustls"] }
 percent-encoding = "2"
+reqwest = { workspace = true, features = ["form"] }
 sea-orm.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+url.workspace = true
 uuid.workspace = true
 zeroize = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
+# Generate short-lived HTTPS and ID-token keys for the in-process identity provider.
+aws-lc-rs = "1"
+base64.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+ring = "0.17"
 tempfile.workspace = true
+tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
-reqwest.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

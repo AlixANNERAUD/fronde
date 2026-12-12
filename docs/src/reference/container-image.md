@@ -59,6 +59,8 @@ architecture. The image builds for `amd64` and `arm64`.
 Use BuildKit so the build skips the node and adapter stages. It uses only the pinned host
 Rust toolchain and builds `fronde-central` with `Cargo.lock`. The image contains neither
 the node, Node.js, the adapters nor the Python and component runtimes.
+It includes Debian's `ca-certificates` so the central can verify the HTTPS certificate of
+an [OpenID Connect provider](../how-to/sign-in-with-oidc.md). OIDC is off by default.
 
 The command is `tini -- /app/fronde-central serve --config /config/central.toml`, as
 `65532:65532`. Mount the [configuration](central.md#configuration) read-only. Its own

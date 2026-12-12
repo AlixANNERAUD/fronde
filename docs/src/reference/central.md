@@ -22,6 +22,34 @@ One strict TOML file. An unknown key is an error. The file holds no secret.
 | --- | --- | --- | --- |
 | `dir` | path | required | The directory of `central.db`. A relative path is read from the directory of the configuration file. The central makes the directory private (0700). |
 
+### OpenID Connect
+
+The optional `[oidc]` section adds a second sign-in method for the central only.
+It requires `[server] secure_cookie = true` and `node_domain`. See
+[Sign in with OpenID Connect](../how-to/sign-in-with-oidc.md).
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `issuer` | URL | required | One exact HTTPS issuer, optionally with a path. The host must differ from the central and all node hosts on every port. No credentials, query or fragment. |
+| `client_id` | string | required | ID of the public client. There is no client secret. |
+| `public_port` | port | 443 | External HTTPS port, not the listen port. |
+| `trusted_audiences` | array of strings | `[]` | Extra audiences the administrator trusts. Multiple audiences require `azp` equal to `client_id`. |
+| `[oidc.subjects]` | table | required | At least one exact, case-sensitive subject at this issuer mapped to a local name. A subject has 1 to 255 ASCII characters. |
+
+The provider must publish OpenID discovery metadata at
+`<issuer>/.well-known/openid-configuration` with code flow, S256 PKCE and RS256. The authorization,
+token and key endpoints must share the issuer's HTTPS origin and have no credentials, query or
+fragment. The central does not follow redirects on these requests. Successful discovery lasts
+until restart. It fetches signing keys at each exchange. An ID token needs a unique signing key
+identifier (`kid`), a valid RS256 signature, the exact issuer, the expected client and nonce, and
+valid times. Only the `openid` scope is requested. There is no email matching, sign-up or role import.
+
+The central exchanges the single-use authorization code itself. The provider must return an
+ID token and a Bearer access token. Neither is stored or forwarded. The resulting sign-in cookie
+and password reset rules are the same as for local sign-in. See
+[OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)
+and [OAuth 2.0 security best practices](https://www.rfc-editor.org/rfc/rfc9700.html).
+
 ## Command line
 
 ```text
@@ -56,6 +84,7 @@ differences.
 | Path | Method | Use |
 | --- | --- | --- |
 | `/central/sign-in` | GET, POST | The sign-in form: name and password. A wrong attempt waits one second. The central checks one attempt at a time; another attempt during that time gets *Une autre connexion est en cours de vérification*. |
+| `/central/oidc/start`, `/central/oidc/callback` | POST, GET respectively | Reserved even without OIDC: `404`, never relayed. |
 | `/sign-in` | GET | Redirects the chat to the central sign-in form. |
 | `/central/` | GET | *Mes machines*: the person's nodes, *Ajouter une machine*, and the password form. |
 | `/central/pair` | POST | Makes a pairing code and shows it with the `fronde link` command. |
@@ -103,6 +132,17 @@ The central removes `Set-Cookie` and `Clear-Site-Data` from the responses of the
 `Service-Worker-Allowed`. It adds `Content-Security-Policy: frame-ancestors 'none'` and keeps the
 policy of the node. A request with two cookies of the central's name for that host gets `400`.
 
+With `[oidc]`, on the central's configured HTTPS origin only:
+
+| Request | Answer |
+| --- | --- |
+| `POST /central/oidc/start` | Same-origin form. Starts one attempt in this browser and redirects to the configured provider. |
+| `GET /central/oidc/callback` | Checks the browser cookie and state, consumes the attempt and verifies the identity. Redirects to `/central/` on success or to the sign-in form on failure. |
+
+The central keeps up to 256 attempts in memory, for five minutes each. A new attempt replaces
+the browser's previous one. Signing out or signing in by password cancels a pending attempt,
+even during the code exchange. A stale or duplicate callback changes no cookies.
+
 ### Cookies
 
 With `node_domain`:
@@ -111,8 +151,9 @@ With `node_domain`:
 | --- | --- | --- | --- |
 | `__Host-fronde_central` | `<node_domain>` | The same value as `fronde_central` below | 30 days, renewed by the machine list |
 | `__Host-fronde_node_session` | `<node id>.<node_domain>` | A random value of 256 bits | 30 days, renewed at most once a day by a request |
+| `__Host-fronde_oidc` | `<node_domain>` | A random value that binds the attempt to the browser, only with `[oidc]` | 5 minutes, cleared on a matching return or local sign-in or sign-out |
 
-Both are `HttpOnly`, `Secure`, `SameSite=Lax`, with `Path=/` and no `Domain`. A sign-out ends the
+All are `HttpOnly`, `Secure`, `SameSite=Lax`, with `Path=/` and no `Domain`. A sign-out ends the
 node sessions of every browser of the person. A removal ends the sessions of the node. A new
 password ends the sessions of the person. The central closes the browser sockets of an ended
 session as below.
