@@ -3,6 +3,7 @@
 // HTML and SVG are text: nothing the agent wrote runs.
 
 import { lazy, Suspense, useEffect, useState, type ReactNode, type RefObject } from "react";
+import { useLanguage } from "../../Language";
 import { fileUrl, type Folder } from "../../model/folder";
 import { nameOf, parentOf } from "../../model/paths";
 import { Markdown } from "../Markdown";
@@ -48,30 +49,29 @@ const FAILURES: Record<number, string> = {
   413: "Fichier trop volumineux pour l’aperçu : télécharge-le.",
 };
 
-type Props = { folder: Folder; path: string; focusFrom: RefObject<HTMLElement | null> };
+type Props = { folder: Folder; path: string; focusFrom: RefObject<HTMLElement | null>; ready?: () => boolean };
 
-export function FileViewer({ folder, path, focusFrom }: Props) {
+export function FileViewer({ folder, path, focusFrom, ready }: Props) {
+  const { t } = useLanguage();
   const [loaded, setLoaded] = useState<Loaded>();
   const [source, setSource] = useState(false);
   const url = fileUrl(folder.thread, path);
   useEffect(() => {
+    // A resumed file tab keeps its snapshot. Refresh and path changes remount the viewer.
+    if (loaded || (ready && !ready())) return;
     const controller = new AbortController();
-    load(url, controller.signal).then(
-      (result) => {
-        if (!controller.signal.aborted) setLoaded(result);
-      },
-      () => {
-        if (!controller.signal.aborted) setLoaded({ kind: "failed", status: 0 });
-      },
-    );
+    const show = (result: Loaded) => {
+      if (!controller.signal.aborted && (!ready || ready())) setLoaded(result);
+    };
+    load(url, controller.signal).then(show, () => show({ kind: "failed", status: 0 }));
     return () => controller.abort();
-  }, [url]);
+  }, [url, loaded, ready]);
 
   const name = nameOf(path);
   const waiting = (
     <p role="status" className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
       <Spinner />
-      Chargement…
+      {t.loading}
     </p>
   );
   if (!loaded) return waiting;
@@ -105,7 +105,7 @@ export function FileViewer({ folder, path, focusFrom }: Props) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       {(markdown || table) && (
-        <div role="group" aria-label="Affichage" className="flex shrink-0 gap-1 border-b px-2 py-1">
+        <div role="group" aria-label={t.display} className="flex shrink-0 gap-1 border-b px-2 py-1">
           {[false, true].map((raw) => (
             <Button
               key={String(raw)}
@@ -117,7 +117,7 @@ export function FileViewer({ folder, path, focusFrom }: Props) {
                 setSource(raw);
               }}
             >
-              {raw ? "Source" : "Aperçu"}
+              {raw ? "Source" : t.preview}
             </Button>
           ))}
         </div>

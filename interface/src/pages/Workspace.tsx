@@ -11,7 +11,7 @@ import { ThreadList } from "../components/ThreadList";
 import { useLanguage } from "../Language";
 import { Chat } from "../model/chat";
 import type { Choice } from "../model/choice";
-import { tabTitle, trayCount, trayOf } from "../model/tray";
+import { tabTitle, trayCount } from "../model/tray";
 import { MAIN_THREAD, type ThreadId } from "../protocol/generated";
 import { navigate, type Place } from "../router";
 import { Session, socketUrl } from "../session";
@@ -70,7 +70,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   const settled = threads.rows("settled");
   const archived = threads.rows("archived");
   // The shown thread's open cards from its chat, the others' from the list.
-  const tray = trayOf(threads, id);
+  const tray = session.tray(id);
   const title = tabTitle(trayCount(tray));
   // « (N) Fronde » while cards wait for an answer, in any thread.
   useEffect(() => {
@@ -140,6 +140,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
         status={status === "open" && id !== undefined && !threads.live(id) ? "connecting" : status}
         send={send}
         acceptsReview={session.acceptsReview}
+        fileStream={session.fileStream}
         getOverview={() => id === undefined ? undefined : session.overview(id)}
         create={session.create}
         sendOnModel={session.sendOnModel}

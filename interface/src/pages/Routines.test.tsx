@@ -46,11 +46,76 @@ it("lets the owner pick an immutable revision and never reuses a list or an appr
   expect(calls).toEqual([]);
   await user.click(section.getByRole("button", { name: "Simuler" }));
   expect(calls).toEqual([{ revision: "old", left: ["A", "B"], right: ["A"] }]);
-  expect((await section.findByRole("status")).textContent).toContain("Paiements : 2");
+  const receipt = await section.findByRole("status");
+  expect(receipt.textContent).toContain("Simulation uniquement");
+  expect(receipt.textContent).toContain("Rapprochement · v1");
+  expect(receipt.textContent).toContain("Seule la règle a été approuvée.");
+  expect(receipt.textContent).toContain("Aucune modification n’a été appliquée ni vérifiée.");
+  expect(receipt.textContent).toContain("Correspondances uniques : 1");
+  expect(receipt.textContent).toContain("Lignes à examiner : 1");
+  expect(receipt.textContent).not.toContain("1 ↔ 1");
+  const summary = section.getByText("Numéros de ligne");
+  expect(summary.closest("details")?.open).toBe(false);
+  await user.click(summary);
+  expect(summary.closest("details")?.open).toBe(true);
+  expect(section.getByText(/Paiements : 2/)).toBeDefined();
+  expect(section.getByText("1 ↔ 1")).toBeDefined();
+  expect(calls).toHaveLength(1);
   await user.selectOptions(select, "new");
   expect(section.queryByRole("status")).toBeNull();
+  expect(section.queryByText("Numéros de ligne")).toBeNull();
   expect((section.getByLabelText("Paiements") as HTMLTextAreaElement).value).toBe("");
   expect((section.getByLabelText("Justificatifs") as HTMLTextAreaElement).value).toBe("");
+});
+
+it("counts lines on both sides, never repeats references and clears the preview on edit or retry", async () => {
+  const post = vi.fn()
+    .mockResolvedValueOnce(Response.json({
+      matched: [[1, 2]], left_only: [2], right_only: [1, 4], ambiguous_left: [3, 4], ambiguous_right: [3],
+    }))
+    .mockResolvedValueOnce(Response.json({
+      matched: [[1, 1]], left_only: [], right_only: [], ambiguous_left: [], ambiguous_right: [],
+    }))
+    .mockResolvedValueOnce(new Response("refused", { status: 403 }));
+  vi.stubGlobal("fetch", post);
+  render(<Routines language="en" versions={[{ ...base, revision: "v2", version: 2, matching: "exact" }]} />);
+  const user = userEvent.setup();
+  const left = screen.getByLabelText("Paiements");
+  const right = screen.getByLabelText("Justificatifs");
+  const submit = screen.getByRole("button", { name: "Preview" });
+  await user.type(left, "refA{Enter}refB{Enter}refC{Enter}refC");
+  await user.type(right, "refD{Enter}refA{Enter}refC{Enter}refE");
+  await user.click(submit);
+  const receipt = await screen.findByRole("status");
+  expect(receipt.textContent).toContain("Preview only");
+  expect(receipt.textContent).toContain("Rapprochement · v2");
+  expect(receipt.textContent).toContain("Only the rule was approved. No changes were applied or verified.");
+  expect(receipt.textContent).toContain("Unique matches: 1");
+  expect(receipt.textContent).toContain("Lines to review: 6");
+  const summary = screen.getByText("Line numbers");
+  await user.click(summary);
+  const details = summary.closest("details")!;
+  expect(details.open).toBe(true);
+  expect(details.textContent).toContain("1 ↔ 2");
+  expect(details.textContent).toContain("Paiements: 2 · Justificatifs: 1, 4");
+  expect(details.textContent).toContain("Paiements: 3, 4 · Justificatifs: 3");
+  expect(receipt.textContent).not.toContain("ref");
+  expect(details.textContent).not.toContain("ref");
+  expect(post).toHaveBeenCalledTimes(1);
+  await user.clear(left);
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByText("Line numbers")).toBeNull();
+  await user.clear(right);
+  await user.type(left, "refA");
+  await user.type(right, "refA");
+  await user.click(submit);
+  expect((await screen.findByRole("status")).textContent).toContain("Lines to review: 0");
+  expect(screen.getByText("Line numbers").closest("details")?.open).toBe(false);
+  await user.click(submit);
+  expect((await screen.findByRole("alert")).textContent).toContain("Preview failed");
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByText("Line numbers")).toBeNull();
+  expect(post).toHaveBeenCalledTimes(3);
 });
 
 it("ignores a late result for another revision and never echoes a refusal body", async () => {

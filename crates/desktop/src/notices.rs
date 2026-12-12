@@ -1,14 +1,11 @@
 //! What the application says in a system notification when a card waits for the owner.
 
-use fronde_protocol::request::{Card, RequestId};
+use fronde_protocol::request::RequestId;
 use fronde_requests::PendingCard;
 use std::collections::HashSet;
 
 /// The title of every notification.
 pub const TITLE: &str = "Fronde attend ta réponse";
-
-/// The longest body, in characters.
-const MAX_BODY: usize = 200;
 
 /// The cards of `pending` not in `seen`, which then holds exactly the pending ones.
 pub fn fresh<'a>(
@@ -23,36 +20,13 @@ pub fn fresh<'a>(
     new
 }
 
-/// The body of one notification for the new cards, `None` when there is none.
+/// The system may show this on a locked screen. Keep all card text in the app.
 pub fn body(new: &[&PendingCard]) -> Option<String> {
     match new {
         [] => None,
-        [one] => Some(describe(&one.card)),
+        [_] => Some("Ouvre Fronde pour voir la demande.".to_owned()),
         many => Some(format!("{} demandes attendent ta réponse", many.len())),
     }
-}
-
-/// One line that says what `card` asks. A card's texts may come from an agent or a server, and a
-/// notification server may read markup: the characters of markup are escaped.
-fn describe(card: &Card) -> String {
-    let text = match card {
-        Card::Permission { title, .. } => title,
-        Card::Form {
-            message, fields, ..
-        } => match fields.first() {
-            Some(field) if message.is_empty() => field.label(),
-            _ => message,
-        },
-        Card::Secret { label, .. } => label,
-    };
-    let line: Vec<&str> = text.split_whitespace().collect();
-    let line = line.join(" ");
-    let short: String = line.chars().take(MAX_BODY).collect();
-    let more = if short == line { "" } else { "…" };
-    format!("{short}{more}")
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 #[cfg(test)]
@@ -90,25 +64,39 @@ mod tests {
     }
 
     #[test]
-    fn the_body_says_what_is_asked() {
+    fn system_notifications_keep_card_details_in_the_app() {
+        let permission = card(
+            1,
+            serde_json::json!({
+                "kind": "permission", "title": "Lire paie.pdf",
+                "options": [{"id": "yes", "kind": "allow_once"}]
+            }),
+        );
+        let form = |id, message| {
+            card(
+                id,
+                serde_json::json!({"kind": "form", "message": message, "fields": [
+                    {"type": "toggle", "key": "k", "title": "Inviter Camille ?"}
+                ]}),
+            )
+        };
+        let requests = [
+            permission,
+            form(2, "Planning privé"),
+            form(3, ""),
+            secret(4, "Jeton du compte privé"),
+        ];
+        assert_eq!(TITLE, "Fronde attend ta réponse");
+        for request in &requests {
+            assert_eq!(
+                body(&[request]).unwrap(),
+                "Ouvre Fronde pour voir la demande."
+            );
+        }
         assert_eq!(body(&[]), None);
-        let one = secret(1, "Jeton <b>d'accès</b> & co\nsuite");
         assert_eq!(
-            body(&[&one]).unwrap(),
-            "Jeton &lt;b&gt;d'accès&lt;/b&gt; &amp; co suite"
-        );
-        let form = card(
-            2,
-            serde_json::json!({"kind": "form", "fields": [
-                {"type": "toggle", "key": "k", "title": "Continuer ?"}
-            ]}),
-        );
-        assert_eq!(body(&[&form]).unwrap(), "Continuer ?");
-        assert_eq!(
-            body(&[&one, &form]).unwrap(),
+            body(&[&requests[0], &requests[1]]).unwrap(),
             "2 demandes attendent ta réponse"
         );
-        let long = secret(3, &"é".repeat(500));
-        assert_eq!(body(&[&long]).unwrap().chars().count(), MAX_BODY + 1);
     }
 }

@@ -39,6 +39,21 @@ pub fn cookies<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item 
         .map(|(_, value)| value)
 }
 
+/// True when `Origin` names the host the request was sent to, over https when `https` (Fronde
+/// served behind https, `secure_cookie`: an http page of that host is another origin). Browsers
+/// send `Origin` with every WebSocket handshake and every form they post, so a request without
+/// one is not from a page of Fronde's.
+pub fn same_origin(headers: &HeaderMap, https: bool) -> bool {
+    let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    let origin = header(header::ORIGIN).and_then(|o| o.split_once("://"));
+    match (origin, header(header::HOST)) {
+        (Some((scheme, origin)), Some(host)) => {
+            origin.eq_ignore_ascii_case(host) && (!https || scheme.eq_ignore_ascii_case("https"))
+        }
+        _ => false,
+    }
+}
+
 pub fn is_websocket(headers: &HeaderMap) -> bool {
     headers
         .get(header::UPGRADE)

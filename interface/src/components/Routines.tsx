@@ -1,12 +1,14 @@
 import { useState, type FormEvent } from "react";
 import { previewRoutine, type PreviewResult, type Routine } from "../model/routines";
-import { Button, Select, Textarea } from "./primitives";
+import { Badge, Button, Select, Textarea } from "./primitives";
 
 const labels = {
   fr: {
     title: "Routines", version: "Routine et version", run: "Simuler", busy: "Calcul…",
     hint: "Une référence par ligne, sans ligne vide ni secret. Aucune modification ni sauvegarde des listes.",
     exact: "Comparaison exacte", ignore_ascii_case: "Comparaison sans distinction de casse (A–Z)",
+    preview: "Simulation uniquement", review: "Lignes à examiner", lines: "Numéros de ligne", colon: " : ",
+    scope: "Seule la règle a été approuvée. Aucune modification n’a été appliquée ni vérifiée.",
     matched: "Correspondances uniques", only: "Lignes sans correspondance",
     duplicate: "Lignes ambiguës", missing: "Cette version est indisponible. Recharge la page.",
     problem: "Vérifie les deux listes : 1 à 500 références courtes chacune, sans espace au bord.",
@@ -16,6 +18,8 @@ const labels = {
     title: "Routines", version: "Routine and version", run: "Preview", busy: "Comparing…",
     hint: "One reference per line. No blank lines or secrets. Lists are not saved and nothing is changed.",
     exact: "Exact match", ignore_ascii_case: "Ignore letter case (A–Z)",
+    preview: "Preview only", review: "Lines to review", lines: "Line numbers", colon: ": ",
+    scope: "Only the rule was approved. No changes were applied or verified.",
     matched: "Unique matches", only: "Unmatched lines",
     duplicate: "Ambiguous lines", missing: "This revision is unavailable. Reload the page.",
     problem: "Check both lists: 1 to 500 short references each, with no surrounding whitespace.",
@@ -47,7 +51,6 @@ function Preview({ routine, t }: { routine: Routine; t: typeof labels.fr }) {
   const [right, setRight] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<PreviewResult>();
-  const report = typeof result === "object" ? result : undefined;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -76,20 +79,46 @@ function Preview({ routine, t }: { routine: Routine; t: typeof labels.fr }) {
         {busy ? t.busy : t.run}
       </Button>
       {typeof result === "string" && <p role="alert" className="text-destructive">{t[result]}</p>}
-      {report && (
-        <div role="status" className="space-y-1 wrap-anywhere">
-          <p className="font-medium">{t.matched} : {report.matched.length}</p>
-          {report.matched.length > 0 && <p>{report.matched.map(([a, b]) => `${a} ↔ ${b}`).join(", ")}</p>}
-          <p>{t.only}</p>
-          <p>{routine.left} : {report.left_only.join(", ") || "∅"} · {routine.right} : {report.right_only.join(", ") || "∅"}</p>
-          {(report.ambiguous_left.length > 0 || report.ambiguous_right.length > 0) && (
-            <>
-              <p>{t.duplicate}</p>
-              <p>{routine.left} : {report.ambiguous_left.join(", ") || "∅"} · {routine.right} : {report.ambiguous_right.join(", ") || "∅"}</p>
-            </>
-          )}
-        </div>
-      )}
+      {result && typeof result === "object" && <PreviewReport report={result} routine={routine} t={t} />}
     </form>
+  );
+}
+
+function PreviewReport({ report, routine, t }: {
+  report: Exclude<PreviewResult, string>; routine: Routine; t: typeof labels.fr;
+}) {
+  const review = report.left_only.length + report.right_only.length
+    + report.ambiguous_left.length + report.ambiguous_right.length;
+  const lines = (label: string, left: number[], right: number[]) => (left.length > 0 || right.length > 0) && (
+    <div>
+      <p className="font-medium">{label}</p>
+      <p>{routine.left}{t.colon}{left.join(", ") || "∅"} · {routine.right}{t.colon}{right.join(", ") || "∅"}</p>
+    </div>
+  );
+  return (
+    <div className="space-y-2 rounded-lg border px-3 pt-3 wrap-anywhere">
+      <div role="status" className="space-y-2">
+        <p className="flex flex-wrap items-center gap-2 font-medium">
+          <Badge variant="secondary">{t.preview}</Badge>
+          <span>{routine.title} · v{routine.version}</span>
+        </p>
+        <p className="text-muted-foreground">{t.scope}</p>
+        <p className="flex flex-wrap gap-x-4 font-medium tabular-nums">
+          <span>{t.matched}{t.colon}{report.matched.length}</span>
+          <span>{t.review}{t.colon}{review}</span>
+        </p>
+      </div>
+      <details className="space-y-2 border-t open:pb-3">
+        <summary className="cursor-pointer py-3 font-medium md:py-2">{t.lines}</summary>
+        {lines(t.only, report.left_only, report.right_only)}
+        {lines(t.duplicate, report.ambiguous_left, report.ambiguous_right)}
+        {report.matched.length > 0 && (
+          <div>
+            <p className="font-medium">{t.matched}</p>
+            <p>{report.matched.map(([a, b]) => `${a} ↔ ${b}`).join(", ")}</p>
+          </div>
+        )}
+      </details>
+    </div>
   );
 }
