@@ -1,0 +1,93 @@
+name: Containers
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/containers.yml
+      - Dockerfile
+      - .dockerignore
+      - deploy/**
+      - mise*.toml
+      - agent/package*.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: containers-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  node:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      COMPOSE_FILE: deploy/node/compose.yaml
+      COMPOSE_PROJECT_NAME: node-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Boot the node and reopen a sealed database after replacement
+        shell: bash
+        run: |
+          export FRONDE_NODE_DIR="$RUNNER_TEMP/node"
+          sudo sh deploy/node/init.sh "$FRONDE_NODE_DIR"
+          docker compose config --quiet
+          trap 'docker compose down --volumes' EXIT
+          docker compose up --build --detach --wait --wait-timeout 120
+          original=$(docker compose ps -q node)
+          test "$(docker compose port node 8484)" = 127.0.0.1:8484
+          test "$(curl -fsS http://127.0.0.1:8484/health)" = ok
+          docker compose exec -T node sh -ec '
+            test "$(id -u)" = 65532
+            test ! -w /config
+            test ! -w /run/secrets
+            test -s /data/fronde.db
+          '
+          openssl rand -hex 32 | docker compose exec -T node /app/fronde secret set smoke \
+            --origin https://smoke.invalid --config /config/fronde.toml
+          docker compose up --no-build --force-recreate --detach --wait --wait-timeout 120
+          test "$original" != "$(docker compose ps -q node)"
+          test "$(curl -fsS http://127.0.0.1:8484/health)" = ok
+          docker compose exec -T node test -s /keys/master.key
+          docker compose exec -T node /app/fronde secret list --config /config/fronde.toml \
+            | grep '^smoke[[:space:]]'
+
+  central:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      COMPOSE_FILE: deploy/central/compose.yaml
+      COMPOSE_PROJECT_NAME: central-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Boot the relay and retain a disposable person after replacement
+        shell: bash
+        run: |
+          export FRONDE_CENTRAL_CONFIG="$RUNNER_TEMP/central.toml"
+          install -m 0644 deploy/central/central.example.toml "$FRONDE_CENTRAL_CONFIG"
+          docker compose config --quiet
+          trap 'docker compose down --volumes' EXIT
+          docker compose up --build --detach --wait --wait-timeout 120
+          original=$(docker compose ps -q central)
+          test "$(docker compose port central 8485)" = 127.0.0.1:8485
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8485/central/sign-in)" = 200
+          docker compose exec -T central sh -ec '
+            test "$(id -u)" = 65532
+            test ! -w /config/central.toml
+            test -s /data/central.db
+            test ! -e /app/fronde
+            test ! -e /opt/agent
+            test ! -e /usr/local/bin/node
+          '
+          docker compose exec -T central /app/fronde-central person add smoke \
+            --config /config/central.toml >/dev/null
+          docker compose up --no-build --force-recreate --detach --wait --wait-timeout 120
+          test "$original" != "$(docker compose ps -q central)"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8485/central/sign-in)" = 200
+          docker compose exec -T central /app/fronde-central person list \
+            --config /config/central.toml | grep -Fx smoke
