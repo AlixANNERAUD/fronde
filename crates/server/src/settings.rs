@@ -15,6 +15,7 @@ use axum::{Extension, Json, Router};
 use chrono::{DateTime, Utc};
 use fronde_agent::provider::Provider;
 use fronde_agent::sign_in::{Challenge, Login, LoginBusy, LoginFailure, SignIn as _};
+use fronde_agent::threads::OnRejection;
 use fronde_db::secrets;
 use fronde_hub::config::{Account, Config, Secret};
 use fronde_hub::routines;
@@ -231,6 +232,7 @@ pub(crate) fn routes() -> Router<Arc<Web>> {
             "/auth/settings/routines/preview",
             post(preview_routine).layer(axum::extract::DefaultBodyLimit::max(256 * 1024)),
         )
+        .route("/auth/settings/delegated-work", post(change_delegated_work))
         .route("/auth/settings/password", post(change_password))
 }
 
@@ -245,6 +247,9 @@ struct View {
     schedules: Vec<ScheduleView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     routines: Option<Vec<routines::Revision>>,
+    /// Absent outside a personal node, null if the stored preference could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on_rejection: Option<Option<OnRejection>>,
     password: PasswordView,
 }
 
@@ -424,25 +429,64 @@ async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
         restart_needed,
         schedules,
         routines: private_routines(&web).await?,
+        on_rejection: if personal_node(&web) {
+            Some(
+                OnRejection::read(&web.database, &web.owner)
+                    .await
+                    .inspect_err(|error| {
+                        tracing::error!("cannot read the review preference: {error:#}");
+                    })
+                    .ok(),
+            )
+        } else {
+            None
+        },
         password,
     };
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(view)).into_response())
 }
 
+fn personal_node(web: &Web) -> bool {
+    !web.relayed && web.sign_in.is_some() && routines::enabled(&web.settings.config)
+}
+
+async fn change_delegated_work(
+    State(web): State<Arc<Web>>,
+    bytes: Bytes,
+) -> Result<StatusCode, Failure> {
+    if !personal_node(&web) {
+        return Err(personal_node_required());
+    }
+    // Only a single string field. A derived enum would accept {"stop": null} too.
+    let fields: HashMap<String, String> = body(&bytes)?;
+    let choice = match (fields.len(), fields.get("on_rejection").map(String::as_str)) {
+        (1, Some("node")) => OnRejection::Node,
+        (1, Some("stop")) => OnRejection::Stop,
+        _ => return Err(refused("Requête invalide.")),
+    };
+    let _writing = web.settings.writes.lock().await;
+    choice.save(&web.database, &web.owner).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn private_routines(web: &Web) -> Result<Option<Vec<routines::Revision>>, Failure> {
-    if web.relayed || web.sign_in.is_none() || !routines::enabled(&web.settings.config) {
+    if !personal_node(web) {
         return Ok(None);
     }
     Ok(Some(routines::list(&web.database, &web.owner).await?))
 }
 
+fn personal_node_required() -> Failure {
+    Failure::Refused(
+        StatusCode::FORBIDDEN,
+        "Nœud personnel authentifié requis.".into(),
+    )
+}
+
 async fn preview_routine(State(web): State<Arc<Web>>, bytes: Bytes) -> Result<Response, Failure> {
-    let versions = private_routines(&web).await?.ok_or_else(|| {
-        Failure::Refused(
-            StatusCode::FORBIDDEN,
-            "Nœud personnel authentifié requis.".into(),
-        )
-    })?;
+    let versions = private_routines(&web)
+        .await?
+        .ok_or_else(personal_node_required)?;
     let inputs: routines::Inputs = body(&bytes)?;
     if !inputs.valid() {
         return Err(refused("Vérifie les références des deux listes."));

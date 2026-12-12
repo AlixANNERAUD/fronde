@@ -227,7 +227,7 @@ fn program(node_dir: &Path, name: &str, body: &str) {
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
-const CHANGES: [(&str, &str); 13] = [
+const CHANGES: [(&str, &str); 14] = [
     ("POST", "/auth/settings/accounts"),
     ("DELETE", "/auth/settings/accounts/claude"),
     ("POST", "/auth/settings/accounts/claude/sign-in"),
@@ -246,6 +246,7 @@ const CHANGES: [(&str, &str); 13] = [
     ("POST", "/auth/settings/schedules/1"),
     ("DELETE", "/auth/settings/schedules/1"),
     ("POST", "/auth/settings/routines/preview"),
+    ("POST", "/auth/settings/delegated-work"),
     ("POST", "/auth/settings/password"),
 ];
 
@@ -275,6 +276,106 @@ async fn every_route_needs_the_sign_in_and_every_change_its_own_origin() {
                 .await;
             assert_eq!(crossed.status(), StatusCode::FORBIDDEN, "{method} {path}");
         }
+    }
+}
+
+#[tokio::test]
+async fn review_preference_is_private_to_the_configured_owner_and_resets_to_node_policy() {
+    let path = "/auth/settings/delegated-work";
+    let node = start("").await;
+    let cookie = node.sign_in().await;
+    let before = node.config_text();
+    assert_eq!(node.settings(&cookie).await["on_rejection"], "node");
+    for invalid in [
+        json!({"on_rejection": "retry"}),
+        json!({"on_rejection": {"stop":null}}),
+        json!({"on_rejection": false}),
+        json!(["stop"]),
+        json!({"on_rejection": "stop", "owner": "other"}),
+        json!({"on_rejection": "stop", "review_rejections": 255}),
+        json!({}),
+    ] {
+        assert_eq!(
+            node.post(path, &cookie, invalid).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(node.settings(&cookie).await["on_rejection"], "node");
+    let db = fronde_db::open(&node.data()).await.unwrap();
+    for choice in ["stop", "node"] {
+        let response = node
+            .post(path, &cookie, json!({"on_rejection": choice}))
+            .await;
+        assert_eq!(response.0, StatusCode::NO_CONTENT, "{}", response.1);
+        let settings = node.settings(&cookie).await;
+        assert_eq!(settings["on_rejection"], choice);
+        assert_eq!(settings["restart_needed"], false);
+        assert_eq!(node.config_text(), before);
+        let scope = "delegated-review-v1";
+        let saved = fronde_db::kv::get(&db, scope, "me").await.unwrap();
+        assert_eq!(saved.is_some(), choice == "stop");
+        assert!(
+            fronde_db::kv::get(&db, scope, "owner")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+#[tokio::test]
+async fn review_preference_does_not_replace_an_unreadable_value_or_hide_other_settings() {
+    let node = start("").await;
+    let cookie = node.sign_in().await;
+    let db = fronde_db::open(&node.data()).await.unwrap();
+    let scope = "delegated-review-v1";
+    fronde_db::kv::set(&db, scope, "me", b"malformed".to_vec(), None)
+        .await
+        .unwrap();
+    let settings = node.settings(&cookie).await;
+    assert_eq!(settings.get("on_rejection"), Some(&Value::Null));
+    assert_eq!(settings["restart_needed"], false);
+    let response = node
+        .post(
+            "/auth/settings/delegated-work",
+            &cookie,
+            json!({"on_rejection":"node"}),
+        )
+        .await;
+    assert_eq!(response.0, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!response.1.contains("malformed"));
+    assert_eq!(
+        fronde_db::kv::get(&db, scope, "me").await.unwrap().unwrap(),
+        b"malformed"
+    );
+}
+
+#[tokio::test]
+async fn review_preference_requires_both_sign_in_and_a_named_personal_owner() {
+    for web in [WEB, "[web]\nauth = \"none\""] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = write_config(dir.path(), web, "");
+        if web == WEB {
+            let text = std::fs::read_to_string(&config)
+                .unwrap()
+                .replace("[data]", "[data]\nuser = \"  \"");
+            std::fs::write(&config, text).unwrap();
+        }
+        let node = start_with(dir, &config).await;
+        let cookie = if web == WEB {
+            node.sign_in().await
+        } else {
+            String::new()
+        };
+        assert!(node.settings(&cookie).await.get("on_rejection").is_none());
+        let response = node
+            .post(
+                "/auth/settings/delegated-work",
+                &cookie,
+                json!({"on_rejection":"stop"}),
+            )
+            .await;
+        assert_eq!(response.0, StatusCode::FORBIDDEN);
     }
 }
 

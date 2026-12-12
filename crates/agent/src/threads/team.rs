@@ -12,7 +12,9 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use super::children::check_background_provider;
-use super::{Background, ChildTask, Delegation, ThreadId, Threads, TurnResult, thread_dirs};
+use super::{
+    Background, ChildTask, Delegation, OnRejection, ThreadId, Threads, TurnResult, thread_dirs,
+};
 use crate::acp::Model;
 use crate::assistant::Assistant;
 use crate::log::{Event, TurnOutcome};
@@ -42,6 +44,7 @@ pub(crate) enum TurnWork {
         kind: TaskKind,
         route: Route,
         task: String,
+        on_rejection: OnRejection,
     },
     FollowUp {
         route: Route,
@@ -77,6 +80,7 @@ pub(crate) struct Task<'a> {
     pub kind: TaskKind,
     pub route: Route,
     pub task: String,
+    pub on_rejection: OnRejection,
     pub before: Option<Snapshot>,
     pub cancel: &'a CancellationToken,
 }
@@ -239,6 +243,7 @@ impl Threads {
         );
         let mut rejections = 0;
         let mut rejected = false;
+        let mut finding = String::new();
         let mut reviewed = false;
         let mut authors = vec![task.route.clone()];
         let mut limited_accounts = HashSet::new();
@@ -278,8 +283,15 @@ impl Threads {
                         break;
                     }
                     Verdict::Unavailable => break,
-                    Verdict::Reject => {
+                    Verdict::Reject(report) => {
                         rejected = true;
+                        if task.on_rejection == OnRejection::Stop {
+                            // Keep the finding ahead of a long author answer in the parent's
+                            // bounded reply, not repeated in the history.
+                            finding = format!("\n{report}");
+                            break;
+                        }
+                        history.push(report);
                         rejections += 1;
                         if rejections < self.team.review_rejections.get() {
                             first_step = task.route.step;
@@ -355,7 +367,7 @@ impl Threads {
         let replacement = (!result.answer.is_empty() && result.answer != original_answer)
             .then(|| result.answer.clone());
         result.answer = format!(
-            "{verdict}\n\nResult from {} ({:?}):\n{}\n\n{initial}\n{}",
+            "{verdict}{finding}\n\nResult from {} ({:?}):\n{}\n\n{initial}\n{}",
             task.route.label(),
             result.outcome,
             result.answer,
@@ -425,11 +437,10 @@ impl Threads {
                     return Verdict::Pass;
                 }
                 (TurnOutcome::Done, Some("REJECT")) => {
-                    history.push(format!(
+                    return Verdict::Reject(format!(
                         "Review rejected the changes with {label}.\n{}",
                         visible(&result.answer)
                     ));
-                    return Verdict::Reject;
                 }
                 (TurnOutcome::Cancelled, _) => {
                     history.push(format!("Review with {label} was stopped."));
@@ -568,7 +579,7 @@ fn same_model(provider: &str, left: &str, right: &str) -> bool {
 
 enum Verdict {
     Pass,
-    Reject,
+    Reject(String),
     Unavailable,
 }
 

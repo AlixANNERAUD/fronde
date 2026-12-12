@@ -52,6 +52,8 @@ mod changes;
 mod children;
 pub(crate) use children::review_answer;
 pub(crate) mod organize;
+mod review;
+pub use review::OnRejection;
 mod schedules;
 use schedules::SCHEDULE_CARD_MARGIN;
 pub(crate) mod team;
@@ -794,6 +796,7 @@ pub struct Threads {
     /// The requests the threads ask through; weak, since they hold the registry as their
     /// journal.
     requests: OnceLock<Weak<Requests>>,
+    review_owner: OnceLock<String>,
     /// Told when a thread is made, renamed or archived, its status changes, or a card opens or
     /// closes in it.
     changes: Changes,
@@ -956,6 +959,7 @@ impl Threads {
             open: tokio::sync::Mutex::new(HashMap::from([(ThreadId::MAIN, main.clone())])),
             main,
             requests: OnceLock::new(),
+            review_owner: OnceLock::new(),
             changes,
             tails: Mutex::new(HashMap::new()),
             children: children::Children::new(handoff, budget.limits),

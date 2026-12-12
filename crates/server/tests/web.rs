@@ -5053,6 +5053,9 @@ async fn files_alone_start_a_thread_once() {
 #[path = "support/projects.rs"]
 mod projects;
 
+#[path = "support/review_preference.rs"]
+mod review_preference;
+
 #[path = "support/routines.rs"]
 mod routines;
 
