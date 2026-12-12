@@ -129,6 +129,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
         chat={id === undefined ? new Chat() : (threads.chatOf(id) ?? new Chat(id))}
         status={status}
         send={send}
+        acceptsReview={session.acceptsReview}
         create={session.create}
         creatingText={threads.creatingText()}
         creatingFiles={threads.creatingFiles()}

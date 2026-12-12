@@ -6,7 +6,7 @@
 import type { Choice } from "./model/choice";
 import { Connection } from "./model/connection";
 import { hello, Threads } from "./model/threads";
-import type { Attachment, ClientMsg, ServerMsg, ThreadId } from "./protocol/generated";
+import { MAIN_THREAD, type Attachment, type ClientMsg, type ServerMsg, type ThreadId } from "./protocol/generated";
 
 /** `connecting`: the first connection, before it opened. */
 export type Status = "connecting" | "open" | "reconnecting";
@@ -27,6 +27,7 @@ export class Session {
   readonly threads: Threads;
   status: Status = "connecting";
   private socket: WebSocket | undefined;
+  private reviewed: { thread: ThreadId; logId: string } | undefined;
   private connection = new Connection();
   private retry: ReturnType<typeof setTimeout> | undefined;
   private drawing: ReturnType<typeof setTimeout> | undefined;
@@ -74,9 +75,17 @@ export class Session {
   readonly send = (message: ClientMsg): boolean => {
     // Browsers drop, without an error, what is sent to a closing socket.
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
+    if (message.type === "hello") this.reviewed = undefined;
     this.socket.send(JSON.stringify(message));
     return true;
   };
+
+  /** The current socket, not a cached chat, must have confirmed the log of a review. */
+  readonly acceptsReview = (thread: ThreadId, logId: string): boolean =>
+    this.socket?.readyState === WebSocket.OPEN &&
+    this.threads.current === thread &&
+    this.reviewed?.thread === thread &&
+    this.reviewed.logId === logId;
 
   /** Shows thread `id`, asking only for what its chat does not have yet. */
   show(id: ThreadId): void {
@@ -105,6 +114,7 @@ export class Session {
   };
 
   private connect(): void {
+    this.reviewed = undefined;
     const socket = new WebSocket(this.options.url);
     this.socket = socket;
     socket.onopen = () => {
@@ -125,7 +135,10 @@ export class Session {
       } catch {
         return;
       }
-      if (message.type === "hello") this.connection.onHello();
+      if (message.type === "hello") {
+        this.connection.onHello();
+        this.reviewed = { thread: message.thread ?? MAIN_THREAD, logId: message.log_id };
+      }
       const reply = this.threads.apply(message);
       if (reply) {
         // The hello of the thread just made: the page shows it.

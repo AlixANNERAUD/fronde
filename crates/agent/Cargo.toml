@@ -39,6 +39,12 @@ url.workspace = true
 uuid.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Review a provisioned worktree without running Git inside it or reopening a path by name.
+cap-fs-ext.workspace = true
+cap-std.workspace = true
+ignore = "0.4"
+regex.workspace = true
+similar = "3.2"
 # The `__confine` helper: the agent's sandbox and its priority.
 landlock.workspace = true
 libc = "0.2"

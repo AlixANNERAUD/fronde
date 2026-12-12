@@ -287,7 +287,7 @@ async fn closed_to_sign_in(socket: &mut Socket) {
     }
 }
 
-async fn hello(socket: &mut Socket) -> (Option<String>, bool) {
+async fn hello(socket: &mut Socket) -> (Option<String>, bool, String) {
     say(
         socket,
         ClientMsg::Hello {
@@ -299,8 +299,11 @@ async fn hello(socket: &mut Socket) -> (Option<String>, bool) {
     .await;
     match next_message(socket).await {
         ServerMsg::Hello {
-            user, no_sign_in, ..
-        } => (user, no_sign_in),
+            user,
+            no_sign_in,
+            log_id,
+            ..
+        } => (user, no_sign_in, log_id),
         other => panic!("expected a hello, got {other:?}"),
     }
 }
@@ -397,6 +400,8 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
         "/auth/browser",
         "/auth/browser/setup",
         "/auth/browser/fronde.xpi",
+        "/ws/files/1/changes",
+        "/ws/files/1/changes/1",
         "/mcp",
         "/node/ws",
     ] {
@@ -464,7 +469,34 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
     let mut socket = chat_on(address, &host, &format!("http://{host}"), &cookies)
         .await
         .unwrap();
-    assert_eq!(hello(&mut socket).await, (Some("Laptop".into()), true));
+    let (user, no_sign_in, log_id) = hello(&mut socket).await;
+    assert_eq!(user.as_deref(), Some("Laptop"));
+    assert!(no_sign_in);
+    let changes = machine
+        .get(
+            &format!("/ws/files/1/changes?log_id={log_id}"),
+            Some(&cookies),
+        )
+        .await;
+    assert_eq!(changes.status(), StatusCode::OK);
+    assert_eq!(
+        changes.json::<Value>().await.unwrap(),
+        serde_json::json!({"project":false,"turns":[]})
+    );
+    let missing = machine
+        .get(
+            &format!("/ws/files/1/changes/1?log_id={log_id}"),
+            Some(&cookies),
+        )
+        .await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    for path in ["/ws/files/1/changes", "/ws/files/1/changes/1"] {
+        let wrong = format!("{path}?log_id={}", "a".repeat(32));
+        let refused = machine.get(&wrong, Some(&cookies)).await;
+        assert_eq!(refused.status(), StatusCode::NOT_FOUND, "{path}");
+        assert!(refused.bytes().await.unwrap().is_empty());
+    }
+
     say(
         &mut socket,
         ClientMsg::Send {
@@ -536,6 +568,8 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
     chat_closes(&mut socket, WAIT).await;
     let closed = machine.get("/", Some(&cookies)).await;
     assert_eq!(closed.status(), StatusCode::FORBIDDEN);
+    let closed = machine.get("/ws/files/1/changes", Some(&cookies)).await;
+    assert_eq!(closed.status(), StatusCode::FORBIDDEN);
 
     // A new password ends them too.
     let (_, enter) = open(address, &id, &session).await;
@@ -543,7 +577,9 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
     let mut socket = chat_on(address, &host, &format!("http://{host}"), &cookies)
         .await
         .unwrap();
-    assert_eq!(hello(&mut socket).await, (Some("Laptop".into()), true));
+    let (user, no_sign_in, _) = hello(&mut socket).await;
+    assert_eq!(user.as_deref(), Some("Laptop"));
+    assert!(no_sign_in);
     let new = serde_json::json!({
         "current": PASSWORD,
         "new": "a new password of the owner",
@@ -570,7 +606,9 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
     let mut socket = chat_on(address, &host, &format!("http://{host}"), &cookies)
         .await
         .unwrap();
-    assert_eq!(hello(&mut socket).await, (Some("Laptop".into()), true));
+    let (user, no_sign_in, _) = hello(&mut socket).await;
+    assert_eq!(user.as_deref(), Some("Laptop"));
+    assert!(no_sign_in);
     let removed = post(
         address,
         &format!("/auth/machines/{id}/remove"),

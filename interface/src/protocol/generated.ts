@@ -40,6 +40,16 @@ root: string, entries: Array<FileEntry>,
  */
 truncated: boolean, };
 
+export type ChangeKind = "added" | "deleted" | "modified";
+
+export type FileChange = { path: string, change: ChangeKind, patch: string, additions: number, deletions: number, };
+
+export type TurnChanges = { seq: number, files: Array<FileChange>, partial: boolean, };
+
+export type ChangeSummary = { seq: number, files: number, additions: number, deletions: number, partial: boolean, };
+
+export type ChangeHistory = { project: boolean, turns: Array<ChangeSummary>, };
+
 export type Entry = { seq: number, at: string, event: Event, };
 
 export type Event = { "type": "user", text: string, by?: string, 

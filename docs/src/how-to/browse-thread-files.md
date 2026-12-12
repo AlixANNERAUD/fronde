@@ -82,6 +82,28 @@ gh pr list --repo github.com/acme/widget --head fronde/17-83f1521a --state open
 gh pr checks 42 --repo github.com/acme/widget
 ```
 
+## Review changes by turn
+
+In developer mode, select **Fichiers**, then **Modifications**. In a Git project conversation,
+select a turn from the list. The number is the event that started the turn. Open a file to see
+its old and new line numbers. Select **+** beside a line to put its path, side, turn and text in
+the message box as a quote. Add your comment and check the message before you send it. This
+does not edit the file or send anything on its own.
+A draft with a diff quote cannot go out until the connected conversation confirms its log.
+A reconnect to the same log keeps your draft. If a node switch opens another log, Fronde
+drops those diff quotes and keeps the message you typed. Quote the new diff yourself if needed.
+
+The comparison starts just before the prompt reaches the agent and ends when the prompt returns.
+An earlier edit is the starting point, not a change. Anyone writing at the same time may also
+have changed the files. A separate team review or retry is not part of this comparison. With no
+registered project there is no turn history.
+
+The list keeps the latest 20 recorded turns. It covers small text files under `checkout`, including
+new source files, not Git metadata, file modes, or changes made and undone in the same turn.
+**Vue incomplète** means a snapshot or a file could not be shown safely and in full. A missing
+comparison is not evidence that no file changed. See the [limits and
+protections](../explanation/security.md#review-of-a-project-checkout).
+
 ## Limits
 
 - The viewer does not open a symbolic link that leads outside the working folder, a file with more

@@ -4870,3 +4870,188 @@ async fn files_alone_start_a_thread_once() {
 #[cfg(target_os = "linux")]
 #[path = "support/projects.rs"]
 mod projects;
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_owner_reads_only_the_requested_turn_of_the_requested_project_thread() {
+    use serde_json::{Value, json};
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Notify::new());
+    let paused = Arc::new(tokio::sync::Semaphore::new(0));
+    let (connector, _) = fake_connector_with(FakeScript {
+        updates: vec![text_chunk("Done")],
+        pause: Some((0, gate.clone())),
+        paused: Some(paused.clone()),
+        ..FakeScript::default()
+    });
+    let addr = start_with(config(dir.path(), true), connector, &site(dir.path())).await;
+    let cookie = sign_in(addr).await;
+    let mut socket = open_chat(addr, &cookie).await;
+    let (main_log, _, _) = hello_thread(&mut socket, ThreadId::MAIN, 0, None).await;
+    let plain = get(
+        addr,
+        &format!("/ws/files/1/changes?log_id={main_log}"),
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(plain.status(), 200);
+    assert_eq!(
+        plain.json::<Value>().await.unwrap(),
+        json!({"project":false,"turns":[]})
+    );
+
+    // A thread's creation moves any leftover directory aside. Bind only the new thread's
+    // own checkout, after its first (ordinary) prompt.
+    let id = create(&mut socket, "create-project", "Project").await;
+    assert_eq!(id, ThreadId(2));
+    let (log_id, _, _) = hello_thread(&mut socket, id, 0, None).await;
+    timeout(WAIT, paused.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    gate.notify_one();
+    until_turn_ended(&mut socket).await;
+
+    let checkout = fronde_agent::threads::thread_dirs(&dir.path().join("data"), id)
+        .work
+        .join("checkout");
+    fs::create_dir_all(&checkout).unwrap();
+    let meta = checkout.metadata().unwrap();
+    let db = database(dir.path()).await;
+    let binding = json!({"thread": id, "checkout_dev": meta.dev(), "checkout_ino": meta.ino()});
+    fronde_db::kv::set(
+        &db,
+        "git-tasks",
+        "2",
+        serde_json::to_vec(&binding).unwrap(),
+        None,
+    )
+    .await
+    .unwrap();
+    fs::write(checkout.join("lib.rs"), "before\n").unwrap();
+    say(
+        &mut socket,
+        ClientMsg::Send {
+            text: "Edit".into(),
+            thread: Some(id),
+            attachments: Vec::new(),
+        },
+    )
+    .await;
+    timeout(WAIT, paused.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    fs::write(checkout.join("lib.rs"), "after\n").unwrap();
+    gate.notify_one();
+    let entries = until_turn_ended(&mut socket).await;
+    assert!(matches!(entries[0].event, Event::User { .. }));
+    let seq = entries[0].seq;
+    fs::write(checkout.join("lib.rs"), "newer\n").unwrap();
+
+    let base = "/ws/files/2/changes";
+    let list = &format!("{base}?log_id={log_id}")[..];
+    let turn = &format!("{base}/{seq}?log_id={log_id}")[..];
+    for path in [base.to_owned(), format!("{base}/{seq}")] {
+        for query in [
+            String::new(),
+            "?log_id=".into(),
+            format!("?log_id={main_log}"),
+        ] {
+            let response = get(addr, &format!("{path}{query}"), Some(&cookie)).await;
+            assert_eq!(response.status(), 404, "{path}{query}");
+            assert!(response.bytes().await.unwrap().is_empty());
+        }
+    }
+    for path in [list, turn] {
+        assert_eq!(get(addr, path, None).await.status(), 401);
+        assert_eq!(get(addr, path, Some(FORGED)).await.status(), 401);
+        let foreign = client()
+            .get(format!("http://{addr}{path}"))
+            .header(COOKIE, &cookie)
+            .header(ORIGIN, "http://evil.example")
+            .send();
+        assert_eq!(timeout(WAIT, foreign).await.unwrap().unwrap().status(), 403);
+    }
+    let history = get(addr, list, Some(&cookie)).await;
+    assert_eq!(history.headers()[CACHE_CONTROL], "no-store");
+    let history = history.json::<Value>().await.unwrap();
+    assert_eq!(
+        history,
+        json!({"project":true,"turns":[
+            {"seq":seq,"files":1,"additions":1,"deletions":1,"partial":false}
+        ]})
+    );
+    let saved = get(addr, turn, Some(&cookie)).await;
+    assert_eq!(saved.headers()[CACHE_CONTROL], "no-store");
+    let saved = saved.json::<Value>().await.unwrap();
+    let patch = saved["files"][0]["patch"].as_str().unwrap();
+    assert!(patch.contains("-before\n+after\n"), "{patch}");
+    assert!(!patch.contains("newer"));
+
+    // The owner and relay get the frozen patch, never a partial hunk or even the path.
+    say(
+        &mut socket,
+        ClientMsg::Send {
+            text: "Configure".into(),
+            thread: Some(id),
+            attachments: Vec::new(),
+        },
+    )
+    .await;
+    timeout(WAIT, paused.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    fs::write(checkout.join("passwd.txt"), "opaque-fixture").unwrap();
+    fs::write(
+        checkout.join("settings.yaml"),
+        "dsn: postgresql://reader:fixture-after@db.example.test/app\n",
+    )
+    .unwrap();
+    gate.notify_one();
+    let withheld = until_turn_ended(&mut socket).await[0].seq;
+    let detail = get(
+        addr,
+        &format!("{base}/{withheld}?log_id={log_id}"),
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(
+        detail.json::<Value>().await.unwrap(),
+        json!({"seq":withheld,"files":[],"partial":true})
+    );
+    let history = get(addr, list, Some(&cookie)).await;
+    assert_eq!(
+        history.json::<Value>().await.unwrap()["turns"][0],
+        json!({"seq":withheld,"files":0,"additions":0,"deletions":0,"partial":true})
+    );
+    for missing in [
+        &format!("/ws/files/1/changes/{seq}?log_id={log_id}"),
+        &format!("/ws/files/2/changes/1?log_id={log_id}"),
+        &format!("/ws/files/99/changes?log_id={log_id}"),
+    ] {
+        assert_eq!(get(addr, missing, Some(&cookie)).await.status(), 404);
+    }
+}
+
+#[tokio::test]
+async fn an_unsigned_local_page_cannot_read_the_change_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let (connector, _) = fake_connector();
+    let addr = start_with(
+        open_config(dir.path(), "127.0.0.1:0"),
+        connector,
+        &site(dir.path()),
+    )
+    .await;
+    for url in ["/ws/files/1/changes", "/ws/files/1/changes/1"] {
+        assert_eq!(get(addr, url, None).await.status(), 401);
+    }
+}
