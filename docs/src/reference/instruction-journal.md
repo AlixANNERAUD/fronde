@@ -812,6 +812,16 @@ the history gives no reason, the entry says so.
   run. Observed: to observe. Scope: general. Evaluation: `a_paused_schedule_lists_no_next_run`
   checks the list.
 
+- 2026-12-11, private comparison routines. Surface: `guide.rs` `tool_rules` and
+  `routines.rs` `routine_propose`. Change: propose a matching rule and labels only
+  after a useful comparison. Explain that approval saves a version, not a shared
+  skill, write permission or schedule. Refuse sub-agents and background reviews
+  before checking for duplicates. Reject stale approvals and held secrets.
+  Rationale: preserve the procedure, not personal data or privileges.
+  Expected: the agent offers a local preview with fresh inputs. Observed: to observe.
+  Scope: general. Evaluation: `only_the_owner_can_preview_a_saved_revision_with_fresh_inputs`
+  and `saving_is_bound_to_the_owner_and_revision_shown_on_the_card`.
+
 ## The owner sends files with a message
 
 - 2026-12-10, commit `feat: send files with a chat message to the agent`. Surface:
@@ -1002,6 +1012,7 @@ the history gives no reason, the entry says so.
 | `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-11 |
 | `user_ask` | `crates/hub/src/user.rs` `DESCRIPTION` | 2026-11-17 |
 | `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-12-10 |
+| `routine_propose` | `crates/hub/src/routines.rs`, `guide.rs` | 2026-12-11 |
 | `schedules_*` | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-11 |
 | `integrations_request_setup` | `crates/hub/src/integrations.rs` `DESCRIPTION` | 2026-11-17 |
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |

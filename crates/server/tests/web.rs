@@ -5053,6 +5053,9 @@ async fn files_alone_start_a_thread_once() {
 #[path = "support/projects.rs"]
 mod projects;
 
+#[path = "support/routines.rs"]
+mod routines;
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn the_owner_reads_only_the_requested_turn_of_the_requested_project_thread() {

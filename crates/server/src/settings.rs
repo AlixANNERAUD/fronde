@@ -17,6 +17,7 @@ use fronde_agent::provider::Provider;
 use fronde_agent::sign_in::{Challenge, Login, LoginBusy, LoginFailure, SignIn as _};
 use fronde_db::secrets;
 use fronde_hub::config::{Account, Config, Secret};
+use fronde_hub::routines;
 use fronde_hub::schedules::{self, ScheduleChange};
 use fronde_hub::threads::{AccountWindow, ThreadControl as _};
 use secrecy::SecretString;
@@ -226,6 +227,10 @@ pub(crate) fn routes() -> Router<Arc<Web>> {
             "/auth/settings/schedules/{id}",
             post(change_schedule).delete(remove_schedule),
         )
+        .route(
+            "/auth/settings/routines/preview",
+            post(preview_routine).layer(axum::extract::DefaultBodyLimit::max(256 * 1024)),
+        )
         .route("/auth/settings/password", post(change_password))
 }
 
@@ -238,6 +243,8 @@ struct View {
     /// The file's accounts are not those the node runs with.
     restart_needed: bool,
     schedules: Vec<ScheduleView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    routines: Option<Vec<routines::Revision>>,
     password: PasswordView,
 }
 
@@ -416,9 +423,37 @@ async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
         accounts_error,
         restart_needed,
         schedules,
+        routines: private_routines(&web).await?,
         password,
     };
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(view)).into_response())
+}
+
+async fn private_routines(web: &Web) -> Result<Option<Vec<routines::Revision>>, Failure> {
+    if web.relayed || web.sign_in.is_none() || !routines::enabled(&web.settings.config) {
+        return Ok(None);
+    }
+    Ok(Some(routines::list(&web.database, &web.owner).await?))
+}
+
+async fn preview_routine(State(web): State<Arc<Web>>, bytes: Bytes) -> Result<Response, Failure> {
+    let versions = private_routines(&web).await?.ok_or_else(|| {
+        Failure::Refused(
+            StatusCode::FORBIDDEN,
+            "Nœud personnel authentifié requis.".into(),
+        )
+    })?;
+    let inputs: routines::Inputs = body(&bytes)?;
+    if !inputs.valid() {
+        return Err(refused("Vérifie les références des deux listes."));
+    }
+    let report = inputs.preview(&versions).ok_or_else(|| {
+        Failure::Refused(
+            StatusCode::NOT_FOUND,
+            "Version de routine introuvable.".into(),
+        )
+    })?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(report)).into_response())
 }
 
 /// An account's name, provider, default flag, model providers and model.

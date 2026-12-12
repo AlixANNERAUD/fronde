@@ -85,6 +85,23 @@ card opens. An outside client waits up to ten minutes, then returns `pending` if
 still open. The proposal expires after seven days. Use `memory_propose` for facts derived from
 work or outside sources. Keep secrets out of proposals.
 
+## Private comparison routines
+
+On a password-protected node without `[central]` or `[links.*]`, only the owner’s
+active chat agent may propose a routine, not a sub-agent or a background review.
+Find `routine_propose` with `search_tools` and call it with
+`use_tool`. Give a `title`, two distinct list labels (`left` and `right`) and
+`matching` (`exact` or `ignore_ascii_case`, which folds A to Z only). Each label
+and the title must have 1 to 60 visible characters. Do not send references or secrets.
+
+Approval saves a new version under the title. The tool returns `status: saved`
+and `version`, or `declined`, `expired` or `cancelled` when the owner does not approve.
+The card closes with the call or turn. It normally expires after ten minutes;
+a scheduled thread can extend the wait. If the routine changed while the card
+was open, check the latest version and propose again.
+Only the [settings page](../how-to/use-the-settings-page.md#preview-a-saved-comparison)
+starts a preview. This tool cannot run the routine or grant access.
+
 ## Schedules
 
 These tools require the chat.

@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft } from "../components/icons";
+import { Routines } from "../components/Routines";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Badge, Button, buttonClass, Input, Select, Spinner } from "../components/primitives";
 import { useLanguage } from "../Language";
@@ -89,12 +90,17 @@ function Preferences() {
 
 // The node authorizes these operations. The display mode is not a permission.
 function NodeSections({ section, simple, node: { data, failed, busy, act } }: Omit<Props, "thread">) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   if (!data) return failed ? <p role="alert">{t.loadFailed}</p> : <p role="status">{t.loading}</p>;
   return (
     <>
       {failed && <p role="alert">{t.loadFailed}</p>}
-      {section === "settings" && <Schedules schedules={data.schedules} act={act} busy={busy} />}
+      {section === "settings" && (
+        <>
+          <Schedules schedules={data.schedules} act={act} busy={busy} />
+          {!!data.routines?.length && <Routines versions={data.routines} language={language} />}
+        </>
+      )}
       {section === "connections" && <Accounts data={data} act={act} busy={busy} />}
       {section === "administration" && (
         <>

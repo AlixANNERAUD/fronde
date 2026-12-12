@@ -1,12 +1,9 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use chrono::Utc;
 use chrono_tz::Tz;
 use fronde_db::DatabaseConnection;
 use fronde_entity::schedules;
-use fronde_protocol::request::{Card, Response};
-use fronde_requests::{Ask, Caller, Resolution};
 use schemars::JsonSchema;
 use sea_orm::{ActiveValue::Set, EntityTrait, QueryOrder};
 use serde::Deserialize;
@@ -16,11 +13,10 @@ use super::Rule;
 use crate::config::{Config, PROVIDERS, runs_background_turns};
 use crate::source::Tool;
 use crate::tools::{CallContext, ToolOutput, typed_tool, typed_tool_with_context};
-use crate::user::{Asking, NotShown, check_asker};
+use crate::user::Asking;
 
 const PROPOSE: &str = "schedules_propose";
 const REMOVE: &str = "schedules_remove";
-const APPROVAL_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -187,7 +183,8 @@ impl Schedules {
             self.timezone,
         );
         if let Err(output) = self
-            .approve(&context, PROPOSE, message, "Créer le planning")
+            .asking
+            .approve_change(&context, PROPOSE, message, "Créer le planning")
             .await
         {
             return output;
@@ -256,7 +253,8 @@ impl Schedules {
             row.id, row.title
         );
         if let Err(output) = self
-            .approve(&context, REMOVE, message, "Supprimer le planning")
+            .asking
+            .approve_change(&context, REMOVE, message, "Supprimer le planning")
             .await
         {
             return output;
@@ -265,73 +263,6 @@ impl Schedules {
             Ok(_) => ToolOutput::ok(json!({"status": "removed", "id": id})),
             Err(error) => database_error(REMOVE, error),
         }
-    }
-
-    async fn approve(
-        &self,
-        context: &CallContext,
-        tool: &str,
-        message: String,
-        submit: &str,
-    ) -> Result<(), ToolOutput> {
-        check_asker(&context.caller).map_err(ToolOutput::error)?;
-        if matches!(context.caller, Caller::Thread(_)) && context.turn.is_none() {
-            return Err(ToolOutput::error("ask for approval during an active turn"));
-        }
-        let card = Card::Form {
-            message,
-            fields: Vec::new(),
-            submit: Some(submit.into()),
-            truncated: false,
-            replaced: false,
-            during: Vec::new(),
-            url: None,
-            body: None,
-        };
-        card.check().map_err(ToolOutput::error)?;
-        let ask = Ask {
-            topic: context.topic.clone(),
-            turn: context.turn,
-            caller: context.caller.clone(),
-            client_request_id: None,
-            card,
-            admin_only: true,
-            timeout: APPROVAL_TIMEOUT,
-            tied: true,
-            secret_fields: false,
-            proposal: None,
-        };
-        let waiter = self
-            .asking
-            .open(tool, context, ask)
-            .await
-            .map_err(|error| {
-                ToolOutput::error(match error {
-                    NotShown::Refused(message) => message,
-                    NotShown::TurnOver => "ask again during an active turn".into(),
-                    NotShown::Reused(_) | NotShown::Failed => {
-                        "the approval card could not open; try again from the chat".into()
-                    }
-                })
-            })?;
-        let id = waiter.id();
-        let resolution = tokio::select! {
-            biased;
-            resolution = waiter.wait() => resolution,
-            () = context.cancelled.cancelled() => {
-                if let Err(error) = self.asking.requests.cancel(id).await {
-                    tracing::error!("cannot cancel schedule approval {id}: {error:#}");
-                }
-                Resolution::Cancelled
-            }
-        };
-        let status = match resolution {
-            Resolution::Answered(Response::Form { .. }) => return Ok(()),
-            Resolution::Declined => "declined",
-            Resolution::Expired => "expired",
-            _ => "cancelled",
-        };
-        Err(ToolOutput::ok(json!({"status": status})))
     }
 }
 
@@ -345,9 +276,11 @@ mod tests {
     use super::*;
     use crate::tools::Registry;
     use async_trait::async_trait;
-    use fronde_protocol::{Outcome, RequestId};
+    use fronde_protocol::{Card, Outcome, RequestId, Response};
+    use fronde_requests::Caller;
     use fronde_requests::{Journal, Redactor, Requests};
     use sea_orm::ActiveModelTrait;
+    use std::time::Duration;
     use tokio::sync::mpsc;
 
     struct Shown(mpsc::UnboundedSender<(RequestId, Option<String>)>);
