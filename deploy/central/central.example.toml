@@ -1,0 +1,8 @@
+[server]
+listen = "0.0.0.0:8485"
+secure_cookie = true
+# For separate origins, configure wildcard DNS and TLS first.
+# node_domain = "fronde.example.org"
+
+[data]
+dir = "/data"

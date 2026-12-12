@@ -1,4 +1,6 @@
-target
+**/target
+crates/desktop/gen
+docs/book
 agent/node_modules
 interface/node_modules
 interface/dist
@@ -7,6 +9,20 @@ interface/dist
 docs/superpowers
 mise.local.toml
 .env
+
+# The builder copies the checkout. Never send local deployment files to it.
+deploy
+fronde.toml
+central.toml
+**/central.db*
+fronde_token
+fronde_password
+fronde-keys
+secrets
+**/*.secret
+**/master.key
+**/fronde.db*
+
 components/dist
 python
 python.lock

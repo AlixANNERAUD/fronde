@@ -1,9 +1,48 @@
 # Run in Docker
 
-The image holds Fronde, its web interface, Node.js and the locked Claude adapter. See
+A headless node runs agents for one person. It serves the web interface without starting a
+desktop or a browser. It works alone or [links to a central](set-up-a-central.md). See
 [Container image](../reference/container-image.md) for what is inside.
 
-## 1. Build the image
+## Docker Compose
+
+Use a Linux host with [Landlock](#the-agents-sandbox), Docker Engine 28 or later with its
+default user mapping, Compose with `up --wait` and OpenSSL. Older Docker versions can
+[expose loopback ports to the LAN](https://docs.docker.com/engine/network/port-publishing/).
+Run from the checkout on the Docker host:
+
+```sh
+sudo sh deploy/node/init.sh
+docker compose -f deploy/node/compose.yaml up --build --detach --wait
+curl -fsS http://127.0.0.1:8484/health   # ok
+```
+
+The first command runs **once**. It refuses to overwrite `/etc/fronde/node`. It copies
+`deploy/node/fronde.example.toml` to `config/fronde.toml` there and creates a random MCP token
+and a separate web password in `secrets/`. In a private terminal, read the password with
+`sudo cat /etc/fronde/node/secrets/fronde_password`. Keep it out of logs.
+
+Compose publishes the node on the host's loopback only. Put an
+[HTTPS reverse proxy](reverse-proxy.md) on that host and open its HTTPS address. The example
+uses secure cookies. In [My connections](use-the-settings-page.md#sign-an-account-in), sign in
+to the preconfigured [Codex account](connect-a-codex-account.md). A healthy node need not have
+a signed-in agent.
+
+- The running node can read but not change the configuration or web password. To add or remove
+  accounts, change `[data]` or select a different provider, edit the host's configuration.
+  Keep the files private (uid 65532, mode 0600). Apply changes with
+  `docker compose -f deploy/node/compose.yaml up --force-recreate --detach --wait`.
+- Back up the named `node-data` volume with the node stopped. It holds `fronde.db`, the agent's
+  home and its sign-ins. Keep `/etc/fronde/node/keys/master.key` apart from those backups once
+  the first [stored secret](#stored-secrets) creates it. Keep the configuration and access files
+  too. Do not use `down --volumes` to update the node.
+- To use a different host directory, export `FRONDE_NODE_DIR` as an absolute path **outside**
+  the checkout, pass it to `sudo sh deploy/node/init.sh "$FRONDE_NODE_DIR"` on first install
+  and keep it set for Compose.
+
+## Without Compose
+
+### 1. Build the image
 
 From a checkout:
 
@@ -13,7 +52,7 @@ docker build -t fronde .
 
 The build installs the toolchain pinned in `mise.toml` and runs `mise run build`, as CI does.
 
-## 2. Prepare the configuration and the secrets
+### 2. Prepare the configuration and the secrets
 
 In the container, Fronde must listen on every interface and keep its data on the volume:
 
@@ -34,20 +73,18 @@ password = { file = "/run/secrets/fronde_password" }
 Create the secrets. Fronde runs as uid 65532, which must be able to read them:
 
 ```sh
-(umask 077 && openssl rand -hex 32 > fronde_token)
-(umask 077 && printf '%s' 'choose a password' > fronde_password)
-sudo chown 65532 fronde_token fronde_password
+(set -C; umask 077 && openssl rand -hex 32 > fronde_token)
+(set -C; umask 077 && openssl rand -hex 24 > fronde_password)
+sudo chown 65532:65532 fronde_token fronde_password
 ```
 
-If you use Docker's own `secrets:` (Compose or Swarm) instead of bind-mounted files, the runtime
-mounts them with mode 0444 and root as owner, which Fronde refuses by default. Set
-`FRONDE_ALLOW_SHARED_SECRET_FILES=1` in the container's environment to accept them. Bind-mounted
-files kept at mode 0600 and owned by uid 65532, as above, need no override.
+Read `fronde_password` in a private terminal. Use bind mounts to preserve uid 65532 and mode
+0600. Fronde refuses shared secret files, such as a secret mounted as root with mode 0444.
 
-## 3. Run it
+### 3. Run it
 
 ```sh
-docker run -d --name fronde -p 8484:8484 --ulimit core=0 \
+docker run -d --name fronde -p 127.0.0.1:8484:8484 --ulimit core=0 \
   -v ./fronde.toml:/config/fronde.toml:ro \
   -v ./fronde_token:/run/secrets/fronde_token:ro \
   -v ./fronde_password:/run/secrets/fronde_password:ro \
@@ -64,6 +101,16 @@ The `fronde-data` volume keeps the memory, the conversation and the agent's home
 keeps its settings. Back it up as a whole. It never holds the master key of
 [stored secrets](#stored-secrets), which is kept apart.
 
+### 4. Check it
+
+```sh
+docker ps          # STATUS shows (healthy) once /health answers
+docker logs fronde
+```
+
+Then open <http://127.0.0.1:8484>. To reach it from other devices, put it
+[behind a reverse proxy](reverse-proxy.md) with https.
+
 ## The agent's sandbox
 
 Fronde confines its agent with Landlock and a seccomp filter of its own (see
@@ -77,10 +124,9 @@ cat /sys/kernel/security/lsm   # the list must include landlock
 
 Debian 12 and later, Ubuntu 22.04 and later, Fedora and Arch enable it. Fronde also needs Linux
 6.2 or later (Landlock ABI 3), which Debian 12's own kernel (6.1) is not: on such a host, install
-a newer kernel (`bookworm-backports` has one), or set `[agent] sandbox = false`. Ubuntu 22.04
+a newer kernel (`bookworm-backports` has one). Ubuntu 22.04
 needs its HWE kernel for the same reason. `docker logs fronde` shows an `agent sandbox:` line at
-start that says what the kernel enforces. Without it, the agent does not start; set
-`[agent] sandbox = false` only if you accept an unconfined agent. In the
+start that says what the kernel enforces. Without it, the agent does not start. In the
 container, the agent's home is `/data/home` and no host socket (D-Bus, the user manager, the
 Docker socket) is there unless you mount it: do not mount one.
 
@@ -106,24 +152,13 @@ dumps (none for the agent): Linux counts processes per user, not per container, 
 agent's Node.js reserves far more address space than it uses, so neither `RLIMIT_NPROC` nor
 `RLIMIT_AS` caps it well; `--pids-limit` and `--memory` do.
 
-## 4. Check it
-
-```sh
-docker ps          # STATUS shows (healthy) once /health answers
-docker logs fronde
-```
-
-Then open <http://127.0.0.1:8484>. To reach it from other devices, put it
-[behind a reverse proxy](reverse-proxy.md) with https.
-
 ## Stored secrets
 
-To use [`fronde secret`](store-a-secret.md), Fronde needs a place for its master key outside the
-data volume, so that a backup or a snapshot of the volume does not hold the key with the secrets
-it opens. By default the key goes beside the configuration, but `/config` is read-only to
-Fronde here (the image's directory belongs to root, and the file is mounted `:ro`), so
-`fronde secret set` would stop with an error naming the fix. Give the key a directory of its
-own, writable by uid 65532:
+[`fronde secret`](store-a-secret.md) needs a master key outside the data volume, so that a
+backup does not hold the key with the secrets it opens. The default location beside the
+configuration is read-only here. Compose already mounts a separate key directory.
+
+With `docker run`, give the key a directory writable by uid 65532:
 
 ```sh
 mkdir -m 700 fronde-keys && sudo chown 65532 fronde-keys
@@ -140,8 +175,9 @@ master_key = { file = "/keys/master.key" }
 (`backend = "file"` says what `auto` would find anyway in a container, which has no keychain and
 no systemd credential.)
 
-and add `-v ./fronde-keys:/keys` to `docker run` (or `- ./fronde-keys:/keys` to the Compose
-volumes). Do not mount the configuration's directory writable instead: the agent runs as the
+and add `-v ./fronde-keys:/keys` to `docker run`.
+
+Do not mount the configuration's directory writable instead: the agent runs as the
 same user and could then change the configuration, component hashes included. Then store a
 secret through the running container, the value on standard input:
 
@@ -150,31 +186,6 @@ docker exec -i fronde /app/fronde secret set caldav --origin https://cloud.examp
   --config /config/fronde.toml < caldav-password
 ```
 
-The first secret creates `fronde-keys/master.key`. Back it up once, apart from the volume's
-backups.
-
-## Docker Compose
-
-The same, as a `compose.yaml`:
-
-```yaml
-services:
-  fronde:
-    image: fronde
-    ports: ["8484:8484"]
-    ulimits:
-      core: 0
-    mem_limit: 3g
-    cpus: 2
-    pids_limit: 1024
-    environment:
-      - CLAUDE_CODE_OAUTH_TOKEN
-    volumes:
-      - ./fronde.toml:/config/fronde.toml:ro
-      - ./fronde_token:/run/secrets/fronde_token:ro
-      - ./fronde_password:/run/secrets/fronde_password:ro
-      - fronde-data:/data
-    restart: unless-stopped
-volumes:
-  fronde-data:
-```
+With Compose, replace `docker exec -i fronde` by
+`docker compose -f deploy/node/compose.yaml exec -T node`. The first secret creates
+`/keys/master.key` in the container. Back it up once, apart from the volume's backups.
