@@ -84,6 +84,30 @@ describe("chat", () => {
     expect(chat.running).toBe(false);
   });
 
+  it.each(["done", "cancelled", "refused", "limit", "error"] as const)(
+    "keeps the logged outcome %s even if the terminal entry is replayed",
+    (outcome) => {
+      const chat = chatWith(hello(1, "main", 0), user(1, "Salut"));
+      expect(chat.turns.at(-1)).toMatchObject({ phase: "open" });
+      chat.apply(ended(2, outcome));
+      chat.apply(hello(1, "main", 2));
+      chat.apply(ended(2, outcome));
+      expect(chat.turns).toHaveLength(2);
+      expect(chat.turns.at(-1)).toMatchObject({ phase: "ended", outcome });
+      expect(chat.running).toBe(false);
+    },
+  );
+
+  it("keeps a refusal with its turn when a wake follows but never runs", () => {
+    const chat = chatWith(user(1, "Salut"), childEnded(2, 7), ended(3, "refused"));
+    expect(chat.turns.at(-1)).toMatchObject({ phase: "waiting" });
+    expect(chat.rows.at(-1)).toMatchObject({ turn: 1, item: { kind: "notice" } });
+    chat.apply(entry(4, { type: "wakes_held", count: 1, reason: "stopped" }));
+    expect(chat.turns[1]).toMatchObject({ phase: "ended", outcome: "refused" });
+    expect(chat.turns[2]).toMatchObject({ phase: "held" });
+    expect(chat.running).toBe(false);
+  });
+
   it("runs the wake turns of sub-agents' results, one after the other", () => {
     const chat = chatWith(
       childEnded(1, 7),
@@ -117,6 +141,7 @@ describe("chat", () => {
     chat.apply(entry(6, { type: "woken", child_ended: 2 }));
     chat.apply(ended(7));
     expect(chat.running).toBe(false);
+    expect(chat.turns.filter(({ phase }) => phase === "waiting")).toHaveLength(0);
     expect(items(chat).map((item) => item.kind)).toEqual(["user", "child_ended"]);
   });
 

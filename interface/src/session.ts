@@ -5,10 +5,11 @@
 
 import type { Choice } from "./model/choice";
 import { Connection } from "./model/connection";
-import { hello, Threads } from "./model/threads";
+import { Threads } from "./model/threads";
+import { FirstMessage } from "./model/turns";
 import type { Attachment, ClientMsg, ServerMsg, ThreadId } from "./protocol/generated";
 
-/** `connecting`: the first connection, before it opened. */
+/** `connecting`: waiting for the socket to open or the shown chat to catch up. */
 export type Status = "connecting" | "open" | "reconnecting";
 
 /** How long changes wait to be drawn together: a replay brings many entries at once. */
@@ -30,7 +31,6 @@ export class Session {
   private connection = new Connection();
   private retry: ReturnType<typeof setTimeout> | undefined;
   private drawing: ReturnType<typeof setTimeout> | undefined;
-  private acknowledgeCreate: (() => void) | undefined;
   private version = 0;
   private readonly listeners = new Set<() => void>();
 
@@ -70,10 +70,11 @@ export class Session {
     };
   }
 
-  /** False when the message did not go out: nothing is sent while the socket is not open. */
+  /** Recheck a turn action at send time: its button can predate the latest log entries. */
   readonly send = (message: ClientMsg): boolean => {
     // Browsers drop, without an error, what is sent to a closing socket.
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
+    if ((message.type === "send" || message.type === "cancel") && !this.threads.canSend(message)) return false;
     this.socket.send(JSON.stringify(message));
     return true;
   };
@@ -81,15 +82,17 @@ export class Session {
   /** Shows thread `id`, asking only for what its chat does not have yet. */
   show(id: ThreadId): void {
     if (this.threads.current === id) return;
-    this.send(this.threads.open(id));
+    this.threads.open(id);
+    this.syncStream();
     this.draw();
   }
 
   /** Starts a thread with its first message; `acknowledged` runs only once the server made it. */
   readonly create = (text: string, choice?: Choice, files?: Attachment[], acknowledged?: () => void): boolean => {
-    if (this.socket?.readyState !== WebSocket.OPEN || this.threads.pendingCreate()) return false;
-    this.acknowledgeCreate = acknowledged;
-    this.send(this.threads.create(clientId(), text, choice, files));
+    if (this.threads.pendingCreate()) return false;
+    const first = new FirstMessage(clientId(), text, choice, files, acknowledged);
+    if (!this.send(first.request)) return false;
+    this.threads.sent(first);
     this.draw();
     return true;
   };
@@ -104,6 +107,19 @@ export class Session {
     this.draw();
   };
 
+  private syncStream(): void {
+    const socket = this.socket;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    if (this.threads.needsNewSocket) {
+      this.status = "reconnecting";
+      this.connect();
+      socket.close();
+      return;
+    }
+    const request = this.threads.nextHello();
+    if (request) this.send(request);
+  }
+
   private connect(): void {
     const socket = new WebSocket(this.options.url);
     this.socket = socket;
@@ -111,7 +127,8 @@ export class Session {
       if (this.socket !== socket) return;
       this.connection.onOpen();
       this.status = "open";
-      this.send(hello(this.threads.chat()));
+      this.threads.resetStream();
+      this.syncStream();
       // A reply lost with the last socket must not make a second thread: same `client_id`.
       const create = this.threads.pendingCreate();
       if (create) this.send(create);
@@ -126,19 +143,13 @@ export class Session {
         return;
       }
       if (message.type === "hello") this.connection.onHello();
-      const reply = this.threads.apply(message);
-      if (reply) {
-        // The hello of the thread just made: the page shows it.
-        this.send(reply);
-        if (message.type === "created") {
-          const acknowledge = this.acknowledgeCreate;
-          this.acknowledgeCreate = undefined;
-          acknowledge?.();
-        }
+      const result = this.threads.apply(message);
+      if (message.type === "hello" || message.type === "thread_refused" || result) this.syncStream();
+      if (result?.type === "created") {
+        result.acknowledged?.();
         this.draw();
-        if (message.type === "created") this.options.onCreated(message.thread);
+        this.options.onCreated(result.thread);
       } else {
-        if (message.type === "thread_refused" && !this.threads.pendingCreate()) this.acknowledgeCreate = undefined;
         this.drawSoon();
       }
     };

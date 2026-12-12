@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClientMsg, ServerMsg } from "./protocol/generated";
 import { Session } from "./session";
 import { FakeSocket } from "./test-socket";
-import { hello, user } from "./test-messages";
+import { ended, entry, hello, summary, user } from "./test-messages";
 
 describe("session", () => {
   let session: Session;
@@ -48,10 +48,134 @@ describe("session", () => {
     expect(session.threads.chat().rows).toHaveLength(2);
   });
 
+  it.each(["send", "cancel"] as const)("blocks %s when switching A → B → A until the final replay", (type) => {
+    const socket = FakeSocket.last();
+    socket.open();
+    receive(hello(1, "main", 2));
+    receive(user(1, "A: premier message"));
+    receive(type === "send" ? ended(2) : entry(2, { type: "assistant", text: "A: réponse en cours" }));
+    const action = type === "send" ? { type, thread: 1, text: "Brouillon" } as const : { type, thread: 1 } as const;
+    expect(session.threads.live(1)).toBe(true);
+
+    session.show(2);
+    session.show(1);
+    expect(session.send(action)).toBe(false);
+    expect(socket.sent).toEqual([
+      { type: "hello", thread: 1, last_seq: 0 },
+      { type: "hello", thread: 2, last_seq: 0 },
+    ]);
+    receive(entry(3, { type: "notice", text: "A: dernière entrée sur l’ancien flux" }));
+    receive(hello(2, "two", 2));
+    expect(socket.sent.at(-1)).toEqual({ type: "hello", thread: 1, log_id: "main", last_seq: 3 });
+    expect(session.send(action)).toBe(false);
+    receive(user(1, "B: message"));
+    receive(ended(2));
+    receive(hello(1, "main", 4));
+    expect(session.send(action)).toBe(false);
+    receive(entry(4, { type: "notice", text: "A: après le retour" }));
+    expect(session.threads.chatOf(2)?.rows.map(({ item }) => item)).toMatchObject([{ kind: "user", text: "B: message" }]);
+    expect(session.threads.chat().rows.slice(-2).map(({ item }) => item)).toMatchObject([
+      { kind: "notice", text: "A: dernière entrée sur l’ancien flux" },
+      { kind: "notice", text: "A: après le retour" },
+    ]);
+    expect(session.send(action)).toBe(true);
+    expect(socket.sent.at(-1)).toEqual(action);
+  });
+
+  it("uses a fresh stream when a refused switch could leave an old hello in flight", () => {
+    const first = FakeSocket.last();
+    first.open();
+    receive(hello(1, "main", 1));
+    receive(user(1, "A"));
+    session.show(2);
+    session.show(1);
+    first.receive({ type: "thread_refused", thread: 2, reason: "Conversation introuvable." });
+    const second = FakeSocket.last();
+    expect(second).not.toBe(first);
+    first.receive(hello(2, "obsolete", 0));
+    second.open();
+    expect(second.sent).toEqual([{ type: "hello", thread: 1, log_id: "main", last_seq: 1 }]);
+    const action = { type: "cancel", thread: 1 } as const;
+    expect(session.send(action)).toBe(false);
+    second.receive(hello(1, "main", 1));
+    expect(session.send(action)).toBe(true);
+  });
+
+  it("keeps a saved first message across restart without stopping or resending a past turn", () => {
+    const first = FakeSocket.last();
+    first.open();
+    receive(hello(1, "main", 0));
+    const files = [{ id: "original", name: "note.txt", size: 2, media_type: "text/plain" }];
+    session.create("Salut", {}, files);
+    const request = first.sent.at(-1);
+    if (request?.type !== "create") throw new Error("no create");
+    const cancel = { type: "cancel", thread: 4 } as const;
+    receive({ type: "created", client_id: request.client_id, thread: 4 });
+    expect(session.send(cancel)).toBe(false);
+    receive(hello(4, "four", 1));
+    const saved = entry(1, { type: "user", text: "Salut", attachments: files });
+    receive(saved);
+    first.drop(1006);
+    vi.advanceTimersByTime(1000);
+    const second = FakeSocket.last();
+    second.open();
+    expect(session.send(cancel)).toBe(false);
+    receive(hello(4, "four", 3));
+    receive(saved);
+    receive(entry(2, { type: "notice", text: "La réponse précédente a été interrompue." }));
+    expect(session.send(cancel)).toBe(false);
+    receive(ended(3, "error"));
+    expect(session.send(cancel)).toBe(false);
+    expect(second.sent).toEqual([{ type: "hello", thread: 4, log_id: "four", last_seq: 1 }]);
+    expect(session.threads.chat().rows.map(({ item }) => item)).toMatchObject([
+      { kind: "user", text: "Salut", attachments: files },
+      { kind: "notice" },
+    ]);
+    expect(session.threads.chat().turns.at(-1)).toMatchObject({ phase: "ended", outcome: "error" });
+    receive(user(4, "Encore"));
+    expect(session.send(cancel)).toBe(true);
+    expect(second.sent.at(-1)).toEqual(cancel);
+  });
+
   it("does not queue a create that could not be sent", () => {
     expect(session.create("À corriger")).toBe(false);
     FakeSocket.last().open();
     expect(FakeSocket.last().sent).toEqual([{ type: "hello", last_seq: 0, thread: 1 }]);
+  });
+
+  it("replays the exact first message, not the current contents of the draft", () => {
+    const first = FakeSocket.last();
+    first.open();
+    receive(hello(1, "main", 0));
+    const files = [{ id: "original", name: "note.txt", size: 2, media_type: "text/plain" }];
+    const choice = { provider: "codex", model: "sol" };
+    const acknowledged = vi.fn();
+    expect(session.create("", choice, files, acknowledged)).toBe(true);
+    const request = first.sent.at(-1);
+    if (request?.type !== "create") throw new Error("no create");
+    choice.model = "other";
+    files[0]!.id = "replacement";
+    files.length = 0;
+    receive({ type: "threads", threads: [summary(4, "note.txt", "10:00", { status: "done" })] });
+    receive(user(1, ""));
+    receive(ended(2));
+    expect(acknowledged).not.toHaveBeenCalled();
+    first.drop(1006);
+    vi.advanceTimersByTime(1000);
+    const second = FakeSocket.last();
+    second.open();
+    expect(second.sent.filter(({ type }) => type === "create")).toEqual([request]);
+    expect(session.threads.creatingFiles()).toMatchObject([{ id: "original" }]);
+    first.receive({ type: "created", client_id: request.client_id, thread: 7 });
+    expect(acknowledged).not.toHaveBeenCalled();
+    receive({ type: "created", client_id: request.client_id, thread: 4 });
+    expect(acknowledged).toHaveBeenCalledOnce();
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(4);
+    receive(hello(4, "new", 1));
+    second.drop(1006);
+    vi.advanceTimersByTime(1000);
+    FakeSocket.last().open();
+    expect(FakeSocket.last().sent).toEqual([{ type: "hello", thread: 4, log_id: "new", last_seq: 0 }]);
   });
 
   it("asks again, with the same id, for a thread it did not hear back about", () => {
@@ -66,6 +190,7 @@ describe("session", () => {
     vi.advanceTimersByTime(1000);
     FakeSocket.last().open();
     expect(FakeSocket.last().sent.at(-1)).toEqual(asked);
+    receive(hello(1, "main", 0));
     receive({ type: "created", client_id: "another-try", thread: 3 });
     expect(acknowledge).not.toHaveBeenCalled();
     receive({ type: "created", client_id: asked.client_id, thread: 4 });
