@@ -11,6 +11,8 @@ const fr = {
   overview: "Aperçu de la conversation",
   allThreads: "Toutes les conversations",
   changes: "Modifications",
+  reviewPending: "En attente de la synchronisation de la conversation…",
+  reviewUnavailable: "L’historique de cette conversation est indisponible.",
   childStatus: {
     waiting: "Attend ta réponse", running: "En cours", queued: "En file", idle: "Au repos",
     done: "Terminée", failed: "Échec", cancelled: "Annulée",
@@ -220,6 +222,8 @@ const en: typeof fr = {
   overview: "Conversation overview",
   allThreads: "All conversations",
   changes: "Changes",
+  reviewPending: "Waiting for the conversation to sync…",
+  reviewUnavailable: "Conversation history is unavailable.",
   childStatus: {
     waiting: "Waiting for your reply", running: "Running", queued: "Queued", idle: "Idle",
     done: "Done", failed: "Failed", cancelled: "Cancelled",

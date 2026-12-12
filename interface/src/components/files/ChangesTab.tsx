@@ -1,5 +1,5 @@
 // Read the saved observations of a prompt, not the current contents of the checkout.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { patchLines, type PatchLine } from "../../model/changes";
 import type { Row } from "../../model/chat";
 import { passage, readQuotes, type Passage } from "../../model/quote";
@@ -11,16 +11,20 @@ import { Alert, cn, Select, Spinner } from "../primitives";
 type Props = {
   thread: ThreadId;
   logId: string;
+  ready: () => boolean;
   rows: Row[];
   completed: number;
   onComment?: (quote: Passage) => void;
 };
 
 // A different turn or thread must never show the end of the last request.
-function useReview<T>(url: string, version: string) {
+function useReview<T>(url: string, version: string, ready: () => boolean) {
   const [result, setResult] = useState<{ key: string; data: T | number }>();
   const key = url + ":" + version;
+  // A refresh or a late list response can start a turn read before the session redraws.
+  const current = ready();
   useEffect(() => {
+    if (!current || !ready()) return;
     const controller = new AbortController();
     void fetch(url, { signal: controller.signal })
       .then(async (response) => response.ok ? (await response.json()) as T : response.status)
@@ -29,19 +33,36 @@ function useReview<T>(url: string, version: string) {
         if (!controller.signal.aborted) setResult({ key, data });
       });
     return () => controller.abort();
-  }, [key, url]);
-  return result?.key === key ? result.data : undefined;
+  }, [key, url, current, ready]);
+  return current && result?.key === key ? result.data : undefined;
 }
 
 const NOTE = "p-3 text-sm text-muted-foreground";
 
-export function ChangesTab({ thread, logId, rows, completed, onComment }: Props) {
-  const [refreshed, refresh] = useState(0);
+// ChatView is keyed by thread and this tab by log generation. Keep only the explicit
+// turn number during replay. Unmounting Review still discards the old list and patch.
+export function ChangesTab(props: Props | { waiting: string }) {
   const [picked, pick] = useState<number>();
+  if ("waiting" in props) return <p role="status" className={NOTE}>{props.waiting}</p>;
+  return <Review {...props} picked={picked} pick={pick} />;
+}
+
+type Selection = { picked?: number; pick: (seq?: number) => void };
+
+function Review({ thread, logId, ready, rows, completed, onComment, picked, pick }: Props & Selection) {
+  const view = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const content = view.current;
+    return () => {
+      // If the focused diff disappears during replay, Escape must still reach the panel.
+      if (content?.contains(document.activeElement)) content.closest<HTMLElement>('[role="tabpanel"]')?.focus();
+    };
+  }, []);
+  const [refreshed, refresh] = useState(0);
   const base = "/ws/files/" + thread + "/changes";
   const stream = "?log_id=" + encodeURIComponent(logId);
   const version = completed + ":" + refreshed;
-  const history = useReview<ChangeHistory>(base + stream, version);
+  const history = useReview<ChangeHistory>(base + stream, version, ready);
   const turns = typeof history === "number" ? [] : history?.turns ?? [];
   const prompt = (seq: number) => {
     const item = rows.findLast((row) => row.seq === seq)?.item;
@@ -51,11 +72,17 @@ export function ChangesTab({ thread, logId, rows, completed, onComment }: Props)
     return text && " · " + chars.slice(0, 48).join("") + (chars.length > 48 ? "…" : "");
   };
   const selected = turns.find((turn) => turn.seq === picked) ?? turns[0];
+  useEffect(() => {
+    // Only a successful list can tell us the selected turn has left the history.
+    if (typeof history === "object" && picked !== undefined && selected?.seq !== picked) pick(undefined);
+  }, [history, selected, picked, pick]);
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div ref={view} className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b p-2">
         {selected ? (
-          <Select aria-label="Tour" value={selected.seq} onChange={(event) => pick(Number(event.target.value))}>
+          <Select aria-label="Tour" value={selected.seq} onChange={(event) => {
+            if (ready()) pick(Number(event.target.value));
+          }}>
             {turns.map((turn) => (
               <option key={turn.seq} value={turn.seq}>
                 Tour #{turn.seq}{prompt(turn.seq)} · {turn.files} fichier{turn.files > 1 ? "s" : ""} · +{turn.additions} −{turn.deletions}
@@ -63,7 +90,9 @@ export function ChangesTab({ thread, logId, rows, completed, onComment }: Props)
             ))}
           </Select>
         ) : <h2 className="min-w-0 flex-1 px-2 text-sm font-semibold">Par tour</h2>}
-        <button type="button" aria-label="Actualiser" className={ICON_LINK} onClick={() => refresh(refreshed + 1)}>
+        <button type="button" aria-label="Actualiser" className={ICON_LINK} onClick={() => {
+          if (ready()) refresh(refreshed + 1);
+        }}>
           <RefreshCw />
         </button>
       </div>
@@ -78,7 +107,7 @@ export function ChangesTab({ thread, logId, rows, completed, onComment }: Props)
       ) : !selected ? (
         <p className={NOTE}>Aucun tour enregistré pour ce projet.</p>
       ) : (
-        <Turn key={selected.seq} url={base + "/" + selected.seq + stream} version={version} onComment={onComment} />
+        <Turn key={selected.seq} url={base + "/" + selected.seq + stream} version={version} ready={ready} onComment={onComment} />
       )}
     </div>
   );
@@ -90,8 +119,8 @@ function Loading() {
 
 type Comment = Pick<Props, "onComment">;
 
-function Turn({ url, version, onComment }: Comment & { url: string; version: string }) {
-  const turn = useReview<TurnChanges>(url, version);
+function Turn({ url, version, ready, onComment }: Comment & { url: string; version: string; ready: () => boolean }) {
+  const turn = useReview<TurnChanges>(url, version, ready);
   if (turn === undefined) return <Loading />;
   if (typeof turn === "number") return <Alert>Ce tour n’est pas disponible. Actualise la liste.</Alert>;
   return (
