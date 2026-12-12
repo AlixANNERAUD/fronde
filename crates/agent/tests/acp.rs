@@ -1004,6 +1004,28 @@ async fn a_failed_turn_keeps_no_held_value() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn stdout_eof_does_not_hold_startup_open() {
+    let specification = AgentSpec {
+        command: vec!["sh".into(), "-c".into(), "exec 1>&-; exec sleep 30".into()],
+        ..spec()
+    };
+    let (events, _rx) = mpsc::unbounded_channel();
+
+    let result = timeout(WAIT, AgentClient::spawn(&specification, None, events))
+        .await
+        .expect("an agent that closed stdout must not hold startup open");
+
+    let error = result.err().expect("spawn should fail");
+    let text = format!("{error:#}");
+    assert!(
+        text.contains("Incoming transport closed")
+            || text.contains("the agent closed the connection"),
+        "{text}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn antigravity_start_failure_redacts_hub_token_from_stderr() {
     let mut specification = spec();
     specification.provider = &fronde_agent::provider::Provider::AGY;
@@ -1019,8 +1041,12 @@ async fn antigravity_start_failure_redacts_hub_token_from_stderr() {
     specification.command = vec![
         "sh".into(),
         "-c".into(),
-        "printf 'header Bearer %s failed for %s and %s\\n' \"$FRONDE_HUB_TOKEN\" \"$HELD\" \"$KEY\" >&2; exit 1"
-            .into(),
+        // The pending initialize request fails at stdout EOF, before the child can exit.
+        concat!(
+            "exec 1>&-; cat >/dev/null; ",
+            r#"printf 'header Bearer %s failed for %s and %s\n' "$FRONDE_HUB_TOKEN" "$HELD" "$KEY" >&2; exit 1"#
+        )
+        .into(),
     ];
     let (events, _rx) = mpsc::unbounded_channel();
 

@@ -19,7 +19,9 @@ use agent_client_protocol::v1::schema::{
     SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason, SystemPrompt,
     SystemPromptMode, ToolCallUpdate, ToolCallUpdateFields,
 };
-use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, ConnectTo, ErrorCode};
+use agent_client_protocol::{
+    AcpAgent, AcpAgentConfig, Agent, Client, ConnectTo, ErrorCode, is_incoming_transport_closed,
+};
 use anyhow::{Context, anyhow, bail};
 use fronde_protocol::{ThreadId, ToolDetail};
 use secrecy::{ExposeSecret, SecretString};
@@ -28,6 +30,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinError;
 use tokio_util::sync::CancellationToken;
@@ -37,6 +40,9 @@ pub use crate::provider::ASK_USER_QUESTION;
 /// The variable that carries the hub token to the shell client. Providers that expand MCP
 /// headers also read the token from this variable.
 pub const HUB_TOKEN_VAR: &str = "FRONDE_HUB_TOKEN";
+
+/// After startup EOF, let the ACP driver finish its bounded wait for the exit status and stderr.
+const START_DIAGNOSTIC_WAIT: Duration = Duration::from_secs(3);
 
 /// The agent's Claude sign-in token, its account's `oauth_token`: read again at each start, so
 /// that a token changed in its file or store applies at the next one.
@@ -652,9 +658,9 @@ impl AgentClient {
             .map_err(|error| redact_acp_error(error, &self.steps.needles()))
             .with_context(|| format!("the agent refused the model {model:?}"))?;
         let confirmed = response.config_options.iter().any(|entry| {
-            &*entry.id.0 == option
+            entry.id.0.as_ref() == option.as_str()
                 && entry.category == Some(SessionConfigOptionCategory::Model)
-                && matches!(&entry.kind, SessionConfigKind::Select(select) if &*select.current_value.0 == model)
+                && matches!(&entry.kind, SessionConfigKind::Select(select) if select.current_value.0.as_ref() == model)
         });
         *lock(&self.config) = response.config_options;
         if !confirmed {
@@ -1040,10 +1046,27 @@ impl Connection {
         };
         // Polling the task first reports why the connection ended (a missing program, say)
         // rather than the request it failed.
-        let (connection, response) = tokio::select! {
+        let initialized = tokio::select! {
             biased;
             ended = &mut task => return Err(connection_end_error(ended)),
-            initialized = initialize => initialized?,
+            initialized = initialize => initialized,
+        };
+        let (connection, response) = match initialized {
+            Err(error)
+                if error
+                    .downcast_ref::<agent_client_protocol::Error>()
+                    .is_some_and(is_incoming_transport_closed) =>
+            {
+                // A failed request can see EOF before the driver has the process error. The
+                // task already redacts that error. Keep the EOF when no diagnostic arrives.
+                return Err(
+                    match tokio::time::timeout(START_DIAGNOSTIC_WAIT, &mut task).await {
+                        Ok(Ok(Ok(()))) | Err(_) => error,
+                        Ok(ended) => connection_end_error(ended),
+                    },
+                );
+            }
+            result => result?,
         };
         Ok(Self {
             connection,

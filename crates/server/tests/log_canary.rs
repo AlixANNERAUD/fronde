@@ -836,6 +836,7 @@ async fn secret_answer_never_appears() {
                     ServerMsg::Refused { .. }
                     | ServerMsg::Threads { .. }
                     | ServerMsg::Created { .. }
+                    | ServerMsg::SentOnModel { .. }
                     | ServerMsg::ThreadRefused { .. }
                     | ServerMsg::Usage { .. } => {}
                 }

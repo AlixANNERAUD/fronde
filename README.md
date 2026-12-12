@@ -51,6 +51,9 @@ Native installs run as your own user, with no root. `fronde init` writes a minim
 data goes to `$XDG_DATA_HOME/fronde` (`~/.local/share/fronde`). For Docker, copy
 [`fronde.example.toml`](fronde.example.toml) (see [Docker](#docker)).
 
+For downloadable builds, see [native packages and checksums](docs/src/how-to/release.md).
+macOS and Windows are experimental: agents there run without Linux confinement.
+
 ### Native, with mise
 
 You need [mise](https://mise.jdx.dev) and Claude Code signed in to your

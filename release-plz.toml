@@ -1,0 +1,20 @@
+[workspace]
+# All the private crates inherit one version and compare against the same tag.
+git_only = true
+git_tag_name = "v{{ version }}"
+# The publisher tags the tested merge SHA once all four native builds succeed.
+git_tag_enable = false
+git_release_enable = false
+release_always = false
+semver_check = false
+changelog_update = false
+
+[[package]]
+name = "fronde"
+changelog_update = true
+changelog_path = "./CHANGELOG.md"
+changelog_include = [
+    "fronde-agent", "fronde-central", "fronde-db", "fronde-desktop",
+    "fronde-entity", "fronde-fs", "fronde-hub", "fronde-link",
+    "fronde-migration", "fronde-protocol", "fronde-requests", "fronde-wasm",
+]

@@ -47,6 +47,7 @@
 - [Sign in to a central with OpenID Connect](how-to/sign-in-with-oidc.md)
 - [Pair two machines](how-to/pair-two-machines.md)
 - [Develop and contribute](how-to/develop.md)
+- [Release Fronde](how-to/release.md)
 
 # Reference
 

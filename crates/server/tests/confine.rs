@@ -1095,6 +1095,47 @@ fn dbus_is_unreachable() {
     }
 }
 
+// Systemd 255 uses the short message; newer versions name the scope and transport.
+fn user_manager_bus_denied(stderr: &str) -> bool {
+    stderr.lines().any(|line| {
+        matches!(
+            line.split_once(": "),
+            Some((
+                "Failed to connect to bus"
+                    | "Failed to connect to user scope bus via local transport",
+                "Permission denied" | "Operation not permitted"
+            ))
+        )
+    })
+}
+
+#[test]
+fn recognizes_bus_permission_denials_across_systemd_versions() {
+    for line in [
+        "Failed to connect to bus: Permission denied",
+        "Failed to connect to bus: Operation not permitted",
+        "Failed to connect to user scope bus via local transport: Permission denied",
+        "Failed to connect to user scope bus via local transport: Operation not permitted",
+    ] {
+        assert!(user_manager_bus_denied(&format!("{line}\n")), "{line}");
+    }
+}
+
+#[test]
+fn does_not_treat_unrelated_failures_as_bus_permission_denials() {
+    for stderr in [
+        "Failed to connect to bus: Connection refused",
+        "Failed to connect to user scope bus via local transport: No such file or directory",
+        "Failed to connect to user scope bus via local transport: No medium found",
+        "Failed to start transient scope unit: Permission denied",
+        "Failed to connect to system scope bus via local transport: Permission denied",
+        "Failed to connect to user scope bus via remote transport: Permission denied",
+        "Failed to connect to user scope bus via local transport: Connection refused\nAnother operation: Permission denied",
+    ] {
+        assert!(!user_manager_bus_denied(stderr), "{stderr}");
+    }
+}
+
 #[test]
 fn escape_through_the_user_manager_fails() {
     let Some(systemd_run) = ["/usr/bin/systemd-run", "/bin/systemd-run"]
@@ -1129,11 +1170,7 @@ fn escape_through_the_user_manager_fails() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("secret"));
     // sd-bus reports the filter's refusal of its Unix socket as a missing privilege.
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("Failed to connect to user scope bus via local transport")
-            && (stderr.contains("Permission denied") || stderr.contains("Operation not permitted")),
-        "{stderr}"
-    );
+    assert!(user_manager_bus_denied(&stderr), "{stderr}");
 }
 
 /// Sends one JSON-RPC request to the agent and waits for its answer, skipping notifications.

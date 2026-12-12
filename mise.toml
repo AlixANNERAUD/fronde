@@ -77,7 +77,13 @@ run = [
 description = "Run the test suite"
 depends = ["components", "python"]
 run = [
-  "cargo nextest run --workspace --no-tests=pass",
+  '''
+set --
+if [ "${FRONDE_TEST_ALL:-0}" = 1 ]; then
+  set -- --no-fail-fast
+fi
+cargo nextest run --workspace --no-tests=pass "$@"
+''',
   "cargo nextest run --manifest-path $FRONDE_COMPONENT_SDK/Cargo.toml --all-features",
   "cargo test --doc --manifest-path $FRONDE_COMPONENT_SDK/Cargo.toml",
   # The calendar's logic is tested on the host; its export glue only builds for wasm32.
@@ -93,7 +99,7 @@ run = [
 description = "Build the tool components for wasm32-wasip2 into components/dist"
 run = [
   "rm -rf components/dist && mkdir -p components/dist",
-  "set -e; for p in $FRONDE_COMPONENTS; do cargo build --manifest-path $p/Cargo.toml --target wasm32-wasip2 --release; n=$(basename $p | tr - _); cp $p/target/wasm32-wasip2/release/$n.wasm components/dist/; cp $p/fronde-component.toml components/dist/$n.toml; done",
+  "set -e; for p in $FRONDE_COMPONENTS; do cargo build --locked --manifest-path $p/Cargo.toml --target wasm32-wasip2 --release; n=$(basename $p | tr - _); cp $p/target/wasm32-wasip2/release/$n.wasm components/dist/; cp $p/fronde-component.toml components/dist/$n.toml; done",
 ]
 
 # CPython for WASI (wasm32-wasip1), built by CPython's WASI maintainer from the release tag with
@@ -218,8 +224,8 @@ depends = ["interface-build"]
 run = ["mise run components", "mise run python", "cargo build --release --package fronde"]
 
 # The desktop application (crates/desktop). Its window sits behind the feature `app`, which needs
-# the system's web view, so lint, test and build leave it out. The Tauri CLI is a tool of these
-# tasks only: the container image and CI do not install it.
+# the system's web view, so lint, test and build leave it out. Native CI reads the CLI pin below;
+# the container image does not install it.
 [tasks.desktop-lint]
 description = "Run clippy on the desktop application with its window (needs WebKitGTK)"
 depends = ["components"]

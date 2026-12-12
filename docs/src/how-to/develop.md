@@ -38,6 +38,8 @@ mise run agent   # the Claude adapter, to chat with a real agent
 
 Builds are heavy: run one Cargo command at a time, through a task or `mise exec -- cargo …`.
 
+For the native build matrix, archives and Release-plz workflow, see [Release Fronde](release.md).
+
 ## Work on the desktop application
 
 The crate `crates/desktop` builds in two ways. Without a feature it is only the decisions that
@@ -143,6 +145,9 @@ it asks for one, so a migration of several statements also returns `Some(true)` 
 `use_transaction`: it then applies whole or not at all wherever it runs.
 
 ## Tests
+
+CI runs every selected root workspace test even after a failure, and still fails the check if
+any test fails. To do the same locally, run `FRONDE_TEST_ALL=1 mise run test`.
 
 Tests never touch a real calendar, model or MCP server: they use `wiremock`, in-process fakes and
 temporary directories. One test does talk to the real Claude adapter on your subscription. It is
