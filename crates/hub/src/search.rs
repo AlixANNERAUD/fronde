@@ -2,11 +2,17 @@
 //! It holds nothing durable, so it stays out of `fronde.db`, and is rebuilt from the registry
 //! at the first search after the tools changed.
 
+#[cfg(test)]
+mod benchmark;
+mod need;
+
 use crate::tools::ToolDef;
+use need::Need;
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
     TransactionTrait,
 };
+use std::collections::BTreeSet;
 use tokio::sync::Mutex;
 
 /// Turn free text into a safe FTS5 query: every word quoted, prefix-matched, OR-joined.
@@ -29,6 +35,8 @@ struct Built {
     db: DatabaseConnection,
     /// The registry generation the table holds.
     generation: u64,
+    vocabulary: BTreeSet<String>,
+    sources: BTreeSet<String>,
 }
 
 /// One in-memory database. Each SQLite connection to `:memory:` has its own database, so the
@@ -47,7 +55,7 @@ async fn connect() -> Result<DatabaseConnection, sea_orm::DbErr> {
 async fn rebuild(db: &DatabaseConnection, tools: &[ToolDef]) -> Result<(), sea_orm::DbErr> {
     let tx = db.begin().await?;
     tx.execute_unprepared(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS t USING fts5(name, description, source, \
+        "CREATE VIRTUAL TABLE IF NOT EXISTS t USING fts5(name, description, source, intent UNINDEXED, \
          tokenize='unicode61 remove_diacritics 2')",
     )
     .await?;
@@ -55,11 +63,12 @@ async fn rebuild(db: &DatabaseConnection, tools: &[ToolDef]) -> Result<(), sea_o
     for def in tools {
         tx.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            "INSERT INTO t(name, description, source) VALUES (?, ?, ?)",
+            "INSERT INTO t(name, description, source, intent) VALUES (?, ?, ?, ?)",
             [
                 def.name.as_str().into(),
                 def.description.as_str().into(),
                 def.source.as_str().into(),
+                need::tool_intent(def).into(),
             ],
         ))
         .await?;
@@ -69,17 +78,43 @@ async fn rebuild(db: &DatabaseConnection, tools: &[ToolDef]) -> Result<(), sea_o
 
 async fn query(
     db: &DatabaseConnection,
-    q: String,
+    need: &Need,
+    strict: bool,
     limit: usize,
 ) -> Result<Vec<String>, sea_orm::DbErr> {
+    // Explicit identifiers win. Otherwise use the requested action, then prefer hits in
+    // names and sources over descriptions, with stable ties even after a source reconnects.
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            "SELECT name FROM t WHERE t MATCH ? ORDER BY bm25(t) LIMIT ?",
-            [q.into(), (limit as i64).into()],
+            "SELECT name FROM t WHERE t MATCH ?1
+             AND (?5 = '' OR source = ?5)
+             AND (NOT ?6 OR name = ?2 OR source = ?2)
+             AND (name = ?2 OR source = ?2 OR ?3 = '' OR intent = '' OR intent = ?3)
+             ORDER BY name = ?2 DESC, source = ?2 DESC,
+                CASE WHEN ?3 = '' THEN intent IN ('read', '') ELSE intent = ?3 END DESC,
+                (?4 != '' AND instr('_' || name || '_', '_' || ?4 || '_') > 0) DESC,
+                bm25(t, 6, 1, 3), length(name), name LIMIT ?7",
+            [
+                need.query(strict).into(),
+                need.name.as_str().into(),
+                need.intent.into(),
+                need.verb.into(),
+                need.source.as_str().into(),
+                need.literal.into(),
+                (limit as i64).into(),
+            ],
         ))
         .await?;
-    rows.iter().map(|r| r.try_get_by_index(0)).collect()
+    let mut names: Vec<String> = rows
+        .iter()
+        .map(|r| r.try_get_by_index(0))
+        .collect::<Result<_, _>>()?;
+    // The agent already knows the name. Don't spend context on adjacent schemas.
+    if names.first() == Some(&need.name) {
+        names.truncate(1);
+    }
+    Ok(names)
 }
 
 impl ToolIndex {
@@ -92,9 +127,9 @@ impl ToolIndex {
         query_text: &str,
         limit: usize,
     ) -> Vec<String> {
-        let Some(q) = fts_query(query_text) else {
+        if limit == 0 || !query_text.chars().take(512).any(char::is_alphanumeric) {
             return Vec::new();
-        };
+        }
         let mut built = self.built.lock().await;
         let result = async {
             if built.as_ref().is_none_or(|b| b.generation != generation) {
@@ -102,11 +137,25 @@ impl ToolIndex {
                     Some(b) => b.db,
                     None => connect().await?,
                 };
-                rebuild(&db, &tools()).await?;
-                *built = Some(Built { db, generation });
+                let tools = tools();
+                rebuild(&db, &tools).await?;
+                let vocabulary = need::vocabulary(&tools);
+                *built = Some(Built {
+                    db,
+                    generation,
+                    vocabulary,
+                    sources: tools.into_iter().map(|def| def.source).collect(),
+                });
             }
-            let db = &built.as_ref().expect("built above").db;
-            query(db, q, limit).await
+            let index = built.as_ref().expect("built above");
+            let Some(mut need) = Need::parse(query_text, &index.sources) else {
+                return Ok(Vec::new());
+            };
+            let found = query(&index.db, &need, true, limit).await?;
+            if found.is_empty() && need.relax(&index.vocabulary) {
+                return query(&index.db, &need, false, limit).await;
+            }
+            Ok(found)
         }
         .await;
         result.unwrap_or_else(|e| {
@@ -175,7 +224,13 @@ mod tests {
     #[tokio::test]
     async fn search_survives_fts_syntax() {
         let i = ToolIndex::default();
-        let tools = || vec![def("a_b", "Something")];
+        // The leading "name:" case now explicitly selects the source named "name".
+        let tools = || {
+            vec![ToolDef {
+                source: "name".into(),
+                ..def("a_b", "Something")
+            }]
+        };
         // A query error gives no hits, so each hostile query also carries a real word: finding
         // the tool proves the query reached FTS5 as valid syntax.
         for q in [
@@ -186,6 +241,7 @@ mod tests {
             "*",
             "OR OR",
             "name:",
+            "field name:",
             "(",
             "\"",
         ] {
@@ -206,6 +262,108 @@ mod tests {
             vec!["mcphub_courses"]
         );
         assert_eq!(i.search(1, tools, "lìste", 5).await, vec!["mcphub_courses"]);
+    }
+
+    #[tokio::test]
+    async fn literal_identifiers_and_specific_read_verbs_win() {
+        let index = ToolIndex::default();
+        let tools = || {
+            vec![
+                def("docs_get_tasks", ""),
+                def("docs_list_tasks", ""),
+                def("docs_search_tasks", ""),
+                def("docs__get_tasks", ""),
+                def("docs_delete_tasks", "Use docs_list_tasks before deleting."),
+            ]
+        };
+        for (need, expected) in [
+            ("docs__get_tasks", "docs__get_tasks"),
+            ("DOCS.LIST-TASKS", "docs_list_tasks"),
+            ("list tasks", "docs_list_tasks"),
+            ("cherche les tasks", "docs_search_tasks"),
+            ("get tasks", "docs_get_tasks"),
+        ] {
+            let hits = index.search(1, tools, need, 5).await;
+            assert_eq!(hits.first().map(String::as_str), Some(expected), "{need}");
+            assert!(hits.iter().all(|name| !name.contains("delete")), "{need}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_exact_name_beats_an_identical_source_name() {
+        let index = ToolIndex::default();
+        let tools = || {
+            let mut other = def("docs_list_tasks", "");
+            other.source = "docs_list".into();
+            vec![def("docs_list", ""), other]
+        };
+        assert_eq!(index.search(1, tools, "docs_list", 5).await, ["docs_list"]);
+    }
+
+    #[tokio::test]
+    async fn a_list_in_a_tool_name_can_be_the_object_of_a_mutation() {
+        let index = ToolIndex::default();
+        let tools = || vec![def("shopping_list_clear", "Clear the shopping list.")];
+        assert!(
+            index
+                .search(1, tools, "show shopping list", 5)
+                .await
+                .is_empty()
+        );
+        assert_eq!(
+            index.search(1, tools, "clear shopping list", 5).await,
+            ["shopping_list_clear"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_typo_does_not_invent_a_mutation() {
+        let index = ToolIndex::default();
+        let tools = || vec![def("music_delete_playlist", "Remove a playlist.")];
+        for need in [
+            "dlete",
+            "delte",
+            "plzy",
+            "playlsit",
+            "find playlist",
+            "voir playlsit",
+        ] {
+            assert!(index.search(1, tools, need, 5).await.is_empty(), "{need}");
+        }
+        assert_eq!(
+            index.search(1, tools, "delete playlist", 5).await,
+            ["music_delete_playlist"]
+        );
+    }
+
+    #[tokio::test]
+    async fn correction_is_unambiguous_and_follows_registry_changes() {
+        let index = ToolIndex::default();
+        let farms = def("x_read_farms", "");
+        let forms = def("y_read_forms", "");
+        assert!(
+            index
+                .search(1, || vec![farms, forms.clone()], "firms", 5)
+                .await
+                .is_empty()
+        );
+        assert_eq!(
+            index.search(2, || vec![forms], "firms", 5).await,
+            ["y_read_forms"]
+        );
+        assert!(index.search(3, Vec::new, "firms", 5).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn bounded_queries_preserve_a_real_prefix() {
+        let index = ToolIndex::default();
+        let query = format!("profile {}", "x ".repeat(20_000));
+        assert_eq!(
+            index
+                .search(1, || vec![def("get_profile", "")], &query, 1)
+                .await,
+            ["get_profile"]
+        );
     }
 
     fn registry_with_echo() -> Arc<Registry> {

@@ -400,6 +400,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_scoped_search_over_mcp_does_not_switch_sources_after_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = start_hub(dir.path()).await;
+        for source in ["work", "personal"] {
+            let tools = ["delete_event", "list_events", "sync_events"].map(|tool| {
+                typed_tool(&format!("{source}_{tool}"), "", true, |_: Value| async {
+                    panic!("search must not execute a tool")
+                })
+            });
+            hub.registry.replace_source(source, tools.into());
+        }
+        let client = connect(hub.clone()).await;
+        let search = async |need: &str| {
+            let args = serde_json::json!({"need": need});
+            let request = CallToolRequestParams::new("search_tools")
+                .with_arguments(args.as_object().unwrap().clone());
+            let response = client.call_tool(request).await.unwrap();
+            assert_ne!(response.is_error, Some(true));
+            serde_json::from_str::<Value>(&response.content[0].as_text().unwrap().text).unwrap()
+        };
+        let needs = [
+            ("work: supprimer un événement", "work_delete_event"),
+            ("work: événements", "work_list_events"),
+            ("work: please delete event", "work_delete_event"),
+            ("work: sync events", "work_sync_events"),
+            ("work: delete_event", "work_delete_event"),
+            ("work : delete event", "work_delete_event"),
+            ("work_delete_event", "work_delete_event"),
+            ("WORK_LIST_EVENTS", "work_list_events"),
+        ];
+        for (need, expected) in needs {
+            let found = search(need).await;
+            assert_eq!(found["result"][0]["name"], expected, "{need}");
+            assert!(
+                found["result"][0]["input_schema"].is_object(),
+                "{need}: {found}"
+            );
+            assert!(
+                found["result"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|tool| tool["name"].as_str().unwrap().starts_with("work_")),
+                "{need}: {found}"
+            );
+        }
+        hub.registry.replace_source("work", vec![]);
+        for (need, _) in needs {
+            assert_eq!(
+                search(need).await["result"],
+                serde_json::json!([]),
+                "{need}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn command_line_client_lists_deferred_tools() {
         let dir = tempfile::tempdir().unwrap();
         let client = connect_as(start_hub(dir.path()).await, COMMAND_LINE_CLIENT).await;
