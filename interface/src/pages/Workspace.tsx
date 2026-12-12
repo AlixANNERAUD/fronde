@@ -8,9 +8,11 @@ import { PeerFrame } from "../components/PeerFrame";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Refusal } from "../components/Refusal";
 import { ThreadList } from "../components/ThreadList";
+import { useLanguage } from "../Language";
 import { Chat } from "../model/chat";
+import type { Choice } from "../model/choice";
 import { tabTitle, trayCount, trayOf } from "../model/tray";
-import { MAIN_THREAD } from "../protocol/generated";
+import { MAIN_THREAD, type ThreadId } from "../protocol/generated";
 import { navigate, type Place } from "../router";
 import { Session, socketUrl } from "../session";
 import { ChatView, type Kept } from "./ChatView";
@@ -46,6 +48,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
     scrolls: new Map(),
     shown: new Map(),
   }));
+  const [models, setModels] = useState(() => new Map<ThreadId, Required<Choice>>());
   const { threads, status, send } = session;
   const section = place.view === "connections" || place.view === "settings" || place.view === "administration"
     ? place.view
@@ -86,7 +89,8 @@ export function Workspace({ place, session }: { place: Place; session: Session }
       onFold={session.setFolded}
     />
   );
-  const refusal = threads.refusal?.reason;
+  const { t } = useLanguage();
+  const refusal = threads.refusal?.local ? t[threads.refusal.local] : threads.refusal?.reason;
 
   if (redirected) return null;
   if (threads.simple === undefined && developmentPage) {
@@ -131,6 +135,18 @@ export function Workspace({ place, session }: { place: Place; session: Session }
         send={send}
         acceptsReview={session.acceptsReview}
         create={session.create}
+        sendOnModel={session.sendOnModel}
+        sendingModel={id !== undefined && session.sendingModel(id)}
+        draftModel={id === undefined ? undefined : models.get(id)}
+        pickModel={(model) => {
+          if (id === undefined) return;
+          setModels((previous) => {
+            const next = new Map(previous);
+            if (model === undefined) next.delete(id);
+            else next.set(id, model);
+            return next;
+          });
+        }}
         creatingText={threads.creatingText()}
         creatingFiles={threads.creatingFiles()}
         fileLimit={threads.fileLimit}

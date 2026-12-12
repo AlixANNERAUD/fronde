@@ -1,9 +1,10 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { ended, summary, user } from "./test-messages";
 import { FakeSocket } from "./test-socket";
+import { FakeUpload } from "./test-upload";
 
 const base = "/ws/files/2/changes";
 const log = "6a4d5ae78ae842a69d6208fe21071ab1";
@@ -50,6 +51,19 @@ const quoteLine = () => userEvent.click(screen.getByRole("button", { name: "Comm
 const staged = () => screen.queryByRole("list", { name: "Citations à envoyer" });
 const submit = () => userEvent.click(screen.getByRole("button", { name: "Envoyer" }));
 const outgoing = (socket: FakeSocket) => socket.sent.filter((message) => message.type === "send");
+
+async function chooseModel() {
+  await act(async () => FakeSocket.last().receive({
+    type: "threads",
+    threads: [summary(2, "Projet", "10:00", { model: "small", can_choose_model: true })],
+    providers: [{
+      id: "claude",
+      name: "Claude",
+      models: [{ id: "small", name: "Small" }, { id: "large", name: "Large" }],
+    }],
+  }));
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Modèle" }), "large");
+}
 
 async function reopenSocket() {
   const prior = FakeSocket.last();
@@ -187,6 +201,55 @@ describe("changes in a project checkout", () => {
     expect(outgoing(socket)[0]?.text).not.toContain(log);
   });
 
+  it("gates a chosen model on the review replay and keeps its quoted draft on a stale receipt", async () => {
+    await open(get);
+    await screen.findByText("src/lib.rs");
+    await quoteLine();
+    await chooseModel();
+    const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    await userEvent.type(box(), "Relis ceci.");
+    const socket = await reopenSocket();
+    await submit();
+    await greet(socket, log, 8);
+    await submit();
+    expect(socket.sent.map(({ type }) => type)).toEqual(["hello"]);
+    await act(async () => {
+      socket.receive(user(7, "Travail pendant la reconnexion."));
+      socket.receive(ended(8));
+    });
+    await waitFor(() => expect((screen.getByRole("button", { name: "Envoyer" }) as HTMLButtonElement).disabled).toBe(false));
+    await submit();
+    const sent = socket.sent.at(-1);
+    if (sent?.type !== "send_on_model") throw new Error("no model send");
+    expect(sent).toMatchObject({ provider: "claude", model: "large", thread: 2 });
+    expect(sent.text).toContain("checkout/src/lib.rs:8");
+    expect(sent.text).toContain("Relis ceci.");
+    expect(sent.text).not.toContain(log);
+    await act(async () => socket.receive({
+      type: "sent_on_model", client_id: sent.client_id, thread: 2, log_id: log, seq: 8,
+    }));
+    expect(await screen.findByText(/Envoi non confirmé/)).toBeTruthy();
+    expect(box().value).toBe("Relis ceci.");
+    expect(staged()?.textContent).toContain("checkout/src/lib.rs:8");
+    expect((screen.getByRole("combobox", { name: "Modèle" }) as HTMLSelectElement).value).toBe("large");
+  });
+
+  it("does not add new review notes to a draft waiting for a model receipt", async () => {
+    await open(get);
+    await screen.findByText("src/lib.rs");
+    await chooseModel();
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Relis ceci.{Enter}");
+    await screen.findByText("Envoi du message…");
+    expect(screen.queryAllByRole("button", { name: /Commenter la ligne/ })).toHaveLength(0);
+    const socket = FakeSocket.last();
+    const sent = socket.sent.at(-1);
+    if (sent?.type !== "send_on_model") throw new Error("no model send");
+    await act(async () => socket.receive({
+      type: "thread_refused", client_id: sent.client_id, thread: 2, reason: "Occupé.",
+    }));
+    await screen.findByRole("button", { name: "Commenter la ligne ajoutée 8 de src/lib.rs" });
+  });
+
   it("removes a foreign staged diff after a reconnect, but keeps the typed draft", async () => {
     const secondFile = { ...file, path: "src/other.rs" };
     await open(async (path) => {
@@ -210,6 +273,65 @@ describe("changes in a project checkout", () => {
     expect(outgoing(socket)[0]?.text).toContain("checkout/src/other.rs:8");
     expect(outgoing(socket)[0]?.text).not.toContain("checkout/src/lib.rs");
     expect(outgoing(socket)[0]?.text).toContain("Relis le changement.");
+  });
+
+  it("drops stale quotes but keeps the text, file and model when the same log restarts mid-send", async () => {
+    FakeUpload.install();
+    await open(get);
+    await screen.findByText("src/lib.rs");
+    await quoteLine();
+    await chooseModel();
+    await userEvent.upload(screen.getByTestId("files"), new File(["sample"], "note.txt"));
+    await act(async () => { FakeUpload.all[0]!.keep("file1"); });
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Relis ceci.{Enter}");
+    const socket = FakeSocket.last();
+    const first = socket.sent.at(-1);
+    if (first?.type !== "send_on_model") throw new Error("no model send");
+    expect(first.text).toContain("checkout/src/lib.rs:8");
+
+    await greet(socket, log, 0);
+    await greet(socket, log, 0);
+    await act(async () => socket.receive({
+      type: "sent_on_model", client_id: first.client_id, thread: 2, log_id: log, seq: 7,
+    }));
+    expect(await screen.findByText(/Envoi non confirmé/)).toBeTruthy();
+    expect(staged()).toBeNull();
+    expect(screen.getByDisplayValue("Relis ceci.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retirer note.txt" })).toBeTruthy();
+    expect(socket.sent.filter(({ type }) => type !== "hello")).toEqual([first]);
+    await submit();
+    expect(socket.sent.at(-1)).toMatchObject({
+      type: "send_on_model", thread: 2, model: "large", text: "Relis ceci.", attachments: ["file1"],
+    });
+  });
+
+  it("rejects a stale diff even if Send is clicked before the new log is drawn", async () => {
+    await open(get);
+    await screen.findByText("src/lib.rs");
+    await quoteLine();
+    const send = screen.getByRole("button", { name: "Envoyer" });
+    const socket = FakeSocket.last();
+    act(() => {
+      const reset = { type: "hello", log_id: log, last_seq: 0, thread: 2 } as const;
+      socket.receive(reset);
+      socket.receive(reset); // answer the resync before the batched redraw
+      fireEvent.click(send);
+    });
+    expect(outgoing(socket)).toEqual([]);
+    await waitFor(() => expect(staged()).toBeNull());
+  });
+
+  it("refreshes the review even when the new history reuses the same log ID and turn numbers", async () => {
+    const fetch = vi.fn(get);
+    await open(fetch);
+    await screen.findByText("src/lib.rs");
+    const before = fetch.mock.calls.filter(([path]) => path === review()).length;
+    await act(async () => {
+      const socket = FakeSocket.last();
+      socket.receive({ type: "hello", log_id: log, last_seq: 5, thread: 2 });
+      for (const message of [user(1, "Autre"), ended(2), user(4, "Suite"), ended(5)]) socket.receive(message);
+    });
+    await waitFor(() => expect(fetch.mock.calls.filter(([path]) => path === review())).toHaveLength(before + 1));
   });
 
   it("never puts a late file response into another selected turn", async () => {

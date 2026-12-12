@@ -93,8 +93,9 @@ its old and new line numbers. Select **+** beside a line to put its path, side, 
 the message box as a quote. Add your comment and check the message before you send it. This
 does not edit the file or send anything on its own.
 A draft with a diff quote cannot go out until the connected conversation confirms its log.
-A reconnect to the same log keeps your draft. If a node switch opens another log, Fronde
-drops those diff quotes and keeps the message you typed. Quote the new diff yourself if needed.
+A reconnect to the same history keeps your draft. If the log changes or becomes shorter,
+Fronde removes quotes from the old history but keeps your text and attachments. Check the
+new diff and quote it again if needed.
 
 The comparison starts just before the prompt reaches the agent and ends when the prompt returns.
 An earlier edit is the starting point, not a change. Anyone writing at the same time may also

@@ -1272,6 +1272,7 @@ impl Threads {
                     origin,
                     work,
                     Picked::default(),
+                    None,
                 )
                 .await
                 .map_err(|refused| match refused {
