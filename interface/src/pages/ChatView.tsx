@@ -2,7 +2,7 @@
 // simple mode the home thread is the one conversation. Another thread is open only to answer its
 // cards, and the tool and sub-agent lines do not show.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Aside } from "../components/Aside";
 import { FilesContext } from "../components/FilesContext";
 import { ChangesTab } from "../components/files/ChangesTab";
@@ -119,8 +119,8 @@ export function ChatView(props: Props) {
   }
   useSyncExternalStore(quotes.subscribe, quotes.snapshot);
   const { logId, generation } = chat;
-  const reviewReady = () => id !== undefined && logId !== undefined &&
-    generation === chat.generation && acceptsReview(id, logId);
+  const reviewReady = useCallback(() => id !== undefined && logId !== undefined &&
+    generation === chat.generation && acceptsReview(id, logId), [id, logId, generation, chat, acceptsReview]);
   useLayoutEffect(() => {
     if (logId !== undefined) quotes.keepGeneration(generation);
   }, [quotes, logId, generation]);
@@ -494,21 +494,27 @@ export function ChatView(props: Props) {
               label: "Fichiers",
               content: <FilesTab folder={folder} file={file} onOpen={showFile} />,
             },
-            ...(developer && logId ? [{
+            // Keep the selected tab during a switch. Falling back to Files would load the folder.
+            ...(developer && (logId || panel === "changes") ? [{
               id: "changes",
               label: "Modifications",
-              content: <ChangesTab
-                key={generation}
-                thread={folder.thread}
-                logId={logId}
-                rows={chat.rows}
-                completed={chat.turns.length - (chat.running ? 1 : 0)}
-                onComment={archived || !reviewReady() ? undefined : (quote) => {
-                  if (!reviewReady()) return;
-                  quotes.add(quote, generation);
-                  openPanel(undefined);
-                }}
-              />,
+              content: open && logId && reviewReady() ? (
+                <ChangesTab
+                  key={generation}
+                  thread={folder.thread}
+                  logId={logId}
+                  ready={reviewReady}
+                  rows={chat.rows}
+                  completed={chat.turns.length - (chat.running ? 1 : 0)}
+                  onComment={archived ? undefined : (quote) => {
+                    if (!reviewReady()) return;
+                    quotes.add(quote, generation);
+                    openPanel(undefined);
+                  }}
+                />
+              ) : (
+                <ChangesTab key={generation} waiting={open && !logId ? t.reviewUnavailable : t.reviewPending} />
+              ),
             }] : []),
             ...(developer ? [{ id: "pulls", label: "Pull requests", content: <PullRequestsTab thread={folder.thread} /> }] : []),
           ]}

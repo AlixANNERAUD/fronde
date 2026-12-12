@@ -92,6 +92,13 @@ select a turn from the list. The number is the event that started the turn. Open
 its old and new line numbers. Select **+** beside a line to put its path, side, turn and text in
 the message box as a quote. Add your comment and check the message before you send it. This
 does not edit the file or send anything on its own.
+
+If you switch conversations or the connection drops, **Modifications** stays selected. Fronde
+hides the old comparison and waits for the current conversation to finish syncing before
+loading its changes. A reconnect to the same history reopens the turn you chose if it is still
+listed. Otherwise Fronde shows the latest turn. You can close the panel or choose another tab
+while you wait.
+
 A draft with a diff quote cannot go out until the connected conversation confirms its log.
 A reconnect to the same history keeps your draft. If the log changes or becomes shorter,
 Fronde removes quotes from the old history but keeps your text and attachments. Check the
