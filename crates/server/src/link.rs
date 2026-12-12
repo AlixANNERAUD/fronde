@@ -19,7 +19,7 @@ use secrecy::{ExposeSecret as _, SecretString};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -553,7 +553,7 @@ enum Attempt {
 /// token gets it no more until the node restarts, and the link stops when every route refused
 /// it. After a rejected request it waits 30 seconds; after other failures the wait grows from 1
 /// to 30 seconds.
-pub(crate) async fn run(target: Arc<Target>, router: Router, status: Status) {
+pub(crate) async fn run(target: Arc<Target>, router: Router, status: Status, site: PathBuf) {
     let name = &target.name;
     let mut wait = FIRST_RETRY;
     let mut refused = HashSet::new();
@@ -565,7 +565,8 @@ pub(crate) async fn run(target: Arc<Target>, router: Router, status: Status) {
                 continue;
             }
             let shown = route_text(route);
-            match connect(route, &target.token).await {
+            let can_start = crate::web::offers_new_conversation(&site).await;
+            match connect(route, &target.token, can_start).await {
                 Ok(socket) => {
                     tracing::info!("link {name}: connected through {shown}");
                     status.set(name, Some(route), None);
@@ -636,7 +637,7 @@ type Socket =
 
 /// Opens the WebSocket to the target's `GET /node/ws`, with the node token and this protocol
 /// version.
-async fn connect(url: &Url, token: &SecretString) -> Result<Socket, Attempt> {
+async fn connect(url: &Url, token: &SecretString, can_start: bool) -> Result<Socket, Attempt> {
     let mut address = url
         .join(CONNECT_PATH)
         .map_err(|e| Attempt::Failed(e.into()))?;
@@ -662,6 +663,12 @@ async fn connect(url: &Url, token: &SecretString) -> Result<Socket, Attempt> {
         NODE_PROTOCOL_HEADER,
         axum::http::HeaderValue::from(NODE_PROTOCOL),
     );
+    if can_start {
+        request.headers_mut().insert(
+            fronde_link::registry::NEW_CONVERSATION_HEADER,
+            axum::http::HeaderValue::from_static("1"),
+        );
+    }
     let connector = tokio_tungstenite::Connector::Rustls(Arc::new(tls_configuration()));
     let attempt =
         tokio_tungstenite::connect_async_tls_with_config(request, None, false, Some(connector));
@@ -765,7 +772,12 @@ mod tests {
             routes: vec![url],
             token: SecretString::from("a node token"),
         });
-        let link = tokio::spawn(run(target, Router::new(), Status::default()));
+        let link = tokio::spawn(run(
+            target,
+            Router::new(),
+            Status::default(),
+            PathBuf::new(),
+        ));
         let first = timeout(CONNECT_TIMEOUT, received.recv())
             .await
             .unwrap()
@@ -821,7 +833,12 @@ mod tests {
             routes: vec![refusing, accepting],
             token: SecretString::from("a node token"),
         });
-        let link = tokio::spawn(run(target, Router::new(), Status::default()));
+        let link = tokio::spawn(run(
+            target,
+            Router::new(),
+            Status::default(),
+            PathBuf::new(),
+        ));
         for _ in 0..3 {
             tokio::time::timeout(CONNECT_TIMEOUT, connected.recv())
                 .await

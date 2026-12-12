@@ -1716,8 +1716,14 @@ async fn start_with_stdio(
             );
             for target in targets {
                 let (status, relayed) = (status.clone(), relayed.clone());
+                let site = site_root.to_path_buf();
                 links.push(restart_on_panic("a link", RESTART_AFTER, move || {
-                    link::run(target.clone(), relayed.clone(), status.clone())
+                    link::run(
+                        target.clone(),
+                        relayed.clone(),
+                        status.clone(),
+                        site.clone(),
+                    )
                 }));
             }
         }

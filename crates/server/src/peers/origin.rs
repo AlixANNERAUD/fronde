@@ -3,7 +3,7 @@
 //! pages of this node. A page of this node hands the browser over with a one-time token, which
 //! the origin of the machine exchanges for a cookie of its own.
 
-use super::{Machines, failed, registered};
+use super::{Destination, Machines, failed, registered};
 use crate::web::{for_loopback_host, keyed, same_origin};
 use axum::extract::{Request, State};
 use axum::http::uri::Authority;
@@ -13,6 +13,7 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use fronde_db::peers;
 use fronde_hub::origin::{Locality, Origin};
 use fronde_link::pairing;
+use fronde_link::registry::offers_new_conversation;
 use fronde_link::relay::{
     RelayError, cookies, forward, forward_websocket, is_websocket, signed_out,
 };
@@ -26,6 +27,7 @@ use tokio::time::Instant;
 
 /// Where the origin of a machine exchanges a hand-over token.
 const ENTER_PATH: &str = "/auth/machines/enter";
+const NEW_CONVERSATION: &str = "/new?from=machines";
 /// The cookie of the origin of a machine that opens it.
 const SESSION_COOKIE: &str = "fronde_peer_session";
 /// The name of the machine, which the interface reads to say where the owner is.
@@ -53,6 +55,7 @@ pub(crate) struct Sessions {
 struct Handover {
     id: String,
     home: String,
+    destination: Destination,
     expires: Instant,
 }
 
@@ -76,7 +79,12 @@ impl Sessions {
     }
 
     /// A token that opens the machine `id` once, within [`HANDOVER_LIFETIME`].
-    pub(super) fn hand_over(&self, id: &str, home: &str) -> anyhow::Result<String> {
+    pub(super) fn hand_over(
+        &self,
+        id: &str,
+        home: &str,
+        destination: Destination,
+    ) -> anyhow::Result<String> {
         let (token, digest) = pairing::new_token()?;
         let now = Instant::now();
         let mut handovers = lock(&self.handovers);
@@ -86,16 +94,17 @@ impl Sessions {
             Handover {
                 id: id.to_owned(),
                 home: home.to_owned(),
+                destination,
                 expires: now + HANDOVER_LIFETIME,
             },
         );
         Ok(token)
     }
 
-    /// Uses `token` for the machine `id`: the origin of this node that made it.
-    fn take(&self, token: &str, id: &str) -> Option<String> {
+    /// Redeems `token` for the machine `id` and the page that its owner chose.
+    fn take(&self, token: &str, id: &str) -> Option<Handover> {
         let handover = lock(&self.handovers).remove(&pairing::digest(token))?;
-        (handover.id == id && handover.expires > Instant::now()).then_some(handover.home)
+        (handover.id == id && handover.expires > Instant::now()).then_some(handover)
     }
 
     fn cookie(&self, id: &str) -> String {
@@ -208,9 +217,28 @@ pub(crate) async fn relay(
             .await
             .unwrap_or_else(unreachable_machine);
     }
+    // Both the link and the served UI can change between the choice and the page load.
+    // A previous UI would redirect the owner to the existing thread in simple mode.
+    let new_chat = request
+        .uri()
+        .path_and_query()
+        .is_some_and(|path| path.as_str() == NEW_CONVERSATION);
+    let home = if new_chat {
+        return_origin(request.headers())
+    } else {
+        None
+    };
+    if new_chat && !connection.can_start {
+        return unavailable_page(home);
+    }
     let mut response = forward(connection.sender, request, &PRIVATE)
         .await
         .unwrap_or_else(unreachable_machine);
+    if new_chat
+        && (response.status() != StatusCode::OK || !offers_new_conversation(response.headers()))
+    {
+        return unavailable_page(home);
+    }
     response
         .headers_mut()
         .append(header::CACHE_CONTROL, HeaderValue::from_static("private"));
@@ -223,11 +251,14 @@ async fn enter(machines: &Machines, id: &str, request: Request) -> Response {
     let (request, _) = request.into_parts();
     let token = url::form_urlencoded::parse(request.uri.query().unwrap_or_default().as_bytes())
         .find(|(name, _)| name == "token");
-    let home = match token {
+    let handover = match token {
         Some((_, token)) if request.method == Method::GET => machines.sessions.take(&token, id),
         _ => None,
     };
-    let Some(home) = home else {
+    let Some(Handover {
+        home, destination, ..
+    }) = handover
+    else {
         return closed_page(&request.headers);
     };
     let peer = match peers::find(&machines.database, id).await {
@@ -235,6 +266,15 @@ async fn enter(machines: &Machines, id: &str, request: Request) -> Response {
         Ok(None) => return closed_page(&request.headers),
         Err(error) => return failed(error),
     };
+    if matches!(destination, Destination::NewConversation)
+        && !machines
+            .registry
+            .connection(&registered(&peer))
+            .await
+            .is_some_and(|link| link.can_start)
+    {
+        return unavailable_page(Origin::parse(&home).ok());
+    }
     let secure = if home
         .get(..6)
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https:"))
@@ -243,7 +283,11 @@ async fn enter(machines: &Machines, id: &str, request: Request) -> Response {
     } else {
         ""
     };
-    let mut response = Redirect::to("/").into_response();
+    let page = match destination {
+        Destination::Home => "/",
+        Destination::NewConversation => NEW_CONVERSATION,
+    };
+    let mut response = Redirect::to(page).into_response();
     for (name, value, hidden) in [
         (SESSION_COOKIE, machines.sessions.cookie(id), "; HttpOnly"),
         (NAME_COOKIE, encoded(&peer.name), ""),
@@ -271,12 +315,16 @@ fn unreachable_machine(error: RelayError) -> Response {
     StatusCode::BAD_GATEWAY.into_response()
 }
 
-/// A page of this node on the origin of a machine, with the way back when the browser knows it.
-fn page(status: StatusCode, title: &str, text: &str, headers: &HeaderMap) -> Response {
-    // The machine can write this cookie, so only an address of this machine becomes a link.
-    let back = cookies(headers, HOME_COOKIE)
+fn return_origin(headers: &HeaderMap) -> Option<Origin> {
+    cookies(headers, HOME_COOKIE)
         .next()
         .and_then(|home| Origin::parse(&percent_decode_str(home).decode_utf8_lossy()).ok())
+}
+
+/// A page of this node on the origin of a machine, with the way back when the browser knows it.
+fn page(status: StatusCode, title: &str, text: &str, home: Option<Origin>) -> Response {
+    // The machine can write its cookie, so only an address of this machine becomes a link.
+    let back = home
         .filter(|home| home.locality() == Locality::Loopback)
         .map(|home| format!("<p><a href=\"{home}/connections\">Revenir à ce nœud</a></p>"))
         .unwrap_or_default();
@@ -298,7 +346,7 @@ fn closed_page(headers: &HeaderMap) -> Response {
         StatusCode::FORBIDDEN,
         "Machine fermée",
         "Ouvre cette machine depuis « Mes connexions » de ton nœud.",
-        headers,
+        return_origin(headers),
     )
 }
 
@@ -307,7 +355,16 @@ fn offline_page(name: &str, headers: &HeaderMap) -> Response {
         StatusCode::SERVICE_UNAVAILABLE,
         &format!("{name} est hors ligne"),
         "Vérifie que Fronde tourne sur cette machine.",
-        headers,
+        return_origin(headers),
+    )
+}
+
+fn unavailable_page(home: Option<Origin>) -> Response {
+    page(
+        StatusCode::CONFLICT,
+        "Nouvelle conversation indisponible",
+        "Vérifie la connexion et la version de Fronde sur cette machine, puis réessaie depuis « Mes connexions ».",
+        home,
     )
 }
 
@@ -316,6 +373,20 @@ mod tests {
     use super::*;
 
     const ID: &str = "7f6c3b1a-52a4-4d0e-9a51-0c2b8f3d6e11";
+
+    #[test]
+    fn only_a_known_unambiguous_offer_enables_new_conversations() {
+        use fronde_link::registry::NEW_CONVERSATION_HEADER;
+
+        let mut headers = HeaderMap::new();
+        assert!(!offers_new_conversation(&headers));
+        headers.insert(NEW_CONVERSATION_HEADER, HeaderValue::from_static("2"));
+        assert!(!offers_new_conversation(&headers));
+        headers.insert(NEW_CONVERSATION_HEADER, HeaderValue::from_static("1"));
+        assert!(offers_new_conversation(&headers));
+        headers.append(NEW_CONVERSATION_HEADER, HeaderValue::from_static("2"));
+        assert!(!offers_new_conversation(&headers));
+    }
 
     #[test]
     fn only_a_pairing_identifier_names_the_origin_of_a_machine() {
@@ -365,18 +436,22 @@ mod tests {
     async fn a_hand_over_token_works_once_and_expires() {
         let sessions = Sessions::new().unwrap();
         let home = "http://localhost:8484";
-        let token = sessions.hand_over(ID, home).unwrap();
-        assert_eq!(sessions.take(&token, ID).as_deref(), Some(home));
-        assert_eq!(sessions.take(&token, ID), None);
+        let token = sessions
+            .hand_over(ID, home, Destination::NewConversation)
+            .unwrap();
+        let opened = sessions.take(&token, ID).unwrap();
+        assert_eq!(opened.home, home);
+        assert!(matches!(opened.destination, Destination::NewConversation));
+        assert!(sessions.take(&token, ID).is_none());
 
         // A token of one machine does not open another, and is used up.
-        let token = sessions.hand_over(ID, home).unwrap();
-        assert_eq!(sessions.take(&token, "another"), None);
-        assert_eq!(sessions.take(&token, ID), None);
+        let token = sessions.hand_over(ID, home, Destination::Home).unwrap();
+        assert!(sessions.take(&token, "another").is_none());
+        assert!(sessions.take(&token, ID).is_none());
 
-        let token = sessions.hand_over(ID, home).unwrap();
+        let token = sessions.hand_over(ID, home, Destination::Home).unwrap();
         tokio::time::advance(HANDOVER_LIFETIME + Duration::from_secs(1)).await;
-        assert_eq!(sessions.take(&token, ID), None);
+        assert!(sessions.take(&token, ID).is_none());
     }
 
     #[test]

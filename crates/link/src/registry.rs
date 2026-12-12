@@ -29,6 +29,15 @@ const PING: Duration = Duration::from_secs(20);
 /// How long a relay waits before it checks a removal again, after a check that could not tell.
 const RECHECK: Duration = Duration::from_secs(20);
 
+/// An optional promise on one connection and on the page itself. Protocol 1 alone does not
+/// say how a paired interface handles a request for a new conversation in simple mode.
+pub const NEW_CONVERSATION_HEADER: &str = "fronde-peer-new";
+
+pub fn offers_new_conversation(headers: &HeaderMap) -> bool {
+    let mut values = headers.get_all(NEW_CONVERSATION_HEADER).iter();
+    matches!((values.next(), values.next()), (Some(value), None) if value == "1")
+}
+
 /// A paired node, as the registry knows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
@@ -52,6 +61,7 @@ pub trait Store: Send + Sync + 'static {
 #[derive(Clone)]
 pub struct Connection {
     pub sender: SendRequest<Body>,
+    pub can_start: bool,
     /// The address that the node used: the `Host` of its connection.
     pub route: Option<String>,
 }
@@ -188,9 +198,10 @@ impl Registry {
             .get(header::HOST)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
+        let can_start = offers_new_conversation(headers);
         match node {
             Ok(Some(node)) => upgrade.on_upgrade(move |socket| async move {
-                self.serve(node, route, socket).await;
+                self.serve(node, route, can_start, socket).await;
             }),
             Ok(None) => (
                 StatusCode::UNAUTHORIZED,
@@ -213,7 +224,7 @@ impl Registry {
 
     /// Runs the HTTP/2 client of `node` on `socket` until the connection ends. A new connection
     /// of the same node replaces this one.
-    async fn serve(&self, node: Node, route: Option<String>, socket: WebSocket) {
+    async fn serve(&self, node: Node, route: Option<String>, can_start: bool, socket: WebSocket) {
         let handshake = http2::Builder::new(TokioExecutor::new())
             .timer(TokioTimer::new())
             .keep_alive_interval(PING)
@@ -244,7 +255,11 @@ impl Registry {
             }
             let task = tokio::spawn(connection);
             let link = Link {
-                connection: Connection { sender, route },
+                connection: Connection {
+                    sender,
+                    route,
+                    can_start,
+                },
                 token_digest: node.token_digest.clone(),
                 generation,
                 task: task.abort_handle(),

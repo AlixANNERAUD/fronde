@@ -189,12 +189,26 @@ async fn pair(State(machines): State<Arc<Machines>>, Json(request): Json<PairReq
         .into_response()
 }
 
+/// Bound to the one-use handover, never a URL supplied by the browser or a machine.
+#[derive(Clone, Copy)]
+enum Destination {
+    Home,
+    NewConversation,
+}
+
 /// The interface's pages for the machines, on the local node and on a relayed one.
 pub(crate) fn routes(machines: Arc<Machines>) -> Router<Arc<Web>> {
     Router::new()
         .route("/auth/machines", get(list))
         .route("/auth/machines/code", post(code))
-        .route("/auth/machines/{id}/open", post(open))
+        .route(
+            "/auth/machines/{id}/open",
+            post(open).layer(axum::Extension(Destination::Home)),
+        )
+        .route(
+            "/auth/machines/{id}/new",
+            post(open).layer(axum::Extension(Destination::NewConversation)),
+        )
         .route("/auth/machines/{id}/remove", post(remove))
         .layer(axum::Extension(machines))
 }
@@ -214,6 +228,7 @@ struct PeerRow {
     name: String,
     platform: String,
     connected: bool,
+    can_start: bool,
     /// The address that the machine used to connect.
     route: Option<String>,
     last_seen: Option<DateTime<Utc>>,
@@ -236,6 +251,7 @@ async fn list(
         let connection = machines.registry.connection(&registered(&peer)).await;
         rows.push(PeerRow {
             connected: connection.is_some(),
+            can_start: connection.as_ref().is_some_and(|link| link.can_start),
             route: connection.and_then(|connection| connection.route),
             id: peer.id,
             name: peer.name,
@@ -299,11 +315,11 @@ fn opens_machines(web: &Web, headers: &HeaderMap) -> bool {
     !web.relayed && web.sign_in.is_some() && for_loopback_host(headers)
 }
 
-/// `POST /auth/machines/{id}/open`: the address that shows the machine `id` on its own origin,
-/// with a token that works once.
+/// The address that shows the machine on its own origin with a token that works once.
 async fn open(
     State(web): State<Arc<Web>>,
     axum::Extension(machines): axum::Extension<Arc<Machines>>,
+    axum::Extension(destination): axum::Extension<Destination>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
@@ -315,11 +331,20 @@ async fn open(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return failed(error),
     };
+    // The list can be five seconds old. Never send a new conversation to a fallback machine.
+    if matches!(destination, Destination::NewConversation) {
+        let Some(link) = machines.registry.connection(&registered(&peer)).await else {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        };
+        if !link.can_start {
+            return StatusCode::CONFLICT.into_response();
+        }
+    }
     let home = headers
         .get(header::ORIGIN)
         .and_then(|origin| origin.to_str().ok())
         .unwrap_or_default();
-    let token = match machines.sessions.hand_over(&peer.id, home) {
+    let token = match machines.sessions.hand_over(&peer.id, home, destination) {
         Ok(token) => token,
         Err(error) => return failed(error),
     };

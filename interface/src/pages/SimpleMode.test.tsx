@@ -132,6 +132,18 @@ describe("the simple mode", () => {
     expect(chat.textContent).not.toContain("sous-agent");
   });
 
+  it("does not turn a new chat on a paired machine into a message to its existing thread", async () => {
+    await open("/new?from=machines");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await receive(hello(1));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByText(/Cette machine est en mode simple/)).toBeTruthy();
+    expect(FakeSocket.last().sent.map((m) => m.type)).toEqual(["hello"]);
+    await userEvent.click(screen.getByRole("link", { name: "Ouvrir la conversation existante" }));
+    expect(location.pathname).toBe("/");
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+  });
+
   it.each(["/threads", "/new"])("leads %s to the conversation after the hello", async (path) => {
     await open(path);
     expect(screen.queryByRole("heading", { name: "Conversations" })).toBeNull();

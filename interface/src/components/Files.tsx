@@ -1,7 +1,8 @@
 // Files in the chat: the chips of the message being written, and those a sent message shows.
 
-import { formatSize } from "../model/size";
+import { useLanguage } from "../Language";
 import type { DraftFile } from "../model/files";
+import { formatSize } from "../model/size";
 import { INLINE_IMAGE_TYPES, type Attachment } from "../protocol/generated";
 import { FileText, X } from "./icons";
 import { cn } from "./primitives";
@@ -10,8 +11,9 @@ const CHIP = "flex min-w-0 max-w-full items-center gap-2 rounded-md border bg-ba
 
 /** The files of the message being written, each with a button that removes it. */
 export function DraftChips({ files, onRemove }: { files: readonly DraftFile[]; onRemove: (key: number) => void }) {
+  const { language, t } = useLanguage();
   return (
-    <ul aria-label="Fichiers à envoyer" className="flex flex-wrap gap-2 px-2 pt-2">
+    <ul aria-label={t.filesToSend} className="flex flex-wrap gap-2 px-2 pt-2">
       {files.map((file) => (
         <li key={file.key} className={cn(CHIP, "max-w-64", file.error !== undefined && "border-destructive")}>
           {file.preview ? (
@@ -26,14 +28,14 @@ export function DraftChips({ files, onRemove }: { files: readonly DraftFile[]; o
                 {file.error}
               </span>
             ) : file.sent ? (
-              <span className="text-muted-foreground">{formatSize(file.size)}</span>
+              <span className="text-muted-foreground">{formatSize(file.size, language)}</span>
             ) : (
-              <progress aria-label={`Envoi de ${file.name}`} value={file.progress} max={1} className="h-1.5 w-24" />
+              <progress aria-label={t.uploadingFile(file.name)} value={file.progress} max={1} className="h-1.5 w-24" />
             )}
           </span>
           <button
             type="button"
-            aria-label={`Retirer ${file.name}`}
+            aria-label={t.removeFile(file.name)}
             onClick={() => onRemove(file.key)}
             className="flex size-11 shrink-0 items-center justify-center rounded-sm outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 md:size-7"
           >
@@ -49,8 +51,9 @@ const address = (file: Attachment) => `/ws/attachments/${file.id}`;
 
 /** The files a message carried: images as pictures, other files as downloads. */
 export function SentFiles({ files }: { files: readonly Attachment[] }) {
+  const { language, t } = useLanguage();
   return (
-    <ul aria-label="Pièces jointes" className="flex max-w-[80%] flex-wrap justify-end gap-2">
+    <ul aria-label={t.attachments} className="flex max-w-[80%] flex-wrap justify-end gap-2">
       {files.map((file) => (
         <li key={file.id} className="max-w-full min-w-0">
           {INLINE_IMAGE_TYPES.includes(file.media_type) ? (
@@ -77,8 +80,8 @@ export function SentFiles({ files }: { files: readonly Attachment[] }) {
               )}
             >
               <FileText className="size-4 shrink-0" />
-              <span className="truncate">{file.name}</span>
-              <span className="shrink-0 text-muted-foreground">{formatSize(file.size)}</span>
+              <span className="truncate">{file.name}</span>{" "}
+              <span className="shrink-0 text-muted-foreground">{formatSize(file.size, language)}</span>
             </a>
           )}
         </li>

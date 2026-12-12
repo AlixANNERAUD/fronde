@@ -184,9 +184,10 @@ async fn set_with_an_expiry() {
         assert!(!dir.path().join("master.key").exists());
     }
 
-    let before = chrono::Utc::now();
     let args: Vec<&str> = args.into_iter().chain(["12h"]).collect();
+    let before = chrono::Utc::now().timestamp();
     let out = fronde(&args, &path, Some(CANARY.as_bytes()));
+    let after = chrono::Utc::now().timestamp();
     let shown = text(&out);
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(
@@ -198,16 +199,15 @@ async fn set_with_an_expiry() {
         .await
         .unwrap();
     db.close().await.unwrap();
-    let left = listed[0].expires_at.unwrap() - before;
+    // The command sets the expiry in whole seconds, possibly in a later second than it started.
+    let expires_at = listed[0].expires_at.unwrap();
+    let set_at = expires_at.timestamp() - chrono::Duration::hours(12).num_seconds();
     assert!(
-        left > chrono::Duration::hours(11) && left <= chrono::Duration::hours(12),
-        "{left}"
+        (before..=after).contains(&set_at),
+        "expected the secret to be set between {before} and {after}, got {set_at}"
     );
     let shown = text(&fronde(&["secret", "list"], &path, None));
-    let expiry = listed[0]
-        .expires_at
-        .unwrap()
-        .format("%Y-%m-%d %H:%M:%S UTC");
+    let expiry = expires_at.format("%Y-%m-%d %H:%M:%S UTC");
     assert!(shown.contains(&format!("\texpires {expiry}")), "{shown}");
 }
 

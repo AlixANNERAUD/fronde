@@ -46,7 +46,44 @@ describe("files in a message", () => {
     FakeSocket.install();
     FakeUpload.install();
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps a new paired conversation, pasted and dropped files on the displayed machine", async () => {
+    document.cookie = "fronde_peer_name=portable; Path=/";
+    try {
+      history.pushState(null, "", "/new?from=machines");
+      render(<App />);
+      await act(async () => FakeSocket.last().open());
+      expect(screen.getByText(/Tu es sur portable/)).toBeTruthy();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(FakeUpload.all).toHaveLength(0);
+      await receive(hello(1, "main", 0));
+      expect(box().value).toBe("");
+      expect(chips()).toBeNull();
+      paste([png()]);
+      fireEvent.drop(box(), { dataTransfer: { types: ["Files"], files: [text("a.txt")] } });
+      expect(FakeUpload.all.map((upload) => upload.url)).toEqual([
+        "/ws/attachments?name=image.png", "/ws/attachments?name=a.txt",
+      ]);
+      await keep(0, "a1", "image/png");
+      await keep(1, "a2");
+      await userEvent.click(sendButton());
+      const create = sent().at(-1);
+      if (create?.type !== "create") throw new Error("no create");
+      expect(create.attachments).toEqual(["a1", "a2"]);
+      await receive({ type: "created", client_id: create.client_id, thread: 7 });
+      expect(location.pathname).toBe("/t/7");
+      expect(location.search).toBe("");
+      expect(FakeSocket.all).toHaveLength(1);
+      expect(new URL(FakeSocket.last().url).host).toBe(location.host);
+      expect(screen.getByText(/Tu es sur portable/)).toBeTruthy();
+    } finally {
+      document.cookie = "fronde_peer_name=; Path=/; Max-Age=0";
+    }
+  });
 
   it("uploads a pasted image, waits for it, then sends it with the message", async () => {
     await open();
@@ -97,6 +134,48 @@ describe("files in a message", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retirer b.txt" }));
     expect(chips()).toBeNull();
     expect(sendButton().disabled).toBe(true);
+  });
+
+  it("switches attachment labels in place and removes only the named file by keyboard", async () => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+    await open();
+    const name = 'note <em> & "été".txt';
+    paste([text(name), text("keep.txt", "x".repeat(1536))]);
+    await keep(1, "kept");
+    const remove = screen.getByRole("button", { name: `Retirer ${name}` });
+    remove.focus();
+
+    languages.mockReturnValue(["en-GB"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    const draft = within(screen.getByRole("list", { name: "Files to send" }));
+    expect(draft.getByText(name)).toBeTruthy();
+    expect(draft.getByRole("progressbar", { name: `Uploading ${name}` })).toBeTruthy();
+    expect(draft.getByText("1.5 KiB")).toBeTruthy();
+    expect(draft.getByRole("button", { name: `Remove ${name}` })).toBe(remove);
+    expect(document.activeElement).toBe(remove);
+    await userEvent.keyboard("{Enter}");
+    expect(FakeUpload.all[0]!.aborted).toBe(true);
+    expect(draft.queryByText(name)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(sent().at(-1)).toMatchObject({ type: "send", attachments: ["kept"] });
+  });
+
+  it("labels received attachments and their sizes in English", async () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en"]);
+    await open();
+    await receive(
+      entry(1, {
+        type: "user",
+        text: "",
+        attachments: [
+          { id: "a1", name: "report.pdf", media_type: "application/pdf", size: 2_500_000 },
+          { id: "a2", name: "note.txt", media_type: "text/plain", size: 12 },
+        ],
+      }),
+    );
+    const files = within(screen.getByRole("list", { name: "Attachments" }));
+    expect(files.getByRole("link", { name: "report.pdf 2.4 MiB" }).getAttribute("download")).toBe("report.pdf");
+    expect(files.getByRole("link", { name: "note.txt 12 B" })).toBeTruthy();
   });
 
   it("deletes a removed upload and keeps files that were sent", async () => {
