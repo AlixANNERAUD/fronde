@@ -27,7 +27,7 @@ function priority(thread: ThreadSummary): number {
 /** The part of the list a thread shows in. */
 export type Section = "active" | "snoozed" | "settled" | "archived";
 
-function pinnedThenRecent(a: ThreadSummary, b: ThreadSummary): number {
+export function pinnedThenRecent(a: ThreadSummary, b: ThreadSummary): number {
   return (
     Number(b.pinned ?? false) - Number(a.pinned ?? false) ||
     Date.parse(b.updated_at) - Date.parse(a.updated_at) ||
@@ -162,13 +162,18 @@ export class Threads {
     return this.list.find((thread) => thread.id === id);
   }
 
-  /** The title menu must not reuse the sidebar's cached list while a new hello replays. */
+  /** Neither pending requests nor the title menu can rely on a list from an earlier hello. */
+  listedStream(id: ThreadId): number | undefined {
+    return this.streamed?.listed && this.live(id) ? this.streamNumber : undefined;
+  }
+
   overview(id: ThreadId): Overview | undefined {
-    if (this.simple !== false || !this.streamed?.listed || !this.live(id) || !this.summary(id)) return;
+    const stream = this.listedStream(id);
+    if (this.simple !== false || stream === undefined || !this.summary(id)) return;
     const children = this.list
       .filter((child) => child.parent === id && child.id !== id && !child.archived)
       .sort((a, b) => priority(a) - priority(b) || Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id);
-    return { stream: this.streamNumber, children: children.slice(0, 3), more: children.length > 3 };
+    return { stream, children: children.slice(0, 3), more: children.length > 3 };
   }
 
   /** The first message of the thread being made, to show while the server makes it. */

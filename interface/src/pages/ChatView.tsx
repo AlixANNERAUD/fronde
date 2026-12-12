@@ -29,7 +29,7 @@ import { Folder } from "../model/folder";
 import { agentLabel, chosen, type Choice } from "../model/choice";
 import { markRead } from "../model/organize";
 import { blocks } from "../model/steps";
-import { trayCount, trayHeading, type Tray } from "../model/tray";
+import { trayCount, type Elsewhere, type Tray } from "../model/tray";
 import type { Overview } from "../model/threads";
 import type { Usage } from "../model/usage";
 import { focusSoon, type Send } from "../page";
@@ -359,9 +359,10 @@ export function ChatView(props: Props) {
                 <li
                   key={block.row.key}
                   id={block.row.item.kind === "request" ? `request-${block.row.item.id}` : undefined}
+                  tabIndex={block.row.item.kind === "request" && block.row.item.outcome === null ? -1 : undefined}
                   // A quote of this row keeps its event number.
                   data-seq={block.row.seq}
-                  className="relative scroll-mt-4"
+                  className="group/request relative scroll-mt-4 focus:outline-none"
                 >
                   {draw(block.row)}
                 </li>
@@ -532,22 +533,39 @@ export function ChatView(props: Props) {
  * the other threads that wait for an answer.
  */
 function RequestTray({ tray }: { tray: Tray }) {
+  const { t } = useLanguage();
+  // Stop both the browser and PlaceLink before they follow a stale destination.
+  function guard(thread: Elsewhere) {
+    const check = (event: React.MouseEvent<HTMLAnchorElement>) => {
+      if (tray.stillWaiting(thread)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    return { onClickCapture: check, onAuxClickCapture: check };
+  }
   return (
-    <nav aria-label="Demandes en attente" className="mx-auto mb-2 flex max-w-3xl flex-col gap-1">
+    <nav aria-label={t.pendingRequests} className="mx-auto mb-2 flex max-h-[25dvh] max-w-3xl flex-col gap-1 overflow-y-auto p-1">
       <p role="status" className="text-xs font-medium text-muted-foreground">
-        {trayHeading(tray)}
+        {t.pendingCount(trayCount(tray))}
       </p>
       {tray.here.length > 0 && (
         <ul className="flex flex-wrap gap-1">
-          {tray.here.map((card) => (
+          {tray.here.map((card, index) => (
             <li key={card.id} className="max-w-full min-w-0">
               <Button
                 variant="outline"
                 size="small"
                 className="max-w-full"
-                onClick={() => document.getElementById(`request-${card.id}`)?.scrollIntoView()}
+                aria-controls={`request-${card.id}`}
+                onClick={() => {
+                  if (!tray.stillWaiting(card)) return;
+                  const target = document.getElementById(`request-${card.id}`);
+                  target?.focus({ preventScroll: true });
+                  target?.scrollIntoView();
+                }}
               >
-                <span className="min-w-0 truncate">{card.title}</span>
+                {tray.here.length > 1 && <span className="text-muted-foreground tabular-nums">{index + 1}.</span>}{" "}
+                <span className="min-w-0 truncate">{card.title || t.request}</span>
               </Button>
             </li>
           ))}
@@ -555,16 +573,16 @@ function RequestTray({ tray }: { tray: Tray }) {
       )}
       {tray.elsewhere.length > 0 && (
         <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-          <span className="shrink-0">Ailleurs :</span>
+          <span className="shrink-0">{t.elsewhere}</span>
           {tray.elsewhere.map((thread) => (
             <PlaceLink
               key={thread.thread}
+              {...guard(thread)}
               place={{ view: "thread", id: thread.thread }}
               className="inline-flex min-h-11 max-w-full items-center rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-8"
             >
-              <span className="truncate">
-                {thread.title} ({thread.count})
-              </span>
+              <span className="truncate">{thread.title}</span>{" "}
+              <span className="ms-1 shrink-0 tabular-nums">({thread.count})</span>
             </PlaceLink>
           ))}
         </p>

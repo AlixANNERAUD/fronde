@@ -15,8 +15,9 @@ export type CardProps<Kind extends CardType["kind"]> = {
   send: Send;
 };
 
-/** Full width on a phone, beside the conversation's margin from `sm:` up. */
-export const CARD_CLASS = "w-full sm:max-w-[85%]";
+/** A tray jump focuses the row, but only the card should be outlined on wide screens. */
+export const CARD_CLASS =
+  "w-full sm:max-w-[85%] group-focus/request:outline-2 group-focus/request:outline-offset-2 group-focus/request:outline-ring";
 export const BUTTON_CLASS = "w-full sm:w-auto";
 
 /**
