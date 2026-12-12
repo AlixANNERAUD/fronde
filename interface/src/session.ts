@@ -79,6 +79,10 @@ export class Session {
     return true;
   };
 
+  /** The current socket, not a cached chat, must have confirmed the log of a review. */
+  readonly acceptsReview = (thread: ThreadId, logId: string): boolean =>
+    this.socket?.readyState === WebSocket.OPEN && this.threads.live(thread, logId);
+
   /** Shows thread `id`, asking only for what its chat does not have yet. */
   show(id: ThreadId): void {
     if (this.threads.current === id) return;

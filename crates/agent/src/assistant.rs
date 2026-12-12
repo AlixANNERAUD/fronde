@@ -1186,7 +1186,11 @@ impl Assistant {
             };
             let mut delivered = false;
             let mut usage_limited = false;
-            let mut outcome = match self.run_turn(&start, &cancel, &mut delivered).await {
+            let mut save_changes = None;
+            let mut outcome = match self
+                .run_turn(&start, &cancel, &mut delivered, &mut save_changes)
+                .await
+            {
                 Ok(outcome) => outcome,
                 Err(error) => {
                     tracing::warn!("the turn failed: {error:#}");
@@ -1230,6 +1234,11 @@ impl Assistant {
                 self.cancel_requests(seq).await;
             } else {
                 self.end_requests(seq).await;
+            }
+            // The permission window has closed. Observe this prompt before a reviewer or a
+            // replacement can get the same working directory.
+            if let Some(save) = save_changes {
+                save.await;
             }
             let started_team_work = work.is_some();
             let mut completed = None;
@@ -1890,6 +1899,9 @@ impl Assistant {
         start: &Start,
         cancel: &CancellationToken,
         delivered: &mut bool,
+        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] save_changes: &mut Option<
+            BoxFuture<'static, ()>,
+        >,
     ) -> anyhow::Result<TurnOutcome> {
         let proposal_review = start.proposal_review;
         let wake = start.wake.as_ref();
@@ -1922,20 +1934,6 @@ impl Assistant {
                 Err(outcome) => return Ok(outcome),
             },
         };
-        if let Some(wake) = wake {
-            // Before the prompt goes out: from here on the result reached the agent, and a
-            // restart does not give it again. Not logged, it is not sent: it is held instead.
-            if self
-                .append_seq(Event::Woken {
-                    child_ended: wake.seq,
-                })
-                .await
-                .is_none()
-            {
-                anyhow::bail!("cannot log that the wake's prompt goes out: not sent");
-            }
-            lock(&self.wakes).since_owner += 1;
-        }
         if proposal_review && (cancel.is_cancelled() || self.reserve_hold().is_some()) {
             return Ok(TurnOutcome::Done);
         }
@@ -1951,8 +1949,42 @@ impl Assistant {
                 .prompt_blocks(&start.files, session.client.accepts_images(), directory)
                 .await?
         };
-        self.tool_calls.store(0, Ordering::Relaxed);
-        *delivered = true;
+        #[cfg(target_os = "linux")]
+        let observed = if !self.team_follow_up
+            && let Some(seq) = start.seq
+            && let Some(threads) = self.registry.get().and_then(Weak::upgrade)
+        {
+            threads
+                .observe(self.thread, self.log.log_id(), seq, &self.spec.cwd, cancel)
+                .await
+                .map(|before| (before, session.client.needles()))
+        } else {
+            None
+        };
+        {
+            // Stop and commit of delivery take the same lock. Do not spend or consume a wake
+            // while its prompt still waits for preparation.
+            let _turn = self.turn.lock().await;
+            if cancel.is_cancelled() {
+                return Ok(TurnOutcome::Cancelled);
+            }
+            if let Some(wake) = wake {
+                // A restart does not give a committed wake again. Not logged, it is not sent:
+                // it is held instead.
+                if self
+                    .append_seq(Event::Woken {
+                        child_ended: wake.seq,
+                    })
+                    .await
+                    .is_none()
+                {
+                    anyhow::bail!("cannot log that the wake's prompt goes out: not sent");
+                }
+                lock(&self.wakes).since_owner += 1;
+            }
+            self.tool_calls.store(0, Ordering::Relaxed);
+            *delivered = true;
+        }
         let prompt = session.client.prompt_with(&start.prompt, files);
         tokio::pin!(prompt);
         // From here the agent has the turn: a sub-agent's may last this long, and so may a turn
@@ -2003,6 +2035,14 @@ impl Assistant {
             }
         };
         session.flush().await;
+        #[cfg(target_os = "linux")]
+        if let Some((before, prior)) = observed {
+            *save_changes = Some(Box::pin(before.finish(
+                self.db.clone(),
+                prior,
+                session.client.needles(),
+            )));
+        }
         if end.is_err() || wedged {
             // A failed turn may leave the connection broken, and a wedged agent is stopped by
             // dropping its client: the next message reconnects.

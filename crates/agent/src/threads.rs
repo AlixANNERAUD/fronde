@@ -48,6 +48,7 @@ use crate::redact::Needles;
 use crate::sign_in::SignIn;
 use crate::tokens::Tokens;
 
+mod changes;
 mod children;
 pub(crate) use children::review_answer;
 pub(crate) mod organize;

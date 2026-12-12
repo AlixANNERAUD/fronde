@@ -267,9 +267,10 @@ export class Threads {
   }
 
   /** A replay can temporarily show a turn that ended while the socket was away. */
-  live(id: ThreadId): boolean {
+  live(id: ThreadId, expectedLog?: string): boolean {
     const stream = this.streamed;
-    return id === this.current && stream?.chat.thread === id && stream.ready && stream.chat.lastSeq >= stream.through;
+    return id === this.current && stream?.chat.thread === id && stream.ready &&
+      stream.chat.lastSeq >= stream.through && (expectedLog === undefined || stream.chat.logId === expectedLog);
   }
 
   canSend(message: Extract<ClientMsg, { type: "send" | "cancel" }>): boolean {

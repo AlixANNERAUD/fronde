@@ -16,7 +16,8 @@ export const MAX_CONTEXT = 32;
 /** A passage of a reply, with the reply's text around it and the reply's event number. */
 export type Passage = { text: string; prefix: string; suffix: string; seq?: number };
 
-export type DraftQuote = Passage & { key: number; comment: string };
+// A diff's log ID is local to the draft; quoteMessage sends the passage, not the ID.
+export type DraftQuote = Passage & { key: number; comment: string; reviewLogId?: string };
 
 /** One quote as the message carries it. */
 export type Quoted = Passage & { id: string; comment?: string };
@@ -182,13 +183,25 @@ export class DraftQuotes {
 
   readonly snapshot = () => this.version;
 
-  add(quoted: Passage): void {
+  add(quoted: Passage, reviewLogId?: string): void {
     if (this.items.length >= MAX_QUOTES) {
       this.notice = `${MAX_QUOTES} citations au plus par message.`;
     } else {
       this.added = ++this.next;
-      this.items = [...this.items, { ...quoted, key: this.added, comment: "" }];
+      this.items = [...this.items, {
+        ...quoted, key: this.added, comment: "",
+        ...(reviewLogId !== undefined && { reviewLogId }),
+      }];
     }
+    this.changed();
+  }
+
+  keepReview(logId: string): void {
+    const kept = this.items.filter((item) => item.reviewLogId === undefined || item.reviewLogId === logId);
+    if (kept.length === this.items.length) return;
+    this.items = kept;
+    if (!kept.some((item) => item.key === this.added)) this.added = undefined;
+    this.notice = "Les citations de modifications d’une autre conversation ont été retirées.";
     this.changed();
   }
 

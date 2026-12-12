@@ -2,9 +2,10 @@
 // simple mode the home thread is the one conversation. Another thread is open only to answer its
 // cards, and the tool and sub-agent lines do not show.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Aside } from "../components/Aside";
 import { FilesContext } from "../components/FilesContext";
+import { ChangesTab } from "../components/files/ChangesTab";
 import { FilesTab } from "../components/files/FilesTab";
 import { PullRequestsTab } from "../components/PullRequestsTab";
 import { ArrowLeft, Folder as FolderIcon, Gear, KeyRound, LogOut, Menu, Plus } from "../components/icons";
@@ -64,6 +65,7 @@ type Props = {
   chat: Chat;
   status: Status;
   send: Send;
+  acceptsReview: (thread: ThreadId, logId: string) => boolean;
   /** Starts a thread with its first message. */
   create: (text: string, choice: Choice, files: Attachment[], acknowledged?: () => void) => boolean;
   /** The most bytes one attached file may have, once the server said it. */
@@ -90,7 +92,7 @@ type Props = {
 };
 
 export function ChatView(props: Props) {
-  const { id, chat, status, send, summary, kept, tray } = props;
+  const { id, chat, status, send, summary, kept, tray, acceptsReview } = props;
   const [renaming, setRenaming] = useState(false);
   const [excerpt, setExcerpt] = useState<string>();
   const [choice, setChoice] = useState<Choice>(kept.choice ?? {});
@@ -108,6 +110,16 @@ export function ChatView(props: Props) {
     quotes = new DraftQuotes();
     kept.quotes.set(id, quotes);
   }
+  useSyncExternalStore(quotes.subscribe, quotes.snapshot);
+  const logId = chat.logId;
+  const reviewReady = id !== undefined && logId !== undefined && acceptsReview(id, logId);
+  useLayoutEffect(() => {
+    if (logId !== undefined) quotes.keepReview(logId);
+  }, [quotes, logId]);
+  // Check again when sending, in case the socket changed before React redrew the composer.
+  const canSendDraft = () => quotes.items.every(({ reviewLogId }) =>
+    reviewLogId === undefined || (id !== undefined && acceptsReview(id, reviewLogId)),
+  );
   const { t } = useLanguage();
   const open = status === "open";
   const fresh = id === undefined;
@@ -363,15 +375,16 @@ export function ChatView(props: Props) {
                   <Composer
                     quotes={quotes}
                     running={chat.running}
-                    status={status}
+                    status={status === "open" && !canSendDraft() ? "reconnecting" : status}
                     keepUntilConfirmed={fresh}
                     placeholder={fresh ? "Écris le premier message…" : "Écris à Fronde…"}
                     draft={kept.drafts.get(id) ?? ""}
                     onDraft={(text) => kept.drafts.set(id, text)}
                     files={files}
                     fileLimit={props.fileLimit}
-                    onSubmit={(text, attached) =>
-                      fresh
+                    onSubmit={(text, attached) => {
+                      if (!canSendDraft()) return false;
+                      return fresh
                         ? props.create(text, chosen(props.providers, choice), attached, () => {
                             kept.drafts.delete(id);
                             files.clear();
@@ -383,8 +396,8 @@ export function ChatView(props: Props) {
                             text,
                             thread: id,
                             ...(attached.length > 0 && { attachments: attached.map((file) => file.id) }),
-                          })
-                    }
+                          });
+                    }}
                     onStop={() => send({ type: "cancel", thread: id })}
                   />
                 </>
@@ -401,6 +414,22 @@ export function ChatView(props: Props) {
               label: "Fichiers",
               content: <FilesTab folder={folder} file={file} onOpen={showFile} />,
             },
+            ...(developer && logId ? [{
+              id: "changes",
+              label: "Modifications",
+              content: <ChangesTab
+                key={logId}
+                thread={folder.thread}
+                logId={logId}
+                rows={chat.rows}
+                completed={chat.turns.length - (chat.running ? 1 : 0)}
+                onComment={archived || !reviewReady ? undefined : (quote) => {
+                  if (!acceptsReview(folder.thread, logId)) return;
+                  quotes.add(quote, logId);
+                  openPanel(undefined);
+                }}
+              />,
+            }] : []),
             ...(developer ? [{ id: "pulls", label: "Pull requests", content: <PullRequestsTab thread={folder.thread} /> }] : []),
           ]}
           active={panel}

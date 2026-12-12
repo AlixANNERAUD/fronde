@@ -23,6 +23,7 @@ use std::sync::Arc;
 use tokio::io::AsyncReadExt as _;
 use tokio_util::io::ReaderStream;
 
+mod changes;
 mod folder;
 
 /// The most entries one listing holds.
@@ -34,6 +35,8 @@ pub(crate) fn routes() -> Router<Arc<Web>> {
     Router::new()
         .route("/ws/files/{thread}", get(list))
         .route("/ws/files/{thread}/raw", get(raw))
+        .route("/ws/files/{thread}/changes", get(changes::list))
+        .route("/ws/files/{thread}/changes/{seq}", get(changes::turn))
 }
 
 #[derive(Deserialize)]

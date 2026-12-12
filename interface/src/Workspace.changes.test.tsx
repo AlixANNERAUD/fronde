@@ -1,0 +1,226 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
+import { ended, summary, user } from "./test-messages";
+import { FakeSocket } from "./test-socket";
+
+const base = "/ws/files/2/changes";
+const log = "6a4d5ae78ae842a69d6208fe21071ab1";
+const otherLog = "8f18df3b364b47a3a19e073fa76cc187";
+const review = (seq?: number, id = log) => base + (seq === undefined ? "" : "/" + seq) + "?log_id=" + id;
+const file = {
+  path: "src/lib.rs",
+  change: "modified",
+  patch: "@@ -7,2 +7,2 @@\n let keep = 0;\n-gone\n+<script>new()</script>\n",
+  additions: 1,
+  deletions: 1,
+};
+const latest = { seq: 4, files: 1, additions: 1, deletions: 1, partial: true };
+const earlier = { seq: 1, files: 0, additions: 0, deletions: 0, partial: false };
+const listing = { project: true, turns: [latest, earlier] };
+
+async function open(get: (path: string) => Promise<Response>) {
+  vi.stubGlobal("fetch", (path: string) => {
+    if (path === "/ws/files/2?path=") {
+      return Promise.resolve(Response.json({ root: "/agent", entries: [], truncated: false }));
+    }
+    return get(path);
+  });
+  history.pushState(null, "", "/t/2");
+  render(<App />);
+  await act(async () => {
+    const socket = FakeSocket.last();
+    socket.open();
+    socket.receive({ type: "hello", log_id: log, last_seq: 6, thread: 2, simple: false });
+    for (const message of [user(1, "Commence"), ended(3), user(4, "Change"), ended(6)]) socket.receive(message);
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Modifications" }));
+}
+
+const get = async (path: string) => {
+  if (path === review()) return Response.json(listing);
+  if (path === review(4)) return Response.json({ ...latest, files: [file] });
+  if (path === review(1)) return Response.json({ ...earlier, files: [] });
+  throw Error(path);
+};
+
+const quoteLine = () => userEvent.click(screen.getByRole("button", { name: "Commenter la ligne ajoutée 8 de src/lib.rs" }));
+const staged = () => screen.queryByRole("list", { name: "Citations à envoyer" });
+const submit = () => userEvent.click(screen.getByRole("button", { name: "Envoyer" }));
+const outgoing = (socket: FakeSocket) => socket.sent.filter((message) => message.type === "send");
+
+async function reopenSocket() {
+  const prior = FakeSocket.last();
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  try {
+    await act(async () => {
+      prior.drop(1006);
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  } finally {
+    visibility.mockRestore();
+  }
+  const socket = FakeSocket.last();
+  expect(socket).not.toBe(prior);
+  await act(async () => socket.open());
+  return socket;
+}
+
+function greet(socket: FakeSocket, id: string, last = 6) {
+  return act(async () => socket.receive({ type: "hello", log_id: id, last_seq: last, thread: 2, simple: false }));
+}
+
+describe("changes in a project checkout", () => {
+  beforeEach(() => FakeSocket.install());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows a turn as text, warns of omissions, and lets the owner read a previous turn", async () => {
+    await open(get);
+    const panel = screen.getByRole("tabpanel");
+    expect(await within(panel).findByText("src/lib.rs")).toBeTruthy();
+    expect(panel.textContent).toContain("<script>new()</script>");
+    expect(within(panel).getByRole("option", { name: /#4.*Change/ })).toBeTruthy();
+    expect(panel.querySelector("script")).toBeNull();
+    expect(panel.textContent).toMatch(/incomplète/i);
+    await userEvent.selectOptions(within(panel).getByRole("combobox", { name: "Tour" }), "1");
+    expect(await within(panel).findByText(/Aucune modification de texte/)).toBeTruthy();
+    expect(panel.textContent).not.toContain("src/lib.rs");
+  });
+
+  it("quotes the selected side and line for review without sending anything", async () => {
+    await open(get);
+    await userEvent.click(await screen.findByRole("button", { name: "Commenter la ligne ajoutée 8 de src/lib.rs" }));
+    const quotes = screen.getByRole("list", { name: "Citations à envoyer" });
+    expect(quotes.textContent).toContain("checkout/src/lib.rs:8");
+    expect(quotes.textContent).toContain("tour #4");
+    expect(quotes.textContent).toContain("+<script>new()</script>");
+    expect(screen.getByRole("textbox", { name: "Commentaire sur la citation 1" })).toBe(document.activeElement);
+    expect(FakeSocket.last().sent.filter(({ type }) => type === "send")).toEqual([]);
+  });
+
+  it("distinguishes no project from no changes and retries a failed request", async () => {
+    let count = 0;
+    await open(async () => ++count === 1 ? new Response(null, { status: 503 }) : Response.json({ project: false, turns: [] }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Actualiser" }));
+    expect(await screen.findByText(/Aucun projet Git/)).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Tour" })).toBeNull();
+  });
+
+  it("lets a reader inspect archived changes without offering a comment", async () => {
+    await open(get);
+    await act(async () => FakeSocket.last().receive({
+      type: "threads",
+      threads: [summary(2, "Projet", "10:00", { archived: true })],
+    }));
+    expect(await screen.findByText("src/lib.rs")).toBeTruthy();
+    expect(await screen.findByText(/Conversation archivée/)).toBeTruthy();
+    expect(screen.queryAllByRole("button", { name: /Commenter la ligne/ })).toHaveLength(0);
+  });
+
+  it("requests a new list only when the running turn ends", async () => {
+    const fetch = vi.fn(get);
+    await open(fetch);
+    expect(await screen.findByText("src/lib.rs")).toBeTruthy();
+    const before = fetch.mock.calls.filter(([path]) => path === review()).length;
+    await act(async () => FakeSocket.last().receive(user(7, "Encore")));
+    expect(fetch.mock.calls.filter(([path]) => path === review())).toHaveLength(before);
+    await act(async () => FakeSocket.last().receive(ended(8)));
+    await waitFor(() => expect(fetch.mock.calls.filter(([path]) => path === review())).toHaveLength(before + 1));
+  });
+
+  it("distinguishes missing authentication from a broken connection", async () => {
+    await open(async () => new Response(null, { status: 401 }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/connexion du propriétaire/);
+  });
+
+  it("does not display or quote a review refused for a different log", async () => {
+    const fetch = vi.fn(async (path: string) => path === review(4) ? new Response(null, { status: 404 }) : get(path));
+    await open(fetch);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/tour n’est pas disponible/);
+    expect(fetch).toHaveBeenCalledWith(review());
+    expect(fetch).toHaveBeenCalledWith(review(4));
+    expect(screen.queryByText("src/lib.rs")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Commenter la ligne/ })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Citations à envoyer" })).toBeNull();
+  });
+
+  it("drops the last server's review when the socket reports a different log for the same thread", async () => {
+    const fetch = vi.fn(async (path: string) => path === review(undefined, otherLog)
+      ? new Response(null, { status: 404 })
+      : get(path));
+    await open(fetch);
+    expect(await screen.findByText("src/lib.rs")).toBeTruthy();
+    await act(async () => FakeSocket.last().receive({
+      type: "hello", log_id: otherLog, last_seq: 6, thread: 2, simple: false,
+    }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Impossible de lire/);
+    expect(fetch).toHaveBeenCalledWith(review(undefined, otherLog));
+    expect(screen.queryByText("src/lib.rs")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Commenter la ligne/ })).toBeNull();
+  });
+
+  it("cannot send a staged diff before the current socket's hello", async () => {
+    await open(get);
+    await screen.findByText("src/lib.rs");
+    await quoteLine();
+    await userEvent.type(screen.getByRole("textbox", { name: "Commentaire sur la citation 1" }), "À relire.");
+    const socket = await reopenSocket();
+    await submit();
+    expect(outgoing(socket)).toEqual([]);
+    expect(staged()?.textContent).toContain("checkout/src/lib.rs:8");
+    await greet(socket, log, 8);
+    await submit();
+    expect(outgoing(socket)).toEqual([]);
+    expect(staged()?.textContent).toContain("checkout/src/lib.rs:8");
+    await act(async () => {
+      socket.receive(user(7, "Travail pendant la reconnexion."));
+      socket.receive(ended(8));
+    });
+    await waitFor(() => expect((screen.getByRole("button", { name: "Envoyer" }) as HTMLButtonElement).disabled).toBe(false));
+    await submit();
+    expect(outgoing(socket)).toHaveLength(1);
+    expect(outgoing(socket)[0]?.text).toContain("checkout/src/lib.rs:8");
+    expect(outgoing(socket)[0]?.text).toContain("À relire.");
+    expect(outgoing(socket)[0]?.text).not.toContain(log);
+  });
+
+  it("removes a foreign staged diff after a reconnect, but keeps the typed draft", async () => {
+    const secondFile = { ...file, path: "src/other.rs" };
+    await open(async (path) => {
+      if (path === review(undefined, otherLog)) return Response.json(listing);
+      if (path === review(4, otherLog)) return Response.json({ ...latest, files: [secondFile] });
+      return get(path);
+    });
+    await screen.findByText("src/lib.rs");
+    await quoteLine();
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Relis le changement.");
+    const socket = await reopenSocket();
+    await greet(socket, otherLog, 0);
+    await waitFor(() => expect(staged()).toBeNull());
+    expect(outgoing(socket)).toEqual([]);
+    expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe("Relis le changement.");
+    await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Modifications" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Commenter la ligne ajoutée 8 de src/other.rs" }));
+    await submit();
+    expect(outgoing(socket)).toHaveLength(1);
+    expect(outgoing(socket)[0]?.text).toContain("checkout/src/other.rs:8");
+    expect(outgoing(socket)[0]?.text).not.toContain("checkout/src/lib.rs");
+    expect(outgoing(socket)[0]?.text).toContain("Relis le changement.");
+  });
+
+  it("never puts a late file response into another selected turn", async () => {
+    let resolve!: (response: Response) => void;
+    const late = new Promise<Response>((done) => { resolve = done; });
+    const fetch = vi.fn(async (path: string) => path === review(4) ? late : get(path));
+    await open(fetch);
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(review(4)));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Tour" }), "1");
+    expect(await screen.findByText(/Aucune modification de texte/)).toBeTruthy();
+    await act(async () => resolve(Response.json({ ...latest, files: [file] })));
+    expect(screen.queryByText("src/lib.rs")).toBeNull();
+  });
+});
