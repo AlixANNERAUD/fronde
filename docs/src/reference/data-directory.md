@@ -1,9 +1,7 @@
 # Data directory
 
-Everything Fronde keeps lives under `[data] dir`, except the master key of the stored secrets,
-which is kept apart on purpose: in a systemd credential, the keychain, or `master.key` beside the
-configuration file (see [Configuration](configuration.md#secrets-1)). Back up the data directory
-and, separately, a key file.
+The node keeps its state under `[data] dir`. The configuration, the master key and external
+projects can live elsewhere. See [Back up and restore Fronde](#back-up-and-restore-fronde).
 
 | Path | Holds |
 | --- | --- |
@@ -95,29 +93,123 @@ stopped (`rm -rf reports`). Fronde deletes the files of `attachments/` that the 
 name once they are 24 hours old. To remove the main thread's linked files, also delete
 `agent-attachments/`. A command that starts a new conversation without touching the rest is planned.
 
-To back up, stop Fronde, then copy the whole directory; the master key is not in it (see
-below). A copy taken while Fronde runs can be inconsistent: SQLite may move changes from the
-`-wal` file into the database between two file copies. For a copy without stopping Fronde, let
-SQLite make it: `sqlite3 fronde.db ".backup /path/to/fronde.db"`, then copy the other files. A
-`fronde backup` command is planned. The database refuses to open after a newer Fronde used it: run that version
-again or restore a backup. An earlier version kept web sign-ins in the table `tower_sessions`.
-Fronde no longer reads it, and you can drop it.
+An earlier version kept web sign-ins in the table `tower_sessions`. Fronde no longer reads it,
+and you can drop it.
 
-The master key and `fronde.db` together give the stored secrets to whoever holds them. A copy of
-the data directory, as above, or a snapshot of the volume that holds it, contains `fronde.db`
-but not the key, which lives beside the configuration file: it reveals no stored secret, and the
-key alone opens nothing. Back the key up once, apart from those copies, in a password manager
-for instance, and keep it out of copies you send elsewhere. To restore, put both back. Fronde
-checks the key when it starts: with a `fronde.db` restored beside a different key file, it
-refuses to start and says the key is wrong; with no key file while secrets are stored, it
-refuses to start and does not create a replacement. Restore the right key if you have it.
+## Back up and restore Fronde
 
-If the master key is lost, stop the node and use the node's configuration file in both commands.
+Use a stopped copy to recover the same node or central. **Encrypt the backup yourself.**
+Fronde seals stored secrets, not the whole database or the files beside it. Anyone with
+`fronde.db` and the matching master key can open those secrets. Even without that key,
+a backup can include working provider sign-ins.
+
+A backup is not a portable conversation export. To share a conversation, copy only the
+messages you reviewed. Leave out credentials, tool logs, attachments, account files and
+databases. Check the message text for private data too.
+
+To rehearse without touching your data, run `python3 .github/scripts/test_recovery.py`
+from a Linux checkout with both binaries built in `target/release`. It restores a temporary
+node's memory file and sealed secret and a central's local user. This tests the procedure,
+not the contents of your backup.
+
+### Before you stop
+
+- **Each node:** locate `[data] dir` in its `fronde.toml`. Keep the whole data directory.
+  `fronde.db` holds conversations, approvals, schedules, links and sealed secrets. Files hold
+  memory, skills, attachments, workspaces and agent homes. Secrets held only in memory do not
+  survive a stop.
+- **Central:** locate `[data] dir` in `central.toml`. Its
+  [central.db](central.md#centraldb) holds people, password hashes, paired
+  nodes and token digests, not the conversations. Keep the configuration too: it includes
+  any OpenID Connect mappings. A central backup cannot replace a node backup.
+- **Outside those directories:** save configuration files, service settings and external
+  folders, including the original repositories for [Git tasks](../how-to/work-on-a-git-project.md).
+  Preserve the paths that worktrees refer to. The node's MCP token and web password
+  come from files or environment variables, not from the database. Keep their sources
+  private or provision replacements. Replacing either signs browsers out.
+
+Record the Fronde version and a few checks for each instance: a known thread, an attachment
+and a central user, for example. Pause schedules and wait for active tasks to finish.
+
+### Make the backup
+
+SQLite can move changes from the `-wal` file into the database between copies.
+`sqlite3 fronde.db ".backup /path/to/fronde.db"` makes a consistent copy of the database
+alone, not of its attachments or other files. An older version can refuse to open a database
+updated by a newer one. Restore with the original version.
+
+1. Stop all writers, including desktop instances, services and administrative commands.
+   Keep the nodes and central stopped together if you need their links to match.
+2. Keep the node's **matching master key separately**, in protected storage. Check
+   [where it lives](../how-to/store-a-secret.md#where-the-master-key-goes). A file is normally
+   beside the configuration, but check for a custom path or a legacy key inside the
+   data directory. Exclude the key from both the data and configuration copies. For a
+   [keychain](../how-to/store-a-secret.md#back-up-a-key-kept-in-the-keychain), preserve the entry
+   name too. A [systemd credential](../how-to/run-as-a-service.md#keep-the-master-key-in-a-systemd-credential)
+   can be tied to the old machine. A copy of the `.cred` file alone is not enough.
+   Keep the old key for snapshots made before a rotation.
+3. Use your encrypted backup tool to copy each directory separately, including hidden
+   files and any SQLite `-wal` and `-shm` files. Preserve permissions and links without
+   following symlinks. Include the external files above under the same protection.
+   Verify the backup with the tool before you rely on it.
+
+With Compose, use the [node-data](../how-to/run-in-docker.md) and
+[central-data](../how-to/set-up-a-central.md#use-docker-compose) volumes, not the containers.
+Save the host configuration and access files too. Do not remove the volumes.
+
+### Restore to a clean instance
+
+1. Keep the original and the backup intact. Restore to **new, empty directories** on an
+   isolated host with the same Fronde version. Block outside connections in both directions.
+   Do not start a second live copy with the same node identity.
+2. Restore the configuration and access files. Check paths, ownership and permissions
+   (on Unix, private directories `0700`, secret files `0600`). Supply the matching key
+   through the recorded backend. Verify that each configured data directory contains the
+   expected database **before** running commands: a wrong path can create an empty database.
+3. Run the relevant checks as the service user, with the restored configuration and its
+   usual environment. For a systemd key, run the check under the same credential.
+
+   ```sh
+   # Node
+   fronde check --config fronde.toml
+   fronde secret list --config fronde.toml
+
+   # Central
+   fronde-central person list --config central.toml
+   ```
+
+   Compare the names with your records. A successful check alone does not prove that the
+   history is there. A list of secrets does not prove they open. If the key is missing or
+   wrong, stop and check the backup date and backend. A new key cannot decrypt old secrets.
+   See [lost keys](#lost-keys) only as a last resort.
+   Central cannot show an old password. If necessary,
+   [reset it](central.md#command-line) in a private terminal.
+
+   **Stop here for an offline rehearsal.** Do not start the restored services.
+4. **Before switching over**, keep the original stopped. An older backup may still have
+   enabled schedules. At startup, each [overdue schedule](../explanation/scheduling.md)
+   can run once. Blocking the network does not stop local work. If you cannot confirm
+   schedules were paused in the snapshot, treat the first start as the cutover, not a test.
+   Check what changed outside Fronde first: restoring a database does not undo remote actions.
+5. When ready for work to run, start only the chosen instance, still isolated. Open the
+   known conversation and attachment. Review users, links, approvals and schedules: the
+   backup may predate a revocation. Check for work already done before retrying tasks or
+   resuming schedules. Reconnect only the chosen instance and check its pairings. If a
+   check fails, stop it and retry offline from a fresh copy.
+
+### Lost keys
+
+If the database holds sealed secrets, Fronde refuses to start with a missing or wrong key.
+It does not generate a replacement. First try to recover the key from the same snapshot.
+
+If the master key is lost, work on a stopped copy and use that copy's configuration file.
 List and remove sealed source credentials with `fronde secret list --config <file>` and
 `fronde secret remove <name> --config <file>`. Remove each service with sealed credentials
 using `fronde services remove <name> --config <file>`. This also removes the origins and
 leases for that service. It keeps the write journal. After you remove all sealed credentials,
 start the node and register them again. Fronde can seal them with a replacement key.
+
+## Memory and agent homes
 
 The memory files are plain Markdown: you can read and edit them by hand. An edit by hand is
 indexed at the next start, and committed with the next change Fronde makes.

@@ -188,5 +188,6 @@ tries again. After a `401`, the node stops trying and must be linked again.
 | `pairing_codes` | The SHA-256 digest of each code not used yet, its owner, and when it expires. Expired codes are removed when a new code is made. |
 | `node_sessions` | With `node_domain`: the SHA-256 digest of each hand-over token or session cookie of a node, its owner and node, the digest of the sign-in that made it, and when it expires. Expired rows are removed when a new token is made. |
 
-To back up, stop the central and copy the data directory, or use
-`sqlite3 central.db ".backup /path/to/central.db"`.
+For a database-only copy, use `sqlite3 central.db ".backup /path/to/central.db"` from the
+data directory. This does not save `central.toml` or any node's data. For a full recovery,
+see [Back up and restore Fronde](data-directory.md#back-up-and-restore-fronde).
