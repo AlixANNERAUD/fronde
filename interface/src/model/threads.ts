@@ -13,7 +13,8 @@ import {
   type ThreadSummary,
 } from "../protocol/generated";
 import { Chat } from "./chat";
-import { agentLabel, type Choice } from "./choice";
+import { agentLabel } from "./choice";
+import type { FirstMessage } from "./turns";
 import type { Usage } from "./usage";
 
 /** The part of the list a thread shows in. */
@@ -92,6 +93,13 @@ export function indicator(row: ListRow, open: boolean): Indicator | undefined {
 /** A thread message the server refused, for the page to say why. */
 export type ThreadRefusal = { thread?: ThreadId; clientId?: string; reason: string };
 
+/** Only the reply for our attempt confirms the save. Streaming its log is a separate step. */
+type Created = {
+  type: "created";
+  thread: ThreadId;
+  acknowledged?: () => void;
+};
+
 /** The threads the page knows, and the chat of each thread it showed. */
 export class Threads {
   /** The threads as the server last listed them, oldest first. */
@@ -112,13 +120,15 @@ export class Threads {
    * The thread the server streams, as its last hello said: its entries go to its chat. It
    * differs from `current` between a switch and the server's answer.
    */
-  private streamed: ThreadId | undefined;
+  private streamed: { chat: Chat; through: number; ready: boolean } | undefined;
+  /** One switch on the wire at a time: its reply names a thread, not a request ID. */
+  private awaiting: { thread: ThreadId; possiblyRefused?: boolean } | undefined;
   private readonly chats = new Map<ThreadId, Chat>();
   /** The user's choices: `true` folds that thread's sub-agents. */
   private readonly folds = loadFolds();
   private readonly seen = new Seen();
   /** The thread being made, until the server says which it is. */
-  private creating: ({ clientId: string; text: string; files: Attachment[] } & Choice) | undefined;
+  private creating: FirstMessage | undefined;
   /** The most bytes one attached file may have, once the server said it. */
   fileLimit: number | undefined;
 
@@ -143,7 +153,7 @@ export class Threads {
 
   /** The first message of the thread being made, to show while the server makes it. */
   creatingText(): string | undefined {
-    return this.creating?.text;
+    return this.creating?.request.text;
   }
 
   /** The files of the first message of the thread being made. */
@@ -156,9 +166,7 @@ export class Threads {
    * made: the same `client_id`, so that it is not made twice.
    */
   pendingCreate(): ClientMsg | undefined {
-    if (!this.creating) return undefined;
-    const { clientId, text, files, ...choice } = this.creating;
-    return createMessage(clientId, text, choice, files);
+    return this.creating?.request;
   }
 
   dismissRefusal(): void {
@@ -232,36 +240,77 @@ export class Threads {
     return rows;
   }
 
-  /** Shows thread `id`: the hello that streams it, from what its chat already has. */
-  open(id: ThreadId): ClientMsg {
+  /** The old stream can still deliver entries after the page chooses another thread. */
+  open(id: ThreadId): void {
+    if (this.current === id) return;
     this.current = id;
-    return hello(this.chatFor(id));
+    if (this.streamed) this.streamed.ready = false;
+    this.chatFor(id);
   }
 
-  /**
-   * Starts a thread with its first message, on `choice`; `clientId` is the page's own, random,
-   * and the same if the page sends it again.
-   */
-  create(clientId: string, text: string, choice: Choice = {}, files: Attachment[] = []): ClientMsg {
-    this.creating = { clientId, text, files, ...choice };
-    return createMessage(clientId, text, choice, files);
+  /** A new socket can never answer the previous one's hello. */
+  resetStream(): void {
+    this.streamed = undefined;
+    this.awaiting = undefined;
   }
 
-  /**
-   * Takes in what the server sent; returns what the page must send next, if anything: the hello
-   * of a thread just made.
-   */
-  apply(message: ServerMsg): ClientMsg | undefined {
+  /** Ask for the latest selection after the previous request got its reply. */
+  nextHello(): ClientMsg | undefined {
+    if (this.awaiting || this.streamed?.ready) return undefined;
+    this.awaiting = { thread: this.current };
+    return hello(this.chat());
+  }
+
+  /** A refused command may also name the awaited thread; only a fresh socket removes ambiguity. */
+  get needsNewSocket(): boolean {
+    return !!this.awaiting?.possiblyRefused && this.awaiting.thread !== this.current;
+  }
+
+  /** A replay can temporarily show a turn that ended while the socket was away. */
+  live(id: ThreadId): boolean {
+    const stream = this.streamed;
+    return id === this.current && stream?.chat.thread === id && stream.ready && stream.chat.lastSeq >= stream.through;
+  }
+
+  canSend(message: Extract<ClientMsg, { type: "send" | "cancel" }>): boolean {
+    if (!this.live(message.thread ?? MAIN_THREAD)) return false;
+    return this.chat().running ? message.type === "cancel" : message.type === "send";
+  }
+
+  /** Only a message that went out is eligible for a retry on reconnect. */
+  sent(first: FirstMessage): void {
+    if (this.refusal?.clientId !== undefined) this.dismissRefusal();
+    this.creating = first;
+  }
+
+  /** A delayed or duplicate reply must not resolve another attempt or replace its error. */
+  private takeFirst(clientId: string): FirstMessage | undefined {
+    const first = this.creating;
+    if (first?.request.client_id !== clientId) return undefined;
+    this.creating = undefined;
+    return first;
+  }
+
+  /** Takes in what the server sent, signalling a confirmed creation once. */
+  apply(message: ServerMsg): Created | undefined {
     switch (message.type) {
-      case "hello":
+      case "hello": {
         this.noSignIn = message.no_sign_in ?? false;
         this.simple = message.simple ?? false;
         this.fileLimit = message.attachment_size;
-        this.streamed = message.thread ?? MAIN_THREAD;
-        this.chatFor(this.streamed).apply(message);
+        const id = message.thread ?? MAIN_THREAD;
+        const awaited = this.awaiting?.thread === id;
+        if (awaited) this.awaiting = undefined;
+        this.streamed = {
+          chat: this.chatFor(id),
+          through: message.last_seq,
+          ready: awaited && this.current === id,
+        };
+        this.streamed.chat.apply(message);
         break;
+      }
       case "entry":
-        if (this.streamed !== undefined) this.chats.get(this.streamed)?.apply(message);
+        this.streamed?.chat.apply(message);
         break;
       // Request ids are global: only the chat that shows the request changes.
       case "refused":
@@ -279,15 +328,21 @@ export class Threads {
           accounts: message.accounts ?? [],
         };
         break;
-      case "created":
-        if (this.creating?.clientId === message.client_id) {
-          this.creating = undefined;
-          return this.open(message.thread);
-        }
-        break;
-      case "thread_refused":
-        if (message.client_id !== undefined && this.creating?.clientId === message.client_id) {
-          this.creating = undefined;
+      case "created": {
+        const first = this.takeFirst(message.client_id);
+        if (!first) break;
+        this.open(message.thread);
+        return {
+          type: "created",
+          thread: message.thread,
+          acknowledged: first.acknowledged,
+        };
+      }
+      case "thread_refused": {
+        if (message.client_id !== undefined && !this.takeFirst(message.client_id)) break;
+        const awaiting = this.awaiting;
+        if (message.client_id === undefined && awaiting && awaiting.thread === message.thread) {
+          awaiting.possiblyRefused = true;
         }
         this.refusal = {
           thread: message.thread,
@@ -295,6 +350,7 @@ export class Threads {
           reason: message.reason,
         };
         break;
+      }
     }
     return undefined;
   }
@@ -333,11 +389,6 @@ function sectionsOf(list: ThreadSummary[]): Map<ThreadId, Section> {
   };
   for (const thread of list) sections.set(thread.id, of(thread));
   return sections;
-}
-
-function createMessage(clientId: string, text: string, choice: Choice, files: Attachment[]): ClientMsg {
-  const attachments = files.length > 0 ? { attachments: files.map((file) => file.id) } : {};
-  return { type: "create", client_id: clientId, text, ...choice, ...attachments };
 }
 
 const FOLDS_KEY = "fronde-thread-folds";

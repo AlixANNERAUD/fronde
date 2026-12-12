@@ -12,7 +12,9 @@ import type {
   TurnOutcome,
   WokenBy,
 } from "../protocol/generated";
+import { Turns } from "./turns";
 import { windowLabel } from "./usage";
+export type { Turn } from "./turns";
 
 /** `interrupted`: the turn ended before the tool did. */
 export type ToolStatus = "running" | "done" | "failed" | "interrupted";
@@ -66,34 +68,25 @@ export type Row = {
   turn: number;
 };
 
-/** When a turn ran, as the server's clock had it. */
-export type Turn = {
-  startedAt: string;
-  /** Absent while the turn runs. */
-  endedAt?: string;
-};
-
 export class Chat {
   rows: Row[] = [];
   lastSeq = 0;
-  /**
-   * A turn runs: from a user message, or a sub-agent's result logged while none ran, to its
-   * `turn_ended`.
-   */
-  running = false;
-  /** The turns seen, oldest first; the first holds what came before any turn. */
-  turns: Turn[] = [{ startedAt: "" }];
   /** The log the entries come from, as the server's last hello named it. */
   logId: string | undefined;
-  /** Sub-agents' results logged during a turn: each `turn_ended` opens the next one's turn. */
-  private wakes = 0;
-  /** The running turn is a wake whose prompt has not gone out: held results close it. */
-  private unwoken = false;
+  private timeline = new Turns();
   private generation = 0;
   private viewer: string | undefined;
 
   /** `thread`: the thread whose log this is, as the hello names it. */
   constructor(readonly thread?: ThreadId) {}
+
+  get running(): boolean {
+    return this.timeline.running;
+  }
+
+  get turns() {
+    return this.timeline.history;
+  }
 
   /** Takes in what the server sent. */
   apply(message: ServerMsg): void {
@@ -107,10 +100,7 @@ export class Chat {
         ) {
           this.rows = [];
           this.lastSeq = 0;
-          this.running = false;
-          this.turns = [{ startedAt: "" }];
-          this.wakes = 0;
-          this.unwoken = false;
+          this.timeline = new Turns();
           this.generation += 1;
         }
         this.logId = message.log_id;
@@ -133,15 +123,15 @@ export class Chat {
   }
 
   /** Adds an entry the server sent; one seen already is ignored. */
-  private applyEntry({ seq, at, event }: Entry): void {
+  private applyEntry(entry: Entry): void {
+    const { seq, event } = entry;
     if (seq <= this.lastSeq) return;
     this.lastSeq = seq;
+    const turn = this.timeline.apply(entry);
+    const push = (item: Item) => this.rows.push({ key: `${this.generation}-${seq}`, seq, item, turn });
     switch (event.type) {
       case "user":
-        this.turns.push({ startedAt: at });
-        this.running = true;
-        this.unwoken = false;
-        this.push(seq, { kind: "user", text: event.text, by: event.by, attachments: event.attachments });
+        push({ kind: "user", text: event.text, by: event.by, attachments: event.attachments });
         break;
       case "assistant": {
         const last = this.rows.at(-1);
@@ -151,7 +141,7 @@ export class Chat {
             text: last.item.text + event.text,
           });
         } else {
-          this.push(seq, { kind: "assistant", text: event.text });
+          push({ kind: "assistant", text: event.text });
         }
         break;
       }
@@ -165,7 +155,7 @@ export class Chat {
             truncated: last.item.truncated || truncated,
           });
         } else {
-          this.push(seq, { kind: "thought", text: event.text, truncated });
+          push({ kind: "thought", text: event.text, truncated });
         }
         break;
       }
@@ -184,7 +174,7 @@ export class Chat {
             ...(Object.keys(detail).length > 0 && { detail }),
           });
         } else {
-          this.push(seq, {
+          push({
             kind: "tool",
             id: event.id,
             title: event.title,
@@ -195,7 +185,7 @@ export class Chat {
         break;
       }
       case "permission":
-        this.push(seq, {
+        push({
           kind: "permission",
           id: event.id,
           title: event.title,
@@ -212,18 +202,7 @@ export class Chat {
         break;
       }
       case "child_ended":
-        // An archived sub-agent's entry only tells; held results wake nothing, and the
-        // `wakes_held` entry that follows says so.
-        if (event.outcome !== "archived") {
-          if (this.running) {
-            this.wakes += 1;
-          } else {
-            this.turns.push({ startedAt: at });
-            this.running = true;
-            this.unwoken = true;
-          }
-        }
-        this.push(seq, {
+        push({
           kind: "child_ended",
           thread: event.thread,
           title: event.title,
@@ -231,60 +210,36 @@ export class Chat {
         });
         break;
       case "proposal_review":
-        // A background turn: it runs on its own, and a wake still waiting for its turn stays
-        // counted, so the end of this turn opens that wake.
-        if (this.unwoken) this.wakes += 1;
-        this.turns.push({ startedAt: at });
-        this.running = true;
-        this.unwoken = false;
-        break;
       case "woken":
-        this.unwoken = false;
         break;
       case "wakes_held":
-        // Every result waiting is held, a wake turn that never gave its prompt included.
-        this.wakes = 0;
-        if (this.unwoken) {
-          this.unwoken = false;
-          this.running = false;
-        }
-        this.push(seq, {
+        push({
           kind: "notice",
           text: heldNotice(event.count, event.reason ?? "budget"),
           plain: "Écris à Fronde pour recevoir la suite.",
         });
         break;
       case "turn_ended": {
-        const turn = this.turns.at(-1);
-        if (this.running && turn) turn.endedAt = at;
-        this.running = false;
-        this.unwoken = false;
         for (let index = this.rows.length - 1; index >= 0; index -= 1) {
           if (this.rows[index]?.item.kind === "user") break;
           this.endTool(index, "interrupted");
           this.endPermission(index, "expired");
         }
         const notice = TURN_NOTICES[event.outcome];
-        if (notice) this.push(seq, { kind: "notice", text: notice });
-        if (this.wakes > 0) {
-          this.wakes -= 1;
-          this.turns.push({ startedAt: at });
-          this.running = true;
-          this.unwoken = true;
-        }
+        if (notice) push({ kind: "notice", text: notice });
         break;
       }
       case "notice":
-        this.push(seq, { kind: "notice", text: event.text });
+        push({ kind: "notice", text: event.text });
         break;
       case "report":
         // An earlier version published documents apart from the working folder.
-        this.push(seq, { kind: "notice", text: `Document publié : ${event.title}` });
+        push({ kind: "notice", text: `Document publié : ${event.title}` });
         break;
       case "team_follow_up":
         break;
       case "team_result":
-        this.push(seq, {
+        push({
           kind: "team_result",
           status: event.reviewed
             ? "Vérifié par un second modèle"
@@ -293,7 +248,7 @@ export class Chat {
         });
         break;
       case "request":
-        this.push(seq, {
+        push({
           kind: "request",
           id: event.id,
           card: event.card,
@@ -320,10 +275,6 @@ export class Chat {
       case "late_dropped":
         break;
     }
-  }
-
-  private push(seq: number, item: Item): void {
-    this.rows.push({ key: `${this.generation}-${seq}`, seq, item, turn: this.turns.length - 1 });
   }
 
   private replace(index: number, item: Item): void {
