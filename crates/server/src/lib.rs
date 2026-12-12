@@ -390,12 +390,20 @@ pub fn default_site_root() -> PathBuf {
         .map_or_else(|| PathBuf::from("interface/dist"), PathBuf::from)
 }
 
+fn preview_turn_check(threads: Arc<Threads>) -> fronde_hub::services::CheckOwnerTurn {
+    Arc::new(move |thread, turn| {
+        let threads = threads.clone();
+        Box::pin(async move { threads.is_chat_turn(thread, turn).await })
+    })
+}
+
 /// The configured components and `[python]`, sharing one engine; each is checked and loaded by
 /// the hub, components against the approvals stored in `db` when Fronde started and the secrets
 /// stored there when the component starts.
 async fn wasm_sources(
     config: &Config,
     db: &fronde_db::DatabaseConnection,
+    threads: Option<Arc<Threads>>,
 ) -> anyhow::Result<Vec<Arc<dyn ToolSource>>> {
     let entries: Vec<_> = config
         .sources
@@ -421,11 +429,15 @@ async fn wasm_sources(
         })
         .collect();
     if let Some(python) = &config.python {
-        sources.push(Arc::new(PythonSource::new(
-            python.dir.clone(),
-            config.data.timezone.name(),
-            host,
-        )));
+        let mut source = PythonSource::new(python.dir.clone(), config.data.timezone.name(), host);
+        if let Some(threads) = threads {
+            source = source.with_planner(
+                db.clone(),
+                link::node_id(db).await?,
+                preview_turn_check(threads),
+            );
+        }
+        sources.push(Arc::new(source));
     }
     Ok(sources)
 }
@@ -1450,7 +1462,6 @@ async fn start_with_stdio(
         .into_iter()
         .map(Arc::new)
         .collect();
-    let components = wasm_sources(&config, &db).await?;
     let purge = {
         let (db, secrets) = (db.clone(), secrets.clone());
         restart_on_panic("the purge of expired entries", RESTART_AFTER, move || {
@@ -1652,6 +1663,8 @@ async fn start_with_stdio(
         }
         _ => None,
     };
+    let threads = chat.as_ref().map(|(threads, ..)| threads.clone());
+    let components = wasm_sources(&config, &db, threads.clone()).await?;
     let hub = Arc::new(
         Hub::start_with_stdio(
             config,
@@ -1667,7 +1680,6 @@ async fn start_with_stdio(
     if let Some(runner) = runner {
         hub.offer_exec(runner)?;
     }
-    let threads = chat.as_ref().map(|(threads, ..)| threads.clone());
     let browser = Arc::new(browser::Browser::new(db.clone()));
     let api = router_with_browser(hub, token, threads, browser.clone());
     let agent_router = agent_listener.map(|listener| (listener, api.clone()));

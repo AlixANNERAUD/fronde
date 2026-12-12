@@ -233,6 +233,13 @@ pub enum Refused {
     FilesFailed,
 }
 
+/// Only the authenticated chat supplies a fresh message. A missing display name on an
+/// internal submission is not proof of that origin.
+pub(crate) enum Submission {
+    Chat(Picked),
+    Internal(Option<String>),
+}
+
 struct Turn {
     cancel: CancellationToken,
     /// Cancelled when the turn is stopped or starts to end: what the node runs for it stops
@@ -242,6 +249,7 @@ struct Turn {
     seq: Option<u64>,
     /// Its requests are being cancelled: it asks nothing more.
     ending: bool,
+    from_chat: bool,
     proposal_review: bool,
     /// Stopped with its thread's tree (`threads_cancel`, archive): its end wakes no parent,
     /// and the wakes waiting for it end with it.
@@ -284,6 +292,8 @@ struct Start {
     delegated: bool,
     /// Your message, or your late answer to a card, started it.
     by_owner: bool,
+    /// Stricter than `by_owner`: neither a late answer nor an internal submission.
+    from_chat: bool,
 }
 
 /// A connected agent and the task recording its events.
@@ -545,6 +555,7 @@ impl Assistant {
                 proposal_review: false,
                 delegated: false,
                 by_owner: true,
+                from_chat: true,
             },
         );
     }
@@ -711,7 +722,7 @@ impl Assistant {
         files: Picked,
     ) -> Result<(), Refused> {
         match self
-            .try_send_with(text, None, None, None, files, None)
+            .try_send_with(text, Submission::Chat(files), None, None, None)
             .await
         {
             Ok(_) => {}
@@ -754,17 +765,16 @@ impl Assistant {
         by: Option<String>,
         origin: Option<WokenBy>,
     ) -> Result<Option<u64>, Refused> {
-        self.try_send_with(text, by, origin, None, Picked::default(), None)
+        self.try_send_with(text, Submission::Internal(by), origin, None, None)
             .await
     }
 
     pub(crate) async fn try_send_with(
         self: &Arc<Self>,
         text: String,
-        by: Option<String>,
+        submission: Submission,
         origin: Option<WokenBy>,
         work: Option<TurnWork>,
-        picked: Picked,
         requested_model: Option<String>,
     ) -> Result<Option<u64>, Refused> {
         if self.archived.load(Ordering::SeqCst) {
@@ -780,10 +790,12 @@ impl Assistant {
         if turn.is_some() {
             return Err(Refused::Busy);
         }
-        // `by: None` is the owner, and only the owner: such a message resets the wake budget,
-        // carries the results held and gives the late answers waiting. When outside MCP clients
-        // may write to threads (task TH10 of the threads plan), their messages must name their
-        // writer, never be logged with `by: None`.
+        let (by, picked, from_chat) = match submission {
+            Submission::Chat(files) => (None, files, origin.is_none() && work.is_none()),
+            Submission::Internal(by) => (by, Picked::default(), false),
+        };
+        // For wake accounting a missing writer still means the owner. An outside MCP
+        // client must always name its writer. Previews use the submission itself instead.
         let by_owner = by.is_none();
         let (seq, files) = if picked.ids.is_empty() {
             let message = Event::User {
@@ -844,6 +856,7 @@ impl Assistant {
                 proposal_review: false,
                 delegated: self.parent.is_some() && !by_owner,
                 by_owner,
+                from_chat,
             },
         );
         Ok(seq)
@@ -1006,6 +1019,7 @@ impl Assistant {
                 proposal_review: false,
                 delegated: false,
                 by_owner: true,
+                from_chat: false,
             },
         );
     }
@@ -1160,6 +1174,7 @@ impl Assistant {
             ended: cancel.child_token(),
             seq: start.seq,
             ending: false,
+            from_chat: start.from_chat,
             proposal_review: start.proposal_review,
             quiet: false,
             stopped: false,
@@ -1418,6 +1433,7 @@ impl Assistant {
                         proposal_review: true,
                         delegated: false,
                         by_owner: false,
+                        from_chat: false,
                     },
                 );
                 return;
@@ -1652,6 +1668,14 @@ impl Assistant {
                 !turn.ending && (turn.woken_by.is_some() || turn.proposal_review)
             }),
         )
+    }
+
+    /// A preview needs a direct chat message, not just the absence of a wake or review.
+    pub(crate) async fn is_chat_turn(&self, seq: u64) -> bool {
+        let turn = self.turn.lock().await;
+        let current = turn.as_ref();
+        running(current) == Some(seq)
+            && current.is_some_and(|t| t.from_chat && !t.ended.is_cancelled())
     }
 
     /// Whether `turn` is the running turn, not ending, and follows no sub-agent result or
@@ -2720,6 +2744,7 @@ impl Start {
             proposal_review: false,
             delegated: false,
             by_owner: false,
+            from_chat: false,
         }
     }
 }

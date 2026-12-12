@@ -1237,6 +1237,15 @@ impl Threads {
         }
     }
 
+    /// Whether this exact live turn started with a message from the owner's chat.
+    pub async fn is_chat_turn(&self, thread: ThreadId, seq: u64) -> bool {
+        let assistant = self.open.lock().await.get(&thread).cloned();
+        match assistant {
+            Some(assistant) => assistant.is_chat_turn(seq).await,
+            None => false,
+        }
+    }
+
     /// [`Assistant::is_owner_turn`] of `thread`'s agent; false for a thread that is not open.
     pub async fn is_owner_turn(&self, thread: ThreadId, turn: Option<u64>) -> bool {
         let assistant = self.open.lock().await.get(&thread).cloned();
@@ -1460,7 +1469,13 @@ impl Threads {
         self.check_choice(Some(&row.provider), Some(&model)).await?;
         let assistant = self.assistant(id).await?.ok_or(Refusal::NotFound)?;
         match assistant
-            .try_send_with(text, None, None, None, files, Some(model))
+            .try_send_with(
+                text,
+                assistant::Submission::Chat(files),
+                None,
+                None,
+                Some(model),
+            )
             .await
         {
             Ok(Some(seq)) => Ok((seq, assistant.log().log_id().to_owned())),

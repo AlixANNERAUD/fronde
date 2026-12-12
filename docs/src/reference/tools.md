@@ -31,7 +31,8 @@ the current `USER.md` and `MEMORY.md`. The client does not need to search memory
 | `use_tool` | `name`, `arguments` (object) | Calls a tool found with `search_tools`. |
 
 Deferred tools are hidden from the tool list to keep the agent's context small. Examples
-include `code_run_python`, upstream MCP tools named `<server>_<tool>` and `routine_propose`
+include `code_run_python`, [`code_run_python_plan`](#preview-matches), upstream MCP tools named
+`<server>_<tool>` and `routine_propose`
 when [private comparison routines](#private-comparison-routines) are enabled. A client named
 `fronde-cli` gets its deferred tools in `tools/list` with the same call permissions.
 
@@ -448,6 +449,52 @@ Days between two dates:
 ```json
 {"result": {"value": 38}}
 ```
+
+### Preview matches
+
+With `[python]` and chat enabled, ask for a preview in your message. The agent is instructed
+to call the deferred `code_run_python_plan` only on an explicit request. The node checks the
+message's origin, thread and live turn number, not its wording. Choosing a model for that
+message does not change these checks. Scheduled runs, delegated tasks, wakes, proposal reviews
+and late card answers cannot start a preview.
+
+The tool matches two sets of **already-read** records. It makes no remote requests, even for
+GET. The node checks operation names against the local OpenAPI catalogue. The names describe
+the records, not permission to change them. If the turn ends, the node discards both matches
+and errors. A calculation already running in the sandbox may still finish.
+
+Example with synthetic transactions and receipts. The two facts here are cents and a day number.
+Use the operation names returned by tool search for your own indexed services.
+
+```json
+{
+  "target_operation": "services/firefly/books.example/PATCH/transactions/{id}",
+  "reference_operation": "services/paperless/archive.example/GET/documents/{id}",
+  "targets": [{"id": 41, "version": 4, "facts": [1250, 7]}],
+  "references": [{"id": 91, "version": 9, "facts": [1250, 7]}],
+  "code": "[[t['id'], r['id']] for t in data['targets'] for r in data['references'] if t['facts'] == r['facts']]"
+}
+```
+
+The result includes the node, thread, turn and operation names, `dry_run: true`, `approved: false`
+and `matches`. Here the only match is
+`{"target":41,"target_version":4,"reference":91,"reference_version":9}`. Versions are caller-supplied
+snapshot revisions, **not** a check against the live service. There is no apply mode.
+
+- Use a PATCH or PUT on a service with policy `lease` or `allow` for targets, and GET for
+  references. Each operation name is at most 256 bytes. Its path has one `{id}` segment;
+  other segments contain ASCII letters, digits, underscores or hyphens.
+- Send at most 64 rows per set. IDs are unique in their set. IDs and versions are positive
+  integers. Each row has up to 16 integer facts. Use only non-secret numbers between
+  −(2<sup>53</sup> − 1) and 2<sup>53</sup> − 1. The input is at most 64 KiB of compact JSON,
+  including up to 8 KiB of Python.
+- Optionally put a journal entry number in a target's `previous_write`. Fronde checks the thread,
+  service, host, method and exact record path. Only the completed HTTP status is added to that
+  row as `status`. A missing, pending or mismatched entry rejects the whole preview.
+- Python sees IDs and facts, plus the requested statuses. Return a list of pairs of existing
+  IDs, each target at most once. Return `[]` for no matches. An invalid pair rejects the whole
+  result. Prints and exception text are discarded. The preview always uses `TZ = UTC`.
+  Unlike the calculator, it does not receive the user's time zone.
 
 ## A command in another folder
 

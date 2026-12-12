@@ -5,6 +5,11 @@ data, instead of working them out in its head. It runs in a sandbox with the sta
 only: no files, no network, no packages. See [Tools](../reference/tools.md#python) for what it
 does and [Security model](../explanation/security.md#python-sandbox) for the sandbox.
 
+On a node with chat enabled, the same setting adds
+[a dry run for matching records](../reference/tools.md#preview-matches). Ask for a preview in
+chat. A scheduled or delegated task cannot run it. The preview uses UTC and checks local
+operation names and optional journal statuses, not live records.
+
 ## In Docker
 
 The image ships the runtime in `/app/python`. Add to `/config/fronde.toml`:
@@ -51,4 +56,4 @@ from the image of the same version.
 
 ## Turn it off
 
-Remove the `[python]` section and restart: the tool is gone.
+Remove the `[python]` section and restart: both tools are gone.
