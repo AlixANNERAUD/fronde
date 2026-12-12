@@ -2,7 +2,7 @@
 // thread under its parent, the snoozed, settled and archived ones folded apart; and each thread's
 // menu, to rename, pin, snooze, settle or archive it.
 
-import { Fragment, useEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { menuActions, organize, snooze, snoozePresets, snoozeTime, type MenuChange } from "../model/organize";
 import { activity, archive, indicator, rename, wakeTime, type Indicator, type ListRow } from "../model/threads";
 import { focusSoon, type Send } from "../page";
@@ -26,7 +26,7 @@ import {
 } from "./icons";
 import { PlaceLink } from "./PlaceLink";
 import { ThreadSearch } from "./ThreadSearch";
-import { Badge, Button, buttonClass, Input, Spinner } from "./primitives";
+import { Badge, Button, buttonClass, cn, Input, Spinner } from "./primitives";
 
 /** The id of thread `id`'s link in the list. */
 const linkId = (id: ThreadId) => `tl-${id}`;
@@ -257,6 +257,8 @@ type MenuProps = {
   open: boolean;
   send: Send;
   onRename: () => void;
+  /** Only the title menu offers an overview. Resolve it when the group opens. */
+  overview?: (menuButton: string, dismiss: () => void) => ReactNode;
 };
 
 const MENU_ICONS: Record<MenuChange, typeof Pin> = {
@@ -273,7 +275,7 @@ const MENU_ICONS: Record<MenuChange, typeof Pin> = {
  * or bring it back (never the main thread). Escape closes it and gives the focus back to its
  * button.
  */
-export function ThreadMenu({ prefix, thread, open, send, onRename }: MenuProps) {
+export function ThreadMenu({ prefix, thread, open, send, onRename, overview }: MenuProps) {
   const [shown, setShown] = useState(false);
   const [snoozing, setSnoozing] = useState(false);
   const { id, title } = thread;
@@ -295,7 +297,7 @@ export function ThreadMenu({ prefix, thread, open, send, onRename }: MenuProps) 
     focusSoon(toggle);
   };
   return (
-    <div className="relative shrink-0" onKeyDown={close}>
+    <div className={cn("shrink-0", !overview && "relative")} onKeyDown={close}>
       <Button
         id={toggle}
         variant="ghost"
@@ -315,8 +317,15 @@ export function ThreadMenu({ prefix, thread, open, send, onRename }: MenuProps) 
             id={`${prefix}-actions`}
             role="group"
             aria-label={`Actions : ${title}`}
-            className="absolute top-full right-0 z-20 mt-1 flex max-h-[60vh] min-w-56 flex-col overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+            className={cn(
+              "absolute top-full z-20 mt-1 flex max-h-[60vh] min-w-56 flex-col overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md",
+              overview ? "left-2 w-80 max-w-[calc(100%-1rem)] md:left-4" : "right-0",
+            )}
           >
+            {overview?.(toggle, () => {
+              hide();
+              document.getElementById(toggle)?.focus();
+            })}
             <MenuItem
               disabled={!open}
               onClick={() => {

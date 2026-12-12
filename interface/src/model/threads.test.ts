@@ -41,6 +41,62 @@ describe("threads", () => {
     return model;
   };
 
+  it("only offers an overview for this hello, its list and the completed replay", () => {
+    const threads = new Threads(2);
+    const list = [summary(2, "Projet"), summary(3, "Tests", "09:00", { parent: 2 })];
+    threads.nextHello();
+    threads.apply({ type: "threads", threads: list });
+    threads.apply(helloMessage(2, "log", 1));
+    expect(threads.overview(2)).toBeUndefined();
+    threads.apply({ type: "threads", threads: list });
+    expect(threads.overview(2)).toBeUndefined();
+    threads.apply(user(1, "Bonjour"));
+    const first = threads.overview(2);
+    expect(first?.children).toEqual([list[1]]);
+    expect(first?.more).toBe(false);
+    expect(threads.overview(3)).toBeUndefined();
+    threads.resetStream();
+    expect(threads.overview(2)).toBeUndefined();
+    threads.nextHello();
+    threads.apply(helloMessage(2, "log", 1));
+    expect(threads.overview(2)).toBeUndefined();
+    threads.apply({ type: "threads", threads: list });
+    const next = threads.overview(2);
+    expect(next?.children).toEqual([list[1]]);
+    expect(next?.stream).not.toBe(first?.stream);
+    threads.apply({ type: "threads", threads: [list[1]!] });
+    expect(threads.overview(2)).toBeUndefined();
+    threads.open(3);
+    threads.apply({ type: "threads", threads: list });
+    expect(threads.overview(2)).toBeUndefined();
+    expect(threads.overview(3)).toBeUndefined();
+  });
+
+  it("bounds direct children, waiting then working then recent, without changing the list", () => {
+    const threads = new Threads(2);
+    const list = [
+      summary(2, "Projet", "12:00", { parent: 2 }),
+      summary(3, "Ancienne", "07:00", { parent: 2, pinned: true }),
+      summary(4, "Réponse", "08:00", { parent: 2, open_requests: 1 }),
+      summary(5, "Exécution", "09:00", { parent: 2, status: "running" }),
+      summary(6, "Récente", "11:00", { parent: 2, status: "done" }),
+      summary(7, "Autre", "12:00", { parent: 3, open_requests: 1 }),
+      summary(8, "Archivée", "12:00", { parent: 2, archived: true }),
+      summary(9, "En file", "09:00", { parent: 2, status: "queued" }),
+    ];
+    threads.nextHello();
+    threads.apply(helloMessage(2, "log", 0));
+    threads.apply({ type: "threads", threads: list });
+    const first = threads.overview(2);
+    expect(first?.children.map(({ id }) => id)).toEqual([4, 9, 5]);
+    expect(first?.more).toBe(true);
+    expect(threads.list.map(({ id }) => id)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+    threads.apply({ type: "threads", threads: list.filter(({ id }) => id !== 5 && id !== 9) });
+    expect(threads.overview(2)?.children.map(({ id }) => id)).toEqual([4, 6, 3]);
+    expect(threads.overview(2)?.stream).toBe(first?.stream);
+    expect(threads.overview(2)?.more).toBe(false);
+  });
+
   it("finds titles across folds and inherited sections without changing the order or the folds", () => {
     const threads = listed(
       summary(1, "Fronde", "09:00"),
