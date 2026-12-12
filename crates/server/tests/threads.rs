@@ -2666,6 +2666,14 @@ async fn hub_card_shown_as_the_turn_ends_closes_before_its_end(tool: &'static st
     let bench = Bench::held().await;
     let main = bench.assistant(ThreadId::MAIN).await;
     main.send("Salut".into()).await;
+    // A turn is reserved before its prompt reaches the agent. Holding the announcement
+    // any earlier could block prompt delivery on the same turn lock.
+    wait_for_stream(&main, |events| {
+        events.contains(&Event::Assistant {
+            text: "Je regarde.".into(),
+        })
+    })
+    .await;
     let turn = main.current_turn().await;
     assert!(turn.is_some());
 
