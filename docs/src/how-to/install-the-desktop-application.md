@@ -123,7 +123,8 @@ env = { PATH = "/home/you/.local/bin:/usr/local/bin:/usr/bin:/bin" }
 - The tray icon has **Ouvrir Fronde**, **Lancer à l'ouverture de session** and **Quitter**.
 - **Lancer à l'ouverture de session** writes `~/.config/autostart/fronde.desktop`. The
   application then starts with its session, without a window.
-- When a request card waits and the window is hidden, a system notification says so.
+- While the window is hidden, Fronde sends system notifications for new requests without
+  showing the card text. Open Fronde to review and answer the requests.
 - Starting Fronde again opens the window of the one that runs.
 - If you sign out in the window, close it and open Fronde again to sign back in. The same applies
   after another browser changes the password on the [settings page](use-the-settings-page.md).

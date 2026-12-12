@@ -139,9 +139,16 @@ not create a shared skill or schedule.
 2. Select a version. Enter one reference per line on each side, without secrets,
    surrounding spaces or blank lines. Use 1 to 500 lines per list and at most
    128 UTF-8 bytes per reference.
-3. Select *Preview* (*Simuler*). A pair such as `3 ↔ 1` means the third line of the first list
-   matched the first line of the second. Repeated references on either side are
-   ambiguous. The report lists unmatched and ambiguous line numbers separately.
+3. Select *Preview* (*Simuler*). Check the routine name and version on the result.
+   *Unique matches* counts pairs. *Lines to review* counts unmatched and ambiguous
+   lines across both lists. A repeated reference on either side makes every line
+   with that reference ambiguous.
+4. Open *Line numbers* (*Numéros de ligne*) for the breakdown. A pair such as
+   `3 ↔ 1` means the third line of the first list matched the first line of the second.
+
+Approval saves only the rule. Even if there are no lines to review, a preview
+does not apply or verify changes. Editing either list, starting another preview or
+leaving *My profile* clears the result. There is no saved preview history.
 
 Each preview sends the lists only to this node. It does not keep them, contact
 a service, run a script or start another agent. For a different rule, ask the

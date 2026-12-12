@@ -1,11 +1,40 @@
 # Sign in to the chat
 
-One Fronde serves one person: you. This guide covers signing in to the chat page, signing out of
-every browser, and turning signing in off on your own machine.
+A Fronde node runs your agent on one machine for one person. If someone already set up your
+node and its AI account, you can start here without a terminal or a configuration file.
+
+## Open an existing node
+
+- **On this computer**, open the [desktop app](install-the-desktop-application.md#first-launch)
+  if you use it. It signs you in to its own node. For a local server, open its local address instead.
+- **On another machine**, open the HTTPS address you were given. Check the address above
+  *Password* before you enter the node's Fronde password. This is not your AI account password.
+- **Through Fronde Central**, open the central's HTTPS address instead. Use your central
+  account or the identity provider button if offered. If *Mes machines* appears, select
+  *Ouvrir* on your machine. If it is missing, check the name at the top and ask the person
+  who set up the central to check the link. You do not need the node's password.
+
+If the page does not load, check the address and network. If the machine is offline, ask the
+person who set it up to start it, then reload. The central does not queue messages.
+
+## Try a first task
+
+1. Save a text file called `note.txt` with the line `Return books Friday. Fix bike Saturday.`
+2. Use the paperclip in the chat to [attach the file](send-files.md#add-files).
+   Upload starts when you select it. If it fails, remove the file and attach it again.
+3. Send *Turn this note into a checklist by day. Do not change anything.*
+4. If asked, check the action before you agree. Allow reading just this file once if offered.
+   Refuse anything unexpected. You can paste the example text into the chat instead.
+5. Check the reply: Friday should have the books and Saturday the bike.
+
+If the agent needs to sign in, open [*My connections*](use-the-settings-page.md#accounts)
+(*Mes connexions*) and check the provider and account on this node. Use the account's
+sign-in button if available. If the account is missing or the page asks for a restart,
+contact whoever runs this node. Never paste passwords or tokens into the chat.
 
 ## Sign in
 
-Open Fronde's address. The sign-in page (*Connexion*) asks for *Mot de passe*: the password of
+On a direct connection, the sign-in page (*Connexion*) asks for *Mot de passe*: the password of
 [`[web] password`](../reference/configuration.md#web).
 
 A wrong password is answered after a second, with *Mot de passe incorrect.* Fronde checks one

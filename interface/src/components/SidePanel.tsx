@@ -3,15 +3,24 @@
 // width that the reader gave it.
 
 import {
-  useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  Activity, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode,
 } from "react";
+import { useLanguage } from "../Language";
 import { X } from "./icons";
 import { ICON_LINK } from "./PlaceLink";
 import { Button, cn, Input } from "./primitives";
 
 // Viewers must not take focus on mount or after a request: the reader may already be typing.
-export type Tab = { id: string; label: string; content: ReactNode };
+export type Tab = {
+  id: string;
+  label: string;
+  title?: string;
+  content: ReactNode;
+  /** Suspend the viewer's effects but keep its state while another tab shows. */
+  retain?: boolean;
+  onClose?: () => void;
+};
 
 type Props = {
   tabs: Tab[];
@@ -57,6 +66,7 @@ function store(width: number): void {
 }
 
 export function SidePanel({ tabs, active, onSelect, onClose }: Props) {
+  const { t } = useLanguage();
   const [preferred, setPreferred] = useState(storedWidth);
   const [editor, setEditor] = useState<{ draft?: string }>();
   const [focusedTab, setFocusedTab] = useState<string>();
@@ -109,6 +119,16 @@ export function SidePanel({ tabs, active, onSelect, onClose }: Props) {
     onClose();
     if (restore && opener.current?.isConnected) opener.current.focus();
   };
+  useLayoutEffect(() => {
+    const dialog = panel.current;
+    return () => {
+      // The session may end while a temporary tab has focus, without a click on Close.
+      if (!dialog?.contains(document.activeElement)) return;
+      dialog.close();
+      modality.current = undefined;
+      if (opener.current?.isConnected) opener.current.focus();
+    };
+  }, []);
   const resize = (wanted: number) => {
     const next = clamp(wanted);
     if (narrow || next === width) return;
@@ -148,8 +168,24 @@ export function SidePanel({ tabs, active, onSelect, onClose }: Props) {
   const stop = tabs.some((tab) => tab.id === focusedTab) ? focusedTab : shown?.id;
   const tabId = (tab: string) => `${id}-tab-${tab}`;
   const contentId = (tab: string) => `${id}-content-${tab}`;
+  // Opening or closing a file can remove the focused button. Never take focus from the draft.
+  const previous = useRef(shown?.id);
+  useLayoutEffect(() => {
+    if (!shown || shown.id === previous.current) return;
+    previous.current = shown.id;
+    if (document.activeElement === document.body || panel.current?.contains(document.activeElement)) {
+      document.getElementById(tabId(shown.id))?.focus();
+    }
+  }, [shown?.id]);
   const tabKey = (event: KeyboardEvent, index: number) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const close = tabs[index]?.onClose;
+    if (close && event.key === "Delete") {
+      event.preventDefault();
+      if (shown && shown !== tabs[index]) document.getElementById(tabId(shown.id))?.focus();
+      close();
+      return;
+    }
     const next = {
       ArrowLeft: (index + tabs.length - 1) % tabs.length,
       ArrowRight: (index + 1) % tabs.length,
@@ -165,7 +201,7 @@ export function SidePanel({ tabs, active, onSelect, onClose }: Props) {
     <dialog
       ref={panel}
       id={id}
-      aria-label="Panneau latéral"
+      aria-label={t.sidePanel}
       aria-modal={narrow || undefined}
       onCancel={(event) => {
         event.preventDefault();
@@ -251,7 +287,7 @@ export function SidePanel({ tabs, active, onSelect, onClose }: Props) {
       <header className="flex h-13 shrink-0 items-center gap-1 border-b px-2 md:h-12">
         <div
           role="tablist"
-          aria-label="Vues du panneau"
+          aria-label={t.panelViews}
           className="flex min-w-0 flex-1 gap-1 overflow-x-auto p-1"
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(undefined);
@@ -262,6 +298,8 @@ export function SidePanel({ tabs, active, onSelect, onClose }: Props) {
               key={tab.id}
               type="button"
               role="tab"
+              title={tab.title}
+              aria-keyshortcuts={tab.onClose ? "Delete" : undefined}
               id={tabId(tab.id)}
               aria-selected={tab === shown}
               aria-controls={contentId(tab.id)}
@@ -287,7 +325,7 @@ export function SidePanel({ tabs, active, onSelect, onClose }: Props) {
         <button
           ref={closeButton}
           type="button"
-          aria-label="Fermer le panneau"
+          aria-label={t.closePanel}
           className={cn(ICON_LINK, "focus-visible:outline-hidden focus-visible:outline-offset-0 focus-visible:ring-2 focus-visible:ring-muted-foreground")}
           onClick={dismiss}
         >
@@ -304,7 +342,9 @@ export function SidePanel({ tabs, active, onSelect, onClose }: Props) {
           tabIndex={tab === shown ? 0 : undefined}
           className="min-h-0 flex-1 focus-visible:outline-hidden focus-visible:-outline-offset-2 focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring"
         >
-          {tab === shown && tab.content}
+          {tab.retain ? (
+            <Activity mode={tab === shown ? "visible" : "hidden"}>{tab.content}</Activity>
+          ) : tab === shown && tab.content}
         </div>
       ))}
     </dialog>

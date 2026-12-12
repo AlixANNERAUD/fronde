@@ -2,23 +2,26 @@
 // it. Nothing watches the folder: the button refreshes.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLanguage } from "../../Language";
 import { fileUrl, type Folder, type Listed } from "../../model/folder";
 import { nameOf } from "../../model/paths";
 import { formatSize } from "../../model/size";
 import type { FileEntry } from "../../protocol/generated";
-import { ArrowLeft, ChevronRight, Download, FileText, Folder as FolderIcon, RefreshCw } from "../icons";
+import { ArrowLeft, ChevronRight, Download, FileText, Folder as FolderIcon, Plus, RefreshCw, X } from "../icons";
 import { ICON_LINK } from "../PlaceLink";
 import { cn, Spinner } from "../primitives";
 import { FileViewer } from "./FileViewer";
 
-type Props = {
-  folder: Folder;
-  /** The file shown; the tree when none. */
-  file: string | undefined;
-  onOpen: (path: string | undefined) => void;
-};
+// Forced colours suppress the ring, but keep the keyboard outline.
+const TAB_BUTTON = cn(ICON_LINK, "focus-visible:outline-hidden focus-visible:outline-offset-0");
 
-export function FilesTab({ folder, file, onOpen }: Props) {
+type Props = { folder: Folder; limitedTo?: string[]; ready?: () => boolean } & (
+  | { file: string | undefined; onOpen: (path?: string) => void; onTab?: (path: string) => void; onClose?: never }
+  | { file: string; onClose: () => void; onOpen?: never; onTab?: never }
+);
+
+export function FilesTab({ folder, file, onOpen, onTab, onClose, limitedTo, ready }: Props) {
+  const { t } = useLanguage();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [refreshed, setRefreshed] = useState(0);
   const preview = useRef<HTMLDivElement>(null);
@@ -34,7 +37,8 @@ export function FilesTab({ folder, file, onOpen }: Props) {
     else if (document.activeElement === document.body) heading.current?.focus();
   }, [file]);
   const refresh = () => {
-    folder.forget();
+    if (ready && !ready()) return;
+    if (onOpen) folder.forget();
     setRefreshed((count) => count + 1);
   };
   const toggle = (path: string) => {
@@ -45,8 +49,13 @@ export function FilesTab({ folder, file, onOpen }: Props) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-11 shrink-0 items-center gap-1 border-b px-2">
-        {file !== undefined && (
-          <button type="button" aria-label="Retour à la liste" className={ICON_LINK} onClick={() => onOpen(undefined)}>
+        {onClose && (
+          <button type="button" aria-label={t.closeFileTab(file)} title={t.closeFileTab(file)} className={TAB_BUTTON} onClick={onClose}>
+            <X />
+          </button>
+        )}
+        {file !== undefined && onOpen && (
+          <button type="button" aria-label={t.backToList} className={ICON_LINK} onClick={() => onOpen(undefined)}>
             <ArrowLeft />
           </button>
         )}
@@ -56,29 +65,33 @@ export function FilesTab({ folder, file, onOpen }: Props) {
           className="min-w-0 flex-1 truncate px-2 text-sm font-semibold"
           title={file ?? folder.root}
         >
-          {file === undefined ? "Dossier de travail" : nameOf(file)}
+          {file === undefined ? t.folder : onClose ? file : nameOf(file)}
         </h2>
         {file !== undefined && (
           <a
             href={fileUrl(folder.thread, file, true)}
             download={nameOf(file)}
-            aria-label="Télécharger"
+            aria-label={t.download}
             className={ICON_LINK}
           >
             <Download />
           </a>
         )}
-        <button type="button" aria-label="Actualiser" className={ICON_LINK} onClick={refresh}>
+        <button type="button" aria-label={t.refresh} className={ICON_LINK} onClick={refresh}>
           <RefreshCw />
         </button>
       </div>
       {/* Kept while a file shows, so that the list comes back as it was. */}
-      <div className={cn("min-h-0 flex-1 overflow-auto p-2", file !== undefined && "hidden")}>
-        <Branch folder={folder} path="" refreshed={refreshed} expanded={expanded} toggle={toggle} onOpen={onOpen} />
-      </div>
+      {onOpen && (
+        <div className={cn("min-h-0 flex-1 overflow-auto p-2", file !== undefined && "hidden")}>
+          {limitedTo && <p role="status" className="px-2 py-1 text-xs text-muted-foreground">{t.fileTabsFull}</p>}
+          <Branch folder={folder} path="" refreshed={refreshed} expanded={expanded} toggle={toggle}
+            onOpen={onOpen} onTab={onTab} limitedTo={limitedTo} />
+        </div>
+      )}
       {file !== undefined && (
         <div ref={preview} tabIndex={-1} role="group" aria-label={nameOf(file)} className="min-h-0 flex-1">
-          <FileViewer key={`${file}\n${refreshed}`} folder={folder} path={file} focusFrom={preview} />
+          <FileViewer key={`${file}\n${refreshed}`} folder={folder} path={file} focusFrom={preview} ready={ready} />
         </div>
       )}
     </div>
@@ -92,6 +105,8 @@ type BranchProps = {
   expanded: ReadonlySet<string>;
   toggle: (path: string) => void;
   onOpen: (path: string) => void;
+  onTab?: (path: string) => void;
+  limitedTo?: string[];
 };
 
 const WHEN = new Intl.DateTimeFormat("fr", { dateStyle: "short", timeStyle: "short" });
@@ -144,6 +159,7 @@ function Branch(props: BranchProps) {
 }
 
 function Row({ entry, ...props }: BranchProps & { entry: FileEntry }) {
+  const { t } = useLanguage();
   const path = props.path ? `${props.path}/${entry.name}` : entry.name;
   const name = <span className="min-w-0 flex-1 truncate">{entry.name}</span>;
   if (entry.kind === "folder") {
@@ -173,15 +189,30 @@ function Row({ entry, ...props }: BranchProps & { entry: FileEntry }) {
     );
   }
   return (
-    <button type="button" className={BUTTON_ROW} onClick={() => props.onOpen(path)}>
-      <FileText className="ml-6 size-4 shrink-0" />
-      {name}
-      <span className="shrink-0 text-xs text-muted-foreground">{formatSize(entry.size)}</span>
-      {entry.modified && (
-        <time className="shrink-0 text-xs text-muted-foreground max-sm:hidden" dateTime={entry.modified}>
-          {WHEN.format(new Date(entry.modified))}
-        </time>
+    <div className="flex items-center">
+      <button type="button" className={BUTTON_ROW} onClick={() => props.onOpen(path)}>
+        <FileText className="ml-6 size-4 shrink-0" />
+        {name}
+        <span className="shrink-0 text-xs text-muted-foreground">{formatSize(entry.size)}</span>
+        {entry.modified && (
+          <time className="shrink-0 text-xs text-muted-foreground max-sm:hidden" dateTime={entry.modified}>
+            {WHEN.format(new Date(entry.modified))}
+          </time>
+        )}
+      </button>
+      {props.onTab && (
+        <button
+          type="button"
+          className={cn(TAB_BUTTON, "text-muted-foreground disabled:opacity-40")}
+          disabled={props.limitedTo !== undefined && !props.limitedTo.includes(path)}
+          title={t.openFileTab}
+          aria-label={t.openFileTab}
+          aria-description={path}
+          onClick={() => props.onTab?.(path)}
+        >
+          <Plus />
+        </button>
       )}
-    </button>
+    </div>
   );
 }

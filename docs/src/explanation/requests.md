@@ -326,11 +326,14 @@ nowhere.
 
 ## The tray and the tab's title
 
-Above the message box, a tray says *N demande(s) en attente* while cards wait for an answer: each
-open card of the thread shown, by its title on one line (a tap scrolls to the card), then
-*Ailleurs :* with a link to each other thread that has open cards, and how many. Archived threads
-are left out. The tab's title is *(N) Fronde* while N cards wait in all, and *Fronde* otherwise,
-so a tab in the background shows that Fronde waits for you.
+The [tray](../how-to/use-threads.md#find-the-cards-waiting-for-you) uses the current node's
+connection, not the visible rows of the sidebar. It takes the open cards of the thread shown
+from its log and counts the other threads from the node's list. A folded sub-agent still counts.
+Archived threads do not. The tab title shows only the total, for example *(2) Fronde*.
+
+The node lists counts, not card IDs, for other threads. A link therefore opens that thread on
+the same node. Once the list and log have caught up, each title in the tray leads to one card.
+The tray checks the latest state again on activation. Answering stays on the card.
 
 The id alone proves nothing: an agent reuses ids from one turn to the next, and outside
 clients choose their names, so two of them can share one. A retry therefore joins a request only
@@ -383,6 +386,5 @@ These use the same requests and cards, and are **not built yet**:
   turn.
 - **Forms by URL**: an MCP server's sign-in page, sent as a URL elicitation, shown as a link on a
   card. Today such a form is cancelled.
-- **Notifications on the phone** (Web Push, step 3): a notification for each card, with *Autoriser*
-  and *Refuser* for a permission and the options of a question with one answer, to answer without
-  opening the page. Never for a secret: a secret needs the card's box.
+- **Notifications on the phone**: opt-in Web Push for closed tabs. Keep card details and
+  decisions in Fronde, not on the lock screen.

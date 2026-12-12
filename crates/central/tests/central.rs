@@ -79,19 +79,15 @@ fn location(response: &reqwest::Response) -> &str {
     response.headers()[LOCATION].to_str().unwrap()
 }
 
-/// The `name=value` of the sign-in cookie a response sets.
-fn sign_in_cookie(response: &reqwest::Response) -> String {
+/// The `name=value` of the requested cookie a response sets.
+fn set_cookie(response: &reqwest::Response, name: &str) -> Option<String> {
     response
         .headers()
         .get_all(SET_COOKIE)
         .iter()
-        .map(|value| value.to_str().unwrap())
-        .find(|value| value.starts_with("fronde_central="))
-        .expect("a sign-in cookie")
-        .split(';')
-        .next()
-        .unwrap()
-        .to_owned()
+        .filter_map(|value| value.to_str().unwrap().split(';').next())
+        .find(|pair| pair.split_once('=').is_some_and(|(key, _)| key == name))
+        .map(str::to_owned)
 }
 
 async fn sign_in(address: SocketAddr, name: &str, password: &str) -> String {
@@ -104,7 +100,7 @@ async fn sign_in(address: SocketAddr, name: &str, password: &str) -> String {
     .await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(location(&response), "/");
-    sign_in_cookie(&response)
+    set_cookie(&response, "fronde_central").unwrap()
 }
 
 async fn pair(address: SocketAddr, code: &str, node_id: &str) -> reqwest::Response {
@@ -291,7 +287,7 @@ async fn a_person_changes_their_password() {
     )
     .await;
     assert_eq!(changed.status(), StatusCode::OK);
-    let new_cookie = sign_in_cookie(&changed);
+    let new_cookie = set_cookie(&changed, "fronde_central").unwrap();
     assert!(
         changed
             .text()
@@ -425,8 +421,15 @@ async fn an_offline_node_is_refused_at_once() {
         .await
         .unwrap();
     let other_cookie = sign_in(central.address, "papa", &password).await;
+    // A previous person's selection is not a request for this person's only node.
+    let other_node = new_pair_request(&central, "papa").await;
+    nodes::pair(&central.db, &other_node)
+        .await
+        .unwrap()
+        .unwrap();
     let other_cookie = format!("{other_cookie}; fronde_node={node_id}");
     let other = get(central.address, "/t/2", Some(&other_cookie)).await;
+    assert_eq!(other.status(), StatusCode::SEE_OTHER);
     assert_eq!(location(&other), "/central/");
 
     let response = get(central.address, "/t/2", Some(&cookie)).await;
@@ -450,6 +453,63 @@ async fn new_pair_request(central: &Running, owner: &str) -> PairRequest {
         name: "laptop".into(),
         platform: "linux".into(),
     }
+}
+
+#[tokio::test]
+async fn a_removed_selection_requires_an_explicit_choice_before_relay() {
+    let central = start().await;
+    let address = central.address;
+    let password = people::add(&central.db, "maman").await.unwrap();
+    let cookie = sign_in(address, "maman", &password).await;
+    let first = new_pair_request(&central, "maman").await;
+    nodes::pair(&central.db, &first).await.unwrap().unwrap();
+    let other = new_pair_request(&central, "maman").await;
+    nodes::pair(&central.db, &other).await.unwrap().unwrap();
+
+    let form = format!("node={}", first.node_id);
+    let opened = post(address, "/central/open", &form, Some(&cookie)).await;
+    let stale = format!("{cookie}; {}", set_cookie(&opened, "fronde_node").unwrap());
+    let removed = post(address, "/central/remove", &form, Some(&stale)).await;
+    assert_eq!(location(&removed), "/central/");
+    assert!(set_cookie(&removed, "fronde_node").is_none());
+
+    // An open tab may still send an attachment or try to reconnect. The other node
+    // is offline: even reaching its connection check would give 503, not the picker.
+    let upload = post(
+        address,
+        "/ws/attachments?name=note.txt",
+        "note",
+        Some(&stale),
+    )
+    .await;
+    assert_eq!(upload.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&upload), "/central/");
+    assert!(set_cookie(&upload, "fronde_node").is_none());
+
+    let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
+    request.headers_mut().insert(COOKIE, stale.parse().unwrap());
+    request
+        .headers_mut()
+        .insert(ORIGIN, format!("http://{address}").parse().unwrap());
+    let result = timeout(WAIT, tokio_tungstenite::connect_async(request))
+        .await
+        .unwrap();
+    let Err(tungstenite::Error::Http(response)) = result else {
+        panic!("expected a redirect to the picker");
+    };
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[LOCATION], "/central/");
+
+    let picker = get(address, "/central/", Some(&stale)).await;
+    assert_eq!(picker.status(), StatusCode::OK);
+    assert!(set_cookie(&picker, "fronde_node").is_none());
+    assert!(!picker.text().await.unwrap().contains("affichée ici"));
+    let form = format!("node={}", other.node_id);
+    let opened = post(address, "/central/open", &form, Some(&stale)).await;
+    assert_eq!(location(&opened), "/");
+    let selected = format!("{cookie}; {}", set_cookie(&opened, "fronde_node").unwrap());
+    let page = get(address, "/", Some(&selected)).await;
+    assert_eq!(page.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test]

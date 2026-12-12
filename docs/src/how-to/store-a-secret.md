@@ -216,9 +216,11 @@ fronde secret rotate-key --config fronde.toml
 
 It makes a new key, seals every stored secret again with it, puts it where the old one was (the
 key file, or the keychain entry), and prints how many secrets it sealed again. It never prints a
-key. Back up the new key as you did the first one: the old one opens nothing now. A key kept in
-a systemd credential is not rotated in place, since Fronde never writes one: move it to a file,
-rotate it there, then make the credential again from the new file.
+key. Back up the new key as you did the first one. The old one no longer opens the current
+database, but you still need it for
+[backups](../reference/data-directory.md#back-up-and-restore-fronde) from before the rotation.
+A key kept in a systemd credential is not rotated in place, since Fronde never writes one:
+move it to a file, rotate it there, then make the credential again from the new file.
 
 The command refuses to run while Fronde runs on the same data directory, and names the process
 (`process 4242 (fronde serve)`): stop the service (`systemctl --user stop fronde`) first. If the

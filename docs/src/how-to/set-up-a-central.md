@@ -219,9 +219,14 @@ docker compose -f deploy/node/compose.yaml up --detach --wait
 With `node_domain`, a person opens each node from *Mes machines* with *Ouvrir*, and each tab keeps
 its node. The rest of this section is for a central without it.
 
-A person with one node always gets that node. A person with several nodes chooses one on
-*Mes machines* (`/central/`) with *Ouvrir*. The browser keeps the choice in a cookie. Reload an
-open chat tab to show the newly selected node. Use *Se déconnecter* on *Mes machines* to sign out.
+To choose a node, go to *Mes machines* (`/central/`) and click *Ouvrir*. The browser remembers
+the choice in a cookie. Reload an open chat tab to show the newly selected node. Use
+*Se déconnecter* on *Mes machines* to sign out.
+
+If you have one node and the browser has no saved choice, the central opens that node
+automatically. If the browser remembers a node you removed or one from a previous account,
+the central takes you back to *Mes machines* instead. Click *Ouvrir* even if only one node
+remains. The central does not forward the earlier request to that node.
 
 When the chosen node is not connected, the central answers at once with the page
 *... est hors ligne*. It keeps no message for later.

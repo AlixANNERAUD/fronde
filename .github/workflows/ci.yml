@@ -146,6 +146,9 @@ jobs:
           test -s interface/dist/index.html
           test -s python/python.wasm
           cargo build --locked --release --bins -p fronde -p fronde-central
+      - name: Restore a stopped node and central in temporary directories
+        if: runner.os == 'Linux'
+        run: python .github/scripts/test_recovery.py
       - name: Bundle the desktop application
         working-directory: crates/desktop
         env:

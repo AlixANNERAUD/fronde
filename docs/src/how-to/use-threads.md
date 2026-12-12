@@ -82,12 +82,17 @@ come back to it.
 
 ## Find the cards waiting for you
 
-While cards wait for an answer, the tab's title starts with their number, *(2) Fronde*, and a
-tray above the message box says *2 demandes en attente*. It lists the open cards of the thread
-you are in by their title: tap one to scroll to it. Below, *Ailleurs :* links to the other threads
-that wait, with how many cards each. A card stays open after Fronde restarts, or after the agent's
-tool call gave up waiting; your answer then reaches that thread's agent as a message from you
-(see [Late answers](../explanation/requests.md#late-answers)).
+While the tab is connected, its title counts open cards on this node, for example *(2) Fronde*.
+Find **Pending requests** above the message box. Under **Elsewhere**, choose the thread that
+needs you, even if it is a sub-agent hidden in the list. This works for
+[scheduled tasks](../explanation/scheduling.md) too.
+
+Choose a title to focus its card. If there are several, the oldest is first. Read the card before
+you answer: choosing a title never approves a request. If the connection drops, the tray returns
+after the thread and its list are up to date. A closed browser tab receives no push alerts.
+
+Some cards stay open after a restart or after a tool call stops waiting. See
+[Late answers](../explanation/requests.md#late-answers).
 
 ## Put a conversation aside
 

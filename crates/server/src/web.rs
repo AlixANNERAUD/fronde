@@ -10,6 +10,7 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Json, Router};
 use fronde_agent::threads::Threads;
+pub use fronde_link::relay::same_origin;
 use fronde_requests::Requests;
 use hmac::{Hmac, KeyInit, Mac};
 use secrecy::zeroize::{Zeroize, Zeroizing};
@@ -408,21 +409,6 @@ pub(crate) fn for_loopback_host(headers: &HeaderMap) -> bool {
             host.eq_ignore_ascii_case("localhost")
                 || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
         })
-}
-
-/// True when `Origin` names the host the request was sent to, over https when `https` (Fronde
-/// served behind https, `secure_cookie`: an http page of that host is another origin). Browsers
-/// send `Origin` with every WebSocket handshake and every form they post, so a request without
-/// one is not from a page of Fronde's.
-pub fn same_origin(headers: &HeaderMap, https: bool) -> bool {
-    let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
-    let origin = header(header::ORIGIN).and_then(|o| o.split_once("://"));
-    match (origin, header(header::HOST)) {
-        (Some((scheme, origin)), Some(host)) => {
-            origin.eq_ignore_ascii_case(host) && (!https || scheme.eq_ignore_ascii_case("https"))
-        }
-        _ => false,
-    }
 }
 
 #[derive(Deserialize)]

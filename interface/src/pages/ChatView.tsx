@@ -26,10 +26,11 @@ import type { Chat, Row } from "../model/chat";
 import { DraftFiles } from "../model/files";
 import { DraftQuotes } from "../model/quote";
 import { Folder } from "../model/folder";
+import { nameOf } from "../model/paths";
 import { agentLabel, chosen, type Choice } from "../model/choice";
 import { markRead } from "../model/organize";
 import { blocks } from "../model/steps";
-import { trayCount, trayHeading, type Tray } from "../model/tray";
+import { trayCount, type Elsewhere, type Tray } from "../model/tray";
 import type { Overview } from "../model/threads";
 import type { Usage } from "../model/usage";
 import { focusSoon, type Send } from "../page";
@@ -44,6 +45,11 @@ import type { Session, Status } from "../session";
 import { discardUpload, upload } from "../upload";
 
 const HOME = { view: "thread", id: MAIN_THREAD } as const;
+const fileId = (path: string) => "file:" + encodeURIComponent(path);
+const isFileTab = (tab?: string) => tab?.startsWith("file:");
+const PULLS = "Pull requests";
+// Each tab may retain a 10 MiB document and its editor state.
+const MAX_FILE_TABS = 3;
 
 /** What the page keeps of each chat while it shows another; `undefined` is a new thread's. */
 export type Kept = {
@@ -68,6 +74,7 @@ type Props = {
   status: Status;
   send: Send;
   getOverview: () => Overview | undefined;
+  fileStream: Session["fileStream"];
   acceptsReview: (thread: ThreadId, logId: string) => boolean;
   draftModel: Required<Choice> | undefined;
   pickModel: (model?: Required<Choice>) => void;
@@ -168,9 +175,38 @@ export function ChatView(props: Props) {
   const [folder] = useState(() => (id === undefined ? undefined : new Folder(id)));
   const [panel, setPanel] = useState(kept.panel);
   const [file, setFile] = useState(() => (id === undefined ? undefined : kept.shown.get(id)));
+  const [extra, setExtra] = useState<{ stream: number; paths: string[] }>();
+  const { fileStream } = props;
+  const stream = developer && id !== undefined ? fileStream(id) : undefined;
+  const currentFileStream = useCallback(() => stream !== undefined && id !== undefined &&
+    fileStream(id) === stream, [fileStream, id, stream]);
+  const paths = extra?.paths ?? [];
+  const full = paths.length >= MAX_FILE_TABS;
+  // Unlike the built-in tabs, file tabs must never be restored by a different session.
+  if (extra && extra.stream !== stream) {
+    setExtra(undefined);
+    if (isFileTab(panel)) setPanel(undefined);
+  }
   const openPanel = (tab: string | undefined) => {
-    kept.panel = tab;
+    kept.panel = isFileTab(tab) ? undefined : tab;
+    if (tab === undefined) setExtra(undefined);
     setPanel(tab);
+  };
+  const openTab = stream === undefined || !open ? undefined : (path: string) => {
+    if (!currentFileStream()) return;
+    if (!paths.includes(path)) {
+      if (full) return;
+      setExtra({ stream, paths: [...paths, path] });
+    }
+    openPanel(fileId(path));
+  };
+  const closeTab = (path: string) => {
+    if (!extra || !currentFileStream()) return;
+    const remaining = paths.filter(other => other !== path);
+    setExtra({ stream: extra.stream, paths: remaining });
+    if (panel !== fileId(path)) return;
+    const next = remaining[paths.indexOf(path)] ?? remaining.at(-1);
+    openPanel(next === undefined ? "files" : fileId(next));
   };
   const showFile = (path: string | undefined) => {
     if (id === undefined) return;
@@ -359,9 +395,10 @@ export function ChatView(props: Props) {
                 <li
                   key={block.row.key}
                   id={block.row.item.kind === "request" ? `request-${block.row.item.id}` : undefined}
+                  tabIndex={block.row.item.kind === "request" && block.row.item.outcome === null ? -1 : undefined}
                   // A quote of this row keeps its event number.
                   data-seq={block.row.seq}
-                  className="relative scroll-mt-4"
+                  className="group/request relative scroll-mt-4 focus:outline-none"
                 >
                   {draw(block.row)}
                 </li>
@@ -491,13 +528,36 @@ export function ChatView(props: Props) {
           tabs={[
             {
               id: "files",
-              label: "Fichiers",
-              content: <FilesTab folder={folder} file={file} onOpen={showFile} />,
+              label: t.files,
+              retain: developer && (panel === "files" || isFileTab(panel)),
+              content: (
+                <FilesTab
+                  folder={folder}
+                  file={file}
+                  onOpen={showFile}
+                  onTab={openTab}
+                  limitedTo={full ? paths : undefined}
+                />
+              ),
             },
+            ...paths.map((path) => {
+              const close = () => closeTab(path);
+              const name = nameOf(path);
+              const duplicate = paths.some(other => other !== path && nameOf(other) === name);
+              const label = [t.files, t.changes, PULLS].includes(name) ? "./" + path : duplicate ? path : name;
+              return {
+                id: fileId(path),
+                label,
+                title: path,
+                retain: true,
+                onClose: close,
+                content: <FilesTab folder={folder} file={path} onClose={close} ready={currentFileStream} />,
+              };
+            }),
             // Keep the selected tab during a switch. Falling back to Files would load the folder.
             ...(developer && (logId || panel === "changes") ? [{
               id: "changes",
-              label: "Modifications",
+              label: t.changes,
               content: open && logId && reviewReady() ? (
                 <ChangesTab
                   key={generation}
@@ -516,7 +576,7 @@ export function ChatView(props: Props) {
                 <ChangesTab key={generation} waiting={open && !logId ? t.reviewUnavailable : t.reviewPending} />
               ),
             }] : []),
-            ...(developer ? [{ id: "pulls", label: "Pull requests", content: <PullRequestsTab thread={folder.thread} /> }] : []),
+            ...(developer ? [{ id: "pulls", label: PULLS, content: <PullRequestsTab thread={folder.thread} /> }] : []),
           ]}
           active={panel}
           onSelect={openPanel}
@@ -532,22 +592,39 @@ export function ChatView(props: Props) {
  * the other threads that wait for an answer.
  */
 function RequestTray({ tray }: { tray: Tray }) {
+  const { t } = useLanguage();
+  // Stop both the browser and PlaceLink before they follow a stale destination.
+  function guard(thread: Elsewhere) {
+    const check = (event: React.MouseEvent<HTMLAnchorElement>) => {
+      if (tray.stillWaiting(thread)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    return { onClickCapture: check, onAuxClickCapture: check };
+  }
   return (
-    <nav aria-label="Demandes en attente" className="mx-auto mb-2 flex max-w-3xl flex-col gap-1">
+    <nav aria-label={t.pendingRequests} className="mx-auto mb-2 flex max-h-[25dvh] max-w-3xl flex-col gap-1 overflow-y-auto p-1">
       <p role="status" className="text-xs font-medium text-muted-foreground">
-        {trayHeading(tray)}
+        {t.pendingCount(trayCount(tray))}
       </p>
       {tray.here.length > 0 && (
         <ul className="flex flex-wrap gap-1">
-          {tray.here.map((card) => (
+          {tray.here.map((card, index) => (
             <li key={card.id} className="max-w-full min-w-0">
               <Button
                 variant="outline"
                 size="small"
                 className="max-w-full"
-                onClick={() => document.getElementById(`request-${card.id}`)?.scrollIntoView()}
+                aria-controls={`request-${card.id}`}
+                onClick={() => {
+                  if (!tray.stillWaiting(card)) return;
+                  const target = document.getElementById(`request-${card.id}`);
+                  target?.focus({ preventScroll: true });
+                  target?.scrollIntoView();
+                }}
               >
-                <span className="min-w-0 truncate">{card.title}</span>
+                {tray.here.length > 1 && <span className="text-muted-foreground tabular-nums">{index + 1}.</span>}{" "}
+                <span className="min-w-0 truncate">{card.title || t.request}</span>
               </Button>
             </li>
           ))}
@@ -555,16 +632,16 @@ function RequestTray({ tray }: { tray: Tray }) {
       )}
       {tray.elsewhere.length > 0 && (
         <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-          <span className="shrink-0">Ailleurs :</span>
+          <span className="shrink-0">{t.elsewhere}</span>
           {tray.elsewhere.map((thread) => (
             <PlaceLink
               key={thread.thread}
+              {...guard(thread)}
               place={{ view: "thread", id: thread.thread }}
               className="inline-flex min-h-11 max-w-full items-center rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-8"
             >
-              <span className="truncate">
-                {thread.title} ({thread.count})
-              </span>
+              <span className="truncate">{thread.title}</span>{" "}
+              <span className="ms-1 shrink-0 tabular-nums">({thread.count})</span>
             </PlaceLink>
           ))}
         </p>

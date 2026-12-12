@@ -9,7 +9,7 @@ import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/sea
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
-import { useEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 
 // The search panel's own words.
 const FRENCH = EditorState.phrases.of({
@@ -29,12 +29,25 @@ type Props = { text: string; name: string; readOnly?: boolean; focusFrom: RefObj
 
 export default function CodeViewer({ text, name, readOnly = true, focusFrom }: Props) {
   const host = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  // An inactive tab suspends effects. Rebuild its editor from the same document, search and place.
+  const saved = useRef<{
+    text: string;
+    name: string;
+    readOnly: boolean;
+    language: Compartment;
+    state: EditorState;
+    scroll?: ReturnType<EditorView["scrollSnapshot"]>;
+  }>(undefined);
+  useLayoutEffect(() => {
     if (!host.current) return;
-    const language = new Compartment();
+    const previous = saved.current;
+    saved.current = undefined;
+    const same = previous?.text === text && previous.name === name && previous.readOnly === readOnly ? previous : undefined;
+    const language = same?.language ?? new Compartment();
     const view = new EditorView({
       parent: host.current,
-      state: EditorState.create({
+      scrollTo: same?.scroll,
+      state: same?.state ?? EditorState.create({
         doc: text,
         extensions: [
           lineNumbers(),
@@ -72,6 +85,13 @@ export default function CodeViewer({ text, name, readOnly = true, focusFrom }: P
     if (focusFrom.current === document.activeElement) view.focus();
     return () => {
       shown = false;
+      const { scrollTop, scrollLeft } = view.scrollDOM;
+      saved.current = {
+        text, name, readOnly,
+        state: view.state,
+        scroll: scrollTop || scrollLeft ? view.scrollSnapshot() : undefined,
+        language,
+      };
       view.destroy();
     };
   }, [text, name, readOnly, focusFrom]);

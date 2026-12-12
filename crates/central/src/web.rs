@@ -14,7 +14,7 @@ use axum::{Form, Router};
 use fronde_entity::central::people::Model as Person;
 use fronde_link::pairing::Attempts;
 use fronde_link::registry::Registry;
-pub(crate) use fronde_link::relay::cookies;
+pub(crate) use fronde_link::relay::{cookies, same_origin};
 use fronde_protocol::node::{CONNECT_PATH, PAIR_PATH, PairRequest};
 use hmac::{Hmac, KeyInit, Mac};
 use percent_encoding::percent_decode_str;
@@ -181,20 +181,6 @@ pub(crate) fn cookie_value(person: &Person) -> String {
         person.name,
         crate::hex(&mac.finalize().into_bytes())
     )
-}
-
-/// True when `Origin` names the host the request was sent to, over https when `https`.
-/// Browsers send `Origin` with every form they post, so a form without one is not from a page
-/// of the central.
-pub(crate) fn same_origin(headers: &HeaderMap, https: bool) -> bool {
-    let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
-    let origin = header(header::ORIGIN).and_then(|o| o.split_once("://"));
-    match (origin, header(header::HOST)) {
-        (Some((scheme, origin)), Some(host)) => {
-            origin.eq_ignore_ascii_case(host) && (!https || scheme.eq_ignore_ascii_case("https"))
-        }
-        _ => false,
-    }
 }
 
 /// The central's routes. Without `node_domain`, every path that is not the central's goes to the
