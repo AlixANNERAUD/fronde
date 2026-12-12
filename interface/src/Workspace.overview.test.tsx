@@ -108,8 +108,8 @@ describe("the developer conversation overview", () => {
     await userEvent.click(changes);
     expect(await screen.findByText(/Aucun projet Git/)).toBeTruthy();
     expect(fetch).toHaveBeenCalledExactlyOnceWith("/ws/files/2/changes?log_id=" + log, expect.anything());
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Modifications", selected: true }));
-    await userEvent.click(screen.getByRole("button", { name: "Fermer le panneau" }));
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Changes", selected: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Close panel" }));
     expect(document.activeElement).toBe(actions());
   });
 

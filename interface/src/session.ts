@@ -95,6 +95,9 @@ export class Session {
   readonly acceptsReview = (thread: ThreadId, logId: string): boolean =>
     this.socket?.readyState === WebSocket.OPEN && this.threads.live(thread, logId) && !this.sendingModel(thread);
 
+  readonly fileStream = (thread: ThreadId): number | undefined =>
+    this.socket?.readyState === WebSocket.OPEN ? this.threads.fileStream(thread) : undefined;
+
   /** Shows thread `id`, asking only for what its chat does not have yet. */
   show(id: ThreadId): void {
     if (this.threads.current === id) return;
