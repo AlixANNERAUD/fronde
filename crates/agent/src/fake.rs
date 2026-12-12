@@ -74,6 +74,12 @@ pub struct FakeScript {
     /// Offer a model option ([`FAKE_MODELS`]) in the config options of `session/new` and
     /// `session/resume`, as the Claude adapter does, starting on the first model.
     pub models: bool,
+    /// Acknowledge a model request but return the first model as still current.
+    pub ignore_model: bool,
+    /// The model saved by a fake adapter across connections, for a single session.
+    pub saved_model: Option<Arc<Mutex<String>>>,
+    /// Apply this model but hold back the response; the caller must cancel or time out.
+    pub interrupt_model: Option<&'static str>,
     /// Number new sessions `fake-session-<n>` from this counter, shared by every agent playing
     /// the script, instead of always giving [`FAKE_SESSION_ID`].
     pub counted_sessions: Option<Arc<AtomicU64>>,
@@ -101,6 +107,9 @@ impl Default for FakeScript {
             leave_elicitation_pending: false,
             withdraw_elicitation: None,
             models: false,
+            ignore_model: false,
+            saved_model: None,
+            interrupt_model: None,
             counted_sessions: None,
         }
     }
@@ -141,6 +150,8 @@ pub struct FakeRecord {
     pub config_sets: Vec<(String, String)>,
     /// The text of each prompt, its text blocks joined.
     pub prompts: Vec<String>,
+    /// The model each prompt ran on, when the fake keeps a saved model.
+    pub prompt_models: Vec<String>,
     /// Every block of each prompt.
     pub blocks: Vec<Vec<ContentBlock>>,
     pub permission_outcomes: Vec<RequestPermissionOutcome>,
@@ -172,7 +183,7 @@ impl FakeHandle {
     }
 }
 
-fn lock(record: &Mutex<FakeRecord>) -> std::sync::MutexGuard<'_, FakeRecord> {
+fn lock<T>(record: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     record
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -271,10 +282,10 @@ fn scripted(script: FakeScript, record: Arc<Mutex<FakeRecord>>) -> impl ConnectT
                     if script.refuse_resume {
                         responder.respond_with_error(Error::invalid_params())
                     } else {
-                        // A resumed session starts again on the first model.
+                        let saved = script.saved_model.as_ref().map(|model| lock(model).clone());
                         responder.respond(
                             ResumeSessionResponse::new()
-                                .config_options(config_options(&script, None)),
+                                .config_options(config_options(&script, saved.as_deref())),
                         )
                     }
                 }
@@ -291,16 +302,26 @@ fn scripted(script: FakeScript, record: Arc<Mutex<FakeRecord>>) -> impl ConnectT
                         .as_value_id()
                         .map(|value| value.0.to_string())
                         .unwrap_or_default();
-                    lock(&record)
-                        .config_sets
-                        .push((request.config_id.0.to_string(), value.clone()));
                     if !script.models
                         || &*request.config_id.0 != FAKE_MODEL_OPTION
                         || !FAKE_MODELS.contains(&value.as_str())
                     {
                         return responder.respond_with_error(Error::invalid_params());
                     }
-                    let options = config_options(&script, Some(&value)).unwrap_or_default();
+                    if !script.ignore_model
+                        && let Some(model) = &script.saved_model
+                    {
+                        *lock(model) = value.clone();
+                    }
+                    lock(&record)
+                        .config_sets
+                        .push((request.config_id.0.to_string(), value.clone()));
+                    if script.interrupt_model == Some(value.as_str()) {
+                        std::future::pending::<()>().await;
+                    }
+                    let options =
+                        config_options(&script, (!script.ignore_model).then_some(value.as_str()))
+                            .unwrap_or_default();
                     responder.respond(SetSessionConfigOptionResponse::new(options))
                 }
             },
@@ -350,6 +371,9 @@ fn scripted(script: FakeScript, record: Arc<Mutex<FakeRecord>>) -> impl ConnectT
                         })
                         .collect();
                     lock(&record).prompts.push(text);
+                    if let Some(model) = &script.saved_model {
+                        lock(&record).prompt_models.push(lock(model).clone());
+                    }
                     lock(&record).blocks.push(request.prompt.clone());
                     // Waiting for the permission answer inside the handler would block the
                     // dispatch loop that delivers it.

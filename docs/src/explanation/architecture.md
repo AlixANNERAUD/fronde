@@ -101,8 +101,14 @@ offers (the Claude adapter's option `model`). After each open or resume, Fronde 
 the default. A model the agent does not list fails the start, and the log says which it lists;
 an agent with no model option refuses any model. The models an agent listed are kept in the
 key-value table (`provider/<id>`, `models`) for choosing one before an agent runs: a sub-agent's
-model is chosen among them by `threads_start` (see [Threads and sub-agents](threads.md)). Nothing
-sets a thread's model from the chat yet.
+model is chosen among them by `threads_start` (see [Threads and sub-agents](threads.md)). An
+[owner message](../how-to/use-threads.md#choose-the-provider-and-the-model) can also request
+a model. The node checks the choice against that provider's catalog and admits it with the
+turn, not as a separate mutation. Before sending the prompt on a live or resumed session,
+it checks that ACP reports the selected model as current. Only then does it save the choice
+for later turns. Before switching from the agent's default, it records the current model
+so a lost reply or a node restart after the change can safely restore it. A failed or
+uncertain switch discards the agent connection, not the thread or the session history.
 
 Each turn streams back as events: text, tool calls, permission requests, the end of the turn.
 Fronde numbers them and saves each one in the database, committed to disk, before it broadcasts

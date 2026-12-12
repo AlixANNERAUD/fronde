@@ -90,8 +90,11 @@ export function indicator(row: ListRow, open: boolean): Indicator | undefined {
   }
 }
 
-/** A thread message the server refused, for the page to say why. */
-export type ThreadRefusal = { thread?: ThreadId; clientId?: string; reason: string };
+/** Keep server text verbatim. The page translates a local warning in its current language. */
+export type ThreadRefusal = { thread?: ThreadId; clientId?: string } & (
+  | { reason: string; local?: never }
+  | { reason?: never; local: "sendUnconfirmed" }
+);
 
 /** Only the reply for our attempt confirms the save. Streaming its log is a separate step. */
 type Created = {
@@ -273,9 +276,17 @@ export class Threads {
       stream.chat.lastSeq >= stream.through && (expectedLog === undefined || stream.chat.logId === expectedLog);
   }
 
-  canSend(message: Extract<ClientMsg, { type: "send" | "cancel" }>): boolean {
+  /** A receipt can arrive before the committed entry; it makes this stream wait for it. */
+  expectEntry(id: ThreadId, logId: string, seq: number): void {
+    const stream = this.streamed;
+    if (stream?.chat.thread === id && stream.chat.logId === logId) {
+      stream.through = Math.max(stream.through, seq);
+    }
+  }
+
+  canSend(message: Extract<ClientMsg, { type: "send" | "send_on_model" | "cancel" }>): boolean {
     if (!this.live(message.thread ?? MAIN_THREAD)) return false;
-    return this.chat().running ? message.type === "cancel" : message.type === "send";
+    return this.chat().running === (message.type === "cancel");
   }
 
   /** Only a message that went out is eligible for a retry on reconnect. */

@@ -10,7 +10,7 @@ import { FilesTab } from "../components/files/FilesTab";
 import { PullRequestsTab } from "../components/PullRequestsTab";
 import { ArrowLeft, Folder as FolderIcon, Gear, KeyRound, LogOut, Menu, Plus } from "../components/icons";
 import { Composer } from "../components/Composer";
-import { ModelPicker } from "../components/ModelPicker";
+import { ModelPicker, ThreadModelPicker } from "../components/ModelPicker";
 import { QuoteButton } from "../components/Quotes";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Button, cn, Spinner } from "../components/primitives";
@@ -38,7 +38,7 @@ import {
   type ThreadId,
   type ThreadSummary,
 } from "../protocol/generated";
-import type { Status } from "../session";
+import type { Session, Status } from "../session";
 import { discardUpload, upload } from "../upload";
 
 const HOME = { view: "thread", id: MAIN_THREAD } as const;
@@ -66,6 +66,10 @@ type Props = {
   status: Status;
   send: Send;
   acceptsReview: (thread: ThreadId, logId: string) => boolean;
+  draftModel: Required<Choice> | undefined;
+  pickModel: (model?: Required<Choice>) => void;
+  sendOnModel: Session["sendOnModel"];
+  sendingModel: boolean;
   /** Starts a thread with its first message. */
   create: (text: string, choice: Choice, files: Attachment[], acknowledged?: () => void) => boolean;
   /** The most bytes one attached file may have, once the server said it. */
@@ -95,7 +99,7 @@ export function ChatView(props: Props) {
   const { id, chat, status, send, summary, kept, tray, acceptsReview } = props;
   const [renaming, setRenaming] = useState(false);
   const [excerpt, setExcerpt] = useState<string>();
-  const [choice, setChoice] = useState<Choice>(kept.choice ?? {});
+  const [choice, setChoice] = useState(kept.choice);
   const pick = (next: Choice) => {
     kept.choice = next;
     setChoice(next);
@@ -111,15 +115,15 @@ export function ChatView(props: Props) {
     kept.quotes.set(id, quotes);
   }
   useSyncExternalStore(quotes.subscribe, quotes.snapshot);
-  const logId = chat.logId;
-  const reviewReady = id !== undefined && logId !== undefined && acceptsReview(id, logId);
+  const { logId, generation } = chat;
+  const reviewReady = () => id !== undefined && logId !== undefined &&
+    generation === chat.generation && acceptsReview(id, logId);
   useLayoutEffect(() => {
-    if (logId !== undefined) quotes.keepReview(logId);
-  }, [quotes, logId]);
+    if (logId !== undefined) quotes.keepGeneration(generation);
+  }, [quotes, logId, generation]);
   // Check again when sending, in case the socket changed before React redrew the composer.
-  const canSendDraft = () => quotes.items.every(({ reviewLogId }) =>
-    reviewLogId === undefined || (id !== undefined && acceptsReview(id, reviewLogId)),
-  );
+  const canSendDraft = () => quotes.items.length === 0 ||
+    (reviewReady() && quotes.items.every((quote) => quote.generation === generation));
   const { t } = useLanguage();
   const open = status === "open";
   const fresh = id === undefined;
@@ -127,6 +131,26 @@ export function ChatView(props: Props) {
   const pending = fresh ? props.creatingText : undefined;
   const simple = props.simple === true;
   const developer = props.simple === false;
+  const provider = developer && !archived && summary?.can_choose_model
+    ? props.providers.find((item) => item.id === summary.provider && item.models.length > 0)
+    : undefined;
+  const destination = chosen(props.providers, choice ?? {});
+  const unavailable = fresh
+    ? choice !== undefined && (choice.provider !== destination.provider || choice.model !== destination.model)
+    : props.draftModel !== undefined && (
+        props.draftModel.provider !== provider?.id ||
+        !provider.models.some((item) => item.id === props.draftModel?.model)
+      );
+  const controls = fresh && props.providers.length > 0 ? (
+    <ModelPicker providers={props.providers} choice={choice ?? {}} disabled={false} onChange={pick} />
+  ) : provider ? (
+    <ThreadModelPicker
+      provider={provider}
+      current={summary?.model}
+      draft={unavailable ? undefined : props.draftModel?.model}
+      onChange={(model) => props.pickModel(model ? { provider: provider.id, model } : undefined)}
+    />
+  ) : null;
   // A thread the simple mode opens for its cards only.
   const aside = simple && id !== MAIN_THREAD;
   const technical = ["tool", "thought", "child_ended"];
@@ -171,6 +195,15 @@ export function ChatView(props: Props) {
     settled.current = chat.rows.length;
     folder?.forget();
   }, [chat.running, chat.rows.length, folder]);
+  // The pending receipt briefly replaces the editor. Restore keyboard focus only if the
+  // owner stayed here and has not moved to another control.
+  const sending = useRef(false);
+  useLayoutEffect(() => {
+    if (sending.current && !props.sendingModel && document.activeElement === document.body) {
+      document.getElementById("message")?.focus({ preventScroll: true });
+    }
+    sending.current = props.sendingModel;
+  }, [props.sendingModel]);
   const view = useRef<HTMLDivElement>(null);
   // Showing a thread takes its unread mark back; a mark set while it shows stays.
   const looked = useRef(false);
@@ -223,7 +256,9 @@ export function ChatView(props: Props) {
               <>
                 <div className="min-w-0 max-md:max-w-[calc(100%-6rem)]">
                   <h1 className="truncate font-semibold">{summary.title}</h1>
-                  <p className="truncate text-xs text-muted-foreground">{agentLabel(props.providers, summary)}</p>
+                  {!provider && (
+                    <p className="truncate text-xs text-muted-foreground">{agentLabel(props.providers, summary)}</p>
+                  )}
                 </div>
                 <ThreadMenu
                   prefix={`th-${summary.id}`}
@@ -357,51 +392,71 @@ export function ChatView(props: Props) {
                 focusSoon("message");
               }}
             />
-          ) : (
+          ) : props.sendingModel ? (
+            <p role="status" className="mx-auto flex max-w-3xl items-center gap-2 py-2 text-sm text-muted-foreground">
+              <Spinner className="size-3" />
+              {t.sendingMessage}
+            </p>
+          ) : pending === undefined && (
             <>
-              {fresh && props.providers.length > 0 && (
-                <ModelPicker providers={props.providers} choice={choice} disabled={pending !== undefined} onChange={pick} />
+              <QuoteButton
+                key={generation}
+                onQuote={(passage) => {
+                  if (generation === chat.generation) quotes.add(passage, generation);
+                }}
+                onAside={
+                  developer && !fresh && props.providers.length > 0 && props.creatingText === undefined
+                    ? setExcerpt
+                    : undefined
+                }
+              />
+              {unavailable && (
+                <p role="alert" className="mx-auto mb-1 max-w-3xl text-sm">
+                  {t.choiceUnavailable}{" "}
+                  <Button size="small" variant="outline" onClick={() => fresh ? pick(destination) : props.pickModel()}>
+                    {!fresh ? t.keepCurrentModel : destination.provider ? t.confirmChoice : t.resetChoice}
+                  </Button>
+                </p>
               )}
-              {pending === undefined && (
-                <>
-                  <QuoteButton
-                    onQuote={(passage) => quotes.add(passage)}
-                    onAside={
-                      developer && !fresh && props.providers.length > 0 && props.creatingText === undefined
-                        ? setExcerpt
-                        : undefined
-                    }
-                  />
-                  <Composer
-                    quotes={quotes}
-                    running={chat.running}
-                    status={status === "open" && !canSendDraft() ? "reconnecting" : status}
-                    keepUntilConfirmed={fresh}
-                    placeholder={fresh ? "Écris le premier message…" : "Écris à Fronde…"}
-                    draft={kept.drafts.get(id) ?? ""}
-                    onDraft={(text) => kept.drafts.set(id, text)}
-                    files={files}
-                    fileLimit={props.fileLimit}
-                    onSubmit={(text, attached) => {
-                      if (!canSendDraft()) return false;
-                      return fresh
-                        ? props.create(text, chosen(props.providers, choice), attached, () => {
-                            kept.drafts.delete(id);
-                            files.clear();
-                            quotes.clear();
-                            kept.choice = undefined;
-                          })
-                        : send({
-                            type: "send",
-                            text,
-                            thread: id,
-                            ...(attached.length > 0 && { attachments: attached.map((file) => file.id) }),
-                          });
-                    }}
-                    onStop={() => send({ type: "cancel", thread: id })}
-                  />
-                </>
-              )}
+              <Composer
+                controls={controls}
+                blocked={unavailable}
+                quotes={quotes}
+                running={chat.running}
+                status={status === "open" && !canSendDraft() ? "reconnecting" : status}
+                keepUntilConfirmed={fresh || props.draftModel !== undefined}
+                placeholder={fresh ? t.firstMessage : t.messageFronde}
+                draft={kept.drafts.get(id) ?? ""}
+                onDraft={(text) => kept.drafts.set(id, text)}
+                files={files}
+                fileLimit={props.fileLimit}
+                onSubmit={(text, attached) => {
+                  if (!canSendDraft()) return false;
+                  const recorded = () => {
+                    kept.drafts.delete(id);
+                    files.clear();
+                    quotes.clear();
+                    if (fresh) kept.choice = undefined;
+                    else props.pickModel();
+                  };
+                  if (fresh) {
+                    const sent = props.create(text, destination, attached, recorded);
+                    // A retry is still the same draft, even when its original choice was implicit.
+                    if (sent) pick(destination);
+                    return sent;
+                  }
+                  if (props.draftModel !== undefined) {
+                    return props.sendOnModel(id, props.draftModel, text, attached, recorded);
+                  }
+                  return send({
+                    type: "send",
+                    text,
+                    thread: id,
+                    ...(attached.length > 0 && { attachments: attached.map((file) => file.id) }),
+                  });
+                }}
+                onStop={() => send({ type: "cancel", thread: id })}
+              />
             </>
           )}
         </div>
@@ -418,14 +473,14 @@ export function ChatView(props: Props) {
               id: "changes",
               label: "Modifications",
               content: <ChangesTab
-                key={logId}
+                key={generation}
                 thread={folder.thread}
                 logId={logId}
                 rows={chat.rows}
                 completed={chat.turns.length - (chat.running ? 1 : 0)}
-                onComment={archived || !reviewReady ? undefined : (quote) => {
-                  if (!acceptsReview(folder.thread, logId)) return;
-                  quotes.add(quote, logId);
+                onComment={archived || !reviewReady() ? undefined : (quote) => {
+                  if (!reviewReady()) return;
+                  quotes.add(quote, generation);
                   openPanel(undefined);
                 }}
               />,

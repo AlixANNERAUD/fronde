@@ -1107,6 +1107,126 @@ async fn model_is_applied_again_after_resume() {
     assert!(third.config_sets.is_empty(), "{third:?}");
 }
 
+#[tokio::test]
+async fn model_send_overrides_a_retired_model_on_resume_only_for_owner_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let (connector, started) = fake_connector(FakeScript {
+        resume: true,
+        models: true,
+        ..FakeScript::default()
+    });
+    let threads = open(dir.path(), connector).await;
+    let id = ThreadId::MAIN;
+    let main = threads.main();
+    main.send("Un".into()).await;
+    wait_for_turns(&main, 1).await;
+    assert!(main.stop_agent().await);
+    threads.set_model(id, Some("retired")).await.unwrap();
+    let account = threads.account(&threads.existing(id).await.unwrap());
+    for (starter, parent) in [
+        (StartedBy::Thread(id), Some(id)),
+        (StartedBy::Mcp("external".into()), None),
+        (StartedBy::Schedule(1), None),
+    ] {
+        let row = threads.create(starter, parent, "Autre").await.unwrap();
+        assert!(!summary_of(&threads.summaries().await.unwrap(), row.id).can_choose_model);
+        let refused = threads
+            .send_on_model(
+                row.id,
+                "claude",
+                "fake-large".into(),
+                "Non".into(),
+                Default::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused.downcast_ref(),
+            Some(&fronde_agent::threads::Refusal::FixedModel)
+        );
+    }
+    threads
+        .send_on_model(
+            id,
+            "claude",
+            "fake-large".into(),
+            "Deux".into(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    wait_for_turns(&main, 2).await;
+    assert!(main.stop_agent().await);
+    main.send("Trois".into()).await;
+    wait_for_turns(&main, 3).await;
+    let row = threads.existing(id).await.unwrap();
+    assert_eq!(row.model.as_deref(), Some("fake-large"));
+    assert_eq!(threads.account(&row), account);
+    let handles = started.lock().unwrap();
+    assert_eq!(handles.len(), 3);
+    for (handle, text) in handles[1..].iter().zip(["Deux", "Trois"]) {
+        let record = handle.record();
+        assert_eq!(record.resumes.len(), 1);
+        assert!(record.new_sessions.is_empty());
+        assert_eq!(
+            record.config_sets,
+            [(FAKE_MODEL_OPTION.into(), "fake-large".into())]
+        );
+        assert_eq!(record.prompts, [text]);
+    }
+}
+
+#[tokio::test]
+async fn model_resume_restores_the_implicit_model_after_an_uncertain_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved_model = Arc::new(Mutex::new("fake-small".to_owned()));
+    let (connector, started) = fake_connector(FakeScript {
+        resume: true,
+        models: true,
+        saved_model: Some(saved_model.clone()),
+        interrupt_model: Some("fake-large"),
+        ..FakeScript::default()
+    });
+    let id = ThreadId::MAIN;
+    let threads = open(dir.path(), connector.clone()).await;
+    let main = threads.main();
+    main.send("Un".into()).await;
+    wait_for_turns(&main, 1).await;
+    assert_eq!(threads.existing(id).await.unwrap().model, None);
+    threads
+        .send_on_model(
+            id,
+            "claude",
+            "fake-large".into(),
+            "Pas transmis".into(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    timeout(WAIT, async {
+        while started.lock().unwrap()[0].record().config_sets.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(*saved_model.lock().unwrap(), "fake-large");
+    main.cancel().await;
+    wait_for_turns(&main, 2).await;
+    assert_eq!(started.lock().unwrap()[0].record().prompts, ["Un"]);
+    drop(main);
+    drop(threads);
+    let reopened = open(dir.path(), connector).await;
+    let main = reopened.main();
+    main.send("Deux".into()).await;
+    wait_for_turns(&main, 3).await;
+    let second = started.lock().unwrap()[1].record();
+    assert_eq!(second.resumes.len(), 1);
+    assert!(second.new_sessions.is_empty());
+    assert_eq!(second.prompts, ["Deux"]);
+    assert_eq!(second.prompt_models, ["fake-small"]);
+}
+
 /// A model the agent does not offer fails the turn's start before any prompt reaches it.
 #[tokio::test]
 async fn unknown_thread_model_fails_the_start() {

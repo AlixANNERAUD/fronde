@@ -2914,6 +2914,184 @@ async fn create_runs_on_the_chosen_provider_and_model() {
     }
 }
 
+fn on_model(client_id: &str, model: &str, attachments: Vec<String>) -> ClientMsg {
+    ClientMsg::SendOnModel {
+        client_id: client_id.into(),
+        thread: ThreadId::MAIN,
+        provider: "claude".into(),
+        model: model.into(),
+        text: "Deux".into(),
+        attachments,
+    }
+}
+
+/// A change is tied to one owner turn. It never interrupts its predecessor, even if a stale
+/// page still offers to send. The same agent gets the prompt and the file on the new model.
+#[tokio::test]
+async fn send_on_model_keeps_the_session_and_rejects_busy_or_unknown_choices() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Notify::new());
+    let (connector, handles) = recording_script(FakeScript {
+        models: true,
+        images: true,
+        updates: vec![text_chunk("Un"), text_chunk(" !")],
+        pause: Some((1, gate.clone())),
+        ..FakeScript::default()
+    });
+    let addr = start_with(config(dir.path(), true), connector, &site(dir.path())).await;
+    let cookie = sign_in(addr).await;
+    let file = attach(addr, &cookie, "shot.png", PNG).await;
+    let mut socket = open_chat(addr, &cookie).await;
+    let main = ThreadId::MAIN;
+    let (log, _, _) = hello_thread(&mut socket, main, 0, None).await;
+    say(
+        &mut socket,
+        ClientMsg::Send {
+            text: "Un".into(),
+            thread: Some(main),
+            attachments: vec![],
+        },
+    )
+    .await;
+    while !matches!(next_entry(&mut socket).await.event, Event::Assistant { .. }) {}
+    let change = |id| on_model(id, "fake-large", vec![file.id.clone()]);
+    say(&mut socket, change("busy")).await;
+    let (thread, client, reason) = next_thread_refusal(&mut socket).await;
+    assert_eq!((thread, client.as_deref()), (Some(main), Some("busy")));
+    assert!(reason.contains("en cours"), "{reason}");
+    gate.notify_one();
+    until_turn_ended(&mut socket).await;
+    for (client_id, model, files) in [
+        ("other", "other-provider", vec![]),
+        ("gone", "fake-large", vec!["gone".to_owned()]),
+    ] {
+        say(&mut socket, on_model(client_id, model, files)).await;
+        let (thread, client, _) = next_thread_refusal(&mut socket).await;
+        assert_eq!((thread, client.as_deref()), (Some(main), Some(client_id)));
+    }
+    let mut stale = change("stale");
+    if let ClientMsg::SendOnModel { provider, .. } = &mut stale {
+        *provider = "codex".into();
+    }
+    say(&mut socket, stale).await;
+    let (thread, client, _) = next_thread_refusal(&mut socket).await;
+    assert_eq!((thread, client.as_deref()), (Some(main), Some("stale")));
+    let before = handles.lock().unwrap()[0].record();
+    assert!(before.config_sets.is_empty());
+    assert_eq!(before.prompts, ["Un"]);
+    say(&mut socket, change("second")).await;
+    let committed = loop {
+        match next_message(&mut socket).await {
+            ServerMsg::Threads { .. } => {}
+            ServerMsg::SentOnModel {
+                client_id,
+                thread,
+                log_id,
+                seq,
+            } => {
+                assert_eq!(
+                    (client_id.as_str(), thread, log_id.as_str()),
+                    ("second", main, log.as_str())
+                );
+                break seq;
+            }
+            other => panic!("missing receipt: {other:?}"),
+        }
+    };
+    gate.notify_one();
+    let turn = until_turn_ended(&mut socket).await;
+    assert_eq!(committed, turn[0].seq);
+    assert!(matches!(&turn[0].event, Event::User { attachments, .. } if attachments == &[file]));
+    let last = turn.last().unwrap().seq;
+    let mut again = open_chat(addr, &cookie).await;
+    let (same, newest, rows) = hello_thread(&mut again, main, last, Some(&log)).await;
+    assert_eq!((same, newest), (log, last));
+    let row = listed(&rows, main).unwrap();
+    assert!(row.can_choose_model);
+    assert_eq!(row.model.as_deref(), Some("fake-large"));
+    assert_eq!(handles.lock().unwrap().len(), 1);
+    let after = handles.lock().unwrap()[0].record();
+    assert_eq!(after.new_sessions.len(), 1);
+    assert_eq!(after.modes, before.modes);
+    assert_eq!(after.config_sets, [("model".into(), "fake-large".into())]);
+    assert_eq!(after.prompts, ["Un", "Deux"]);
+}
+
+#[tokio::test]
+async fn send_on_model_does_not_prompt_on_an_unconfirmed_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let (connector, handles) = recording_script(FakeScript {
+        models: true,
+        ignore_model: true,
+        ..FakeScript::default()
+    });
+    let addr = start_with(config(dir.path(), true), connector, &site(dir.path())).await;
+    let cookie = sign_in(addr).await;
+    let mut socket = open_chat(addr, &cookie).await;
+    hello_thread(&mut socket, ThreadId::MAIN, 0, None).await;
+    say(
+        &mut socket,
+        ClientMsg::Send {
+            text: "Un".into(),
+            thread: None,
+            attachments: vec![],
+        },
+    )
+    .await;
+    until_turn_ended(&mut socket).await;
+    say(&mut socket, on_model("test", "fake-large", vec![])).await;
+    let turn = until_turn_ended(&mut socket).await;
+    assert!(matches!(
+        turn.last().unwrap().event,
+        Event::TurnEnded {
+            outcome: TurnOutcome::Refused
+        }
+    ));
+    assert!(turn.iter().any(
+        |entry| matches!(&entry.event, Event::Notice { text } if text.contains("non transmis"))
+    ));
+    let (_, _, rows) =
+        hello_thread(&mut socket, ThreadId::MAIN, turn.last().unwrap().seq, None).await;
+    assert_eq!(
+        listed(&rows, ThreadId::MAIN).unwrap().model.as_deref(),
+        Some("fake-small"),
+    );
+    let record = handles.lock().unwrap()[0].record();
+    assert_eq!(record.config_sets, [("model".into(), "fake-large".into())]);
+    assert_eq!(record.prompts, ["Un"]);
+}
+
+#[tokio::test]
+async fn send_on_model_requires_a_developer_chat_even_for_a_known_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let (connector, handles) = recording_script(FakeScript {
+        models: true,
+        ..FakeScript::default()
+    });
+    let mut config = config(dir.path(), true);
+    config.web.as_mut().unwrap().mode = WebMode::Simple;
+    let addr = start_with(config, connector, &site(dir.path())).await;
+    let cookie = sign_in(addr).await;
+    let mut socket = open_chat(addr, &cookie).await;
+    hello_thread(&mut socket, ThreadId::MAIN, 0, None).await;
+    say(
+        &mut socket,
+        ClientMsg::Send {
+            text: "Un".into(),
+            thread: None,
+            attachments: vec![],
+        },
+    )
+    .await;
+    until_turn_ended(&mut socket).await;
+    say(&mut socket, on_model("forged", "fake-large", vec![])).await;
+    let (_, client, _) = next_thread_refusal(&mut socket).await;
+    assert_eq!(client.as_deref(), Some("forged"));
+    let record = handles.lock().unwrap()[0].record();
+    assert!(record.config_sets.is_empty());
+    assert_eq!(record.prompts, ["Un"]);
+}
+
 /// A page streams one thread at a time; a hello switches it, and replays the other thread's
 /// log from what the page has.
 #[tokio::test]
@@ -4723,16 +4901,20 @@ async fn only_images_open_in_the_page_and_nothing_runs() {
 
 /// A connector whose agents take images when `images`, with the handle of each agent started.
 fn recording_connector(images: bool) -> (Connector, Arc<Mutex<Vec<FakeHandle>>>) {
+    recording_script(FakeScript {
+        images,
+        ..FakeScript::default()
+    })
+}
+
+fn recording_script(script: FakeScript) -> (Connector, Arc<Mutex<Vec<FakeHandle>>>) {
     let handles = Arc::new(Mutex::new(Vec::new()));
     let connector: Connector = Arc::new({
         let handles = handles.clone();
         move |spec: &AgentSpec, resume, events| {
-            let (spec, handles) = (spec.clone(), handles.clone());
+            let (spec, handles, script) = (spec.clone(), handles.clone(), script.clone());
             Box::pin(async move {
-                let (transport, handle) = fake_agent(FakeScript {
-                    images,
-                    ..FakeScript::default()
-                });
+                let (transport, handle) = fake_agent(script);
                 handles.lock().unwrap().push(handle);
                 AgentClient::connect(transport, &spec, resume, events).await
             })

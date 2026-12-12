@@ -1,9 +1,10 @@
 // The message box: Enter sends, Shift+Enter adds a line; Stop while a turn runs. Files come by
 // paste, by drag and drop, or by the paperclip button. Quotes of the agent go with the message.
 
-import { useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useLanguage } from "../Language";
 import { pasteFiles, type DraftFiles } from "../model/files";
-import { quoteMessage, type DraftQuotes } from "../model/quote";
+import { MAX_QUOTES, quoteMessage, type DraftQuotes } from "../model/quote";
 import { trim } from "../protocol/check";
 import type { Attachment } from "../protocol/generated";
 import type { Status } from "../session";
@@ -15,7 +16,11 @@ import { Button, cn, Spinner } from "./primitives";
 type Props = {
   running: boolean;
   status: Status;
-  /** A new thread's draft is cleared on confirmation, not when its message goes out. */
+  /** The provider/model controls belong to the same bar as Send. */
+  controls?: ReactNode;
+  /** A missing selection must not silently fall back to another destination. */
+  blocked?: boolean;
+  /** A pending draft is cleared on confirmation, not when its message goes out. */
   keepUntilConfirmed: boolean;
   placeholder: string;
   /** The draft the page kept for this chat. */
@@ -31,6 +36,7 @@ type Props = {
 };
 
 export function Composer(props: Props) {
+  const { t } = useLanguage();
   const { running, status, keepUntilConfirmed, onDraft, files, quotes } = props;
   const [draft, setDraft] = useState(props.draft);
   const [dragging, setDragging] = useState(false);
@@ -40,7 +46,7 @@ export function Composer(props: Props) {
   const open = status === "open";
   const empty = trim(draft) === "" && files.items.length === 0 && quotes.items.length === 0;
   // The message waits for its uploads, and a failed one has to be removed first.
-  const waiting = files.uploading || files.failed;
+  const waiting = files.uploading || files.failed || props.blocked;
   const write = (text: string) => {
     setDraft(text);
     onDraft(text);
@@ -96,7 +102,7 @@ export function Composer(props: Props) {
       {quotes.items.length > 0 && <QuoteChips quotes={quotes} onKeyDown={keys} />}
       {quotes.notice !== undefined && (
         <p role="alert" className="px-3 pt-2 text-xs text-destructive">
-          {quotes.notice}
+          {quotes.notice === "limit" ? t.quoteLimit(MAX_QUOTES) : t.quotesRemoved}
         </p>
       )}
       {files.items.length > 0 && <DraftChips files={files.items} onRemove={(key) => files.remove(key)} />}
@@ -116,37 +122,36 @@ export function Composer(props: Props) {
         // 16 px at least on phones, or iOS zooms in on focus.
         className="field-sizing-content max-h-48 min-h-13 w-full resize-none bg-transparent p-3 text-base outline-none placeholder:text-muted-foreground md:text-sm"
       />
-      <div className="flex items-center justify-between gap-1 border-t p-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Button variant="ghost" size="icon" aria-label="Joindre des fichiers" onClick={() => picker.current?.click()}>
-            <Paperclip />
-          </Button>
-          <input
-            ref={picker}
-            type="file"
-            multiple
-            hidden
-            data-testid="files"
-            onChange={(event) => {
-              if (event.target.files) add(event.target.files);
-              // The same file may be picked again.
-              event.target.value = "";
-            }}
-          />
-          {status === "reconnecting" ? (
-            <p role="status" className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
-              <Spinner className="size-3" />
-              Reconnexion…
-            </p>
-          ) : files.uploading ? (
-            <p role="status" className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
-              <Spinner className="size-3" />
-              Envoi des fichiers…
-            </p>
-          ) : files.failed ? (
-            <p className="px-1 text-xs text-muted-foreground">Retire les fichiers en échec pour envoyer.</p>
-          ) : null}
-        </div>
+      {status === "reconnecting" ? (
+        <p role="status" className="flex items-center gap-2 px-3 pb-2 text-xs text-muted-foreground">
+          <Spinner className="size-3" />
+          {t.reconnecting}
+        </p>
+      ) : files.uploading ? (
+        <p role="status" className="flex items-center gap-2 px-3 pb-2 text-xs text-muted-foreground">
+          <Spinner className="size-3" />
+          {t.uploadingFiles}
+        </p>
+      ) : files.failed ? (
+        <p className="px-3 pb-2 text-xs text-muted-foreground">{t.removeFailedFiles}</p>
+      ) : null}
+      <div className="flex items-center gap-1 border-t p-2">
+        <Button variant="ghost" size="icon" aria-label={t.attachFiles} onClick={() => picker.current?.click()}>
+          <Paperclip />
+        </Button>
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          hidden
+          data-testid="files"
+          onChange={(event) => {
+            if (event.target.files) add(event.target.files);
+            // The same file may be picked again.
+            event.target.value = "";
+          }}
+        />
+        <div className="ml-auto flex min-w-0 items-center gap-1">{props.controls}</div>
         {running ? (
           <Button variant="outline" size="small" disabled={!open} aria-label="Stop" onClick={props.onStop}>
             <Square className="size-3! fill-current" />
@@ -157,7 +162,7 @@ export function Composer(props: Props) {
             size="icon"
             className="rounded-full"
             disabled={!open || waiting || empty}
-            aria-label="Envoyer"
+            aria-label={t.send}
             onClick={submit}
           >
             <ArrowUp />

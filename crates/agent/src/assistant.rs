@@ -261,6 +261,8 @@ struct Start {
     seq: Option<u64>,
     /// The turn's own entries follow this seq.
     after: u64,
+    /// Only an explicit owner message can change the model, for this prompt and its successors.
+    requested_model: Option<String>,
     /// What the agent is told.
     prompt: String,
     /// The files that go with it.
@@ -532,6 +534,7 @@ impl Assistant {
             Start {
                 seq: Some(entry.seq),
                 after: 0,
+                requested_model: None,
                 prompt: text,
                 files: attachments,
                 wake: None,
@@ -707,7 +710,10 @@ impl Assistant {
         text: String,
         files: Picked,
     ) -> Result<(), Refused> {
-        match self.try_send_with(text, None, None, None, files).await {
+        match self
+            .try_send_with(text, None, None, None, files, None)
+            .await
+        {
             Ok(_) => {}
             Err(refused @ (Refused::Files | Refused::FilesFailed)) => return Err(refused),
             Err(Refused::Archived) => {
@@ -748,7 +754,7 @@ impl Assistant {
         by: Option<String>,
         origin: Option<WokenBy>,
     ) -> Result<Option<u64>, Refused> {
-        self.try_send_with(text, by, origin, None, Picked::default())
+        self.try_send_with(text, by, origin, None, Picked::default(), None)
             .await
     }
 
@@ -759,6 +765,7 @@ impl Assistant {
         origin: Option<WokenBy>,
         work: Option<TurnWork>,
         picked: Picked,
+        requested_model: Option<String>,
     ) -> Result<Option<u64>, Refused> {
         if self.archived.load(Ordering::SeqCst) {
             return Err(Refused::Archived);
@@ -804,6 +811,10 @@ impl Assistant {
                 }
             }
         };
+        // A send with a receipt must not run when the log could not accept it.
+        if requested_model.is_some() && seq.is_none() {
+            return Ok(None);
+        }
         self.activate().await;
         // Logged, the message carries the results held: a restart would not hold them again.
         let held = match seq {
@@ -822,6 +833,7 @@ impl Assistant {
             Start {
                 seq,
                 after: seq.map_or(0, |seq| seq.saturating_sub(1)),
+                requested_model,
                 prompt: wakes::with_held(&held, &text),
                 files,
                 wake: None,
@@ -983,6 +995,7 @@ impl Assistant {
             Start {
                 seq,
                 after: seq.map_or(0, |seq| seq.saturating_sub(1)),
+                requested_model: None,
                 prompt: wakes::with_held(&held, &late_prompt(&answers)),
                 files: Vec::new(),
                 wake: None,
@@ -1394,6 +1407,7 @@ impl Assistant {
                     Start {
                         seq: Some(seq),
                         after,
+                        requested_model: None,
                         prompt: PROPOSAL_REVIEW.into(),
                         files: Vec::new(),
                         wake: None,
@@ -1934,6 +1948,57 @@ impl Assistant {
                 Err(outcome) => return Ok(outcome),
             },
         };
+        if let Some(model) = &start.requested_model {
+            let registry = self
+                .registry
+                .get()
+                .and_then(Weak::upgrade)
+                .context("the thread registry is no longer available")?;
+            if self.signer.account_model().is_none()
+                && threads::model(&self.db, self.thread).await?.is_none()
+            {
+                // A provider can apply the change before its reply reaches us, and may persist
+                // it in this same session. Save the implicit model before any mutation so that
+                // the next resume restores it even after a crash. Never trade away the history.
+                let Some(previous) = session.client.current_model() else {
+                    self.append(Event::Notice {
+                        text: "L’agent n’indique pas son modèle actuel. Changement non appliqué et message non transmis.".into(),
+                    }).await;
+                    return Ok(TurnOutcome::Refused);
+                };
+                registry
+                    .set_model(self.thread, Some(&previous))
+                    .await
+                    .context("cannot save the current model before switching")?;
+                self.changes.notify();
+            }
+
+            // A timeout or interrupted request leaves the agent's state uncertain. Never send
+            // this prompt on a fallback model, or reuse an unconfirmed session.
+            let changed = tokio::select! {
+                biased;
+                () = cancel.cancelled() => {
+                    self.take_session();
+                    return Ok(TurnOutcome::Cancelled);
+                }
+                result = tokio::time::timeout(START_TIMEOUT, session.client.set_model(model)) => result,
+            };
+            if !matches!(changed, Ok(Ok(()))) {
+                self.take_session();
+                self.append(Event::Notice {
+                    text: "L’agent n’a pas confirmé le modèle. Message non transmis : choisis un autre modèle puis renvoie-le.".into(),
+                }).await;
+                return Ok(TurnOutcome::Refused);
+            }
+            if let Err(error) = registry.set_model(self.thread, Some(model)).await {
+                self.take_session();
+                return Err(error.context("cannot save the selected model"));
+            }
+            self.changes.notify();
+            if cancel.is_cancelled() {
+                return Ok(TurnOutcome::Cancelled);
+            }
+        }
         if proposal_review && (cancel.is_cancelled() || self.reserve_hold().is_some()) {
             return Ok(TurnOutcome::Done);
         }
@@ -2116,7 +2181,7 @@ impl Assistant {
             () = cancel.cancelled() => Ok(Err(TurnOutcome::Cancelled)),
             connected = tokio::time::timeout(
                 START_TIMEOUT,
-                self.connect(slot, start.work.as_ref()),
+                self.connect(slot, start),
             ) => connected.map_err(|_| anyhow!(StartTimeout))?.map(Ok),
         }
     }
@@ -2324,11 +2389,8 @@ impl Assistant {
 
     /// Starts the agent in `slot` and resumes the saved session, or opens a new one. Each start
     /// of the agent gets a new hub token, which the session holds with the slot.
-    async fn connect(
-        self: &Arc<Self>,
-        slot: Slot,
-        work: Option<&TurnWork>,
-    ) -> anyhow::Result<Session> {
+    async fn connect(self: &Arc<Self>, slot: Slot, start: &Start) -> anyhow::Result<Session> {
+        let work = start.work.as_ref();
         // The thread's account, resolved now and before anything starts: when its provider has
         // none, no hub token is made and no process starts.
         let binding = self.signer.binding()?;
@@ -2385,7 +2447,7 @@ impl Assistant {
             }
         }
         // After each open or resume: a resumed session may come back on the agent's default.
-        self.choose_model(&client, work).await?;
+        self.choose_model(&client, start).await?;
         let client = Arc::new(client);
         let (flushes, flush_requests) = mpsc::unbounded_channel();
         let recorder = record_events(
@@ -2497,11 +2559,7 @@ impl Assistant {
     /// Applies the thread's model, else its account's, to the session just opened or resumed,
     /// and remembers the models the agent offered. A model the agent does not offer fails the
     /// start, saying which it does.
-    async fn choose_model(
-        &self,
-        client: &AgentClient,
-        work: Option<&TurnWork>,
-    ) -> anyhow::Result<()> {
+    async fn choose_model(&self, client: &AgentClient, start: &Start) -> anyhow::Result<()> {
         let provider = self.spec.provider.id;
         let models = client.models();
         // Each OpenCode account has the models of its own model providers: the choice shown for
@@ -2513,6 +2571,12 @@ impl Assistant {
         {
             tracing::warn!("cannot remember the models of {provider}: {error:#}");
         }
+        // Do not require the previous model to still exist when the owner chose another.
+        // A cold and a live session both apply that choice immediately before the prompt.
+        if start.requested_model.is_some() {
+            return Ok(());
+        }
+        let work = start.work.as_ref();
         let model = threads::model(&self.db, self.thread)
             .await
             .context("cannot read the thread's model")?;
@@ -2645,6 +2709,7 @@ impl Start {
         Self {
             seq: Some(wake.seq),
             after,
+            requested_model: None,
             prompt: wake.prompt.clone(),
             files: Vec::new(),
             wake: Some(wake),
