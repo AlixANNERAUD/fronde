@@ -1,0 +1,14 @@
+Disabled: Awaiting device tests, unsigned build and repository review
+Categories:
+  - Development
+License: Apache-2.0
+SourceCode: https://github.com/AlixANNERAUD/fronde
+IssueTracker: https://github.com/AlixANNERAUD/fronde/issues
+
+AutoName: Fronde
+
+RepoType: git
+Repo: https://github.com/AlixANNERAUD/fronde.git
+
+AutoUpdateMode: None
+UpdateCheckMode: None

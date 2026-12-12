@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Fronde",
+  "identifier": "fr.anneraud.fronde.mobile",
+  "build": {
+    "frontendDist": "ui",
+    "features": ["app"]
+  },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": false,
+    "security": {
+      "capabilities": [
+        { "identifier": "no-ipc", "local": false, "permissions": [] }
+      ],
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "icon": ["icons/icon.png"],
+    "android": { "minSdkVersion": 26, "debugApplicationIdSuffix": ".debug" }
+  }
+}
