@@ -1,5 +1,6 @@
 {
   "name": "fronde-interface",
+  "license": "Apache-2.0",
   "private": true,
   "description": "The web interface of a Fronde node: a React progressive web app",
   "type": "module",

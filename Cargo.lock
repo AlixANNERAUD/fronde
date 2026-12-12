@@ -2529,6 +2529,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fronde-mobile"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "fronde-protocol"
 version = "0.1.0"
 dependencies = [
