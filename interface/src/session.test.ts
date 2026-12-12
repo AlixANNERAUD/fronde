@@ -24,6 +24,114 @@ describe("session", () => {
   });
 
   const receive = (message: ServerMsg) => FakeSocket.last().receive(message);
+  const withReceipts = { type: "hello", thread: 1, log_id: "main", last_seq: 0, send_receipts: true } as const;
+
+  it("only a matching plain receipt releases this draft, then the stream must catch up", () => {
+    const socket = FakeSocket.last();
+    socket.open();
+    const recorded = vi.fn();
+    const submit = () => session.sendMessage(1, undefined, "Merci", [], recorded);
+    expect(submit()).toBe(false);
+    receive({ ...withReceipts, last_seq: 2 });
+    receive(user(1, "Un"));
+    expect(submit()).toBe(false);
+    receive(ended(2));
+    expect(submit()).toBe(true);
+    const first = socket.sent.at(-1);
+    if (first?.type !== "send_with_receipt") throw new Error("no receipt requested");
+    const receipt = { type: "sent", thread: 1, client_id: first.client_id, log_id: "main", seq: 3 } as const;
+    receive({ ...receipt, thread: 2 });
+    receive({ ...receipt, client_id: "other" });
+    receive({ ...receipt, type: "sent_on_model" });
+    receive({ type: "thread_refused", thread: 1, client_id: "other", reason: "Occupé." });
+    expect(recorded).not.toHaveBeenCalled();
+    expect(session.delivery(1)).toBe("pending");
+    expect(session.acceptsReview(1, "main")).toBe(false);
+    expect(submit()).toBe(false);
+    expect(session.sendMessage(1, { provider: "claude", model: "large" }, "Merci", [], recorded)).toBe(false);
+    receive(receipt);
+    receive(receipt);
+    expect(recorded).toHaveBeenCalledOnce();
+    expect(session.delivery(1)).toBe("recorded");
+    expect(submit()).toBe(false);
+    expect(session.send({ type: "cancel", thread: 1 })).toBe(false);
+    receive(user(3, "Merci"));
+    expect(session.delivery(1)).toBeUndefined();
+    expect(submit()).toBe(false);
+    receive(ended(4, "refused"));
+    expect(submit()).toBe(true);
+    expect(socket.sent.map(({ type }) => type)).toEqual(["hello", "send_with_receipt", "send_with_receipt"]);
+  });
+
+  it.each(["disconnect", "timeout", "wrong log", "stale seq", "unsafe seq"])(
+    "keeps a plain send indeterminate through %s and a matching replay, without resending", (reason) => {
+      const old = FakeSocket.last();
+      old.open();
+      receive(withReceipts);
+      const recorded = vi.fn();
+      const submit = () => session.sendMessage(1, undefined, "Même texte", [], recorded);
+      expect(submit()).toBe(true);
+      const first = old.sent.at(-1);
+      if (first?.type !== "send_with_receipt") throw new Error("no receipt requested");
+      const receipt = { type: "sent", thread: 1, client_id: first.client_id, log_id: "main", seq: 1 } as const;
+      if (reason === "disconnect") {
+        old.drop(1006);
+        vi.advanceTimersByTime(1000);
+      } else if (reason === "timeout") {
+        vi.advanceTimersByTime(30_000);
+      } else if (reason === "wrong log") {
+        receive({ ...receipt, log_id: "other" });
+      } else {
+        receive({ ...receipt, seq: reason === "unsafe seq" ? Number.MAX_SAFE_INTEGER + 1 : 0 });
+      }
+      const next = FakeSocket.last();
+      expect(next).not.toBe(old);
+      next.open();
+      old.receive(receipt);
+      receive({ ...withReceipts, last_seq: 2 });
+      session.reviewed(1); // The replay is still incomplete.
+      receive(user(1, first.text));
+      receive(ended(2));
+      receive(receipt);
+      expect(session.delivery(1)).toBe("unconfirmed");
+      expect(recorded).not.toHaveBeenCalled();
+      expect(submit()).toBe(false);
+      expect(next.sent).toEqual([{ type: "hello", thread: 1, log_id: "main", last_seq: 0 }]);
+      session.reviewed(1);
+      expect(next.sent).toHaveLength(1);
+      expect(submit()).toBe(true);
+      expect(next.sent.at(-1)).toMatchObject({ type: "send_with_receipt", last_seq: 2 });
+    },
+  );
+
+  it("scopes lost receipts to their drafts and negotiates again on a legacy socket", () => {
+    const old = FakeSocket.last();
+    old.open();
+    receive(withReceipts);
+    const recorded = vi.fn();
+    expect(session.sendMessage(1, undefined, "Un", [], recorded)).toBe(true);
+    session.show(2);
+    receive({ ...withReceipts, thread: 2, log_id: "second" });
+    expect(session.sendMessage(2, undefined, "Deux", [], recorded)).toBe(true);
+    old.drop(1006);
+    vi.advanceTimersByTime(1000);
+    const next = FakeSocket.last();
+    next.open();
+    receive(hello(2, "second", 0));
+    session.reviewed(1); // A stale button cannot acknowledge a hidden conversation.
+    session.reviewed(2);
+    expect(session.delivery(1)).toBe("unconfirmed");
+    expect(session.delivery(2)).toBeUndefined();
+    expect(session.sendMessage(2, undefined, "Deux", [], recorded)).toBe(true);
+    expect(next.sent).toEqual([
+      { type: "hello", thread: 2, log_id: "second", last_seq: 0 },
+      { type: "send", text: "Deux", thread: 2 },
+    ]);
+    expect(session.delivery(2)).toBe("unconfirmed");
+    expect(recorded).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.last()).toBe(next);
+  });
 
   it("reconnects and asks only for the entries after the last one", () => {
     const first = FakeSocket.last();
@@ -124,7 +232,7 @@ describe("session", () => {
     socket.open();
     const recorded = vi.fn();
     const send = () => session.send({ type: "send", text: "Encore", thread: 1 });
-    const onModel = () => session.sendOnModel(1, { provider: "claude", model: "large" }, "Encore", [], recorded);
+    const onModel = () => session.sendMessage(1, { provider: "claude", model: "large" }, "Encore", [], recorded);
     expect(send()).toBe(false);
     expect(onModel()).toBe(false);
     receive(hello(1, "main", 2));
@@ -144,7 +252,7 @@ describe("session", () => {
     receive(hello(1, "main", 0));
     const recorded = vi.fn();
     const send = () => session.send({ type: "send", text: "Ancien", thread: 1 });
-    const onModel = () => session.sendOnModel(1, { provider: "claude", model: "large" }, "Encore", [], recorded);
+    const onModel = () => session.sendMessage(1, { provider: "claude", model: "large" }, "Encore", [], recorded);
     expect(onModel()).toBe(true);
     const sent = socket.sent.at(-1);
     if (sent?.type !== "send_on_model") throw new Error("no model send");
@@ -168,12 +276,12 @@ describe("session", () => {
     receive(user(1, "Premier"));
     receive(ended(2));
     const recorded = vi.fn();
-    expect(session.sendOnModel(1, { provider: "claude", model: "large" }, "Encore", [], recorded)).toBe(true);
+    expect(session.sendMessage(1, { provider: "claude", model: "large" }, "Encore", [], recorded)).toBe(true);
     const sent = old.sent.at(-1);
     if (sent?.type !== "send_on_model") throw new Error("no model send");
     receive({ type: "sent_on_model", thread: 1, client_id: sent.client_id, log_id: "main", seq });
     expect(recorded).not.toHaveBeenCalled();
-    expect(session.threads.refusal?.local).toBe("sendUnconfirmed");
+    expect(session.delivery(1)).toBe("unconfirmed");
     expect(session.threads.live(1)).toBe(false);
     const next = FakeSocket.last();
     expect(next).not.toBe(old);
@@ -191,12 +299,11 @@ describe("session", () => {
     receive(user(1, "Premier"));
     receive(ended(2));
     const recorded = vi.fn();
-    expect(session.sendOnModel(1, { provider: "claude", model: "large" }, "Encore", [], recorded)).toBe(true);
+    expect(session.sendMessage(1, { provider: "claude", model: "large" }, "Encore", [], recorded)).toBe(true);
     const sent = socket.sent.at(-1);
     if (sent?.type !== "send_on_model") throw new Error("no model send");
     receive(hello(1, logId, last));
-    expect(session.sendingModel(1)).toBe(false);
-    expect(session.threads.refusal?.local).toBe("sendUnconfirmed");
+    expect(session.delivery(1)).toBe("unconfirmed");
     receive({ type: "sent_on_model", thread: 1, client_id: sent.client_id, log_id: "before", seq: 3 });
     expect(recorded).not.toHaveBeenCalled();
   });
@@ -208,7 +315,7 @@ describe("session", () => {
     receive(user(1, "Premier"));
     receive(ended(2));
     const recorded = vi.fn();
-    expect(session.sendOnModel(1, { provider: "claude", model: "large" }, "Encore", [], recorded)).toBe(true);
+    expect(session.sendMessage(1, { provider: "claude", model: "large" }, "Encore", [], recorded)).toBe(true);
     const sent = socket.sent.at(-1);
     if (sent?.type !== "send_on_model") throw new Error("no model send");
     receive(user(3, sent.text));
@@ -217,6 +324,23 @@ describe("session", () => {
     expect(recorded).toHaveBeenCalledOnce();
     expect(FakeSocket.last()).toBe(socket);
     expect(session.threads.live(1)).toBe(true);
+  });
+
+  it("allows an intervening notice on a model send that did not bind a cursor", () => {
+    const socket = FakeSocket.last();
+    socket.open();
+    receive(withReceipts);
+    const recorded = vi.fn();
+    expect(session.sendMessage(1, { provider: "claude", model: "large" }, "Encore", [], recorded)).toBe(true);
+    const sent = socket.sent.at(-1);
+    if (sent?.type !== "send_on_model") throw new Error("no model send");
+    receive({ type: "sent_on_model", thread: 1, client_id: sent.client_id, log_id: "main", seq: 2 });
+    expect(recorded).toHaveBeenCalledOnce();
+    receive(entry(1, { type: "notice", text: "Info" }));
+    expect(session.delivery(1)).toBe("recorded");
+    receive(user(2, sent.text));
+    expect(session.delivery(1)).toBeUndefined();
+    expect(FakeSocket.last()).toBe(socket);
   });
 
   it.each([
@@ -228,7 +352,7 @@ describe("session", () => {
     old.open();
     receive(hello(1, "main", 0));
     const recorded = vi.fn();
-    const onModel = () => session.sendOnModel(1, { provider: "claude", model: "large" }, "Encore", [], recorded);
+    const onModel = () => session.sendMessage(1, { provider: "claude", model: "large" }, "Encore", [], recorded);
     expect(onModel()).toBe(true);
     const sent = old.sent.at(-1);
     if (sent?.type !== "send_on_model") throw new Error("no model send");
@@ -237,7 +361,7 @@ describe("session", () => {
     expect(recorded).not.toHaveBeenCalled();
     const next = FakeSocket.last();
     expect(next).not.toBe(old);
-    expect(session.threads.refusal?.local).toBe("sendUnconfirmed");
+    expect(session.delivery(1)).toBe("unconfirmed");
     expect(session.threads.live(1, "main")).toBe(false);
     next.open();
     receive(hello(1, "new", 0));
@@ -245,6 +369,8 @@ describe("session", () => {
     receive({ ...ack, seq: Number.MAX_SAFE_INTEGER });
     expect(recorded).not.toHaveBeenCalled();
     expect(session.threads.live(1, "new")).toBe(true);
+    expect(onModel()).toBe(false);
+    session.reviewed(1);
     expect(onModel()).toBe(true);
   });
 
@@ -254,17 +380,17 @@ describe("session", () => {
     receive(hello(1, "main", 0));
     const modelRecorded = vi.fn();
     const created = vi.fn();
-    expect(session.sendOnModel(1, { provider: "claude", model: "large" }, "Encore", [], modelRecorded)).toBe(true);
+    expect(session.sendMessage(1, { provider: "claude", model: "large" }, "Encore", [], modelRecorded)).toBe(true);
     const model = socket.sent.at(-1);
     if (model?.type !== "send_on_model") throw new Error("no model send");
     expect(session.create("Une autre", {}, [], created)).toBe(true);
     const first = session.threads.pendingCreate();
     const refusal = { type: "thread_refused", client_id: model.client_id, thread: 1, reason: "Modèle indisponible." } as const;
     receive({ ...refusal, thread: 2 });
-    expect(session.sendingModel(1)).toBe(true);
+    expect(session.delivery(1)).toBe("pending");
     expect(session.threads.refusal).toBeUndefined();
     receive(refusal);
-    expect(session.sendingModel(1)).toBe(false);
+    expect(session.delivery(1)).toBeUndefined();
     expect(modelRecorded).not.toHaveBeenCalled();
     expect(session.threads.refusal).toEqual({ clientId: model.client_id, thread: 1, reason: refusal.reason });
     expect(session.threads.pendingCreate()).toBe(first);
@@ -278,14 +404,13 @@ describe("session", () => {
     socket.open();
     receive(hello(1, "main", 0));
     const recorded = vi.fn();
-    expect(session.sendOnModel(1, { provider: "claude", model: "large" }, "Encore", [], recorded)).toBe(true);
+    expect(session.sendMessage(1, { provider: "claude", model: "large" }, "Encore", [], recorded)).toBe(true);
     session.show(2);
     session.show(1);
     receive({ type: "thread_refused", thread: 2, reason: "Conversation introuvable." });
     const next = FakeSocket.last();
     expect(next).not.toBe(socket);
-    expect(session.sendingModel(1)).toBe(false);
-    expect(session.threads.refusal?.local).toBe("sendUnconfirmed");
+    expect(session.delivery(1)).toBe("unconfirmed");
     next.open();
     receive(hello(1, "main", 0));
     expect(next.sent).toEqual([{ type: "hello", thread: 1, log_id: "main", last_seq: 0 }]);
@@ -370,16 +495,15 @@ describe("session", () => {
     const first = FakeSocket.last();
     first.open();
     receive(hello(1, "main", 0));
-    expect(session.sendOnModel(1, { provider: "claude", model: "large" }, "Encore", [], saved)).toBe(true);
+    expect(session.sendMessage(1, { provider: "claude", model: "large" }, "Encore", [], saved)).toBe(true);
     const message = first.sent.at(-1);
     if (message?.type !== "send_on_model") throw new Error("no model send");
-    expect(session.sendOnModel(1, { provider: "claude", model: "small" }, "Autre", [], saved)).toBe(false);
+    expect(session.sendMessage(1, { provider: "claude", model: "small" }, "Autre", [], saved)).toBe(false);
     receive({ type: "sent_on_model", client_id: message.client_id, thread: 2, log_id: "two", seq: 1 });
     receive({ type: "sent_on_model", client_id: "stale", thread: 1, log_id: "main", seq: 1 });
-    expect(session.sendingModel(1)).toBe(true);
+    expect(session.delivery(1)).toBe("pending");
     first.drop(1006);
-    expect(session.sendingModel(1)).toBe(false);
-    expect(session.threads.refusal?.local).toBe("sendUnconfirmed");
+    expect(session.delivery(1)).toBe("unconfirmed");
     vi.advanceTimersByTime(1000);
     FakeSocket.last().open();
     expect(FakeSocket.last().sent).toEqual([{ type: "hello", thread: 1, last_seq: 0, log_id: "main" }]);

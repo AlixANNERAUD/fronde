@@ -93,7 +93,8 @@ export function Workspace({ place, session }: { place: Place; session: Session }
     />
   );
   const { t } = useLanguage();
-  const refusal = threads.refusal?.local ? t[threads.refusal.local] : threads.refusal?.reason;
+  const refused = threads.refusal;
+  const refusal = refused?.clientId && refused.thread !== undefined && refused.thread !== id ? undefined : refused?.reason;
 
   if (redirected) return null;
   if (unavailable) {
@@ -107,7 +108,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
     );
   }
   if (threads.simple === undefined && developmentPage) {
-    return <p role="status" className="p-4 text-sm text-muted-foreground">Connexion à Fronde…</p>;
+    return <p role="status" className="p-4 text-sm text-muted-foreground">{t.connecting}</p>;
   }
 
   // Limits come with the socket, not the writable node settings.
@@ -141,6 +142,9 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   }
 
   const sidebar = threads.simple === false && threads.list.length > 1;
+  const chatStatus = status === "open" && id !== undefined && !threads.live(id)
+    ? threads.replaying(id) ? "replaying" : "connecting"
+    : status;
   // On a paired machine the banner takes part of the viewport, including above the composer.
   return (
     <div className="flex h-dvh *:max-h-full">
@@ -150,15 +154,18 @@ export function Workspace({ place, session }: { place: Place; session: Session }
         key={id ?? "new"}
         id={id}
         chat={id === undefined ? new Chat() : (threads.chatOf(id) ?? new Chat(id))}
-        status={status === "open" && id !== undefined && !threads.live(id) ? "connecting" : status}
+        status={chatStatus}
         socketSignal={session.socketSignal}
         send={send}
         acceptsReview={session.acceptsReview}
         fileStream={session.fileStream}
         getOverview={() => id === undefined ? undefined : session.overview(id)}
+        getPreview={(child) => id === undefined ? undefined : session.preview(id, child)}
+        previewPending={(child, key) => id !== undefined && session.previewPending(id, child, key)}
         create={session.create}
-        sendOnModel={session.sendOnModel}
-        sendingModel={id !== undefined && session.sendingModel(id)}
+        sendMessage={session.sendMessage}
+        delivery={id === undefined ? undefined : session.delivery(id)}
+        reviewed={session.reviewed}
         draftModel={id === undefined ? undefined : models.get(id)}
         pickModel={(model) => {
           if (id === undefined) return;

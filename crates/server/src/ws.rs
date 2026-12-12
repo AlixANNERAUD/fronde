@@ -242,6 +242,56 @@ impl Talk<'_> {
                     Err(error) => refuse(socket, thread, None, &error).await,
                 }
             }
+            ClientMsg::SendWithReceipt {
+                client_id,
+                thread,
+                log_id,
+                last_seq,
+                text,
+                attachments,
+            } => {
+                let accepted = async {
+                    if (self.web.simple && thread != ThreadId::MAIN)
+                        || self.current.as_ref().map(|a| a.thread()) != Some(thread)
+                        || self.last_sent != last_seq
+                    {
+                        bail!(Refusal::NotRecorded);
+                    }
+                    if !valid_client_id(&client_id) {
+                        bail!(Invalid("Identifiant de message invalide."));
+                    }
+                    if text.trim().is_empty() && attachments.is_empty() {
+                        bail!(Invalid("Le message est vide."));
+                    }
+                    self.web
+                        .threads
+                        .send_with_receipt(
+                            thread,
+                            &log_id,
+                            last_seq,
+                            text,
+                            self.picked(attachments),
+                        )
+                        .await
+                        .map_err(upload_error)
+                }
+                .await;
+                match accepted {
+                    Ok(seq) => {
+                        send(
+                            socket,
+                            &ServerMsg::Sent {
+                                client_id,
+                                thread,
+                                log_id,
+                                seq,
+                            },
+                        )
+                        .await
+                    }
+                    Err(error) => refuse(socket, Some(thread), Some(client_id), &error).await,
+                }
+            }
             ClientMsg::SendOnModel {
                 client_id,
                 thread,
@@ -399,6 +449,7 @@ impl Talk<'_> {
             no_sign_in: self.web.sign_in.is_none(),
             simple: self.web.simple,
             attachment_size: self.web.attachment_size,
+            send_receipts: true,
         };
         self.current = Some(assistant);
         send(socket, &hello).await?;

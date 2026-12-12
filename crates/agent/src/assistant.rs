@@ -237,6 +237,8 @@ pub enum Refused {
 /// internal submission is not proof of that origin.
 pub(crate) enum Submission {
     Chat(Picked),
+    /// The chat requested a receipt for a specific log cursor.
+    ChatAfter(Picked, u64),
     Internal(Option<String>),
 }
 
@@ -790,14 +792,16 @@ impl Assistant {
         if turn.is_some() {
             return Err(Refused::Busy);
         }
-        let (by, picked, from_chat) = match submission {
-            Submission::Chat(files) => (None, files, origin.is_none() && work.is_none()),
-            Submission::Internal(by) => (by, Picked::default(), false),
+        let chat = origin.is_none() && work.is_none();
+        let (by, picked, from_chat, after) = match submission {
+            Submission::Chat(files) => (None, files, chat, None),
+            Submission::ChatAfter(files, cursor) => (None, files, chat, Some(cursor)),
+            Submission::Internal(by) => (by, Picked::default(), false, None),
         };
         // For wake accounting a missing writer still means the owner. An outside MCP
         // client must always name its writer. Previews use the submission itself instead.
         let by_owner = by.is_none();
-        let (seq, files) = if picked.ids.is_empty() {
+        let (seq, files) = if picked.ids.is_empty() && after.is_none() {
             let message = Event::User {
                 text: text.clone(),
                 by,
@@ -807,18 +811,22 @@ impl Assistant {
         } else {
             match self
                 .log
-                .append_user_with_files(text.clone(), by, self.thread, picked)
+                .append_user(text.clone(), by, self.thread, picked, after)
                 .await
             {
-                Ok(Entry {
+                Ok(None) => return Ok(None),
+                Ok(Some(Entry {
                     seq,
                     event: Event::User { attachments, .. },
                     ..
-                }) => (Some(seq), attachments),
-                Ok(_) => unreachable!("expected a user message"),
+                })) => (Some(seq), attachments),
+                Ok(Some(_)) => unreachable!("expected a user message"),
                 Err(error) if error.is::<attachments::Unavailable>() => return Err(Refused::Files),
                 Err(error) => {
-                    tracing::error!("cannot save a message with files: {error:#}");
+                    tracing::error!("cannot save a chat message: {error:#}");
+                    if after.is_some() {
+                        return Ok(None);
+                    }
                     return Err(Refused::FilesFailed);
                 }
             }

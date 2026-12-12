@@ -58,6 +58,15 @@ The node saves the choice for your profile, not just this browser. It applies to
 started. It does not change work in progress, scheduled tasks, nested delegations or the
 node's models, permissions or limits. See [Reviews and retries](../explanation/threads.md#reviews-and-retries).
 
+Expand *Models by role* (*Modèles par rôle*) to see which model IDs in the running
+[node policy](../reference/configuration.md#threadsteam) exactly match the last catalog
+Fronde recorded for each provider. *Unknown* means no exact match was found, not that
+the role is disabled. A family or prefix alone is not a match. The list is read-only,
+not a ranking or a guarantee for a particular account. The node still checks the task,
+quota and reviewer independence. Opening the list does not start an agent, contact a
+provider or change the chat model. The list stays hidden when delegation is disabled
+or account changes await a restart.
+
 ## Accounts
 
 In *Mes connexions*, *Comptes des abonnements* lists each account of `fronde.toml`: its provider,

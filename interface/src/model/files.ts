@@ -3,7 +3,6 @@
 // while the page shows another thread.
 
 import { INLINE_IMAGE_TYPES, MAX_ATTACHMENTS, type Attachment } from "../protocol/generated";
-import { formatSize } from "./size";
 
 /**
  * Whether the composer can paste the files without discarding text: each line of the text is
@@ -30,11 +29,10 @@ function names(line: string, name: string): boolean {
 }
 
 /** Why an upload was refused. */
+export type UploadError = "too_large" | "signed_out" | "timeout" | "in_progress" | "pending_limit" | "rate_limited" | "failed";
+
 export class UploadFailure extends Error {
-  constructor(
-    readonly reason: "too_large" | "signed_out" | "failed",
-    readonly detail?: string,
-  ) {
+  constructor(readonly reason: UploadError) {
     super(reason);
   }
 }
@@ -42,6 +40,9 @@ export class UploadFailure extends Error {
 export type Uploading = { done: Promise<Attachment>; abort: () => void };
 
 export type Upload = (file: File, onProgress: (fraction: number) => void) => Uploading;
+
+/** Files left out before upload, with the size limit in effect when they were added. */
+export type FileNotice = { type: "too_large"; name: string; limit: number } | { type: "too_many" };
 
 export type DraftFile = {
   key: number;
@@ -53,14 +54,12 @@ export type DraftFile = {
   progress: number;
   /** The server's, once uploaded. */
   sent: Attachment | undefined;
-  /** Why the upload failed, in French. */
-  error: string | undefined;
+  error: UploadError | undefined;
 };
 
 export class DraftFiles {
   items: readonly DraftFile[] = [];
-  /** Why the last files added were left out, in French. */
-  notice: string | undefined;
+  notices: readonly FileNotice[] = [];
   private version = 0;
   private next = 0;
   private readonly aborts = new Map<number, () => void>();
@@ -95,19 +94,19 @@ export class DraftFiles {
 
   /** Adds `files` and uploads them; `limit` is the most bytes one may have, when known. */
   add(files: readonly File[], limit?: number): void {
-    const left: string[] = [];
+    const left: FileNotice[] = [];
     let excess = false;
     for (const file of files) {
       if (limit !== undefined && file.size > limit) {
-        left.push(`« ${file.name} » dépasse ${formatSize(limit)}.`);
+        left.push({ type: "too_large", name: file.name, limit });
       } else if (this.items.length >= MAX_ATTACHMENTS) {
         excess = true;
       } else {
         this.start(file);
       }
     }
-    if (excess) left.push(`${MAX_ATTACHMENTS} fichiers au plus par message.`);
-    this.notice = left.length > 0 ? left.join(" ") : undefined;
+    if (excess) left.push({ type: "too_many" });
+    this.notices = left;
     this.changed();
   }
 
@@ -118,7 +117,7 @@ export class DraftFiles {
     this.aborts.delete(key);
     this.release(item);
     this.items = this.items.filter((item) => item.key !== key);
-    this.notice = undefined;
+    this.notices = [];
     this.changed();
   }
 
@@ -128,7 +127,7 @@ export class DraftFiles {
     this.aborts.clear();
     for (const item of this.items) this.release(item);
     this.items = [];
-    this.notice = undefined;
+    this.notices = [];
     this.changed();
   }
 
@@ -150,13 +149,7 @@ export class DraftFiles {
       },
       (error: unknown) => {
         this.aborts.delete(key);
-        const reason = error instanceof UploadFailure ? error.reason : "failed";
-        const message = {
-          too_large: `« ${file.name} » est trop volumineux.`,
-          signed_out: "Reconnecte-toi, puis ajoute le fichier de nouveau.",
-          failed: `L’envoi de « ${file.name} » a échoué : retire-le puis ajoute-le de nouveau.`,
-        }[reason];
-        this.update(key, { error: (error instanceof UploadFailure && error.detail) || message });
+        this.update(key, { error: error instanceof UploadFailure ? error.reason : "failed" });
       },
     );
   }

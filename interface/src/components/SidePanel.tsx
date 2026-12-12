@@ -25,6 +25,8 @@ export type Tab = {
 type Props = {
   tabs: Tab[];
   active: string;
+  /** A title-menu action can target an already open panel or even the same tab again. */
+  focusFrom?: { menuButton: string };
   onSelect: (id: string) => void;
   onClose: () => void;
 };
@@ -65,7 +67,7 @@ function store(width: number): void {
   }
 }
 
-export function SidePanel({ tabs, active, onSelect, onClose }: Props) {
+export function SidePanel({ tabs, active, focusFrom, onSelect, onClose }: Props) {
   const { t } = useLanguage();
   const [preferred, setPreferred] = useState(storedWidth);
   const [editor, setEditor] = useState<{ draft?: string }>();
@@ -168,15 +170,21 @@ export function SidePanel({ tabs, active, onSelect, onClose }: Props) {
   const stop = tabs.some((tab) => tab.id === focusedTab) ? focusedTab : shown?.id;
   const tabId = (tab: string) => `${id}-tab-${tab}`;
   const contentId = (tab: string) => `${id}-content-${tab}`;
-  // Opening or closing a file can remove the focused button. Never take focus from the draft.
+  useLayoutEffect(() => {
+    if (focusFrom && document.activeElement === document.getElementById(focusFrom.menuButton)) {
+      document.getElementById(tabId(active))?.focus();
+    }
+  }, [focusFrom, active]);
+  // An update can also remove the focused, inactive tab. Never take focus from the draft.
   const previous = useRef(shown?.id);
   useLayoutEffect(() => {
-    if (!shown || shown.id === previous.current) return;
+    const lost = focusedTab && focusedTab !== stop;
+    if (!shown || (shown.id === previous.current && !lost)) return;
     previous.current = shown.id;
     if (document.activeElement === document.body || panel.current?.contains(document.activeElement)) {
       document.getElementById(tabId(shown.id))?.focus();
     }
-  }, [shown?.id]);
+  }, [shown?.id, focusedTab, stop]);
   const tabKey = (event: KeyboardEvent, index: number) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const close = tabs[index]?.onClose;

@@ -8,13 +8,16 @@ import { dateTime, preference } from "../model/language";
 import {
   accountNameProblem,
   CONNECTIONS,
+  DELEGATED_ROLES,
   modelProviderName,
   modelProviderProblem,
   passwordProblem,
   providerName,
   PROVIDERS,
   usageLine,
+  validDelegatedModels,
   type Account,
+  type DelegatedModel,
   type ModelProvider,
   type OnRejection,
   type Schedule,
@@ -104,7 +107,10 @@ function NodeSections({ section, simple, node: { data, failed, busy, act } }: Om
           {!failed && data.on_rejection !== undefined && (
             <Section title={t.delegatedWork}>
               {data.on_rejection === "node" || data.on_rejection === "stop"
-                ? <DelegatedWork saved={data.on_rejection} act={act} busy={busy.has("delegated-work")} />
+                ? <>
+                    <DelegatedWork saved={data.on_rejection} act={act} busy={busy.has("delegated-work")} />
+                    {validDelegatedModels(data.delegated_models) && <ModelsByRole models={data.delegated_models} />}
+                  </>
                 : <Problem text={t.delegationUnavailable} />}
             </Section>
           )}
@@ -168,6 +174,35 @@ function DelegatedWork({ saved, act, busy }: { saved: OnRejection; act: Act; bus
       </div>
       {!busy && result && result !== saved && <Problem text={t.changeFailed} />}
     </form>
+  );
+}
+
+function ModelsByRole({ models }: { models: DelegatedModel[] }) {
+  const { t } = useLanguage();
+  return (
+    <details className="text-sm">
+      <summary className="min-h-11 cursor-pointer rounded-md py-3 font-medium focus-visible:outline-hidden focus-visible:outline-offset-0 focus-visible:ring-[3px] focus-visible:ring-muted-foreground">
+        {t.modelsByRole}
+      </summary>
+      <p className="text-muted-foreground">{models.length ? t.roleEvidence : t.noRoleMatches}</p>
+      {models.length > 0 && (
+        <dl className="mt-2 divide-y">
+          {DELEGATED_ROLES.map((role) => {
+            const matches = models.filter((model) => model.role === role);
+            return (
+              <div key={role} className="grid gap-1 py-2 sm:grid-cols-[12rem_1fr]">
+                <dt className="font-medium">{t.roleNames[role]}</dt>
+                <dd className="min-w-0 wrap-anywhere">
+                  {matches.length ? matches.map(({ provider, model }) => (
+                    <div key={provider + ":" + model}>{providerName(provider)} · <bdi>{model}</bdi></div>
+                  )) : <span className="text-muted-foreground">{t.roleUnknown}</span>}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+      )}
+    </details>
   );
 }
 

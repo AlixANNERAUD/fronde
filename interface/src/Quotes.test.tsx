@@ -22,7 +22,7 @@ async function open() {
   render(<App />);
   await act(async () => FakeSocket.last().open());
   await receive(
-    hello(1, "main", 0),
+    { type: "hello", thread: 1, log_id: "main", last_seq: 0, send_receipts: true },
     user(1, "Alors ?"),
     assistant(2, "Le garage fait 12 m².\n\nLa porte mesure 2 m."),
     ended(3),
@@ -104,8 +104,13 @@ describe("quoting a reply", () => {
     await userEvent.keyboard("Tu es sûr ?");
     await quote("La porte", "2 m.");
     await userEvent.type(box(), "Merci{Enter}");
-    expect(sent().at(-1)).toEqual({
-      type: "send",
+    const attempt = sent().at(-1);
+    if (attempt?.type !== "send_with_receipt") throw new Error("no receipt requested");
+    expect(attempt).toEqual({
+      type: "send_with_receipt",
+      client_id: expect.any(String),
+      log_id: "main",
+      last_seq: 3,
       thread: 1,
       text:
         "[quote-1] [quote-2]\n\nMerci\n\n<quotes>\n" +
@@ -113,6 +118,14 @@ describe("quoting a reply", () => {
         '{"id":"quote-2","text":"La porte mesure 2 m.","prefix":"Le garage fait 12 m².\\n","suffix":"","seq":2}]' +
         "\n</quotes>",
     });
+    await receive({ type: "thread_refused", thread: 1, client_id: attempt.client_id, reason: "Occupé." });
+    expect(box().value).toBe("Merci");
+    expect(within(chips()!).getByDisplayValue("Tu es sûr ?")).toBeTruthy();
+    await userEvent.type(box(), "{Enter}");
+    const retry = sent().at(-1);
+    if (retry?.type !== "send_with_receipt") throw new Error("no retry");
+    expect(retry.text).toBe(attempt.text);
+    await receive({ type: "sent", thread: 1, client_id: retry.client_id, log_id: "main", seq: 4 });
     expect(chips()).toBeNull();
     expect(box().value).toBe("");
   });

@@ -1,13 +1,24 @@
 // Files in the chat: the chips of the message being written, and those a sent message shows.
 
 import { useLanguage } from "../Language";
-import type { DraftFile } from "../model/files";
+import type { DraftFile, FileNotice } from "../model/files";
 import { formatSize } from "../model/size";
-import { INLINE_IMAGE_TYPES, type Attachment } from "../protocol/generated";
+import { INLINE_IMAGE_TYPES, MAX_ATTACHMENTS, type Attachment } from "../protocol/generated";
 import { FileText, X } from "./icons";
 import { cn } from "./primitives";
 
 const CHIP = "flex min-w-0 max-w-full items-center gap-2 rounded-md border bg-background p-1 text-xs";
+
+export function FileNotices({ notices }: { notices: readonly FileNotice[] }) {
+  const { language, t } = useLanguage();
+  return (
+    <p role="alert" className="px-3 pt-2 text-xs wrap-anywhere text-destructive">
+      {notices.map((notice) => notice.type === "too_many"
+        ? t.fileCountLimit(MAX_ATTACHMENTS)
+        : t.fileSizeLimit(notice.name, formatSize(notice.limit, language))).join(" ")}
+    </p>
+  );
+}
 
 /** The files of the message being written, each with a button that removes it. */
 export function DraftChips({ files, onRemove }: { files: readonly DraftFile[]; onRemove: (key: number) => void }) {
@@ -24,8 +35,8 @@ export function DraftChips({ files, onRemove }: { files: readonly DraftFile[]; o
           <span className="flex min-w-0 flex-col">
             <span className="truncate">{file.name}</span>
             {file.error !== undefined ? (
-              <span role="alert" className="text-destructive">
-                {file.error}
+              <span role="alert" className="wrap-anywhere text-destructive">
+                {t.uploadError[file.error](file.name)}
               </span>
             ) : file.sent ? (
               <span className="text-muted-foreground">{formatSize(file.size, language)}</span>

@@ -518,6 +518,7 @@ describe("changes in a project checkout", () => {
     expect(screen.getByDisplayValue("Relis ceci.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retirer note.txt" })).toBeTruthy();
     expect(socket.sent.filter(({ type }) => type !== "hello")).toEqual([first]);
+    await userEvent.click(screen.getByRole("button", { name: "J’ai vérifié" }));
     await submit();
     expect(socket.sent.at(-1)).toMatchObject({
       type: "send_on_model", thread: 2, model: "large", text: "Relis ceci.", attachments: ["file1"],

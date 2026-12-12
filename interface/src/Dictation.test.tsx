@@ -367,7 +367,8 @@ describe("dictating an editable draft", () => {
         expect(input().value).toBe("");
         act(() => navigate({ view: "thread", id: 1 }));
       }
-      if (reason !== "unmount") expect(input().value).toBe(reason === "edit" ? "B" : reason === "send" ? "" : "A");
+      if (reason !== "unmount") expect(input().value).toBe(reason === "edit" ? "B" : "A");
+      if (reason === "send") expect(screen.getByText(/Envoi non confirmé/)).toBeTruthy();
       expect(socket.sent.filter((item) => item.type === "send")).toEqual(
         reason === "send" ? [{ type: "send", thread: 1, text: "A" }] : [],
       );

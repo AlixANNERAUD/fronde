@@ -52,6 +52,13 @@ You can keep typing while the chat catches up after opening or reconnecting. *En
 *Stop* wait for the latest messages. If a node restart interrupted the reply, your saved
 message stays in the conversation. Fronde does not run it again.
 
+For later messages, the page keeps your draft and attached files until the node confirms
+the save. If you see *Envoi non confirmé*, check the conversation first. The node may have
+saved the message even if its reply was lost. Older nodes cannot confirm a plain message.
+Press *J’ai vérifié* to unlock *Envoyer*. This does not resend or clear the draft. Remove
+the draft if the message is already there. If an upload expired, attach the file again.
+Keep the page open: drafts do not survive a reload.
+
 To start from one passage of a reply, select the text and press
 [**Aparté**](quote-a-reply.md#ask-about-a-passage-in-a-separate-conversation).
 The new thread receives your question and the selected passage, not the original history.
@@ -167,6 +174,21 @@ When the signed-in conversation can open a review, **Modifications** opens the e
 [changes by turn](browse-thread-files.md#review-changes-by-turn) panel. Opening the overview
 alone does not fetch files or changes. The overview stays hidden until the connection confirms
 the conversation and its list, and appears only if it has a link or action to show.
+
+### Keep a sub-agent in view
+
+When signed in, press **+** (*Afficher dans le panneau*) beside a sub-agent in the overview.
+One read-only **Aperçu** tab sits beside your file tabs. It shows the sub-agent's current
+status. When the parent reports a turn ending on this connection, **Dernier tour signalé**
+shows its outcome and when it was reported. A new turn may already be running.
+
+The preview does not show the sub-agent's answer, load its history or mark it as read.
+Select **Ouvrir la conversation** to read the full thread or answer a request.
+
+Choose another sub-agent to replace the preview. To close just the preview, press its **×**
+or press Delete on its tab. Changing conversations, losing the connection or archiving the
+sub-agent also clears the preview. If a sub-agent disappears while files are pinned, choose
+a tab to continue. Fronde does not start a file request on its own.
 
 ## See a sub-agent's work
 

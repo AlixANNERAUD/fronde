@@ -106,34 +106,44 @@ impl ConversationLog {
     /// [`append`](Self::append) for an event made from its seq, such as an id that must be
     /// unique for the life of the log. `event` runs under the log's lock.
     pub async fn append_with(&self, event: impl FnOnce(u64) -> Event) -> anyhow::Result<Entry> {
-        self.append_entry(event, None).await
+        let writer = self.writer.clone().lock_owned().await;
+        self.append_locked(writer, event, None).await
     }
 
-    /// Saves the message and claims its files in the same transaction.
-    pub(crate) async fn append_user_with_files(
+    /// Saves the message and claims its files in the same transaction. A plain send
+    /// with a stale cursor gets `None` before numbering, claiming or touching the DB.
+    pub(crate) async fn append_user(
         &self,
         text: String,
         by: Option<String>,
         thread: ThreadId,
         picked: Picked,
-    ) -> anyhow::Result<Entry> {
-        self.append_entry(
+        after: Option<u64>,
+    ) -> anyhow::Result<Option<Entry>> {
+        // Notices and card closures share this writer, not the assistant's turn lock.
+        let writer = self.writer.clone().lock_owned().await;
+        if after.is_some_and(|cursor| cursor != self.last_seq()) {
+            return Ok(None);
+        }
+        self.append_locked(
+            writer,
             |_| Event::User {
                 text,
                 by,
                 attachments: Vec::new(),
             },
-            Some((thread, picked)),
+            (!picked.ids.is_empty()).then_some((thread, picked)),
         )
         .await
+        .map(Some)
     }
 
-    async fn append_entry(
+    async fn append_locked(
         &self,
+        writer: tokio::sync::OwnedMutexGuard<()>,
         event: impl FnOnce(u64) -> Event,
         claim: Option<(ThreadId, Picked)>,
     ) -> anyhow::Result<Entry> {
-        let writer = self.writer.clone().lock_owned().await;
         let seq = self.last_seq() + 1;
         let mut entry = Entry {
             seq,
@@ -586,6 +596,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_notice_queued_first_invalidates_a_plain_send_before_any_claim() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db(dir.path()).await;
+        let log = ConversationLog::open(&db, TOPIC).await.unwrap();
+        let store = Attachments::new(db.clone(), dir.path());
+        let body = futures::stream::iter([Ok::<_, std::io::Error>(b"document")]);
+        let file = store.upload("owner", "a.txt", 100, body).await.unwrap();
+        for files in [vec![], vec![file]] {
+            let picked = Picked {
+                owner: "owner".into(),
+                ids: files.iter().map(|file| file.id.clone()).collect(),
+            };
+            let send = |after| {
+                log.append_user(
+                    "read this".into(),
+                    None,
+                    ThreadId::MAIN,
+                    picked.clone(),
+                    Some(after),
+                )
+            };
+            let after = log.last_seq();
+            let mut live = log.subscribe();
+            // The turn lock does not serialize notices. Line both writers up behind
+            // the same FIFO mutex without relying on a delay or task scheduling.
+            let guard = log.writer.lock().await;
+            let mut notice = std::pin::pin!(log.append(Event::Notice { text: "new".into() }));
+            let mut stale = std::pin::pin!(send(after));
+            assert!(futures::poll!(notice.as_mut()).is_pending());
+            assert!(futures::poll!(stale.as_mut()).is_pending());
+            drop(guard);
+            let (notice, stale) = tokio::join!(notice, stale);
+            let notice = notice.unwrap();
+            assert_eq!(notice.seq, after + 1);
+            assert!(stale.unwrap().is_none());
+            assert_eq!(live.try_recv().unwrap(), notice);
+            assert!(live.try_recv().is_err());
+            assert_eq!(log.last_seq(), after + 1);
+            assert_eq!(saved_seqs(&db).await.len() as u64, after + 1);
+            assert_eq!(Attachments::check(&db, &picked).await.unwrap(), files);
+
+            let fresh = send(after + 1).await.unwrap().unwrap();
+            assert_eq!(fresh.seq, after + 2);
+            assert_eq!(
+                fresh.event,
+                Event::User {
+                    text: "read this".into(),
+                    by: None,
+                    attachments: files,
+                }
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn attachments_are_available_after_a_failed_log_write() {
         let dir = tempfile::tempdir().unwrap();
         let db = db(dir.path()).await;
@@ -597,8 +662,15 @@ mod tests {
             owner: "alix".into(),
             ids: vec![file.id.clone()],
         };
-        let send =
-            || log.append_user_with_files("read this".into(), None, ThreadId::MAIN, picked.clone());
+        let send = || {
+            log.append_user(
+                "read this".into(),
+                None,
+                ThreadId::MAIN,
+                picked.clone(),
+                None,
+            )
+        };
         db.execute_unprepared(
             "CREATE TRIGGER refuse BEFORE INSERT ON stream_entries \
              BEGIN SELECT RAISE(ABORT, 'disk full'); END",
@@ -615,7 +687,7 @@ mod tests {
 
         db.execute_unprepared("DROP TRIGGER refuse").await.unwrap();
         assert_eq!(
-            send().await.unwrap().event,
+            send().await.unwrap().unwrap().event,
             Event::User {
                 text: "read this".into(),
                 by: None,
