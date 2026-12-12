@@ -26,6 +26,21 @@ const fr = {
   save: "Enregistrer",
   remove: "Retirer",
 
+  // Markdown
+  copyCode: (language?: string) => language ? `Copier le code ${language}` : "Copier le code",
+  copyLabel: { idle: "Copier", copied: "Copié", failed: "Échec" },
+  copyStatus: { idle: "", copied: "Code copié", failed: "Impossible de copier le code" },
+  diagram: "Diagramme",
+  diagramSource: "Source",
+  showDiagram: "Afficher le diagramme",
+  showSource: "Afficher le code source",
+  diagramOnlySource: "Source uniquement",
+  diagramHint: "L’aperçu prend en charge les diagrammes de flux et de séquence simples.",
+  diagramFailed: "Aperçu indisponible.",
+  diagramRetry: "Réessayer",
+  enlargeDiagram: "Agrandir le diagramme",
+  fitDiagram: "Ajuster le diagramme à la largeur",
+
   // Node administration
   system: "Système et stockage",
   nodeMode: "Mode du nœud",
@@ -171,6 +186,21 @@ const en: typeof fr = {
   cancel: "Cancel",
   save: "Save",
   remove: "Remove",
+
+  // Markdown
+  copyCode: (language?: string) => language ? `Copy ${language} code` : "Copy code",
+  copyLabel: { idle: "Copy", copied: "Copied", failed: "Failed" },
+  copyStatus: { idle: "", copied: "Code copied", failed: "Could not copy code" },
+  diagram: "Diagram",
+  diagramSource: "Source",
+  showDiagram: "Show diagram",
+  showSource: "Show source code",
+  diagramOnlySource: "Source only",
+  diagramHint: "Preview supports simple flowcharts and sequence diagrams.",
+  diagramFailed: "Preview unavailable.",
+  diagramRetry: "Retry",
+  enlargeDiagram: "Enlarge diagram",
+  fitDiagram: "Fit diagram to width",
 
   // Node administration
   system: "System and storage",

@@ -55,6 +55,7 @@
 - [Central](reference/central.md)
 - [Tools](reference/tools.md)
 - [Math](reference/math.md)
+- [Diagrams](reference/diagrams.md)
 - [Browser devices](reference/browser-devices.md)
 - [Instruction journal](reference/instruction-journal.md)
 - [Data directory](reference/data-directory.md)
