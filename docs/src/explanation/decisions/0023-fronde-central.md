@@ -67,9 +67,13 @@ The first mode needs one host name and one certificate. It stays the default, so
 central does not change.
 
 **Choice of the node (shared origin).** The cookie `fronde_node` names the node that the browser
-shows. The person sets it on the central's page. A person with one node needs no cookie. All tabs
-use that choice for new requests. An open chat displays its current node until the tab reloads or
-its connection closes.
+shows. The person sets it on the central's page. All tabs use that choice for new requests. An
+open chat displays its current node until the tab reloads or its connection closes.
+
+Only the absence of the cookie lets the central choose the person's sole node. An empty,
+unrecognized or repeated choice leads back to *Mes machines*. The central leaves the choice
+in place until the person selects a node: clearing it could send a retry from an open tab to
+the remaining node instead of the one the person removed.
 
 **Paths (shared origin).** The central's own pages are under `/central/`, and the node endpoints
 are under `/node/`. The chat uses `/sign-in` to return to the sign-in form. The central sends the

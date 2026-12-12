@@ -154,14 +154,15 @@ fn unreachable_node(error: RelayError) -> Response {
         .into_response()
 }
 
-/// The node a browser shows: the one its node cookie names, else the person's only node.
+/// Only a browser without a choice can default to the sole node. An open tab may still
+/// be sending requests for a node the person removed.
 pub(crate) fn chosen<'a>(nodes: &'a [Node], headers: &HeaderMap) -> Option<&'a Node> {
-    cookies(headers, NODE_COOKIE)
-        .find_map(|id| nodes.iter().find(|node| node.id == id))
-        .or(match nodes {
-            [only] => Some(only),
-            _ => None,
-        })
+    let mut choices = cookies(headers, NODE_COOKIE);
+    match (choices.next(), choices.next(), nodes) {
+        (None, None, [only]) => Some(only),
+        (Some(id), None, _) if !id.is_empty() => nodes.iter().find(|node| node.id == id),
+        _ => None,
+    }
 }
 
 /// Returns when `events` carries `name`. A lagged receiver keeps waiting: a missed event of
@@ -275,7 +276,15 @@ mod tests {
     }
 
     #[test]
-    fn a_person_with_one_node_needs_no_cookie() {
+    fn only_an_absent_selection_can_default_to_the_sole_node() {
+        fn choice<'a>(nodes: &'a [Node], cookies: &[&'static str]) -> Option<&'a str> {
+            let mut headers = HeaderMap::new();
+            for cookie in cookies {
+                headers.append(header::COOKIE, HeaderValue::from_static(cookie));
+            }
+            chosen(nodes, &headers).map(|node| node.id.as_str())
+        }
+
         let node = |id: &str| Node {
             id: id.into(),
             owner: "maman".into(),
@@ -287,12 +296,22 @@ mod tests {
         };
         let one = [node("a")];
         let two = [node("a"), node("b")];
-        let none = HeaderMap::new();
-        let mut b = HeaderMap::new();
-        b.insert(header::COOKIE, HeaderValue::from_static("fronde_node=b"));
-        assert_eq!(chosen(&one, &none).map(|n| n.id.as_str()), Some("a"));
-        assert_eq!(chosen(&two, &none).map(|n| n.id.as_str()), None);
-        assert_eq!(chosen(&two, &b).map(|n| n.id.as_str()), Some("b"));
-        assert_eq!(chosen(&one, &b).map(|n| n.id.as_str()), Some("a"));
+        assert_eq!(choice(&[], &[]), None);
+        assert_eq!(choice(&one, &[]), Some("a"));
+        assert_eq!(choice(&one, &["theme=dark"]), Some("a"));
+        assert_eq!(choice(&two, &[]), None);
+        assert_eq!(choice(&one, &["fronde_node=a"]), Some("a"));
+        assert_eq!(choice(&two, &["fronde_node=b"]), Some("b"));
+
+        for cookie in [
+            "fronde_node=b",
+            "fronde_node=",
+            "fronde_node=a; fronde_node=a",
+            "fronde_node=a; fronde_node=b",
+            "fronde_node=b; fronde_node=a",
+        ] {
+            assert_eq!(choice(&one, &[cookie]), None, "{cookie}");
+        }
+        assert_eq!(choice(&two, &["fronde_node=a", "fronde_node=b"]), None);
     }
 }

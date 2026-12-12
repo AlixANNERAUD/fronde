@@ -95,7 +95,7 @@ differences.
 | `/node/pair` | POST | JSON `{ "code", "node_id", "name", "platform" }`. Answers `{ "token" }`, or `403` with the reason as text. A wrong code waits one second. One attempt is checked at a time, that second included; another one meanwhile gets `429`. |
 | `/node/ws` | GET | The node's WebSocket, with `Authorization: Bearer <token>` and `Fronde-Node-Protocol: 1`. A wrong version gets `400` with both versions in the text, and an unknown token gets `401`. |
 | `/sw.js` | GET | `404`. The central does not relay the service worker of a node. Each page load reaches the central, so the chat has no offline copy through the central. A request for the script of any other service worker gets `404` too. |
-| every other path | any | Sent to the person's node, WebSockets included. Without the sign-in cookie, a page goes to `/central/sign-in`, and a WebSocket closes with code 4401. Without a node, a page goes to `/central/`. A node that is not connected gets `503`. |
+| every other path | any | Sent to the person's node, WebSockets included. Without the sign-in cookie, a page goes to `/central/sign-in`, and a WebSocket closes with code 4401. If the central [cannot choose a node](#cookies), it redirects to `/central/` (`303`). A chosen node that is not connected gets `503`. |
 
 The central removes `Set-Cookie`, `Clear-Site-Data` and `Service-Worker-Allowed` from the
 responses of the nodes. All the nodes of a person share the origin of the central.
@@ -164,6 +164,11 @@ Without `node_domain`:
 | --- | --- | --- |
 | `fronde_central` | `<name>.<HMAC-SHA256 of the name, keyed with the person's password hash>` | 30 days, renewed by the machine list and forwarded responses |
 | `fronde_node` | The identifier of the node that the browser shows | 1 year |
+
+Without `fronde_node`, the central chooses a node only if the person has exactly one.
+With it, the central requires a single value that names one of the person's nodes. An empty,
+stale or repeated value sends the browser to `/central/` (`303`), even for a WebSocket handshake.
+The central neither forwards the request nor clears the choice.
 
 The central stores no session for these two cookies. A new password invalidates the previous sign-in cookie. The
 central keeps both cookies from the nodes. Signing out or changing a password on the central's
