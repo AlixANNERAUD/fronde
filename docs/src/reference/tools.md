@@ -2,9 +2,9 @@
 
 These are the tools the hub serves at `/mcp`, to its own agents and to any other client. Tool
 names match `^[a-z][a-z0-9_]{0,63}$`. The hub's own tools use the prefixes `accounts_`,
-`browser_`, `code_`, `hub_`, `integrations_`, `memory_`, `schedules_`, `search_`, `services_`,
-`skill_`, `threads_`, `use_` and `user_`. Upstream servers and components cannot use these
-prefixes.
+`browser_`, `code_`, `hub_`, `integrations_`, `memory_`, `routine_`, `schedules_`, `search_`,
+`services_`, `skill_`, `threads_`, `use_` and `user_`. Upstream servers and components cannot use
+these prefixes.
 
 ## Results
 
@@ -30,11 +30,33 @@ the current `USER.md` and `MEMORY.md`. The client does not need to search memory
 | `search_tools` | `need` (text), `limit` (1 to 10, default 5) | Finds deferred tools by need, best first, and returns their names, descriptions and input schemas. With the chat, it also lists to the agent of a thread the owner talks to (never to an outside client or a sub-agent) the shipped components not set up yet that the need may be about (all of them when no tool matches), as `{"integration", "description", "status": "available, not set up: call integrations_request_setup"}`. |
 | `use_tool` | `name`, `arguments` (object) | Calls a tool found with `search_tools`. |
 
-Deferred tools are hidden from the tool list to keep the agent's context small. Today the
-deferred tools are `code_run_python` and those of upstream MCP servers, named
-`<server>_<tool>`. The search is a
-full-text search over names and descriptions, accents ignored.
-A client named `fronde-cli` gets its deferred tools in `tools/list` with the same call permissions.
+Deferred tools are hidden from the tool list to keep the agent's context small. Examples
+include `code_run_python`, upstream MCP tools named `<server>_<tool>` and `routine_propose`
+when [private comparison routines](#private-comparison-routines) are enabled. A client named
+`fronde-cli` gets its deferred tools in `tools/list` with the same call permissions.
+
+For deferred tools, `search_tools` and `fronde search` accept:
+
+- An exact tool name, such as `work_list_events`. This returns only that tool's schema.
+  A name with underscores is not split into a general search if it is missing. For a read
+  such as `work_list_events`, search can correct a typo in the final word only, keeping
+  the same source and verb.
+- A known source name, such as `work`, or a source and a need: `work: list events`.
+  A single valid source name followed by a colon (with or without a space before it)
+  restricts the search to that source, even without an action, as in `work: événements`.
+  An unknown or removed source with this syntax returns no deferred tools. A temporarily
+  disconnected source can still show its tool schemas, but calls fail until it reconnects.
+  Colons inside a sentence, a time or a URL do not set a source.
+- A short action and object, such as `list events` or `afficher les événements`.
+
+Search runs locally. It ignores case and accents and gives names and sources more weight than
+descriptions. It recognizes common English and French words, not arbitrary translations.
+For a recognized action it omits tools with a known conflicting action. It tries all topic words
+first, then partial matches. On a miss with a single topic word it can try one unambiguous typo
+in an identifier, not a guessed write action. If nothing matches, try the exact name or source.
+
+These rules do not change the separate service and integration listings. Search never calls a
+tool or grants permission. Check the returned description and schema before calling `use_tool`.
 
 ## Services
 

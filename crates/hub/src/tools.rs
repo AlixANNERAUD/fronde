@@ -319,11 +319,25 @@ impl Registry {
         // Read before listing the tools: a change in between makes the next search rebuild
         // again, never keeps an index older than its generation.
         let generation = self.generation.load(Ordering::Acquire);
-        self.index
+        let names = self
+            .index
             .search(generation, || self.deferred(), query, limit)
-            .await
+            .await;
+        self.resolve_search(generation, &names)
+    }
+
+    fn resolve_search(&self, generation: u64, names: &[String]) -> Vec<ToolDef> {
+        // A source can disappear or the same name can be registered again during the await.
+        // Check and resolve under one read lock so these schemas belong to the indexed names.
+        let tools = self.tools.read().expect("registry lock");
+        if self.generation.load(Ordering::Acquire) != generation {
+            return Vec::new();
+        }
+        names
             .iter()
-            .filter_map(|n| self.get(n))
+            .filter_map(|name| tools.get(name))
+            .filter(|(def, _)| def.deferred)
+            .map(|(def, _)| def.clone())
             .collect()
     }
 
@@ -509,7 +523,7 @@ impl SearchTools {
         }
         match (tools, listed.len()) {
             (0, 0) => ToolOutput::ok(found)
-                .with_next("No tool matches. Rephrase the need, or answer without a tool."),
+                .with_next("No tool matches. Rephrase as a short action and object (e.g. 'list events'), try an exact tool name or source, or answer without a tool."),
             (0, _) => ToolOutput::ok(found).with_next(
                 "No tool matches yet. An integration listed may bring some: call integrations_request_setup with its name, and the owner sets it up.",
             ),
@@ -559,7 +573,7 @@ pub fn meta_tools(
 ) -> Vec<Tool> {
     let def = ToolDef {
         name: "search_tools".to_string(),
-        description: "Find extra tools by need (e.g. 'add to shopping list'). Returns their schemas. Use before use_tool.".to_string(),
+        description: "Find extra tools by exact name, source or need (e.g. 'list events'). Check the returned description and schema before use_tool.".to_string(),
         input_schema: schema_of::<SearchArgs>(),
         deferred: false,
         source: "hub".to_string(),
@@ -678,6 +692,24 @@ mod tests {
         assert_eq!(count, 1);
         assert_eq!(r.deferred_names(), ["up_c"]);
         assert_eq!(r.search("double", 5).await.len(), 1, "the index follows");
+    }
+
+    #[tokio::test]
+    async fn search_never_resolves_a_reassigned_name_from_an_old_generation() {
+        let r = Registry::new();
+        r.replace_source("work", vec![double(true, "shared_lookup")]);
+        let generation = r.generation.load(Ordering::Acquire);
+        let names = r
+            .index
+            .search(generation, || r.deferred(), "work: lookup", 5)
+            .await;
+        assert_eq!(names, ["shared_lookup"]);
+        assert_eq!(r.resolve_search(generation, &names)[0].source, "work");
+        // Force a registry change at exactly the boundary after the SQLite await.
+        r.replace_source("work", vec![]);
+        r.replace_source("other", vec![double(true, "shared_lookup")]);
+        assert!(r.resolve_search(generation, &names).is_empty());
+        assert_eq!(r.search("other: lookup", 5).await[0].source, "other");
     }
 
     #[tokio::test]

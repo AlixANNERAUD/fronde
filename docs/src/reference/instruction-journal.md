@@ -121,6 +121,14 @@ the history gives no reason, the entry says so.
   with the memory, and every tool. Rationale: one Fronde serves one person, so no agent acts for
   anyone else. Expected: none beyond the removal. Observed: to observe. Scope: general (only
   Claude Code has read it). Evaluation: `instructions_list_deferred_and_core`.
+- 2026-12-12, commit `feat: rank deferred tools by source, action and topic`. Surface:
+  `tools.rs` `meta_tools` and `SearchTools::search`. Change: the search description names exact
+  names, sources and short needs and asks the agent to check the description and schema before
+  calling a tool. A miss suggests a short action and object, an exact name or a source.
+  Rationale: a verb alone can rank unrelated tools, including mutations, above a lookup.
+  Expected: the agent narrows the search rather than guessing a call. Observed: to observe.
+  Scope: general. Evaluation: `bilingual_tool_discovery` and
+  `no_match_explains_how_to_refine_without_dumping_tools` use a local mock catalog, not a model.
 
 ## Agent asks for secrets in plain chat
 
@@ -1002,7 +1010,7 @@ the history gives no reason, the entry says so.
 | Persona | `crates/server/src/lib.rs` `system_prompt` | 2026-12-08 |
 | Sub-agent persona | `crates/agent/src/threads/children.rs` `SYSTEM_PROMPT` | 2026-11-17 |
 | MCP instructions | `crates/hub/src/guide.rs` `instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-12-08 |
-| `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools` | 2026-12-08 |
+| `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools`, `SearchTools::search` | 2026-12-12 |
 | Service tools | `crates/hub/src/services/tools.rs`, listing in `crates/hub/src/services.rs` | 2026-12-10 |
 | Browser tools | `crates/server/src/browser/tools.rs`, `setup.rs` | 2026-12-10 |
 | Gateway refusals and hints | `crates/server/src/gateway.rs` | 2026-12-10 |
