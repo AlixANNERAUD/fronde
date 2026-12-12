@@ -1,0 +1,5 @@
+Enter and check the HTTPS address of a Fronde node or central that you trust. Sign in on that server and use its web chat. With a central you can choose which machine to open.
+
+Fronde uses the Android system WebView. The server provides the interface and can store a session on the phone. Sign out on the server before sharing your device.
+
+You need a reachable server. No node or coding agent runs on the phone.

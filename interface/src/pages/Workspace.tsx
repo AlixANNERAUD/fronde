@@ -127,7 +127,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
         key={id ?? "new"}
         id={id}
         chat={id === undefined ? new Chat() : (threads.chatOf(id) ?? new Chat(id))}
-        status={status}
+        status={status === "open" && id !== undefined && !threads.live(id) ? "connecting" : status}
         send={send}
         create={session.create}
         creatingText={threads.creatingText()}
