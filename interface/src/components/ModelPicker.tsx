@@ -5,8 +5,9 @@ import { chosen, type Choice } from "../model/choice";
 import type { ProviderChoice } from "../protocol/generated";
 import { cn, Select } from "./primitives";
 
+// Forced colors suppress the ring's box shadow. Keep an outline for keyboard focus there.
 const CONTROL =
-  "w-auto max-w-full truncate border-transparent px-1 text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent";
+  "w-auto max-w-full truncate border-transparent px-1 text-muted-foreground shadow-none hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-muted-foreground dark:bg-transparent";
 
 type Props = {
   /** What the node offers, the default provider first. */

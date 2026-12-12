@@ -6,6 +6,7 @@
 import type { Choice } from "./model/choice";
 import { Connection } from "./model/connection";
 import { Threads, type Overview } from "./model/threads";
+import { trayOf } from "./model/tray";
 import { FirstMessage } from "./model/turns";
 import { MAIN_THREAD, type Attachment, type ClientMsg, type ServerMsg, type ThreadId } from "./protocol/generated";
 
@@ -91,9 +92,16 @@ export class Session {
     return this.socket?.readyState === WebSocket.OPEN ? this.threads.overview(thread) : undefined;
   }
 
+  tray(shown: ThreadId | undefined) {
+    return trayOf(this.threads, shown, () => this.socket?.readyState === WebSocket.OPEN);
+  }
+
   /** Do not append a quote to a draft that a pending receipt would clear. */
   readonly acceptsReview = (thread: ThreadId, logId: string): boolean =>
     this.socket?.readyState === WebSocket.OPEN && this.threads.live(thread, logId) && !this.sendingModel(thread);
+
+  readonly fileStream = (thread: ThreadId): number | undefined =>
+    this.socket?.readyState === WebSocket.OPEN ? this.threads.fileStream(thread) : undefined;
 
   /** Shows thread `id`, asking only for what its chat does not have yet. */
   show(id: ThreadId): void {

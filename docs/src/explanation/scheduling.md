@@ -45,7 +45,9 @@ A change to the node's time zone takes effect when the next due time is calculat
 stored due time remains in effect until then.
 
 The owner answers ordinary request cards in the thread of the run, or in the thread of
-one of its sub-agents. These cards ignore their usual timeout: they stay open for the
+one of its sub-agents. The [pending request tray](../how-to/use-threads.md#find-the-cards-waiting-for-you)
+lists both even when the owner has folded the sub-agents. These cards ignore their usual timeout:
+they stay open for the
 [wait limit](../reference/configuration.md#schedules) and one more hour. If a card remains
 open at the wait limit, the scheduler closes it. If the turn that asked still runs, the
 scheduler stops the run and its sub-agents. A notice in the thread of the run names the

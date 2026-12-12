@@ -1,5 +1,9 @@
 # Your first chat
 
+Already have Fronde on this computer or an address to connect to?
+[Open your node and try a first task](../how-to/sign-in-to-the-chat.md#open-an-existing-node)
+instead. You do not need to build anything.
+
 This tutorial builds Fronde from source, starts it on your machine with the smallest useful
 configuration, and has a first conversation with it. It takes about fifteen minutes, most of it
 spent compiling.

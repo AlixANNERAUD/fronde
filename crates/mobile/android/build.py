@@ -129,6 +129,8 @@ def check_manifest(badging, debug, config):
                 "versionCode": str(config["bundle"]["android"]["versionCode"])}
     if len(fields) != len(expected) or dict(fields) != expected:
         raise ValueError(f"Unexpected APK package or version, expected {expected}")
+    if ("application-debuggable" in badging.splitlines()) != debug:
+        raise ValueError(f"Expected APK debuggable={debug}")
     if re.findall(r"^targetSdkVersion:'([^']+)'$", badging, re.M) != [str(TARGET_SDK)]:
         raise ValueError(f"APK must target Android API {TARGET_SDK}")
     permissions = set(re.findall(r"^uses-permission[^:]*: name='([^']+)'", badging, re.M))
@@ -149,6 +151,14 @@ def check_apk_files(apk, config):
             raise ValueError("Missing arm64 client library")
         if archive.read("assets/LICENSE") != (MOBILE / "LICENSE").read_bytes():
             raise ValueError("Missing Android license")
+
+
+def inspect_apk(apk, aapt, debug, config):
+    badging = subprocess.check_output([aapt, "dump", "badging", apk], text=True)
+    check_manifest(badging, debug, config)
+    check_apk_files(apk, config)
+    if debug:
+        subprocess.run([aapt.with_name("apksigner"), "verify", apk], check=True)
 
 
 def sdk_aapt(sdk, ndk):
@@ -196,9 +206,7 @@ def build(debug):
     if len(apks) != 1 or (not debug and not apks[0].name.endswith("-unsigned.apk")):
         raise ValueError(f"Expected one {variant} APK, found {apks}")
     apk = apks[0]
-    badging = subprocess.check_output([aapt, "dump", "badging", apk], text=True)
-    check_manifest(badging, debug, config)
-    check_apk_files(apk, config)
+    inspect_apk(apk, aapt, debug, config)
     print(f"{apk}: {sha256(apk.read_bytes()).hexdigest()}")
 
 

@@ -39,7 +39,7 @@ async function open(get: (path: string) => Promise<Response>) {
     for (const message of [user(1, "Commence"), ended(3), user(4, "Change"), ended(6)]) socket.receive(message);
   });
   await userEvent.click(screen.getByRole("button", { name: /^(Fichiers|Files)$/ }));
-  await userEvent.click(screen.getByRole("tab", { name: "Modifications" }));
+  await userEvent.click(screen.getByRole("tab", { name: /^(Modifications|Changes)$/ }));
 }
 
 const get = async (path: string) => {
@@ -89,7 +89,7 @@ function greet(socket: FakeSocket, id: string, last = 6) {
 }
 
 const changes = () => screen.getByRole("tab", { name: "Modifications", selected: true });
-const waiting = () => within(screen.getByRole("tabpanel", { name: "Modifications" })).getByRole("status");
+const waiting = () => within(screen.getByRole("tabpanel", { name: /^(Modifications|Changes)$/ })).getByRole("status");
 
 async function inspectEarlier() {
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Tour" }), "1");
@@ -322,10 +322,10 @@ describe("changes in a project checkout", () => {
     await reopenSocket();
     expect(waiting().textContent).toMatch(/Waiting for the conversation/);
     expect(document.activeElement).toBe(panel);
-    await userEvent.click(screen.getByRole("tab", { name: "Fichiers" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Files" }));
     await receive({ type: "hello", thread: 2, log_id: log, last_seq: 6 });
     expect(load).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("tab", { name: "Modifications" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Changes" }));
     await screen.findByText(file.path);
     await reopenSocket();
     load.mockClear();
