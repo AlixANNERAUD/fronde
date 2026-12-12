@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Choisir un serveur · Fronde</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="main.js"></script>
+  </head>
+  <body>
+    <main>
+      <p class="brand">Fronde</p>
+      <form id="choose" autocomplete="off" novalidate>
+        <h1>Quel serveur ouvrir ?</h1>
+        <p id="help">Indique l’adresse de ton nœud. Pour un central, ajoute <code>/central/</code> à la fin.</p>
+        <label for="address">Adresse HTTPS</label>
+        <input id="address" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off"
+          spellcheck="false" placeholder="https://maison.example.org" aria-describedby="help error" required />
+        <p id="error" role="alert"></p>
+        <button id="check" type="submit">Vérifier l’adresse</button>
+        <p class="note">La vérification se fait sur ce téléphone. N’ajoute ni mot de passe ni code de connexion.</p>
+      </form>
+      <section id="review" hidden>
+        <h1 id="question">Ouvrir ce serveur ?</h1>
+        <p id="destination" tabindex="-1" dir="ltr"></p>
+        <p id="scope"></p>
+        <p>Vérifie cette adresse avant de continuer. C’est ce serveur qui affichera la page de connexion et le chat.</p>
+        <button id="open" type="button">Ouvrir</button>
+        <button id="edit" type="button">Modifier l’adresse</button>
+        <p id="status" role="status"></p>
+      </section>
+      <noscript>Active JavaScript pour ouvrir Fronde.</noscript>
+    </main>
+  </body>
+</html>

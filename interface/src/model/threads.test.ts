@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FirstMessage } from "./turns";
 import type { ThreadSummary } from "../protocol/generated";
 import { hello as helloMessage, summary, user } from "../test-messages";
-import { activity, archive, findThreads, hello, indicator, rename, Threads, wakeTime } from "./threads";
+import { activity, archive, findThreads, indicator, rename, Threads, wakeTime } from "./threads";
 
 const ids = (rows: ReturnType<Threads["rows"]>) => rows.map((row) => [row.summary.id, row.depth]);
 
@@ -275,10 +276,11 @@ describe("threads", () => {
 
   it("keeps each thread's chat, and names the thread in its hello", () => {
     const threads = new Threads();
-    expect(hello(threads.chat())).toEqual({ type: "hello", last_seq: 0, thread: 1 });
+    expect(threads.nextHello()).toEqual({ type: "hello", last_seq: 0, thread: 1 });
     threads.apply(helloMessage(1, "main", 1));
     threads.apply(user(1, "Salut"));
-    expect(threads.open(2)).toEqual({ type: "hello", last_seq: 0, thread: 2 });
+    threads.open(2);
+    expect(threads.nextHello()).toEqual({ type: "hello", last_seq: 0, thread: 2 });
     // An entry of the main thread still on its way goes to the main thread's chat.
     threads.apply(user(2, "Encore"));
     expect(threads.chatOf(1)?.lastSeq).toBe(2);
@@ -286,7 +288,8 @@ describe("threads", () => {
     threads.apply(helloMessage(2, "deux", 1));
     threads.apply(user(1, "Range le garage"));
     expect(threads.chat().rows).toHaveLength(1);
-    expect(threads.open(1)).toEqual({ type: "hello", last_seq: 2, log_id: "main", thread: 1 });
+    threads.open(1);
+    expect(threads.nextHello()).toEqual({ type: "hello", last_seq: 2, log_id: "main", thread: 1 });
   });
 
   it("keeps what the node offers, and sends a create again with the same choice", () => {
@@ -301,21 +304,21 @@ describe("threads", () => {
       provider: "claude",
       model: "opus",
     } as const;
-    expect(threads.create("c1", "Range", { provider: "claude", model: "opus" })).toEqual(create);
+    threads.sent(new FirstMessage("c1", "Range", { provider: "claude", model: "opus" }));
     expect(threads.pendingCreate()).toEqual(create);
   });
 
   it("shows a created thread once the server names it", () => {
     const threads = new Threads();
-    expect(threads.create("c1", "Range")).toEqual({ type: "create", client_id: "c1", text: "Range" });
+    threads.sent(new FirstMessage("c1", "Range"));
     expect(threads.creatingText()).toBe("Range");
     expect(threads.pendingCreate()).toEqual({ type: "create", client_id: "c1", text: "Range" });
     expect(threads.apply({ type: "created", client_id: "other", thread: 3 })).toBeUndefined();
     expect(threads.apply({ type: "created", client_id: "c1", thread: 4 })).toEqual({
-      type: "hello",
-      last_seq: 0,
+      type: "created",
       thread: 4,
     });
+    expect(threads.nextHello()).toEqual({ type: "hello", last_seq: 0, thread: 4 });
     expect(threads.current).toBe(4);
     expect(threads.pendingCreate()).toBeUndefined();
   });
@@ -329,7 +332,7 @@ describe("threads", () => {
 
   it("keeps a refusal until dismissed", () => {
     const threads = new Threads();
-    threads.create("c1", "x");
+    threads.sent(new FirstMessage("c1", "x"));
     threads.apply({ type: "thread_refused", client_id: "c1", reason: "Non." });
     expect(threads.creatingText()).toBeUndefined();
     expect(threads.pendingCreate()).toBeUndefined();

@@ -15,3 +15,7 @@ extension/.wxt
 extension/.env.submit
 extension/dist/*
 !extension/dist/signed
+
+# Local mobile toolchain outputs are not inputs to the server image.
+crates/mobile/gen
+crates/mobile/icons

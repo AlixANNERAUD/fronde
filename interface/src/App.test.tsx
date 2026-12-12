@@ -164,6 +164,27 @@ describe("the interface", () => {
     expect(sent().at(-1)).toEqual({ type: "hello", last_seq: 0, thread: 9 });
   });
 
+  it("waits for the saved turn's replay before allowing Stop or another message", async () => {
+    await open("/new");
+    await receive(hello(1, "main", 0));
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Encore{Enter}");
+    const create = sent().at(-1);
+    if (create?.type !== "create") throw new Error("no create");
+    await receive({ type: "created", client_id: create.client_id, thread: 9 });
+    const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    await userEvent.type(box(), "Brouillon{Enter}");
+    expect(box().value).toBe("Brouillon");
+    expect((screen.getByRole("button", { name: "Envoyer" }) as HTMLButtonElement).disabled).toBe(true);
+    await receive(hello(9, "neuf", 2), user(1, "Encore"));
+    const stop = screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement;
+    expect(stop.disabled).toBe(true);
+    await userEvent.click(stop);
+    expect(sent().at(-1)).toEqual({ type: "hello", last_seq: 0, thread: 9 });
+    await receive(entry(2, { type: "turn_ended", outcome: "done" }));
+    await userEvent.click(screen.getByRole("button", { name: "Envoyer" }));
+    expect(sent().at(-1)).toEqual({ type: "send", text: "Brouillon", thread: 9 });
+  });
+
   it("makes a thread on the provider and model picked, and names them in its header", async () => {
     const providers = [
       { id: "claude", name: "Claude", models: [] },
