@@ -1604,6 +1604,9 @@ async fn start_with_stdio(
                 config.threads.team.clone(),
             )
             .await?;
+            if sign_in.is_some() && fronde_hub::routines::enabled(&config) {
+                threads.bind_review_owner(user.clone())?;
+            }
             let cards = CardSecrets::new(secrets.clone()).reserving(
                 account_secrets(&config),
                 [claude_origin()?, opencode_origin()?],

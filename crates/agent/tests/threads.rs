@@ -24,6 +24,9 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
+#[path = "threads/review.rs"]
+mod review_preference;
+
 const WAIT: Duration = Duration::from_secs(60);
 const ARCHIVED: &str = "Cette conversation est archivée : elle ne reçoit plus de message.";
 const INTERRUPTED: &str = "La réponse précédente a été interrompue.";

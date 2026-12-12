@@ -305,7 +305,12 @@ Fronde asks for a verdict and findings after the reviewer's last tool call. It s
 that differs from every author of the task. The sandbox gives the reviewer read access to the
 workspace. On an unconfined node the reviewer can still write to it.
 
-After a rejection, the next attempt receives the findings and starts on the same ladder step.
+A personal [review rule](../how-to/use-the-settings-page.md#delegated-work) can stop the task
+after a rejection. Fronde reads the rule when starting a new task, not when retrying it.
+A reviewer that fails or gives no verdict has not rejected the work. The node still decides
+whether to try another reviewer.
+
+By default, the next attempt after a rejection receives the findings on the same ladder step.
 Repeated rejections move the task to a later step. An account usage limit keeps the current
 step and excludes that account from the rest of the task. Another failure moves to the next
 step. The retry sees the original task, the last result and the review history. A manual stop

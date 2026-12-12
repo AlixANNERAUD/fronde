@@ -54,7 +54,11 @@ export type Schedule = {
   last_run: string | null;
 };
 
+export type OnRejection = "node" | "stop";
+
 export type Settings = {
+  /** Absent if not authorized; null if this node could not read the preference. */
+  on_rejection?: OnRejection | null;
   routines?: Routine[];
   accounts: Account[];
   accounts_error?: string;

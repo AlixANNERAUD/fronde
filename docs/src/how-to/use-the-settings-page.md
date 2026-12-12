@@ -5,7 +5,7 @@ the same sign-in as the chat. Each node serves one owner. These sections group c
 purpose, not by permission.
 
 - **My profile** (*Mon profil*, `/settings`): choose the interface language,
-  [check usage limits](#usage-limits) or manage your
+  [check usage limits](#usage-limits), [set a review rule](#delegated-work) or manage your
   [scheduled tasks](#scheduled-tasks) and [private routines](#preview-a-saved-comparison).
 - **My connections** (*Mes connexions*, `/connections`): see service origins and credential
   lifetimes, open [Browsers](connect-a-service-in-the-browser.md), [pair machines](pair-two-machines.md)
@@ -42,6 +42,21 @@ may not send one.
 Claude readings come from turns that report limits. Codex readings require Linux and agent
 confinement. OpenCode and Antigravity do not report usage. See
 [Usage and quotas](../explanation/subscriptions.md#usage-and-quotas).
+
+## Delegated work
+
+On a password-protected personal node without an outgoing link, sign in directly and open
+*My profile* → *Delegated work* (*Travail délégué*). Choose what happens when a review
+rejects changes, then select *Save* (*Enregistrer*).
+
+- **Use the node’s retry policy** is the default. Select it again to remove your override.
+- **Stop and return the findings to the parent** ends the task as rejected. Its parent
+  receives the findings without another author attempt. This does not undo the changes.
+
+The node saves the choice for your profile, not just this browser. It applies to new
+`implement` and `mechanical` tasks delegated directly from your messages in conversations you
+started. It does not change work in progress, scheduled tasks, nested delegations or the
+node's models, permissions or limits. See [Reviews and retries](../explanation/threads.md#reviews-and-retries).
 
 ## Accounts
 

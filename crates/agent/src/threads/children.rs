@@ -26,7 +26,7 @@ use tokio::sync::{Notify, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::team::{FollowUp, Route, RouteFilters, TurnWork};
-use super::{StartedBy, ThreadId, ThreadRow, Threads, lock};
+use super::{OnRejection, StartedBy, ThreadId, ThreadRow, Threads, lock};
 use crate::assistant::{Assistant, Refused, Submission};
 use crate::log::{Entry, Event, TurnOutcome};
 
@@ -514,6 +514,8 @@ pub enum Delegation {
     MixedTeamRoute,
     /// No configured model and account can start this task now.
     NoTeamRoute,
+    /// A personal node could not read its owner's rule on a rejected review.
+    ReviewPreference,
     /// The follow-up shares a workspace with the original task.
     TeamFollowUp,
     TeamFollowUpDelegation,
@@ -615,6 +617,7 @@ impl std::fmt::Display for Delegation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::MixedTeamRoute => write!(f, "Omit provider, account and model when you set kind."),
+            Self::ReviewPreference => f.write_str("The node could not read the owner's review preference. Ask the owner to check Delegated work in My profile before retrying."),
             Self::NoTeamRoute => write!(f, "No model and account can run this kind now. Ask the owner to check the team ladder and usage, or do the task in this thread."),
             Self::TeamFollowUpDelegation => f.write_str("Complete this team follow-up yourself. Give any remaining work to the parent in your result."),
             Self::TeamFollowUp => write!(f, "This thread records a team follow-up. Send the message to the original task thread."),
@@ -1152,16 +1155,20 @@ impl Threads {
                 child: earlier.id,
             });
         }
-        let origin = match &follow_up {
+        let (origin, on_rejection) = match &follow_up {
             Some(follow_up) => {
                 if follow_up.cancel.is_cancelled()
                     || self.chain_archived(follow_up.workspace).await?
                 {
                     bail!(Delegation::Archived);
                 }
-                follow_up.origin.clone()
+                (follow_up.origin.clone(), OnRejection::Node)
             }
-            None => self.opened(parent).await?.origin_of(turn).await?,
+            None => {
+                let assistant = self.opened(parent).await?;
+                self.origin_and_review_preference(&parent_row, &assistant, turn, child.kind)
+                    .await?
+            }
         };
         let route = match (&follow_up, child.kind) {
             (Some(follow_up), _) => Some(
@@ -1261,6 +1268,7 @@ impl Threads {
                     kind,
                     route,
                     task: child.task.clone(),
+                    on_rejection,
                 }),
         };
         let sent = match self.opened(row.id).await {

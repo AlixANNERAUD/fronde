@@ -16,6 +16,7 @@ import {
   usageLine,
   type Account,
   type ModelProvider,
+  type OnRejection,
   type Schedule,
   type Settings as Data,
 } from "../model/settings";
@@ -100,6 +101,13 @@ function NodeSections({ section, simple, node: { data, failed, busy, act } }: Om
       {failed && <p role="alert">{t.loadFailed}</p>}
       {section === "settings" && (
         <>
+          {!failed && data.on_rejection !== undefined && (
+            <Section title={t.delegatedWork}>
+              {data.on_rejection === "node" || data.on_rejection === "stop"
+                ? <DelegatedWork saved={data.on_rejection} act={act} busy={busy.has("delegated-work")} />
+                : <Problem text={t.delegationUnavailable} />}
+            </Section>
+          )}
           <Schedules schedules={data.schedules} act={act} busy={busy} />
           {!!data.routines?.length && <Routines versions={data.routines} language={language} />}
         </>
@@ -120,6 +128,46 @@ function NodeSections({ section, simple, node: { data, failed, busy, act } }: Om
         </>
       )}
     </>
+  );
+}
+
+function DelegatedWork({ saved, act, busy }: { saved: OnRejection; act: Act; busy: boolean }) {
+  const { t } = useLanguage();
+  const [draft, setDraft] = useState<OnRejection>();
+  const [result, setResult] = useState<OnRejection | "failed">();
+  const choice = draft ?? saved;
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || choice === saved) return;
+    const error = await act("POST", "delegated-work", { on_rejection: choice });
+    setDraft(undefined);
+    setResult(error ? "failed" : choice);
+  };
+  return (
+    <form onSubmit={(event) => void submit(event)} aria-busy={busy} className="flex flex-col gap-2">
+      <fieldset disabled={busy} aria-describedby="delegation-scope" className="flex min-w-0 flex-col">
+        <legend className="text-sm font-medium">{t.onRejection}</legend>
+        {(["node", "stop"] as const).map((value) => (
+          <label key={value} className="flex min-h-11 items-center gap-3 py-1 text-sm">
+            <input
+              type="radio"
+              name="on_rejection"
+              className="size-4 shrink-0 accent-primary"
+              checked={choice === value}
+              onChange={() => { setDraft(value); setResult(undefined); }}
+            />
+            {value === "node" ? t.retryPolicy : t.stopOnRejection}
+          </label>
+        ))}
+      </fieldset>
+      <p id="delegation-scope" className="text-sm text-muted-foreground">{t.delegationScope}</p>
+      <div className="flex items-center gap-3">
+        <Button type="submit" variant="outline" size="small" disabled={busy || choice === saved}>{t.save}</Button>
+        {busy && <Spinner />}
+        {!busy && result === saved && <p role="status" className="text-sm">{t.preferenceSaved}</p>}
+      </div>
+      {!busy && result && result !== saved && <Problem text={t.changeFailed} />}
+    </form>
   );
 }
 

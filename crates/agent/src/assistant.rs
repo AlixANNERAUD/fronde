@@ -1272,7 +1272,12 @@ impl Assistant {
             let mut completed = None;
             let mut team_result = None;
             match work {
-                Some(TurnWork::Task { kind, route, task }) if !quiet && !cancel.is_cancelled() => {
+                Some(TurnWork::Task {
+                    kind,
+                    route,
+                    task,
+                    on_rejection,
+                }) if !quiet && !cancel.is_cancelled() => {
                     if let Some(registry) = self.registry.get().and_then(Weak::upgrade) {
                         let result = TurnResult {
                             outcome,
@@ -1285,6 +1290,7 @@ impl Assistant {
                                     kind,
                                     route,
                                     task,
+                                    on_rejection,
                                     before,
                                     cancel: &cancel,
                                 },
@@ -1670,12 +1676,23 @@ impl Assistant {
         )
     }
 
-    /// A preview needs a direct chat message, not just the absence of a wake or review.
-    pub(crate) async fn is_chat_turn(&self, seq: u64) -> bool {
+    /// The exact active turn's chat source and wake origin, checked under one lock.
+    /// Stop cancels the token before the agent finishes and marks the turn as ending.
+    pub(crate) async fn active_caller(
+        &self,
+        seq: u64,
+    ) -> Result<(bool, Option<WokenBy>), Delegation> {
         let turn = self.turn.lock().await;
-        let current = turn.as_ref();
-        running(current) == Some(seq)
-            && current.is_some_and(|t| t.from_chat && !t.ended.is_cancelled())
+        let active = turn
+            .as_ref()
+            .filter(|t| t.seq == Some(seq) && !t.ending && !t.ended.is_cancelled())
+            .ok_or(Delegation::TurnOver)?;
+        Ok((active.from_chat, active.woken_by.clone()))
+    }
+
+    /// A direct chat message, not just the absence of a wake or review.
+    pub(crate) async fn is_chat_turn(&self, seq: u64) -> bool {
+        matches!(self.active_caller(seq).await, Ok((true, _)))
     }
 
     /// Whether `turn` is the running turn, not ending, and follows no sub-agent result or
