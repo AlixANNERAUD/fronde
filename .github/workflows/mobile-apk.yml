@@ -1,0 +1,64 @@
+name: Check Android test APK
+
+# Build the prospective merge without signing, uploading or publishing it.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/mobile-apk.yml
+      - .cargo/config.toml
+      - Cargo.toml
+      - Cargo.lock
+      - 'crates/mobile/**'
+      - interface/package.json
+      - interface/package-lock.json
+      - interface/public/icon.svg
+      - interface/scripts/mobile.test.mjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_BUILD_JOBS: "2"
+      RUSTUP_TOOLCHAIN: "1.100.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install pinned Node.js for jsdom
+        run: |
+          mkdir -p "$RUNNER_TEMP/fronde-node"
+          cd "$RUNNER_TEMP/fronde-node"
+          archive=node-v22.23.5-linux-x64.tar.xz
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://nodejs.org/dist/v22.23.5/$archive" --output "$archive"
+          printf '%s  %s\n' cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8 "$archive" | sha256sum --check
+          tar -xJf "$archive" --strip-components=1
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+      - name: Check the launcher and navigation fixtures
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-linux-android
+          cargo test --locked -p fronde-mobile
+          python3 -B crates/mobile/android/test_build.py
+          npm ci --prefix interface --ignore-scripts --no-audit --no-fund
+          node --test interface/scripts/mobile.test.mjs
+      - name: Install Android build tools and Tauri CLI
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          packages=$(python3 crates/mobile/android/build.py sdk-packages)
+          mapfile -t sdk_packages <<< "$packages"
+          JAVA_HOME="$JAVA_HOME_21_X64" "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            --channel=0 "${sdk_packages[@]}"
+          cargo install tauri-cli --version '=2.13.0' --locked
+      - name: Build and inspect the unsigned arm64 APK
+        run: |
+          python3 crates/mobile/android/build.py unsigned
+          git diff --exit-code -- Cargo.lock interface/package-lock.json crates/mobile

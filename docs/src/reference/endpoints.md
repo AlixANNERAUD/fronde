@@ -185,6 +185,23 @@ different answer from a retry. The socket sends empty `text` in `team_result` an
 
 A `team_follow_up` entry contains the follow-up `thread` number.
 
+### The first message and its turn
+
+1. Sending `create` does not confirm receipt. Until the node replies, the page keeps the
+   original text, upload ids and model choice. On reconnect it repeats that request once on
+   the new socket with the same `client_id`.
+2. Only `created` with that id confirms the save. A matching `thread_refused` instead leaves
+   the draft editable and stops automatic retries. Neither a thread list nor a log entry
+   acknowledges a request. Later `send` messages have no `client_id` and are not replayed.
+3. In the thread's log, `user` opens a turn. It can still be queued: neither `user` nor
+   `created` means the provider has received the prompt. The page waits for the thread's
+   latest `hello` and all entries through its `last_seq` before allowing another message or
+   Stop. The page asks for one stream at a time; when navigation is faster than a reply,
+   it asks for the last selected thread next.
+4. A `turn_ended` entry records the outcome. A provider refusal (`refused`) or Stop
+   (`cancelled`) ends a saved turn, unlike a refusal to create the thread. After a restart
+   the node closes an interrupted turn with a notice and `error`, keeping the saved message.
+
 When the socket drops, the page reconnects after 1 second, doubling the wait up to 30 seconds,
 and at once when the page becomes visible again. It sends its last `seq`, so nothing is shown
 twice and nothing is missed.

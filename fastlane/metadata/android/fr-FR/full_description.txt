@@ -1,0 +1,5 @@
+Indique et vérifie l’adresse HTTPS d’un nœud ou d’un central Fronde de confiance. Connecte-toi sur ce serveur pour utiliser son chat. Avec un central, tu peux choisir la machine à ouvrir.
+
+Fronde utilise la WebView d’Android. Le serveur fournit l’interface et peut garder une session sur le téléphone. Déconnecte-toi sur le serveur avant de prêter ton appareil.
+
+Il te faut un serveur accessible. Aucun nœud ni agent de programmation ne tourne sur le téléphone.

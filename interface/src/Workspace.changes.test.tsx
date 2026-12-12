@@ -171,7 +171,14 @@ describe("changes in a project checkout", () => {
     await submit();
     expect(outgoing(socket)).toEqual([]);
     expect(staged()?.textContent).toContain("checkout/src/lib.rs:8");
-    await greet(socket, log);
+    await greet(socket, log, 8);
+    await submit();
+    expect(outgoing(socket)).toEqual([]);
+    expect(staged()?.textContent).toContain("checkout/src/lib.rs:8");
+    await act(async () => {
+      socket.receive(user(7, "Travail pendant la reconnexion."));
+      socket.receive(ended(8));
+    });
     await waitFor(() => expect((screen.getByRole("button", { name: "Envoyer" }) as HTMLButtonElement).disabled).toBe(false));
     await submit();
     expect(outgoing(socket)).toHaveLength(1);

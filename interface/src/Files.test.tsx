@@ -195,8 +195,17 @@ describe("files in a message", () => {
     if (retry?.type !== "create") throw new Error("no retry");
     expect(retry).toMatchObject({ text: "Mon brouillon corrigé", provider: "codex", model: "sol", attachments: ["a1"] });
     expect(retry.client_id).not.toBe(create.client_id);
+    await receive(
+      { type: "created", client_id: create.client_id, thread: 8 },
+      { type: "thread_refused", client_id: create.client_id, reason: "Ancien refus" },
+    );
+    expect(location.pathname).toBe("/new");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Création de la conversation…")).toBeTruthy();
     await receive({ type: "created", client_id: retry.client_id, thread: 9 }, hello(9, "neuf", 1));
     expect(location.pathname).toBe("/t/9");
+    await receive({ type: "thread_refused", client_id: retry.client_id, reason: "Réponse tardive" });
+    expect(screen.queryByRole("alert")).toBeNull();
     await goToNew();
     expect(box().value).toBe("");
     expect(chips()).toBeNull();
