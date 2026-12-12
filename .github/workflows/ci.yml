@@ -63,6 +63,8 @@ jobs:
           mise_env: ci
           cache: false
       - run: mise run -j 1 check
+        env:
+          FRONDE_TEST_ALL: "1"
       - run: mise run desktop-lint
       - run: mise run docs
       - run: mise run interface-build

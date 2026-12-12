@@ -146,6 +146,9 @@ it asks for one, so a migration of several statements also returns `Some(true)` 
 
 ## Tests
 
+CI runs every selected root workspace test even after a failure, and still fails the check if
+any test fails. To do the same locally, run `FRONDE_TEST_ALL=1 mise run test`.
+
 Tests never touch a real calendar, model or MCP server: they use `wiremock`, in-process fakes and
 temporary directories. One test does talk to the real Claude adapter on your subscription. It is
 ignored by default and runs only by hand:

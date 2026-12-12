@@ -77,7 +77,13 @@ run = [
 description = "Run the test suite"
 depends = ["components", "python"]
 run = [
-  "cargo nextest run --workspace --no-tests=pass",
+  '''
+set --
+if [ "${FRONDE_TEST_ALL:-0}" = 1 ]; then
+  set -- --no-fail-fast
+fi
+cargo nextest run --workspace --no-tests=pass "$@"
+''',
   "cargo nextest run --manifest-path $FRONDE_COMPONENT_SDK/Cargo.toml --all-features",
   "cargo test --doc --manifest-path $FRONDE_COMPONENT_SDK/Cargo.toml",
   # The calendar's logic is tested on the host; its export glue only builds for wasm32.
