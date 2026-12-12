@@ -1,7 +1,7 @@
 # Container image
 
-The `Dockerfile` at the root of the repository builds the image. See
-[Run in Docker](../how-to/run-in-docker.md) to use it.
+The `Dockerfile` at the root of the repository builds a node by default. See
+[Run in Docker](../how-to/run-in-docker.md) to use it or [Central](#central) for the separate relay image.
 
 ## Contents
 
@@ -51,3 +51,17 @@ CPython WASI build and the tzdata wheel over https and checks them against their
 before anything is unpacked. The build also builds the web interface with npm. Cargo's registry,
 npm's downloads and the target directories, the components' included, are cache mounts, per
 architecture. The image builds for `amd64` and `arm64`.
+
+## Central
+
+`docker build --target central -t fronde-central .` builds the relay instead of a node.
+[Set up a central](../how-to/set-up-a-central.md#use-docker-compose) shows how to run it.
+Use BuildKit so the build skips the node and adapter stages. It uses only the pinned host
+Rust toolchain and builds `fronde-central` with `Cargo.lock`. The image contains neither
+the node, Node.js, the adapters nor the Python and component runtimes.
+
+The command is `tini -- /app/fronde-central serve --config /config/central.toml`, as
+`65532:65532`. Mount the [configuration](central.md#configuration) read-only. Its own
+`/data` volume holds `central.db`. The health check tests the TCP listener on port 8485,
+which opens after the database. It needs no sign-in and still works with `node_domain`.
+It does not check the reverse proxy or a node connection.

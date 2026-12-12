@@ -109,12 +109,12 @@ type RowProps = {
   onFold: Props["onFold"];
 };
 
-/** The state of a thread, at the end of its title line. */
+/** The state follows the title and wraps below it on deeply nested rows. */
 function State({ state }: { state: Indicator }) {
-  const plain = "ms-auto flex shrink-0 items-center gap-1 text-xs";
+  const plain = "flex shrink-0 items-center gap-1 text-xs";
   switch (state) {
     case "waiting":
-      return <Badge className="ms-auto">Attend ta réponse</Badge>;
+      return <Badge className="max-w-full">Attend ta réponse</Badge>;
     case "running":
       return (
         <span className={`${plain} text-muted-foreground`}>
@@ -201,40 +201,44 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
         id={linkId(id)}
         aria-current={current ? "page" : undefined}
         onKeyDown={move}
-        className="flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md py-2 pr-2 pl-1 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=page]:bg-accent"
+        className="flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md p-2 focus-visible:outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-muted-foreground aria-[current=page]:border-l-2 aria-[current=page]:border-foreground aria-[current=page]:pl-1.5 aria-[current=page]:bg-muted"
       >
-        <span className="flex min-w-0 items-center gap-2">
-          {summary.pinned && (
-            <span className="flex shrink-0 text-muted-foreground">
-              <Pin className="size-3" />
-              <span className="sr-only">Épinglée</span>
-            </span>
-          )}
-          <span className="truncate text-sm font-medium">{summary.title}</span>
-          {row.folded && (
-            <Badge variant="muted">
-              <span aria-hidden="true">{row.descendants}</span>
-              <span className="sr-only">{`${row.descendants} sous-agent${row.descendants > 1 ? "s" : ""}`}</span>
-            </Badge>
-          )}
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="flex min-w-0 grow basis-16 items-center gap-2">
+            {summary.pinned && (
+              <span className="flex shrink-0 text-muted-foreground">
+                <Pin className="size-3" />
+                <span className="sr-only">Épinglée</span>
+              </span>
+            )}
+            <span className="truncate text-sm font-medium">{summary.title}</span>
+            {row.folded && (
+              <Badge variant="muted">
+                <span aria-hidden="true">{row.descendants}</span>
+                <span className="sr-only">{`${row.descendants} sous-agent${row.descendants > 1 ? "s" : ""}`}</span>
+              </Badge>
+            )}
+          </span>
           {state && <State state={state} />}
         </span>
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <time dateTime={summary.updated_at}>{activity(new Date(summary.updated_at), new Date())}</time>
-          {summary.snoozed_until && (
-            <>
-              <span aria-hidden="true">·</span>
-              <time dateTime={summary.snoozed_until}>{wakeTime(new Date(summary.snoozed_until), new Date())}</time>
-            </>
-          )}
-          {depth > 0 && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>sous-agent</span>
-            </>
-          )}
+        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-foreground/70">
+          <span className="flex items-center gap-1.5">
+            <time dateTime={summary.updated_at}>{activity(new Date(summary.updated_at), new Date())}</time>
+            {summary.snoozed_until && (
+              <>
+                <span aria-hidden="true">·</span>
+                <time dateTime={summary.snoozed_until}>{wakeTime(new Date(summary.snoozed_until), new Date())}</time>
+              </>
+            )}
+            {depth > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>sous-agent</span>
+              </>
+            )}
+          </span>
+          <span className="truncate">{row.agent}</span>
         </span>
-        <span className="truncate text-xs text-muted-foreground">{row.agent}</span>
       </PlaceLink>
       <ThreadMenu
         prefix={`tl-${id}`}

@@ -16,8 +16,10 @@ lcov.info
 
 # Local configuration and secrets (never commit)
 /fronde.toml
+/central.toml
 /fronde_token
 /fronde_password
 /secrets/
+/fronde-keys/
 /python
 /python.lock
