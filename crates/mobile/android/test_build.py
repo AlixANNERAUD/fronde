@@ -1,6 +1,8 @@
 """No SDK, signing keys, Tauri CLI or network required."""
 
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from hashlib import sha256
@@ -50,7 +52,10 @@ class Android(unittest.TestCase):
         build.prepare(self.root)
         build.prepare(self.root)
         self.assertEqual(self.props.read_text().count("distributionSha256Sum=" + build.GRADLE_SHA), 1)
-        self.assertEqual(self.gradle.read_text().count('ndkVersion = "29.0.13846066"'), 1)
+        self.assertEqual(self.gradle.read_text().count('ndkVersion = "29.0.14206865"'), 1)
+        self.assertEqual(self.gradle.read_text().count('buildToolsVersion = "36.0.0"'), 1)
+        self.assertEqual(self.gradle.read_text().count("compileSdk = 37"), 1)
+        self.assertEqual(self.gradle.read_text().count("targetSdk = 37"), 1)
         manifest = ET.parse(self.manifest)
         self.assertEqual(manifest.find("application").get(build.ANDROID + "usesCleartextTraffic"), "false")
         self.assertEqual(manifest.find("application").get(build.ANDROID + "allowBackup"), "false")
@@ -69,6 +74,8 @@ class Android(unittest.TestCase):
             (self.root / "buildSrc/build.gradle.kts", b"gradle:0"),
             (self.gradle, b"android { compileSdk = 35 }"),
             (self.gradle, self.gradle.read_bytes() + b'ndkVersion = "28"'),
+            (self.gradle, self.gradle.read_bytes() + b'buildToolsVersion = "37.0.0"'),
+            (self.gradle, self.gradle.read_bytes().replace(b"targetSdk = 37", b"targetSdk = 36")),
         ]:
             with self.subTest(path=path):
                 original = path.read_bytes()
@@ -76,6 +83,40 @@ class Android(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build.prepare(self.root)
                 path.write_bytes(original)
+
+    def test_install_uses_published_stable_sdk_paths(self):
+        packages = subprocess.check_output(
+            [sys.executable, build.MOBILE / "android/build.py", "sdk-packages"], text=True
+        ).splitlines()
+        self.assertEqual(packages, [
+            "platforms;android-36",
+            "platforms;android-37.0",
+            "build-tools;36.0.0",
+            "ndk;29.0.14206865",
+        ])
+
+    def test_sdk_preflight_rejects_missing_platform_and_preview_ndk(self):
+        sdk = self.root / "sdk"
+        ndk = sdk / "ndk" / "29.0.14206865"
+        ndk.mkdir(parents=True)
+        aapt = sdk / "build-tools" / "36.0.0" / "aapt"
+        aapt.parent.mkdir(parents=True)
+        aapt.touch()
+        for platform in ("android-36", "android-37"):
+            jar = sdk / "platforms" / platform / "android.jar"
+            jar.parent.mkdir(parents=True)
+            jar.touch()
+        revision = ndk / "source.properties"
+        revision.write_text("Pkg.Revision = 29.0.14206865\n")
+        with self.assertRaisesRegex(ValueError, "platforms;android-37[.]0"):
+            build.sdk_aapt(sdk, ndk)
+        jar = sdk / "platforms" / "android-37.0" / "android.jar"
+        jar.parent.mkdir(parents=True)
+        jar.touch()
+        self.assertEqual(build.sdk_aapt(sdk, ndk), aapt)
+        revision.write_text("Pkg.Revision = 29.0.13846066-beta3\n")
+        with self.assertRaisesRegex(ValueError, "ndk;29[.]0[.]14206865"):
+            build.sdk_aapt(sdk, ndk)
 
     def test_only_the_client_may_link_from_this_workspace(self):
         client = "fronde-mobile v0.1.0 (/src/crates/mobile)\ntauri v2.13.0\n"
@@ -137,13 +178,15 @@ class Android(unittest.TestCase):
                 build.check_apk_files(apk, FIXTURE_CONFIG)
 
     def test_merged_permissions_and_package(self):
-        info = "package: name='fr.anneraud.fronde.mobile.debug' versionCode='1000' versionName='0.1.0'\n"
+        info = ("package: name='fr.anneraud.fronde.mobile.debug' versionCode='1000' versionName='0.1.0'\n"
+                "targetSdkVersion:'37'\n")
         internet = "uses-permission: name='android.permission.INTERNET'\n"
         receiver = "uses-permission: name='fr.anneraud.fronde.mobile.debug.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'\n"
         build.check_manifest(info + internet + receiver, debug=True, config=FIXTURE_CONFIG)
         for manifest in [info, info + internet + "uses-permission: name='android.permission.CAMERA'",
                          info + internet + "uses-permission-sdk-23: name='android.permission.ACCESS_LOCAL_NETWORK'",
-                         info.replace(".debug", "") + internet]:
+                         info.replace(".debug", "") + internet,
+                         info.replace("targetSdkVersion:'37'", "targetSdkVersion:'36'") + internet]:
             with self.assertRaises(ValueError):
                 build.check_manifest(manifest, debug=True, config=FIXTURE_CONFIG)
 

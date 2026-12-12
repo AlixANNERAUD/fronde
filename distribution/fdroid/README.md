@@ -45,8 +45,10 @@ Record the exact commit, APK path, package, version name/code and SHA-256 printe
 `aapt dump badging`. The Android script checks the APK version against the root workspace version.
 Use that exact version in the metadata. Verify the APK is unsigned with `apksigner verify` and
 compare two independent clean builds. Do not claim reproducibility before comparing. The script checks the Tauri 2.13.0
-template's wrapper JAR, Gradle 9.9.2 distribution checksum, Android Gradle plugin 9.5.2 and
-NDK 29.0.13846066. These checks do **not** lock every Maven artifact.
+template's wrapper JAR, Gradle 9.9.2 distribution checksum and Android Gradle plugin 9.5.2.
+Use stable platforms `android-37.0` and `android-36`, Build Tools 36.0.0 and final NDK r29
+(29.0.14206865). The app still targets 37 and the build checks the APK target and permissions.
+These pins do **not** lock platform package revisions or every Maven artifact.
 
 ## Assemble the proposal only after verification
 
@@ -55,7 +57,7 @@ NDK 29.0.13846066. These checks do **not** lock every Maven artifact.
    generated project, SDKs, wrapper JAR, keys or APKs.
 2. Complete [the draft](fr.anneraud.fronde.mobile.yml) in a local `fdroiddata` checkout under
    `metadata/`. Add a [Builds entry](https://f-droid.org/en/docs/Build_Metadata_Reference/) with
-   the verified version and commit, `ndk: 29.0.13846066`, the tool setup, the unsigned command
+   the verified version and commit, `ndk: 29.0.14206865`, the tool setup, the unsigned command
    from the repository root and the exact relative `output` path. Set `NDK_HOME` from
    `ANDROID_NDK_HOME` there. Do not substitute a branch or invent a release tag.
 3. Review the [Fastlane descriptions](../../fastlane/metadata/android/), add the licensed

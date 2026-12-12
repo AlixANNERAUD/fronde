@@ -15,12 +15,23 @@ from zipfile import ZipFile
 MOBILE = Path(__file__).resolve().parents[1]
 WORKSPACE = MOBILE.parents[1] / "Cargo.toml"
 PACKAGE = "fr.anneraud.fronde.mobile"
-NDK = "29.0.13846066"
+# Google publishes API 37 as android-37.0, unlike earlier base platform IDs.
+TARGET_SDK = 37
+PLATFORMS = ("android-36", f"android-{TARGET_SDK}.0")
+BUILD_TOOLS = "36.0.0"  # The minimum and default for AGP 9.5.
+NDK = "29.0.14206865"  # r29 final, not the CLI's r29 beta 3 fallback.
+SDK_PACKAGES = tuple(f"platforms;{sdk}" for sdk in PLATFORMS) + (
+    f"build-tools;{BUILD_TOOLS}", f"ndk;{NDK}",
+)
 GRADLE_URL = r"distributionUrl=https\://services.gradle.org/distributions/gradle-9.9.2-bin.zip"
 GRADLE_SHA = "971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b"
 WRAPPER_SHA = "497c8c2a7e5031f6aa847f88104aa80a93532ec32ee17bdb8d1d2f67a194a9c7"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 TOOLS = "{http://schemas.android.com/tools}"
+
+
+def gradle_declarations(gradle, field):
+    return re.findall(rf"^[ \t]*({field}\b[^\r\n]*)", gradle, re.M)
 
 
 def prepare(root):
@@ -37,14 +48,23 @@ def prepare(root):
             raise ValueError("Expected Android Gradle plugin 9.5.2")
     app = root / "app/build.gradle.kts"
     gradle = app.read_text()
-    ndk = f'ndkVersion = "{NDK}"'
-    if (gradle.count("android {") != 1 or "compileSdk = 37" not in gradle
-            or "targetSdk = 37" not in gradle or ("ndkVersion" in gradle and ndk not in gradle)):
-        raise ValueError("Unexpected Android build template or NDK")
+    if gradle.count("android {") != 1:
+        raise ValueError("Unexpected Android build template")
+    for key in ("compileSdk", "targetSdk"):
+        if gradle_declarations(gradle, key) != [f"{key} = {TARGET_SDK}"]:
+            raise ValueError(f"Expected Tauri template with {key} = {TARGET_SDK}")
+    pins = []
+    for key, version in (("ndkVersion", NDK), ("buildToolsVersion", BUILD_TOOLS)):
+        target = f'{key} = "{version}"'
+        present = gradle_declarations(gradle, key)
+        if not present:
+            pins.append(target)
+        elif present != [target]:
+            raise ValueError(f"Regenerate gen/android: expected {target}")
     if checksum not in lines:
         props.write_text("\n".join([*lines, checksum, ""]))
-    if ndk not in gradle:
-        app.write_text(gradle.replace("android {", "android {\n    " + ndk))
+    if pins:
+        app.write_text(gradle.replace("android {", "android {" + "".join(f"\n    {pin}" for pin in pins)))
 
     main = root / "app/src/main"
     manifest = main / "AndroidManifest.xml"
@@ -109,6 +129,8 @@ def check_manifest(badging, debug, config):
                 "versionCode": str(config["bundle"]["android"]["versionCode"])}
     if len(fields) != len(expected) or dict(fields) != expected:
         raise ValueError(f"Unexpected APK package or version, expected {expected}")
+    if re.findall(r"^targetSdkVersion:'([^']+)'$", badging, re.M) != [str(TARGET_SDK)]:
+        raise ValueError(f"APK must target Android API {TARGET_SDK}")
     permissions = set(re.findall(r"^uses-permission[^:]*: name='([^']+)'", badging, re.M))
     permissions.discard(package + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
     if permissions != {"android.permission.INTERNET"}:
@@ -129,16 +151,29 @@ def check_apk_files(apk, config):
             raise ValueError("Missing Android license")
 
 
+def sdk_aapt(sdk, ndk):
+    """Fail before Tauri can choose its automatic SDK or NDK fallback."""
+    aapt = sdk / "build-tools" / BUILD_TOOLS / "aapt"
+    for platform in PLATFORMS:
+        if not (sdk / "platforms" / platform / "android.jar").is_file():
+            raise ValueError(f"Install platforms;{platform} into ANDROID_HOME")
+    if not aapt.is_file():
+        raise ValueError(f"Install build-tools;{BUILD_TOOLS} into ANDROID_HOME")
+    source = ndk / "source.properties"
+    if not source.is_file() or re.findall(
+        r"^Pkg\.Revision[ \t]*=[ \t]*(\S+)[ \t]*$", source.read_text(), re.M
+    ) != [NDK]:
+        raise ValueError(f"Install ndk;{NDK} and check NDK_HOME")
+    return aapt
+
+
 def build(debug):
     config = version_config(WORKSPACE)
     overlay = ["--config", json.dumps(config)]
     os.chdir(MOBILE)
     sdk = Path(os.environ["ANDROID_HOME"])
-    tools = sdk / "build-tools/37.0.0"
     ndk = Path(os.environ.get("NDK_HOME", sdk / "ndk" / NDK))
-    revision = (ndk / "source.properties").read_text()
-    if not re.search(r"^Pkg\.Revision\s*=\s*" + re.escape(NDK) + r"\s*$", revision, re.M):
-        raise ValueError(f"Install Android NDK {NDK} and set NDK_HOME")
+    aapt = sdk_aapt(sdk, ndk)
     os.environ["NDK_HOME"] = str(ndk.resolve())
     tauri = ["cargo", "tauri"]
     if subprocess.check_output([*tauri, "--version"], text=True).split()[-1] != "2.13.0":
@@ -161,7 +196,7 @@ def build(debug):
     if len(apks) != 1 or (not debug and not apks[0].name.endswith("-unsigned.apk")):
         raise ValueError(f"Expected one {variant} APK, found {apks}")
     apk = apks[0]
-    badging = subprocess.check_output([tools / "aapt", "dump", "badging", apk], text=True)
+    badging = subprocess.check_output([aapt, "dump", "badging", apk], text=True)
     check_manifest(badging, debug, config)
     check_apk_files(apk, config)
     print(f"{apk}: {sha256(apk.read_bytes()).hexdigest()}")
@@ -169,9 +204,11 @@ def build(debug):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("variant", choices=("debug", "unsigned", "config"))
+    parser.add_argument("variant", choices=("debug", "unsigned", "config", "sdk-packages"))
     variant = parser.parse_args().variant
     if variant == "config":
         print(json.dumps(version_config(WORKSPACE)))
+    elif variant == "sdk-packages":
+        print(*SDK_PACKAGES, sep="\n")
     else:
         build(variant == "debug")

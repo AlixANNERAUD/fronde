@@ -33,16 +33,23 @@ Use OpenJDK 21, the Android command-line tools and a current Android System WebV
 
 ```sh
 rustup target add aarch64-linux-android
-export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
-"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-  'platform-tools' 'platforms;android-36' 'platforms;android-37' \
-  'build-tools;37.0.0' 'ndk;29.0.13846066'
+export NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=0 \
+  'platform-tools' 'platforms;android-36' 'platforms;android-37.0' \
+  'build-tools;36.0.0' 'ndk;29.0.14206865'
 python3 crates/mobile/android/build.py debug
 ```
 
+The app compiles and targets API 37. Google publishes its stable platform as
+`platforms;android-37.0`, not `platforms;android-37`. Tauri's Android library still needs
+API 36. We use [AGP 9.5's default Build Tools](https://developer.android.com/build/releases/agp-9-5-0-release-notes)
+and the final [NDK r29](https://developer.android.com/ndk/downloads/revision_history).
+Run `python3 crates/mobile/android/build.py sdk-packages` to print the CI package IDs.
+If a local generated project still pins an older NDK, start in a clean checkout.
+
 The script generates a disposable project in `crates/mobile/gen/android/`, applies the Android
-privacy settings and builds one arm64 APK. It checks the package ID, merged permissions, license
-and native library and prints the path and SHA-256. It takes the app version from
+privacy settings and builds one arm64 APK. It checks the target API, package ID, merged
+permissions, license and native library and prints the path and SHA-256. It takes the app version from
 `[workspace.package]` in the root `Cargo.toml`, passes it to Tauri and checks it against both
 the APK manifest and the packaged Tauri configuration. For stable `X.Y.Z`, the Android code is
 `X × 1000000 + Y × 1000 + Z`. The minor and patch parts must be at most 999, and the code must
