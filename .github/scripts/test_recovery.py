@@ -1,10 +1,14 @@
-"""Cold restore with the built Linux CLIs. No running servers, network or real accounts."""
+"""Cold restore with the built Linux CLIs. Disposable loopback only, no real accounts."""
 
+import json
 import os
 from pathlib import Path
+import re
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 BIN = Path(os.environ.get("FRONDE_TEST_BIN_DIR", "target/release")).resolve()
@@ -12,6 +16,7 @@ VALUE = "only-for-the-recovery-test"
 
 NODE = """\
 [server]
+listen = "127.0.0.1:0"
 token = { file = "token" }
 [data]
 dir = "data"
@@ -64,12 +69,21 @@ class Recovery(unittest.TestCase):
             self.assertIn(error, output)
         return result.stdout
 
-    def test_node_needs_the_key_from_the_same_snapshot(self):
+    def configure_nodes(self, chat=False):
         for instance in (self.source, self.restored):
-            (instance / "fronde.toml").write_text(NODE)
+            settings = NODE
+            if chat:
+                # The adapter cannot exist in this empty private directory. The node
+                # still records the message and attachment before the turn fails.
+                adapter = json.dumps(str(instance / "absent-adapter"))
+                settings += f'\n[web]\nauth = "none"\n[agent]\ncommand = [{adapter}]\n'
+            (instance / "fronde.toml").write_text(settings)
             token = instance / "token"
-            token.write_text("0123456789abcdef0123456789abcdef")
+            token.write_text(os.urandom(16).hex())
             token.chmod(0o600)
+
+    def test_node_needs_the_key_from_the_same_snapshot(self):
+        self.configure_nodes()
         self.cli(
             self.source,
             "fronde",
@@ -106,6 +120,68 @@ class Recovery(unittest.TestCase):
         entries = self.cli(self.restored, "fronde", "secret", "list")
         self.assertTrue(entries.startswith("example\thttps://fixture.invalid\t"), entries)
         self.assertEqual((restored / "memory/USER.md").read_text(), "I like trains.\n")
+
+    def chat(self, instance, mode):
+        client = Path(__file__).resolve().with_name("recovery_chat.mjs")
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Use the Node.js version pinned in mise.toml")
+        # No inherited provider, adapter search path, proxy, keychain or Node options.
+        env = {
+            "HOME": str(instance),
+            "TMPDIR": str(instance),
+            "FRONDE_KEYCHAIN": "off",
+            "RUST_LOG": "fronde::cli=info",
+            "NO_COLOR": "1",
+        }
+        with tempfile.TemporaryFile() as log, subprocess.Popen(
+            [BIN / "fronde", "serve", "--config", instance / "fronde.toml"],
+            cwd=instance,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=log,
+        ) as server:
+            try:
+                # Read the kernel-assigned port instead of racing another listener.
+                deadline = time.monotonic() + 15
+                while server.poll() is None and time.monotonic() < deadline:
+                    output = os.pread(log.fileno(), 65536, 0)
+                    address = re.search(rb"listening on (http://127\.0\.0\.1:[0-9]+) ", output)
+                    if address:
+                        break
+                    time.sleep(0.05)
+                else:
+                    self.fail("No disposable node listening. Use the Linux release binaries.")
+                result = subprocess.run(
+                    [node, client, mode, address[1].decode("ascii")],
+                    cwd=instance,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    check=True,
+                    timeout=15,
+                )
+            finally:
+                server.send_signal(signal.SIGINT)
+                try:
+                    server.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    raise
+        self.assertEqual(server.returncode, 0)
+        return json.loads(result.stdout)
+
+    def test_node_replays_the_conversation_and_serves_the_attachment(self):
+        self.configure_nodes(chat=True)
+        original = self.chat(self.source, "seed")
+        # chat() waits for the process to exit before any copy. Make stale absolute
+        # paths fail: the restored node must not read the file from the original.
+        data = self.source / "data"
+        shutil.copytree(data, self.snapshot, symlinks=True)
+        data.rename(self.source / "offline")
+        shutil.copytree(self.snapshot, self.restored / "data", symlinks=True)
+        self.assertTrue((self.restored / "data/fronde.db").is_file())
+        self.assertEqual(self.chat(self.restored, "replay"), original)
 
     def test_central_restores_only_people_at_snapshot_time(self):
         for instance in (self.source, self.restored):

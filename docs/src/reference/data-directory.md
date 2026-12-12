@@ -108,9 +108,12 @@ messages you reviewed. Leave out credentials, tool logs, attachments, account fi
 databases. Check the message text for private data too.
 
 To rehearse without touching your data, run `python3 .github/scripts/test_recovery.py`
-from a Linux checkout with both binaries built in `target/release`. It restores a temporary
-node's memory file and sealed secret and a central's local user. This tests the procedure,
-not the contents of your backup.
+from a Linux checkout with both binaries built in `target/release` and the Node.js version
+in `mise.toml`. It restores a temporary node's memory file and sealed secret and a central's
+local user. It also starts a disposable node on loopback, sends a test message with a file
+and stops it before copying the data. A deliberately missing agent makes the turn fail
+without calling a provider. The restored node must replay the same conversation and serve
+the exact file bytes. This tests the procedure, not the contents of your backup.
 
 ### Before you stop
 
