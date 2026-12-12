@@ -184,12 +184,18 @@ Save the host configuration and access files too. Do not remove the volumes.
    See [lost keys](#lost-keys) only as a last resort.
    Central cannot show an old password. If necessary,
    [reset it](central.md#command-line) in a private terminal.
-4. Start the restored instance in isolation. Open the known conversation and attachment.
-   Review restored users, links, approvals and schedules: the backup may predate a
-   revocation. Check external changes before retrying work. Restoring a database does
-   not undo a remote action. Reconnect only the chosen instance, check its pairings and
-   resume the intended schedules. If a check fails, keep it offline and retry from a
-   fresh copy.
+
+   **Stop here for an offline rehearsal.** Do not start the restored services.
+4. **Before switching over**, keep the original stopped. An older backup may still have
+   enabled schedules. At startup, each [overdue schedule](../explanation/scheduling.md)
+   can run once. Blocking the network does not stop local work. If you cannot confirm
+   schedules were paused in the snapshot, treat the first start as the cutover, not a test.
+   Check what changed outside Fronde first: restoring a database does not undo remote actions.
+5. When ready for work to run, start only the chosen instance, still isolated. Open the
+   known conversation and attachment. Review users, links, approvals and schedules: the
+   backup may predate a revocation. Check for work already done before retrying tasks or
+   resuming schedules. Reconnect only the chosen instance and check its pairings. If a
+   check fails, stop it and retry offline from a fresh copy.
 
 ### Lost keys
 
