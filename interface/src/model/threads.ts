@@ -295,6 +295,12 @@ export class Threads {
       stream.chat.lastSeq >= stream.through && (expectedLog === undefined || stream.chat.logId === expectedLog);
   }
 
+  /** Temporary viewers belong to the hello that opened them, never its replacement. */
+  fileStream(id: ThreadId): number | undefined {
+    const stream = this.streamed;
+    return id === this.current && stream?.chat.thread === id && stream.ready ? this.streamNumber : undefined;
+  }
+
   /** A receipt can arrive before the committed entry; it makes this stream wait for it. */
   expectEntry(id: ThreadId, logId: string, seq: number): void {
     const stream = this.streamed;

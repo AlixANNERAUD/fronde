@@ -31,6 +31,17 @@ watches the folder: select **Actualiser** to read it again.
 
 The button shows in developer mode and in [simple mode](use-simple-mode.md).
 
+## Keep several files open
+
+In developer mode, select **+** beside a file to open it in a separate panel tab.
+Select the file name instead for the usual preview in **Fichiers**. You can keep up to
+three file tabs. Selecting **+** again goes to the existing tab.
+
+Each tab keeps its own preview, source search and reading position. **Actualiser** in a
+file tab reads that file again. To close one file, select the cross next to its path or
+press Delete while its tab has focus. Closing the panel, leaving the conversation or
+losing the connection discards these temporary tabs.
+
 ## What you see
 
 | File | Shows as |

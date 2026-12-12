@@ -26,6 +26,7 @@ import type { Chat, Row } from "../model/chat";
 import { DraftFiles } from "../model/files";
 import { DraftQuotes } from "../model/quote";
 import { Folder } from "../model/folder";
+import { nameOf } from "../model/paths";
 import { agentLabel, chosen, type Choice } from "../model/choice";
 import { markRead } from "../model/organize";
 import { blocks } from "../model/steps";
@@ -44,6 +45,11 @@ import type { Session, Status } from "../session";
 import { discardUpload, upload } from "../upload";
 
 const HOME = { view: "thread", id: MAIN_THREAD } as const;
+const fileId = (path: string) => "file:" + encodeURIComponent(path);
+const isFileTab = (tab?: string) => tab?.startsWith("file:");
+const PULLS = "Pull requests";
+// Each tab may retain a 10 MiB document and its editor state.
+const MAX_FILE_TABS = 3;
 
 /** What the page keeps of each chat while it shows another; `undefined` is a new thread's. */
 export type Kept = {
@@ -68,6 +74,7 @@ type Props = {
   status: Status;
   send: Send;
   getOverview: () => Overview | undefined;
+  fileStream: Session["fileStream"];
   acceptsReview: (thread: ThreadId, logId: string) => boolean;
   draftModel: Required<Choice> | undefined;
   pickModel: (model?: Required<Choice>) => void;
@@ -168,9 +175,38 @@ export function ChatView(props: Props) {
   const [folder] = useState(() => (id === undefined ? undefined : new Folder(id)));
   const [panel, setPanel] = useState(kept.panel);
   const [file, setFile] = useState(() => (id === undefined ? undefined : kept.shown.get(id)));
+  const [extra, setExtra] = useState<{ stream: number; paths: string[] }>();
+  const { fileStream } = props;
+  const stream = developer && id !== undefined ? fileStream(id) : undefined;
+  const currentFileStream = useCallback(() => stream !== undefined && id !== undefined &&
+    fileStream(id) === stream, [fileStream, id, stream]);
+  const paths = extra?.paths ?? [];
+  const full = paths.length >= MAX_FILE_TABS;
+  // Unlike the built-in tabs, file tabs must never be restored by a different session.
+  if (extra && extra.stream !== stream) {
+    setExtra(undefined);
+    if (isFileTab(panel)) setPanel(undefined);
+  }
   const openPanel = (tab: string | undefined) => {
-    kept.panel = tab;
+    kept.panel = isFileTab(tab) ? undefined : tab;
+    if (tab === undefined) setExtra(undefined);
     setPanel(tab);
+  };
+  const openTab = stream === undefined || !open ? undefined : (path: string) => {
+    if (!currentFileStream()) return;
+    if (!paths.includes(path)) {
+      if (full) return;
+      setExtra({ stream, paths: [...paths, path] });
+    }
+    openPanel(fileId(path));
+  };
+  const closeTab = (path: string) => {
+    if (!extra || !currentFileStream()) return;
+    const remaining = paths.filter(other => other !== path);
+    setExtra({ stream: extra.stream, paths: remaining });
+    if (panel !== fileId(path)) return;
+    const next = remaining[paths.indexOf(path)] ?? remaining.at(-1);
+    openPanel(next === undefined ? "files" : fileId(next));
   };
   const showFile = (path: string | undefined) => {
     if (id === undefined) return;
@@ -491,13 +527,36 @@ export function ChatView(props: Props) {
           tabs={[
             {
               id: "files",
-              label: "Fichiers",
-              content: <FilesTab folder={folder} file={file} onOpen={showFile} />,
+              label: t.files,
+              retain: developer && (panel === "files" || isFileTab(panel)),
+              content: (
+                <FilesTab
+                  folder={folder}
+                  file={file}
+                  onOpen={showFile}
+                  onTab={openTab}
+                  limitedTo={full ? paths : undefined}
+                />
+              ),
             },
+            ...paths.map((path) => {
+              const close = () => closeTab(path);
+              const name = nameOf(path);
+              const duplicate = paths.some(other => other !== path && nameOf(other) === name);
+              const label = [t.files, t.changes, PULLS].includes(name) ? "./" + path : duplicate ? path : name;
+              return {
+                id: fileId(path),
+                label,
+                title: path,
+                retain: true,
+                onClose: close,
+                content: <FilesTab folder={folder} file={path} onClose={close} ready={currentFileStream} />,
+              };
+            }),
             // Keep the selected tab during a switch. Falling back to Files would load the folder.
             ...(developer && (logId || panel === "changes") ? [{
               id: "changes",
-              label: "Modifications",
+              label: t.changes,
               content: open && logId && reviewReady() ? (
                 <ChangesTab
                   key={generation}
@@ -516,7 +575,7 @@ export function ChatView(props: Props) {
                 <ChangesTab key={generation} waiting={open && !logId ? t.reviewUnavailable : t.reviewPending} />
               ),
             }] : []),
-            ...(developer ? [{ id: "pulls", label: "Pull requests", content: <PullRequestsTab thread={folder.thread} /> }] : []),
+            ...(developer ? [{ id: "pulls", label: PULLS, content: <PullRequestsTab thread={folder.thread} /> }] : []),
           ]}
           active={panel}
           onSelect={openPanel}
