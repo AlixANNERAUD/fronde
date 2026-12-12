@@ -140,6 +140,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
         status={status === "open" && id !== undefined && !threads.live(id) ? "connecting" : status}
         send={send}
         acceptsReview={session.acceptsReview}
+        getOverview={() => id === undefined ? undefined : session.overview(id)}
         create={session.create}
         sendOnModel={session.sendOnModel}
         sendingModel={id !== undefined && session.sendingModel(id)}

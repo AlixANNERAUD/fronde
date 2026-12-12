@@ -125,6 +125,18 @@ The actions button of each row and of each chat's title also offers:
 
 When Fronde refuses an action, the reason shows above the chat, with a button to close it.
 
+## Open the conversation overview
+
+In developer mode, open **Actions** beside the chat title and select **Aperçu de la conversation**.
+It lists up to three direct sub-agents that are not archived. Those waiting for your reply come
+first, then those running or queued. Select a title to open its thread. If there are more,
+**Toutes les conversations** opens the full list.
+
+When the signed-in conversation can open a review, **Modifications** opens the existing
+[changes by turn](browse-thread-files.md#review-changes-by-turn) panel. Opening the overview
+alone does not fetch files or changes. The overview stays hidden until the connection confirms
+the conversation and its list, and appears only if it has a link or action to show.
+
 ## See a sub-agent's work
 
 When an agent hands a task to a sub-agent, the sub-agent's thread belongs under its parent's,

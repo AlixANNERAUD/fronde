@@ -17,6 +17,13 @@ import { agentLabel } from "./choice";
 import type { FirstMessage } from "./turns";
 import type { Usage } from "./usage";
 
+export type Overview = { stream: number; children: ThreadSummary[]; more: boolean };
+
+function priority(thread: ThreadSummary): number {
+  if (thread.open_requests > 0) return 0;
+  return thread.status === "running" || thread.status === "queued" ? 1 : 2;
+}
+
 /** The part of the list a thread shows in. */
 export type Section = "active" | "snoozed" | "settled" | "archived";
 
@@ -123,7 +130,8 @@ export class Threads {
    * The thread the server streams, as its last hello said: its entries go to its chat. It
    * differs from `current` between a switch and the server's answer.
    */
-  private streamed: { chat: Chat; through: number; ready: boolean } | undefined;
+  private streamed: { chat: Chat; through: number; ready: boolean; listed: boolean } | undefined;
+  private streamNumber = 0;
   /** One switch on the wire at a time: its reply names a thread, not a request ID. */
   private awaiting: { thread: ThreadId; possiblyRefused?: boolean } | undefined;
   private readonly chats = new Map<ThreadId, Chat>();
@@ -152,6 +160,15 @@ export class Threads {
 
   summary(id: ThreadId): ThreadSummary | undefined {
     return this.list.find((thread) => thread.id === id);
+  }
+
+  /** The title menu must not reuse the sidebar's cached list while a new hello replays. */
+  overview(id: ThreadId): Overview | undefined {
+    if (this.simple !== false || !this.streamed?.listed || !this.live(id) || !this.summary(id)) return;
+    const children = this.list
+      .filter((child) => child.parent === id && child.id !== id && !child.archived)
+      .sort((a, b) => priority(a) - priority(b) || Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id);
+    return { stream: this.streamNumber, children: children.slice(0, 3), more: children.length > 3 };
   }
 
   /** The first message of the thread being made, to show while the server makes it. */
@@ -315,9 +332,11 @@ export class Threads {
         const id = message.thread ?? MAIN_THREAD;
         const awaited = this.awaiting?.thread === id;
         if (awaited) this.awaiting = undefined;
+        this.streamNumber += 1;
         this.streamed = {
           chat: this.chatFor(id),
           through: message.last_seq,
+          listed: false,
           ready: awaited && this.current === id,
         };
         this.streamed.chat.apply(message);
@@ -331,6 +350,7 @@ export class Threads {
         for (const chat of this.chats.values()) chat.apply(message);
         break;
       case "threads":
+        if (this.streamed) this.streamed.listed = true;
         this.seen.update(this.list, message.threads);
         this.list = message.threads;
         this.providers = message.providers ?? [];

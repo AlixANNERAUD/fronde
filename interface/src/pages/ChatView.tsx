@@ -19,6 +19,7 @@ import { RowView, UserBubble } from "../components/Rows";
 import { SidePanel } from "../components/SidePanel";
 import { Work } from "../components/Steps";
 import { Renamer, ThreadMenu } from "../components/ThreadList";
+import { ThreadOverview } from "../components/ThreadOverview";
 import { UsageMeter } from "../components/UsageMeter";
 import { useLanguage } from "../Language";
 import type { Chat, Row } from "../model/chat";
@@ -29,6 +30,7 @@ import { agentLabel, chosen, type Choice } from "../model/choice";
 import { markRead } from "../model/organize";
 import { blocks } from "../model/steps";
 import { trayCount, trayHeading, type Tray } from "../model/tray";
+import type { Overview } from "../model/threads";
 import type { Usage } from "../model/usage";
 import { focusSoon, type Send } from "../page";
 import {
@@ -65,6 +67,7 @@ type Props = {
   chat: Chat;
   status: Status;
   send: Send;
+  getOverview: () => Overview | undefined;
   acceptsReview: (thread: ThreadId, logId: string) => boolean;
   draftModel: Required<Choice> | undefined;
   pickModel: (model?: Required<Choice>) => void;
@@ -222,7 +225,10 @@ export function ChatView(props: Props) {
     <FilesContext value={shownFiles}>
       <div className="flex h-dvh min-w-0 flex-1 flex-col">
         <header className="relative shrink-0 border-b pt-[env(safe-area-inset-top)]">
-          <div className="mx-auto flex min-h-12 max-w-3xl flex-wrap items-center gap-x-1 px-2 md:flex-nowrap md:px-4">
+          <div className={cn(
+            "mx-auto flex min-h-12 max-w-3xl flex-wrap items-center gap-x-1 px-2 md:flex-nowrap md:px-4",
+            developer && !fresh && "relative",
+          )}>
             {developer && (
               <PlaceLink
                 place={{ view: "list" }}
@@ -266,6 +272,25 @@ export function ChatView(props: Props) {
                   open={open}
                   send={send}
                   onRename={() => setRenaming(true)}
+                  overview={(menuButton, dismiss) => {
+                    const overview = open && props.getOverview();
+                    if (!overview) return null;
+                    const changes = !props.noSignIn && logId && reviewReady() ? () => {
+                      if (!reviewReady() || props.getOverview()?.stream !== overview.stream) return;
+                      dismiss();
+                      openPanel("changes");
+                    } : undefined;
+                    if (!changes && overview.children.length === 0) return null;
+                    return (
+                      <ThreadOverview
+                        key={overview.stream}
+                        menuButton={menuButton}
+                        stream={overview.stream}
+                        getOverview={props.getOverview}
+                        onChanges={changes}
+                      />
+                    );
+                  }}
                 />
               </>
             )}
