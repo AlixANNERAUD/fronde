@@ -223,6 +223,36 @@ describe("the interface", () => {
     ],
   } satisfies ServerMsg;
 
+  it.each(["/new", "/"])("can pick a model and send from the keyboard on %s", async (path) => {
+    const keys = userEvent.setup();
+    await open(path);
+    await receive(hello(1, "main", 0), withModels);
+    screen.getByRole("textbox", { name: "Message" }).focus();
+    await keys.keyboard("Brouillon");
+    await keys.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Joindre des fichiers" }));
+    if (path === "/new") {
+      await keys.tab();
+      expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Fournisseur" }));
+    }
+    await keys.tab();
+    const model = screen.getByRole("combobox", { name: "Modèle" });
+    expect(document.activeElement).toBe(model);
+    // jsdom does not implement arrow-key selection on native selects.
+    fireEvent.change(model, { target: { value: "large" } });
+    expect(document.activeElement).toBe(model);
+    await keys.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Envoyer" }));
+    expect(sent()).toHaveLength(1);
+    await keys.keyboard("{Enter}");
+    expect(sent().at(-1)).toMatchObject({
+      type: path === "/new" ? "create" : "send_on_model",
+      provider: "claude",
+      model: "large",
+      text: "Brouillon",
+    });
+  });
+
   it("localizes the new chat picker and both actions when a provider disappears", async () => {
     vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-GB"]);
     await open("/new");
