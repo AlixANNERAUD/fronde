@@ -18,6 +18,9 @@ FIXTURE_CONFIG = {
     "version": "0.1.0",
     "bundle": {"android": {"versionCode": 1000, "autoIncrementVersionCode": False}},
 }
+RELEASE = ("package: name='fr.anneraud.fronde.mobile' versionCode='1000' versionName='0.1.0'\n"
+           "targetSdkVersion:'37'\nuses-permission: name='android.permission.INTERNET'\n")
+DEBUG = RELEASE.replace("mobile'", "mobile.debug'") + "application-debuggable\n"
 
 
 class Android(unittest.TestCase):
@@ -157,29 +160,27 @@ class Android(unittest.TestCase):
                     f"package: name='fr.anneraud.fronde.mobile.debug' {info}" + permissions, debug=True, config=FIXTURE_CONFIG
                 )
 
-    def test_packaged_tauri_config_must_match_workspace_version(self):
+    def apk(self, config):
         apk = self.root / "fixture.apk"
+        with ZipFile(apk, "w") as archive:
+            archive.write(build.MOBILE / "LICENSE", "assets/LICENSE")
+            archive.writestr("lib/arm64-v8a/libfronde_mobile.so", "fixture only")
+            archive.writestr("assets/tauri.conf.json", json.dumps(config))
+        return apk
 
-        def write(config):
-            with ZipFile(apk, "w") as archive:
-                archive.write(build.MOBILE / "LICENSE", "assets/LICENSE")
-                archive.writestr("lib/arm64-v8a/libfronde_mobile.so", "fixture only")
-                archive.writestr("assets/tauri.conf.json", json.dumps(config))
-
-        write(FIXTURE_CONFIG)
-        build.check_apk_files(apk, FIXTURE_CONFIG)
+    def test_packaged_tauri_config_must_match_workspace_version(self):
+        build.check_apk_files(self.apk(FIXTURE_CONFIG), FIXTURE_CONFIG)
         for actual in [
             {**FIXTURE_CONFIG, "version": "0.1.1"},
             {**FIXTURE_CONFIG, "bundle": {"android": {"versionCode": 1001, "autoIncrementVersionCode": False}}},
             {**FIXTURE_CONFIG, "bundle": {"android": {"versionCode": 1000, "autoIncrementVersionCode": True}}},
         ]:
-            write(actual)
             with self.assertRaisesRegex(ValueError, "configuration disagrees"):
-                build.check_apk_files(apk, FIXTURE_CONFIG)
+                build.check_apk_files(self.apk(actual), FIXTURE_CONFIG)
 
     def test_merged_permissions_and_package(self):
         info = ("package: name='fr.anneraud.fronde.mobile.debug' versionCode='1000' versionName='0.1.0'\n"
-                "targetSdkVersion:'37'\n")
+                "targetSdkVersion:'37'\napplication-debuggable\n")
         internet = "uses-permission: name='android.permission.INTERNET'\n"
         receiver = "uses-permission: name='fr.anneraud.fronde.mobile.debug.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'\n"
         build.check_manifest(info + internet + receiver, debug=True, config=FIXTURE_CONFIG)
@@ -189,6 +190,27 @@ class Android(unittest.TestCase):
                          info.replace("targetSdkVersion:'37'", "targetSdkVersion:'36'") + internet]:
             with self.assertRaises(ValueError):
                 build.check_manifest(manifest, debug=True, config=FIXTURE_CONFIG)
+
+    def test_variant_is_checked_independently_of_package_name(self):
+        build.check_manifest(RELEASE, debug=False, config=FIXTURE_CONFIG)
+        with self.assertRaisesRegex(ValueError, "debuggable"):
+            build.check_manifest(RELEASE + "application-debuggable\n", debug=False, config=FIXTURE_CONFIG)
+        with self.assertRaisesRegex(ValueError, "debuggable"):
+            build.check_manifest(DEBUG.replace("application-debuggable", ""), debug=True, config=FIXTURE_CONFIG)
+
+    def test_only_a_verified_debug_apk_can_be_staged(self):
+        apk = self.apk(FIXTURE_CONFIG)
+        aapt = self.root / "sdk tools/aapt"
+        with patch("subprocess.check_output", return_value=DEBUG) as dump, patch("subprocess.run") as run:
+            build.inspect_apk(apk, aapt, True, FIXTURE_CONFIG)
+            run.assert_called_once_with([aapt.with_name("apksigner"), "verify", apk], check=True)
+            run.side_effect = subprocess.CalledProcessError(1, "apksigner")
+            with self.assertRaises(subprocess.CalledProcessError):
+                build.inspect_apk(apk, aapt, True, FIXTURE_CONFIG)
+            dump.return_value = RELEASE
+            run.reset_mock()
+            build.inspect_apk(apk, aapt, False, FIXTURE_CONFIG)
+            run.assert_not_called()
 
 
 if __name__ == "__main__":

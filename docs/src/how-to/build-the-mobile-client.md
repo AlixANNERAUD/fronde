@@ -55,15 +55,45 @@ the APK manifest and the packaged Tauri configuration. For stable `X.Y.Z`, the A
 `X × 1000000 + Y × 1000 + Z`. The minor and patch parts must be at most 999, and the code must
 be between 1 and 2,100,000,000. Pre-release identifiers and build metadata are not accepted.
 
-Gradle uses its local debug key for `fr.anneraud.fronde.mobile.debug`. Never distribute that APK.
+Gradle uses its local debug key for `fr.anneraud.fronde.mobile.debug`. The script checks the
+debuggable flag on both variants and runs [apksigner verify](https://developer.android.com/tools/apksigner)
+on the debug APK before printing the digest. A valid signature does not establish who built the
+app. Only install your own debug build. Never distribute it.
 The **Check Android test APK** workflow runs on relevant pull requests and can also be started
-manually. It compiles and inspects an unsigned APK without uploading it.
+manually. It compiles and inspects an unsigned APK without uploading it. This is not an
+[installable package](https://developer.android.com/studio/publish/app-signing) or a device test.
 
 To prepare an unsigned release build in a clean checkout, use `unsigned` instead of `debug`.
 No release key is needed. Use the script, not a bare `tauri android build`: the generated project
 alone lacks the Android-specific controls. See the [CLI](https://v2.tauri.app/reference/cli/),
 [sdkmanager](https://developer.android.com/tools/sdkmanager) and
 [Gradle checksum verification](https://docs.gradle.org/current/userguide/gradle_wrapper.html).
+
+## Stage a debug build on Android
+
+Use a clean arm64 test device with Android 8 (API 26) or later, USB debugging and an up-to-date
+WebView. For F-Droid testing, use a device without Google Play services. Use only a test account
+and synthetic data. After a successful `debug` build, list the devices with
+[`adb`](https://developer.android.com/tools/adb):
+
+```sh
+adb="$ANDROID_HOME/platform-tools/adb"
+"$adb" devices -l
+```
+
+Set `serial` to the intended test device's serial, and `apk` and `digest` to the path and SHA-256
+from **that same build**. Check the digest immediately before installation:
+
+```sh
+printf '%s  %s\n' "${digest:?}" "${apk:?}" | sha256sum --check --strict - &&
+  "$adb" -s "${serial:?}" install "$apk"
+```
+
+Open Fronde from the launcher and [check the connection](#check-the-connection). Test a direct
+node and an already paired central separately. Confirm the launcher does not request camera,
+microphone, location or local network permissions. Record the commit, APK digest, Android and
+WebView versions and pass/fail for each check. Leave out device serials, addresses and sign-in
+data. An install alone does not verify navigation or network behavior.
 
 ## iPhone Simulator on macOS
 
