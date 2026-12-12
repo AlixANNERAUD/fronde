@@ -8,7 +8,8 @@ acceptance. Keep it separate from iOS, desktop releases and their signing keys.
 - Confirm public access to the full up-to-date sources, the app ID and domain, a maintainer and
   the author's consent. Check the current [inclusion policy](https://f-droid.org/en/docs/Inclusion_Policy/).
   The published policy asks for at least three months of active public development or a documented
-  exception. A local Git history alone is not proof.
+  exception (existing users, an author already maintaining F-Droid apps or an event-only app).
+  A local Git history alone is not proof.
 - Check the scope of the [Android license](../../crates/mobile/LICENSING.md) and
   [interface license](../../interface/LICENSING.md). Neither licenses the entire repository.
   Preserve the Lucide, Feather and shadcn notices. Audit the actual Rust, Gradle and web dependency
@@ -17,8 +18,10 @@ acceptance. Keep it separate from iOS, desktop releases and their signing keys.
 - Demonstrate a working app on a phone without Google Play Services. The Android-specific code
   protects the window against capture and offers a native host and navigation dialog on Back.
   Test both, plus sign-in, sign-out, origin restrictions (including redirects and new windows),
-  isolated machines and failed TLS, on maintained system WebViews. A website wrapper alone is not enough. These controls have not yet
-  been verified on a device and acceptance is up to the reviewers.
+  isolated machines and failed TLS, on maintained system WebViews. A website wrapper alone is
+  not enough. These controls have not yet been verified on a device. Follow the
+  [debug staging steps](../../docs/src/how-to/build-the-mobile-client.md#stage-a-debug-build-on-android)
+  and record results separately from the unsigned CI build.
 - Explain that **Ouvrir** loads server-provided JavaScript, not a pinned copy of the interface.
   The user chooses the server. It can receive messages and selected files, store cookies and
   use external model providers. The app does not extract session credentials for agents. Check
@@ -35,7 +38,8 @@ Follow the [mobile build guide](../../docs/src/how-to/build-the-mobile-client.md
 Linux checkout. Build the debug APK first. Then run:
 
 ```sh
-cargo tree --locked -p fronde-mobile --features app --target aarch64-linux-android --edges normal,build
+cargo tree --locked -p fronde-mobile --features app,tauri/custom-protocol \
+  --target aarch64-linux-android --edges normal,build --format '{p} {l}'
 python3 crates/mobile/android/build.py unsigned
 cd crates/mobile/gen/android
 ./gradlew :app:dependencies --configuration universalReleaseRuntimeClasspath
@@ -43,9 +47,12 @@ cd crates/mobile/gen/android
 
 Record the exact commit, APK path, package, version name/code and SHA-256 printed or read with
 `aapt dump badging`. The Android script checks the APK version against the root workspace version.
-Use that exact version in the metadata. Verify the APK is unsigned with `apksigner verify` and
-compare two independent clean builds. Do not claim reproducibility before comparing. The script checks the Tauri 2.13.0
-template's wrapper JAR, Gradle 9.9.2 distribution checksum and Android Gradle plugin 9.5.2.
+Use that exact version in the metadata. Inspect `apksigner verify` diagnostics: a nonzero exit
+alone does not distinguish an absent signature from a broken APK. Do not use a debug APK here.
+Compare two independent clean unsigned builds of the same commit, recording both hashes. Even
+matching hashes are not proof of an [F-Droid rebuild](https://f-droid.org/en/docs/Reproducible_Builds/).
+The script checks the Tauri 2.13.0 template's wrapper JAR, Gradle 9.9.2 distribution checksum
+and Android Gradle plugin 9.5.2.
 Use stable platforms `android-37.0` and `android-36`, Build Tools 36.0.0 and final NDK r29
 (29.0.14206865). The app still targets 37 and the build checks the APK target and permissions.
 These pins do **not** lock platform package revisions or every Maven artifact.
