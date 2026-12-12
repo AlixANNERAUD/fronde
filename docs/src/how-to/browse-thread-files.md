@@ -12,9 +12,12 @@ the chat.
   inline code that is exactly the path of a file, open that file. The path can be relative to the
   working folder or absolute. Any other path stays text.
 
-On a wide screen, drag the left edge of the panel to change its width. You can also select that
-edge and use the left and right arrow keys. The browser remembers the width. The panel stays open
-when you change to another conversation, and shows that conversation's folder.
+On a wide screen, drag the left edge of the panel or click the handle to enter a width in pixels.
+From the selected tab, press Shift+Tab to focus the handle. Use Left and Right to move it,
+Home for the narrowest panel, End for the widest, or Enter to type a width. Select **OK** to
+apply that width or press Escape to cancel. The browser remembers your choice. If you shrink the
+window, the panel leaves room for the conversation and returns to your chosen width when it fits again.
+The panel stays open when you change conversations and shows the new conversation's folder.
 
 When the panel opens, the selected tab gets focus. Loading a previously open file does not move
 focus away from the tab or a message you are writing. Use Left and Right to move through the tabs,
