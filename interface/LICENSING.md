@@ -6,3 +6,4 @@ The original Fronde React interface in this directory, including its icon, is li
 Third-party code retains its own terms. Keep the notices for
 [Lucide and Feather](src/components/LICENSE-lucide) and
 [shadcn](src/components/primitives/LICENSE-shadcn). The npm packages have their own licenses.
+The build copies Mermaid Tiny's license and third-party notices to `mermaid-notices.txt`.

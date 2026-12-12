@@ -457,6 +457,11 @@ from a web page or an e-mail, so the page limits what it can do:
   viewer loads the images of the working folder from the node.
 - A [formula](../reference/math.md) makes no link, image or HTML (KaTeX `trust` is off), and
   its sizes, macro expansions and length are bounded, so that it cannot freeze the page.
+- A [diagram](../reference/diagrams.md) runs only on request. The browser gives the bundled
+  renderer a temporary, sandboxed frame with an opaque origin. Its policy permits only the
+  page's nonced scripts, inline styles and local data images. The diagram arrives as text on
+  a private channel. The page accepts only a size-limited PNG, never markup from that frame.
+  It discards the frame after a reply, cancellation or a ten-second timeout.
 
 Your own messages show as you typed them, but for their [quotes](../how-to/quote-a-reply.md). A
 message that another thread or client wrote, such as a sub-agent's task, is rendered as Markdown.

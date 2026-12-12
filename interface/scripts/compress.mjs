@@ -8,6 +8,11 @@ import { brotliCompressSync, gzipSync } from "node:zlib";
 
 const directory = fileURLToPath(new URL("../dist/", import.meta.url));
 
+// Mermaid Tiny is prebundled, including its layout engines. Ship its notices beside the assets.
+const tiny = new URL("../node_modules/@mermaid-js/tiny/", import.meta.url);
+const notices = ["LICENSE", "THIRD_PARTY_NOTICES"].map((file) => readFileSync(new URL(file, tiny), "utf8"));
+writeFileSync(join(directory, "mermaid-notices.txt"), notices.join("\n"));
+
 for (const name of readdirSync(directory, { recursive: true })) {
   if (!/\.(css|html|js|json|svg|webmanifest)$/.test(name)) continue;
   const path = join(directory, name);
