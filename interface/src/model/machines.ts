@@ -9,6 +9,8 @@ export type Peer = {
   name: string;
   platform: string;
   connected: boolean;
+  /** A legacy connection can still open, but not directly into a new conversation. */
+  can_start?: boolean;
   /** The address that the machine used to connect. */
   route: string | null;
   last_seen: string | null;
@@ -32,6 +34,15 @@ export type Machines = {
 export function isMachines(value: unknown): value is Machines {
   const machines = value as Partial<Machines> | null;
   return Array.isArray(machines?.peers) && Array.isArray(machines.links);
+}
+
+/** Only the selected machine's one-use entry point, on this node's listener. */
+export function isMachineEntry(value: unknown, id: string, page: Location): value is string {
+  if (typeof value !== "string" || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.protocol === page.protocol && url.hostname === `${id}.localhost` && url.port === page.port &&
+    !url.username && !url.password && !url.hash && url.pathname === "/auth/machines/enter" &&
+    url.searchParams.size === 1 && !!url.searchParams.get("token");
 }
 
 export function peerState(peer: Peer, language: Language = "fr"): string {

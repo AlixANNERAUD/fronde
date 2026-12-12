@@ -72,6 +72,7 @@ type Props = {
   id: ThreadId | undefined;
   chat: Chat;
   status: Status;
+  socketSignal: AbortSignal | undefined;
   send: Send;
   getOverview: () => Overview | undefined;
   fileStream: Session["fileStream"];
@@ -174,6 +175,8 @@ export function ChatView(props: Props) {
   const working = simple && chat.running && !asked;
   const [folder] = useState(() => (id === undefined ? undefined : new Folder(id)));
   const [panel, setPanel] = useState(kept.panel);
+  // The selected tab survives navigation, but a new conversation has no folder yet.
+  const panelVisible = panel !== undefined && folder !== undefined;
   const [file, setFile] = useState(() => (id === undefined ? undefined : kept.shown.get(id)));
   const [extra, setExtra] = useState<{ stream: number; paths: string[] }>();
   const { fileStream } = props;
@@ -486,6 +489,7 @@ export function ChatView(props: Props) {
                 quotes={quotes}
                 running={chat.running}
                 status={status === "open" && !canSendDraft() ? "reconnecting" : status}
+                socketSignal={panelVisible ? undefined : props.socketSignal}
                 keepUntilConfirmed={fresh || props.draftModel !== undefined}
                 placeholder={fresh ? t.firstMessage : t.messageFronde}
                 draft={kept.drafts.get(id) ?? ""}
@@ -523,7 +527,7 @@ export function ChatView(props: Props) {
           )}
         </div>
       </div>
-      {panel !== undefined && folder && (
+      {panelVisible && (
         <SidePanel
           tabs={[
             {

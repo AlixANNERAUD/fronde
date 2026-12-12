@@ -66,6 +66,17 @@ desktop again. The laptop does not ask for its password: the desktop signed you 
 must have a web password configured to open a machine. With `[web] auth = "none"`, its own chat
 still works, but it does not open a paired machine.
 
+To start a separate conversation, choose *Nouvelle conversation* beside the connected laptop
+**before** typing, pasting or dropping files. Check the laptop's name in the banner. The laptop
+receives the files as soon as you add them and creates the thread on the first send. This does
+not move an existing thread, a draft or files from the desktop. If the laptop disconnects,
+reconnect it and choose it again. Fronde does not send the message to another machine.
+
+If you see only *Ouvrir*, the laptop has not advertised support for starting a conversation.
+You can still open it normally. To enable the shortcut, update both the laptop's node and its web
+interface and restart the node. In [simple mode](use-simple-mode.md), the laptop has only one
+conversation. Fronde asks you to open that conversation instead of starting another.
+
 The laptop has its own browser origin, so its pages cannot use your sign-in on the desktop. A
 sign-out, a new password or a restart of the desktop closes the laptop pages: open the laptop
 again from *Mes connexions*.

@@ -10,7 +10,7 @@ export type Place =
   /** The thread list, the whole screen on a phone. */
   | { view: "list" }
   /** A chat whose first message makes a thread. */
-  | { view: "new" }
+  | { view: "new"; fromMachine?: true }
   | { view: "connections" }
   | { view: "settings" }
   | { view: "usage" }
@@ -23,7 +23,7 @@ export function pageOf(path: string, search = ""): Page {
     return { view: "sign_in", error: new URLSearchParams(search).get("error") ?? "" };
   }
   if (path === "/threads") return { view: "list" };
-  if (path === "/new") return { view: "new" };
+  if (path === "/new") return search === "from=machines" ? { view: "new", fromMachine: true } : { view: "new" };
   if (path === "/connections") return { view: "connections" };
   if (path === "/settings") {
     const section = new URLSearchParams(search).get("section");
@@ -36,7 +36,7 @@ export function pageOf(path: string, search = ""): Page {
 
 export function hrefOf(place: Place): string {
   if (place.view === "list") return "/threads";
-  if (place.view === "new") return "/new";
+  if (place.view === "new") return place.fromMachine ? "/new?from=machines" : "/new";
   if (place.view === "connections") return "/connections";
   if (place.view === "settings") return "/settings";
   if (place.view === "administration" || place.view === "usage") return `/settings?section=${place.view}`;

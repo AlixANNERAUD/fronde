@@ -28,6 +28,8 @@ The person configures nothing. Set `mode = "developer"`, the default, to go back
 | The connection state and the sign-out button | The subscription meter and the thread menu |
 
 The addresses `/threads` and `/new` lead to the conversation after the node confirms the mode.
+When you ask for a new conversation from a [paired machine](pair-two-machines.md), you must
+choose whether to open the existing conversation instead.
 
 A card of another thread, such as a sub-agent's, shows in the tray under **Ailleurs**. The link
 opens that thread to answer the card. The thread has no message box and a link back to the

@@ -56,7 +56,9 @@ export function Workspace({ place, session }: { place: Place; session: Session }
     : undefined;
   const nodeSettings = useNodeSettings(section);
   const developmentPage = place.view === "list" || place.view === "new";
-  const redirected = threads.simple === true && developmentPage;
+  // A paired machine can be in simple mode. Do not silently substitute an existing thread.
+  const unavailable = threads.simple === true && place.view === "new" && place.fromMachine;
+  const redirected = threads.simple === true && developmentPage && !unavailable;
   useEffect(() => {
     if (redirected) navigate({ view: "thread", id: MAIN_THREAD }, true);
   }, [redirected]);
@@ -94,6 +96,16 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   const refusal = threads.refusal?.local ? t[threads.refusal.local] : threads.refusal?.reason;
 
   if (redirected) return null;
+  if (unavailable) {
+    return (
+      <main className="mx-auto max-w-lg p-6 text-sm">
+        <p>{t.singleConversationOnly}</p>
+        <PlaceLink place={{ view: "thread", id: MAIN_THREAD }} className="inline-flex min-h-11 items-center underline">
+          {t.openExisting}
+        </PlaceLink>
+      </main>
+    );
+  }
   if (threads.simple === undefined && developmentPage) {
     return <p role="status" className="p-4 text-sm text-muted-foreground">Connexion à Fronde…</p>;
   }
@@ -129,8 +141,9 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   }
 
   const sidebar = threads.simple === false && threads.list.length > 1;
+  // On a paired machine the banner takes part of the viewport, including above the composer.
   return (
-    <div className="flex h-dvh">
+    <div className="flex h-dvh *:max-h-full">
       {sidebar && <aside className="hidden w-72 shrink-0 flex-col border-r md:flex">{list}</aside>}
       {/* One per thread: its draft, scroll and menus are its own. */}
       <ChatView
@@ -138,6 +151,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
         id={id}
         chat={id === undefined ? new Chat() : (threads.chatOf(id) ?? new Chat(id))}
         status={status === "open" && id !== undefined && !threads.live(id) ? "connecting" : status}
+        socketSignal={session.socketSignal}
         send={send}
         acceptsReview={session.acceptsReview}
         fileStream={session.fileStream}
