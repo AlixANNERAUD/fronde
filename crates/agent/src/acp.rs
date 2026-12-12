@@ -658,9 +658,9 @@ impl AgentClient {
             .map_err(|error| redact_acp_error(error, &self.steps.needles()))
             .with_context(|| format!("the agent refused the model {model:?}"))?;
         let confirmed = response.config_options.iter().any(|entry| {
-            &*entry.id.0 == option
+            entry.id.0.as_ref() == option.as_str()
                 && entry.category == Some(SessionConfigOptionCategory::Model)
-                && matches!(&entry.kind, SessionConfigKind::Select(select) if &*select.current_value.0 == model)
+                && matches!(&entry.kind, SessionConfigKind::Select(select) if select.current_value.0.as_ref() == model)
         });
         *lock(&self.config) = response.config_options;
         if !confirmed {
