@@ -48,6 +48,7 @@ use crate::redact::Needles;
 use crate::sign_in::SignIn;
 use crate::tokens::Tokens;
 
+mod changes;
 mod children;
 pub(crate) use children::review_answer;
 pub(crate) mod organize;
@@ -548,6 +549,10 @@ pub enum Refusal {
     UnknownAccount,
     /// A turn runs or waits for an agent in the thread or under it: no switch until it ends.
     Busy,
+    /// The owner may choose a model only on their own chats with a matching catalog.
+    FixedModel,
+    /// Another message already started a turn in this chat.
+    ModelBusy,
     /// A new thread named a provider that is not configured.
     UnknownProvider,
     /// A new thread named a provider with no account; its product name.
@@ -563,6 +568,8 @@ pub enum Refusal {
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::FixedModel => "Le modèle de cette conversation ne peut pas être modifié.",
+            Self::ModelBusy => "Une réponse est en cours : attends la fin avant d’envoyer.",
             Self::UnknownProvider => {
                 "Ce fournisseur n'est pas configuré : choisis-en un dans la liste."
             }
@@ -1414,6 +1421,59 @@ impl Threads {
         Ok(choices)
     }
 
+    /// The catalog shown for OpenCode belongs to its default account, not to the others.
+    fn can_choose_model(&self, row: &ThreadRow) -> bool {
+        row.started_by == StartedBy::User
+            && row.parent.is_none()
+            && row.archived_at.is_none()
+            && row.team_workspace.is_none()
+            && self
+                .accounts
+                .for_thread(&row.provider, row.account.as_deref())
+                .is_some_and(|binding| {
+                    row.provider != Provider::OPENCODE.id
+                        || self
+                            .accounts
+                            .default_of(&row.provider)
+                            .is_some_and(|default| default.account == binding.account)
+                })
+    }
+
+    /// Sends an owner message with its model request. The account and archive cannot change
+    /// between checking the choice and admitting the turn. No lock is held for an ACP request.
+    pub async fn send_on_model(
+        &self,
+        id: ThreadId,
+        provider: &str,
+        model: String,
+        text: String,
+        files: Picked,
+    ) -> anyhow::Result<(u64, String)> {
+        let _starting = self.children.starting.lock().await;
+        let row = self.existing(id).await?;
+        if row.archived_at.is_some() {
+            bail!(Refusal::Archived);
+        }
+        if provider != row.provider || !self.can_choose_model(&row) {
+            bail!(Refusal::FixedModel);
+        }
+        self.check_choice(Some(&row.provider), Some(&model)).await?;
+        let assistant = self.assistant(id).await?.ok_or(Refusal::NotFound)?;
+        match assistant
+            .try_send_with(text, None, None, None, files, Some(model))
+            .await
+        {
+            Ok(Some(seq)) => Ok((seq, assistant.log().log_id().to_owned())),
+            Ok(None) | Err(assistant::Refused::FilesFailed) => {
+                bail!("cannot save the owner message")
+            }
+            Err(assistant::Refused::Busy) => bail!(Refusal::ModelBusy),
+            Err(assistant::Refused::Archived) => bail!(Refusal::Archived),
+            Err(assistant::Refused::TeamFollowUp) => bail!(Refusal::FixedModel),
+            Err(assistant::Refused::Files) => bail!(crate::attachments::Unavailable),
+        }
+    }
+
     /// Whether a new thread may run on `provider` with `model`, absent ones being the defaults:
     /// the checks of `threads_start`, but that the owner starts the turn, so a provider that
     /// runs no background turn is allowed. A [`Refusal`] else.
@@ -1764,6 +1824,7 @@ impl Threads {
             }
         };
         Ok(ThreadSummary {
+            can_choose_model: self.can_choose_model(&row),
             id: row.id,
             parent: row.parent,
             status,

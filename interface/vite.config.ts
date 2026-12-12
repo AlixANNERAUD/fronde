@@ -41,7 +41,7 @@ export default defineConfig({
       workbox: {
         // The page's own files, so that it opens at once; the conversation comes over `/ws`.
         globPatterns: ["**/*.{js,css,html,svg,png}"],
-        globIgnores: ["assets/viewer/**"],
+        globIgnores: ["assets/viewer/**", "assets/diagrams/**"],
         // Drop the cached files of earlier builds.
         cleanupOutdatedCaches: true,
         dontCacheBustURLsMatching: /^assets\//,
@@ -55,8 +55,10 @@ export default defineConfig({
   build: {
     rolldownOptions: {
       output: {
-        chunkFileNames: (chunk) =>
-          chunk.moduleIds.some((id) => VIEWER.test(id)) ? "assets/viewer/[name]-[hash].js" : "assets/[name]-[hash].js",
+        chunkFileNames: (chunk) => {
+          if (chunk.moduleIds.some((id) => id.includes("/@mermaid-js/tiny/"))) return "assets/diagrams/[name]-[hash].js";
+          return chunk.moduleIds.some((id) => VIEWER.test(id)) ? "assets/viewer/[name]-[hash].js" : "assets/[name]-[hash].js";
+        },
       },
     },
   },

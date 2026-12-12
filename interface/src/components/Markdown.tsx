@@ -9,6 +9,7 @@ import { fileUrl } from "../model/folder";
 import { imageHost, linkTarget, mayHaveMath } from "../model/markdown";
 import { hrefPath, looksLikeFile, withoutLine, workPath } from "../model/paths";
 import { CodeBlock } from "./CodeBlock";
+import { Diagram } from "./Diagram";
 import { FilesContext } from "./FilesContext";
 import { cn } from "./primitives";
 
@@ -83,7 +84,10 @@ function Fence({ node }: { node?: Element }) {
   const language = Array.isArray(classes)
     ? classes.map(String).find((name) => name.startsWith("language-"))
     : undefined;
-  return <CodeBlock code={textOf(code).replace(/\n$/, "")} language={language?.slice("language-".length)} />;
+  const source = textOf(code).replace(/\n$/, "");
+  // A new chunk inside a diagram invalidates the requested preview, not just its image.
+  if (language?.toLowerCase() === "language-mermaid") return <Diagram key={source} code={source} />;
+  return <CodeBlock code={source} language={language?.slice("language-".length)} />;
 }
 
 /**

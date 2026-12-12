@@ -1,8 +1,12 @@
-// Above the message box of a new conversation: its provider, then its model.
+// The composer chooses a provider only at creation. A later choice stays on that provider.
 
-import { chosen, DEFAULT_MODEL, type Choice } from "../model/choice";
+import { useLanguage } from "../Language";
+import { chosen, type Choice } from "../model/choice";
 import type { ProviderChoice } from "../protocol/generated";
-import { Select } from "./primitives";
+import { cn, Select } from "./primitives";
+
+const CONTROL =
+  "w-auto max-w-full truncate border-transparent px-1 text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent";
 
 type Props = {
   /** What the node offers, the default provider first. */
@@ -14,13 +18,14 @@ type Props = {
 };
 
 export function ModelPicker({ providers, choice, disabled, onChange }: Props) {
+  const { t } = useLanguage();
   const shown = chosen(providers, choice);
   const models = providers.find((provider) => provider.id === shown.provider)?.models ?? [];
   return (
-    <div className="mx-auto mb-2 flex w-full max-w-3xl min-w-0 flex-wrap gap-2">
+    <div className="flex min-w-0 items-center gap-1">
       <Select
-        aria-label="Fournisseur"
-        className="w-auto max-w-full"
+        aria-label={t.provider}
+        className={cn(CONTROL, "min-w-20")}
         value={shown.provider}
         disabled={disabled}
         // Another provider starts on its default model.
@@ -33,15 +38,15 @@ export function ModelPicker({ providers, choice, disabled, onChange }: Props) {
         ))}
       </Select>
       <Select
-        aria-label="Modèle"
-        className="w-auto max-w-full"
+        aria-label={t.model}
+        className={CONTROL}
         value={shown.model ?? ""}
         disabled={disabled}
         onChange={(event) =>
           onChange({ provider: shown.provider, model: event.target.value || undefined })
         }
       >
-        <option value="">{DEFAULT_MODEL}</option>
+        <option value="">{t.composerDefaultModel}</option>
         {models.map((model) => (
           <option key={model.id} value={model.id}>
             {model.name}
@@ -49,5 +54,34 @@ export function ModelPicker({ providers, choice, disabled, onChange }: Props) {
         ))}
       </Select>
     </div>
+  );
+}
+
+type ThreadModelProps = {
+  provider: ProviderChoice;
+  current?: string;
+  draft?: string;
+  onChange: (choice?: string) => void;
+};
+
+export function ThreadModelPicker({ provider, current, draft, onChange }: ThreadModelProps) {
+  const { t } = useLanguage();
+  const name = provider.models.find((model) => model.id === current)?.name;
+  const follow = current === undefined ? t.composerDefaultModel : name ? t.currentModel(name) : t.unavailableModel(current);
+  const hint = t.nextModelHint(provider.name);
+  return (
+    <Select
+      aria-label={t.model}
+      aria-description={hint}
+      title={hint}
+      className={cn(CONTROL, draft && "bg-accent text-accent-foreground dark:bg-accent")}
+      value={draft ?? ""}
+      onChange={(event) => onChange(event.target.value || undefined)}
+    >
+      <option value="">{follow}</option>
+      {provider.models.map((model) => (
+        <option key={model.id} value={model.id}>{model.name}</option>
+      ))}
+    </Select>
   );
 }

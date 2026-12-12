@@ -58,16 +58,21 @@ The new thread receives your question and the selected passage, not the original
 
 ## Choose the provider and the model
 
-Above the message box of a new conversation, choose the provider in the first list
-(*Fournisseur*) and the model in the second (*Modèle*). The default provider and *Modèle par
-défaut*, the agent's own choice, are preselected. Choose before you send the first message: you
-cannot change the model of a conversation after that.
+In the message bar of a new conversation, choose the provider (*Fournisseur*) and model
+(*Modèle*) next to Send. The default provider is first. A provider with an account shows
+*Modèle par défaut* until its agent has listed its models.
 
-The first list shows the providers that have an account. The models of a provider appear after
-its agent started once. Until then, only *Modèle par défaut* is offered.
+In your own conversations in developer mode, use *Modèle* to change the model for your
+**next message**. You can pick it while the agent replies. Wait for the reply to finish,
+then send. The node, provider, account and conversation stay the same. Once the agent
+confirms the model, following messages use it too. The thread list shows the saved choice.
 
-Under the title of an open conversation, the header shows its provider and model, such as
-*Claude · modèle par défaut*. Each row of the thread list shows them too. Antigravity works only in conversations you write in yourself:
+If a model disappears, choose another or keep the current one. If the agent cannot confirm
+your choice, Fronde says so in the conversation instead of sending the prompt to another model.
+If you lose the connection before the receipt, check the conversation before sending again.
+The selector is absent for sub-agents, scheduled jobs and non-default OpenCode accounts.
+
+Antigravity works only in conversations you write in yourself:
 its answers to sub-agents' results wait for your next message.
 
 ## Switch between threads

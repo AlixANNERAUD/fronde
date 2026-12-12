@@ -457,6 +457,11 @@ from a web page or an e-mail, so the page limits what it can do:
   viewer loads the images of the working folder from the node.
 - A [formula](../reference/math.md) makes no link, image or HTML (KaTeX `trust` is off), and
   its sizes, macro expansions and length are bounded, so that it cannot freeze the page.
+- A [diagram](../reference/diagrams.md) runs only on request. The browser gives the bundled
+  renderer a temporary, sandboxed frame with an opaque origin. Its policy permits only the
+  page's nonced scripts, inline styles and local data images. The diagram arrives as text on
+  a private channel. The page accepts only a size-limited PNG, never markup from that frame.
+  It discards the frame after a reply, cancellation or a ten-second timeout.
 
 Your own messages show as you typed them, but for their [quotes](../how-to/quote-a-reply.md). A
 message that another thread or client wrote, such as a sub-agent's task, is rendered as Markdown.
@@ -480,6 +485,39 @@ that folder, so the node trusts nothing in it:
   GIF, WebP and text are served inline. HTML and SVG are `text/plain`: the page shows their source
   and runs nothing.
 - The page shows a file of at most 10 MiB. A larger one is a download.
+
+## Review of a project checkout
+
+[Turn review](../how-to/browse-thread-files.md#review-changes-by-turn) requires an authenticated
+owner. A direct request needs the node's sign-in cookie; local `auth = "none"` does not grant
+access. A relay checks the owner's session before it forwards a request. The central verifies
+the owner's access to the selected node. A paired machine opens only from an authenticated
+session of the accepting node, and its own origin needs a separate session cookie.
+Both review requests name the log reported by that thread's WebSocket. A node checks the exact
+log before it reads the review, so changing the central's selected node cannot show another
+checkout's changes in an older tab.
+
+On Linux, only a project binding in the database enables capture. The node opens the thread's
+own `checkout` from the data directory, one directory at a time without following links. The device and inode
+must match the binding, both before and after the prompt. Fronde runs no Git command in that
+directory. It does not read the agent's `.git` pointer.
+
+Each scan reads at most 4,096 entries, 32 directory levels, 16 MiB of source and 32 KiB of
+`.gitignore` rules. It skips hidden names, common output folders, nested repositories, linked
+and special files. It looks only at selected source and documentation names, including untracked
+files, and honours local `.gitignore` exclusions. It does not read global Git rules. A change to
+the ignore rules, a replaced checkout or a failed scan gives no comparison, not a list of
+deletions.
+
+For each changed file, the node checks its name and the whole text on both sides before making
+hunks. It omits a file with a recognised held value, common credential markers, hidden characters,
+non-UTF-8 text or more than 128 KiB. For example, it skips `passwd.txt` regardless of its
+contents and omits the whole file if a database URL includes a password in either version.
+These checks cannot identify all private data. Keep private files outside the project.
+Only the resulting differences are stored in `fronde.db`, in plain
+text like chat messages, not the two snapshots. Each of the 20 most recently finished
+comparisons has at most 32 files, 1,000 patch lines and 128 KiB of JSON. Older comparisons
+retain only an empty marker for their event number, so they cannot be restored by a replay.
 
 ## What the log keeps of a turn
 

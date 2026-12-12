@@ -2,6 +2,7 @@
 
 import type { Root, RootContent } from "hast";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useLanguage } from "../Language";
 import { grammarOf } from "../model/markdown";
 
 type Highlight = (typeof import("../model/highlight"))["highlight"];
@@ -42,12 +43,21 @@ function spans(nodes: RootContent[]): ReactNode[] {
   });
 }
 
-const BUTTON = { idle: "Copier", copied: "Copié", failed: "Échec" };
-const ANNOUNCEMENT = { idle: "", copied: "Code copié", failed: "Impossible de copier le code" };
+export const codeAction =
+  "shrink-0 rounded-sm px-2 py-1 hover:text-foreground focus-visible:outline-hidden focus-visible:outline-offset-0 focus-visible:ring-2 focus-visible:ring-muted-foreground";
 
-export function CodeBlock({ code, language }: { code: string; language: string | undefined }) {
+type Props = {
+  code: string;
+  language: string | undefined;
+  action?: ReactNode;
+  notice?: string;
+  children?: ReactNode;
+};
+
+export function CodeBlock({ code, language, action, notice, children }: Props) {
+  const { t } = useLanguage();
   const colours = useColours(code, grammarOf(language, code));
-  const [copy, setCopy] = useState<keyof typeof BUTTON>("idle");
+  const [copy, setCopy] = useState<keyof typeof t.copyLabel>("idle");
   useEffect(() => {
     if (copy === "idle") return;
     const timer = setTimeout(() => setCopy("idle"), 2000);
@@ -67,22 +77,30 @@ export function CodeBlock({ code, language }: { code: string; language: string |
   return (
     <figure className="markdown-code">
       <figcaption>
-        <span className="min-w-0 truncate font-mono">{language}</span>
+        <span className="min-w-0 flex-1 truncate font-mono">{language}</span>
+        {action}
         <button
           type="button"
-          aria-label={language ? `Copier le code ${language}` : "Copier le code"}
-          className="shrink-0 cursor-pointer rounded-sm px-2 py-1 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          aria-label={t.copyCode(language)}
+          className={codeAction}
           onClick={() => void write()}
         >
-          {BUTTON[copy]}
+          {t.copyLabel[copy]}
         </button>
         <span aria-live="polite" className="sr-only">
-          {ANNOUNCEMENT[copy]}
+          {t.copyStatus[copy]}
         </span>
       </figcaption>
-      <pre>
-        <code>{colours ? spans(colours.children) : code}</code>
-      </pre>
+      {notice !== undefined && (
+        <div role="status" aria-live="polite" className="px-3 text-xs text-muted-foreground not-empty:pt-2">
+          {notice}
+        </div>
+      )}
+      {children ?? (
+        <pre>
+          <code>{colours ? spans(colours.children) : code}</code>
+        </pre>
+      )}
     </figure>
   );
 }

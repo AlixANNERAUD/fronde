@@ -7,6 +7,7 @@ pub mod nodes;
 pub mod people;
 
 mod node_origins;
+mod oidc;
 mod pages;
 mod relay;
 mod sessions;
@@ -66,6 +67,10 @@ pub async fn start(
              nodes on https"
         );
     }
+    let oidc = config
+        .oidc
+        .map(|config| oidc::Oidc::new(config, node_domain.as_deref()))
+        .transpose()?;
     // Held as long as the central runs: one process per data directory.
     prepare_data_directory(&config.data.dir)?;
     let running = fronde_db::running::claim(&config.data.dir, "fronde-central serve")?;
@@ -75,6 +80,7 @@ pub async fn start(
         .with_context(|| format!("cannot listen on {listen}"))?;
     let address = listener.local_addr()?;
     let mut central = Central::new(db, config.server.secure_cookie);
+    central.oidc = oidc;
     if let Some(domain) = node_domain {
         central = central.with_node_domain(domain);
     }

@@ -229,6 +229,130 @@ async fn the_owner_chats_with_their_node_through_the_central() {
     assert_eq!(response.headers()[LOCATION], "/central/");
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn choosing_another_node_does_not_change_the_log_of_a_review() {
+    use serde_json::{Value, json};
+
+    let directory = tempfile::tempdir().unwrap();
+    let config: fronde_central::config::Config = toml::from_str(&format!(
+        "[server]\nlisten = \"127.0.0.1:0\"\n[data]\ndir = {:?}\n",
+        directory.path().join("central").display().to_string()
+    ))
+    .unwrap();
+    let (central, _) = fronde_central::start(config.clone()).await.unwrap();
+    let db = fronde_central::open(&config.data.dir).await.unwrap();
+    let password = fronde_central::people::add(&db, "maman").await.unwrap();
+    let cookie = sign_in(central, &password).await;
+    let mut nodes = Vec::new();
+    for name in ["laptop", "desktop"] {
+        let home = directory.path().join(name);
+        std::fs::create_dir(&home).unwrap();
+        let path = write_config(&home, name);
+        let code = fronde_central::nodes::new_code(&db, "maman").await.unwrap();
+        fronde::link::link(
+            &path,
+            fronde::link::Pairing {
+                addresses: vec![format!("http://{central}")],
+                code,
+                name: Some(name.into()),
+                link_name: Some("home".into()),
+            },
+            &mut Vec::new(),
+        )
+        .await
+        .unwrap();
+        let config = fronde_hub::config::load(&path).unwrap();
+        let (_, server) = timeout(
+            START,
+            fronde::start_with(config.clone(), fake_connector(), &site(&home, INDEX)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let registered = fronde_central::nodes::of(&db, "maman").await.unwrap();
+        let id = &registered.iter().find(|node| node.name == name).unwrap().id;
+        let selection = post(central, "/central/open", &format!("node={id}"), &cookie).await;
+        assert_eq!(selection.headers()[LOCATION], "/");
+        let selected = format!("{cookie}; {}", first_cookie(&selection));
+        assert_eq!(page_when_connected(central, &selected).await.status(), 200);
+        let mut socket = open_chat(central, Some(&selected)).await;
+        let log_id = review_log(&mut socket, name).await;
+        let data = fronde_db::open(&config.data.dir).await.unwrap();
+
+        // Both nodes have the same thread and review number, but different observations.
+        let binding = json!({"thread":1,"checkout_dev":0,"checkout_ino":0});
+        let file = json!({
+            "path": format!("{name}.rs"), "change": "added",
+            "patch": "@@ -0,0 +1 @@\n+fixture\n", "additions":1, "deletions":0
+        });
+        let detail = json!({"seq":7,"files":[file],"partial":false});
+        let index = json!([{"seq":7,"files":1,"additions":1,"deletions":0,"partial":false}]);
+        let scope = format!("turn-changes:1:{log_id}");
+        for (area, key, value) in [
+            ("git-tasks", "1", binding),
+            (&scope, "index", index),
+            (&scope, "7", detail),
+        ] {
+            fronde_db::kv::set(&data, area, key, serde_json::to_vec(&value).unwrap(), None)
+                .await
+                .unwrap();
+        }
+        let list = get(
+            central,
+            &format!("/ws/files/1/changes?log_id={log_id}"),
+            Some(&selected),
+        )
+        .await;
+        assert_eq!(list.status(), 200);
+        assert_eq!(list.json::<Value>().await.unwrap()["turns"][0]["seq"], 7);
+        let detail = get(
+            central,
+            &format!("/ws/files/1/changes/7?log_id={log_id}"),
+            Some(&selected),
+        )
+        .await;
+        assert_eq!(detail.status(), 200);
+        assert_eq!(
+            detail.json::<Value>().await.unwrap()["files"][0]["path"],
+            format!("{name}.rs")
+        );
+        nodes.push((selected, log_id, socket, server));
+    }
+    let [first, second] = nodes.as_mut_slice() else {
+        unreachable!()
+    };
+    assert_ne!(first.1, second.1);
+    // The second tab chose a different node, but the first tab's WebSocket did not move.
+    assert_eq!(review_log(&mut first.2, "laptop").await, first.1);
+    for path in ["/ws/files/1/changes", "/ws/files/1/changes/7"] {
+        let request = format!("{path}?log_id={}", first.1);
+        let refused = get(central, &request, Some(&second.0)).await;
+        assert_eq!(refused.status(), 404, "{path}");
+        assert_eq!(refused.headers()["cache-control"], "no-store");
+        assert!(refused.bytes().await.unwrap().is_empty());
+        assert_eq!(get(central, &request, Some(&first.0)).await.status(), 200);
+    }
+}
+
+async fn review_log(socket: &mut Socket, name: &str) -> String {
+    say(
+        socket,
+        ClientMsg::Hello {
+            last_seq: 0,
+            log_id: None,
+            thread: None,
+        },
+    )
+    .await;
+    loop {
+        if let ServerMsg::Hello { user, log_id, .. } = next_message(socket).await {
+            assert_eq!(user.as_deref(), Some(name));
+            return log_id;
+        }
+    }
+}
+
 /// A node that an earlier version linked has `[central]` and a token stored for the central's
 /// address.
 #[tokio::test]
@@ -455,18 +579,26 @@ async fn the_owner_chats_with_their_node_on_its_own_origin() {
     assert_eq!(worker.text().await.unwrap(), "// worker");
 
     let mut socket = open_node_chat(central, &host, &session).await;
-    say(
-        &mut socket,
-        ClientMsg::Hello {
-            last_seq: 0,
-            log_id: None,
-            thread: None,
-        },
-    )
-    .await;
-    match next_message(&mut socket).await {
-        ServerMsg::Hello { user, .. } => assert_eq!(user.as_deref(), Some("Alix")),
-        other => panic!("expected the node's hello, got {other:?}"),
+    let log_id = review_log(&mut socket, "Alix").await;
+
+    // Neither the central's own cookie nor no cookie opens a node's review endpoints.
+    for (path, status) in [
+        ("/ws/files/1/changes", StatusCode::OK),
+        ("/ws/files/1/changes/1", StatusCode::NOT_FOUND),
+    ] {
+        let path = &format!("{path}?log_id={log_id}");
+        for absent in [None, Some(cookie.as_str())] {
+            let refused = request_for(central, &host, path, absent, None).await;
+            assert_eq!(refused.headers()[LOCATION], "/sign-in", "{path}");
+        }
+        let allowed = request_for(central, &host, path, Some(&session), None).await;
+        assert_eq!(allowed.status(), status, "{path}");
+        if status == StatusCode::OK {
+            assert_eq!(
+                allowed.json::<serde_json::Value>().await.unwrap(),
+                serde_json::json!({"project":false,"turns":[]})
+            );
+        }
     }
 
     // Signing out on the central closes the chat and ends the session of the origin.
@@ -474,6 +606,8 @@ async fn the_owner_chats_with_their_node_on_its_own_origin() {
     assert_eq!(response.headers()[LOCATION], "/central/sign-in");
     chat_closes(&mut socket, WAIT).await;
     let response = request_for(central, &host, "/", Some(&session), None).await;
+    assert_eq!(response.headers()[LOCATION], "/sign-in");
+    let response = request_for(central, &host, "/ws/files/1/changes", Some(&session), None).await;
     assert_eq!(response.headers()[LOCATION], "/sign-in");
     let mut signed_out = open_node_chat(central, &host, &session).await;
     match timeout(WAIT, signed_out.next()).await.unwrap() {

@@ -164,9 +164,9 @@ export function quotedPassage(root: Element, range: Range): Passage {
 
 /** The quotes of one chat's message being written; they outlive the composer, as its files do. */
 export class DraftQuotes {
-  items: readonly DraftQuote[] = [];
-  /** Why the last quote was left out, in French. */
-  notice: string | undefined;
+  /** The source history stays local. Only the passage and its comment go into a message. */
+  items: readonly (DraftQuote & { generation: number })[] = [];
+  notice: "limit" | "historyChanged" | undefined;
   private version = 0;
   private next = 0;
   /** The quote just added, whose comment field takes the focus once. */
@@ -182,13 +182,22 @@ export class DraftQuotes {
 
   readonly snapshot = () => this.version;
 
-  add(quoted: Passage): void {
+  add(quoted: Passage, generation: number): void {
     if (this.items.length >= MAX_QUOTES) {
-      this.notice = `${MAX_QUOTES} citations au plus par message.`;
+      this.notice = "limit";
     } else {
       this.added = ++this.next;
-      this.items = [...this.items, { ...quoted, key: this.added, comment: "" }];
+      this.items = [...this.items, { ...quoted, key: this.added, comment: "", generation }];
     }
+    this.changed();
+  }
+
+  keepGeneration(generation: number): void {
+    const kept = this.items.filter((item) => item.generation === generation);
+    if (kept.length === this.items.length) return;
+    this.items = kept;
+    if (!kept.some((item) => item.key === this.added)) this.added = undefined;
+    this.notice = "historyChanged";
     this.changed();
   }
 

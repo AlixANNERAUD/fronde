@@ -40,6 +40,16 @@ root: string, entries: Array<FileEntry>,
  */
 truncated: boolean, };
 
+export type ChangeKind = "added" | "deleted" | "modified";
+
+export type FileChange = { path: string, change: ChangeKind, patch: string, additions: number, deletions: number, };
+
+export type TurnChanges = { seq: number, files: Array<FileChange>, partial: boolean, };
+
+export type ChangeSummary = { seq: number, files: number, additions: number, deletions: number, partial: boolean, };
+
+export type ChangeHistory = { project: boolean, turns: Array<ChangeSummary>, };
+
 export type Entry = { seq: number, at: string, event: Event, };
 
 export type Event = { "type": "user", text: string, by?: string, 
@@ -169,7 +179,7 @@ provider: string,
  * The model it was given, a [`ModelChoice::id`]; none when it names none, and then an
  * OpenCode account's `model` applies at each start, else the agent's default.
  */
-model?: string, };
+model?: string, can_choose_model?: boolean, };
 
 export type ProviderChoice = { id: string, 
 /**
@@ -185,6 +195,7 @@ export type ModelChoice = { id: string, name: string, };
 
 export type ClientMsg = { "type": "hello", last_seq: number, log_id?: string, thread?: ThreadId, }
   | { "type": "send", text: string, thread?: ThreadId, attachments?: Array<string>, }
+  | { "type": "send_on_model", client_id: string, thread: ThreadId, provider: string, model: string, text: string, attachments?: Array<string>, }
   | { "type": "cancel", thread?: ThreadId, }
   | { "type": "answer", id: number, response: Response, }
   | { "type": "create", client_id: string, text: string, provider?: string, model?: string, 
@@ -214,6 +225,7 @@ attachment_size?: number, }
   | { "type": "refused", id: number, reason: string, }
   | { "type": "threads", threads: Array<ThreadSummary>, providers?: Array<ProviderChoice>, }
   | { "type": "created", client_id: string, thread: ThreadId, }
+  | { "type": "sent_on_model", client_id: string, thread: ThreadId, log_id: string, seq: number, }
   | { "type": "thread_refused", thread?: ThreadId, client_id?: string, reason: string, }
   | { "type": "usage", reserve: number, usage: Array<AccountUsage>, accounts?: Array<AccountActivity>, };
 

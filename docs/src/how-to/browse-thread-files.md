@@ -12,9 +12,12 @@ the chat.
   inline code that is exactly the path of a file, open that file. The path can be relative to the
   working folder or absolute. Any other path stays text.
 
-On a wide screen, drag the left edge of the panel to change its width. You can also select that
-edge and use the left and right arrow keys. The browser remembers the width. The panel stays open
-when you change to another conversation, and shows that conversation's folder.
+On a wide screen, drag the left edge of the panel or click the handle to enter a width in pixels.
+From the selected tab, press Shift+Tab to focus the handle. Use Left and Right to move it,
+Home for the narrowest panel, End for the widest, or Enter to type a width. Select **OK** to
+apply that width or press Escape to cancel. The browser remembers your choice. If you shrink the
+window, the panel leaves room for the conversation and returns to your chosen width when it fits again.
+The panel stays open when you change conversations and shows the new conversation's folder.
 
 When the panel opens, the selected tab gets focus. Loading a previously open file does not move
 focus away from the tab or a message you are writing. Use Left and Right to move through the tabs,
@@ -81,6 +84,29 @@ these commands or read your CLI credentials.
 gh pr list --repo github.com/acme/widget --head fronde/17-83f1521a --state open
 gh pr checks 42 --repo github.com/acme/widget
 ```
+
+## Review changes by turn
+
+In developer mode, select **Fichiers**, then **Modifications**. In a Git project conversation,
+select a turn from the list. The number is the event that started the turn. Open a file to see
+its old and new line numbers. Select **+** beside a line to put its path, side, turn and text in
+the message box as a quote. Add your comment and check the message before you send it. This
+does not edit the file or send anything on its own.
+A draft with a diff quote cannot go out until the connected conversation confirms its log.
+A reconnect to the same history keeps your draft. If the log changes or becomes shorter,
+Fronde removes quotes from the old history but keeps your text and attachments. Check the
+new diff and quote it again if needed.
+
+The comparison starts just before the prompt reaches the agent and ends when the prompt returns.
+An earlier edit is the starting point, not a change. Anyone writing at the same time may also
+have changed the files. A separate team review or retry is not part of this comparison. With no
+registered project there is no turn history.
+
+The list keeps the latest 20 recorded turns. It covers small text files under `checkout`, including
+new source files, not Git metadata, file modes, or changes made and undone in the same turn.
+**Vue incomplète** means a snapshot or a file could not be shown safely and in full. A missing
+comparison is not evidence that no file changed. See the [limits and
+protections](../explanation/security.md#review-of-a-project-checkout).
 
 ## Limits
 

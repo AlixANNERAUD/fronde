@@ -3,10 +3,10 @@
 //! ([`crate::relay`]). With it, each node has an origin of its own ([`crate::node_origins`]).
 
 use crate::pages::{self, NodeRow};
-use crate::{node_origins, nodes, people, relay, sessions};
+use crate::{node_origins, nodes, oidc, people, relay, sessions};
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Json, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -49,6 +49,7 @@ pub struct Central {
     pub(crate) secure_cookie: bool,
     /// `[server] node_domain`: each node has an origin of its own under it.
     pub(crate) node_domain: Option<String>,
+    pub(crate) oidc: Option<oidc::Oidc>,
     pub(crate) signed_out: broadcast::Sender<String>,
     /// Held while one password is checked, and through the wait after a wrong one: all clients
     /// together get about one guess per [`FAILURE_DELAY`].
@@ -67,6 +68,7 @@ impl Central {
             db,
             secure_cookie,
             node_domain: None,
+            oidc: None,
             signed_out: broadcast::channel(16).0,
             attempt: Arc::default(),
             pairing: Attempts::default(),
@@ -203,6 +205,9 @@ pub fn router(central: Arc<Central>) -> Router {
         .route("/central", get(|| async { Redirect::to("/central/") }))
         .route("/central/", get(home))
         .route("/central/sign-in", get(sign_in_page).post(sign_in))
+        // Even when disabled, these paths must never relay a callback to a node.
+        .route(oidc::START, post(oidc::start))
+        .route(oidc::CALLBACK, get(oidc::callback))
         .route(
             "/sign-in",
             get(|| async { Redirect::to("/central/sign-in") }),
@@ -260,7 +265,7 @@ async fn connect(
 }
 
 /// No page may be framed by another site, sniffed into another type, or leak its address.
-async fn security_headers(mut response: Response) -> Response {
+async fn security_headers(uri: Uri, mut response: Response) -> Response {
     let headers = response.headers_mut();
     // Added beside a node's own policy, such as the sandbox of a file: the browser applies both.
     headers.append(
@@ -271,10 +276,14 @@ async fn security_headers(mut response: Response) -> Response {
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("same-origin"),
-    );
+    // A code must not leak via the cache or even a same-origin referrer on any return path.
+    let referrer = if matches!(uri.path(), oidc::START | oidc::CALLBACK) {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        "no-referrer"
+    } else {
+        "same-origin"
+    };
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static(referrer));
     response
 }
 
@@ -342,14 +351,16 @@ struct SignInQuery {
 }
 
 async fn sign_in_page(
+    State(central): State<Arc<Central>>,
     axum::extract::Query(query): axum::extract::Query<SignInQuery>,
 ) -> Html<String> {
     let error = match query.error {
         Some(1) => Some("Nom ou mot de passe incorrect."),
         Some(2) => Some("Une autre connexion est en cours de vérification ; réessaie."),
+        Some(3) => Some("Connexion impossible. Réessaie ou utilise ton mot de passe."),
         _ => None,
     };
-    Html(pages::sign_in(error))
+    Html(pages::sign_in(error, central.oidc.is_some()))
 }
 
 #[derive(Deserialize)]
@@ -370,11 +381,14 @@ async fn sign_in(
     match central.check_password(&form.name, form.password).await {
         None => Redirect::to("/central/sign-in?error=2").into_response(),
         Some(None) => Redirect::to("/central/sign-in?error=1").into_response(),
-        Some(Some(person)) => (
-            [(header::SET_COOKIE, central.sign_in_cookie(&person))],
-            Redirect::to("/"),
-        )
-            .into_response(),
+        Some(Some(person)) => {
+            let response = (
+                [(header::SET_COOKIE, central.sign_in_cookie(&person))],
+                Redirect::to("/"),
+            )
+                .into_response();
+            oidc::cancel(&central, &headers, response).await
+        }
     }
 }
 
@@ -390,7 +404,8 @@ async fn sign_out(State(central): State<Arc<Central>>, headers: HeaderMap) -> Re
         let _ = central.signed_out.send(person.name);
     }
     let cookie = central.cookie(central.sign_in_cookie_name(), "", Duration::ZERO);
-    ([(header::SET_COOKIE, cookie)], to_sign_in()).into_response()
+    let response = ([(header::SET_COOKIE, cookie)], to_sign_in()).into_response();
+    oidc::cancel(&central, &headers, response).await
 }
 
 #[derive(Deserialize)]

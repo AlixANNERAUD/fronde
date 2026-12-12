@@ -1,5 +1,6 @@
 //! Types shared by the conversation log, the server and the frontend.
 
+pub mod changes;
 #[cfg(test)]
 mod interface;
 pub mod node;
@@ -423,6 +424,19 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
     },
+    /// An owner message that requests a specific model on the current thread. A separate
+    /// command so an older node cannot silently ignore the selection. The client id correlates
+    /// the receipt or refusal; this command must not be automatically replayed.
+    SendOnModel {
+        client_id: String,
+        thread: ThreadId,
+        // A precondition, not permission to move the thread to this provider.
+        provider: String,
+        model: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
+    },
     /// Stops `thread`'s running turn.
     Cancel {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -588,6 +602,9 @@ pub struct ThreadSummary {
     /// OpenCode account's `model` applies at each start, else the agent's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    // The owner can request a model from the provider. The live agent must confirm it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_choose_model: bool,
 }
 
 /// A provider a new thread may run on: one with an account.
@@ -656,6 +673,14 @@ pub enum ServerMsg {
     Created {
         client_id: String,
         thread: ThreadId,
+    },
+    /// The node recorded this message. The agent must still confirm the model before
+    /// receiving the prompt; a later refusal is visible in the thread.
+    SentOnModel {
+        client_id: String,
+        thread: ThreadId,
+        log_id: String,
+        seq: u64,
     },
     /// A thread message was refused, for this page only: the thread named does not exist, is
     /// archived, or the title is not one. `thread` or `client_id`
@@ -988,6 +1013,17 @@ mod tests {
     }
 
     #[test]
+    fn send_on_model_names_the_attempt_without_reinterpreting_send() {
+        let json = r#"{"type":"send_on_model","client_id":"c2","thread":2,"provider":"claude","model":"large","text":"Salut"}"#;
+        let message = serde_json::from_str::<ClientMsg>(json).unwrap();
+        assert_eq!(serde_json::to_string(&message).unwrap(), json);
+        let receipt =
+            r#"{"type":"sent_on_model","client_id":"c2","thread":2,"log_id":"abc","seq":5}"#;
+        let message = serde_json::from_str::<ServerMsg>(receipt).unwrap();
+        assert_eq!(serde_json::to_string(&message).unwrap(), receipt);
+    }
+
+    #[test]
     fn thread_client_messages_json_shape() {
         let cases = [
             (
@@ -1104,6 +1140,7 @@ mod tests {
                     unread: false,
                     provider: "claude".into(),
                     model: None,
+                    can_choose_model: false,
                 },
                 ThreadSummary {
                     id: ThreadId(3),
@@ -1119,6 +1156,7 @@ mod tests {
                     unread: true,
                     provider: "codex".into(),
                     model: Some("m1".into()),
+                    can_choose_model: false,
                 },
             ],
             providers: Vec::new(),

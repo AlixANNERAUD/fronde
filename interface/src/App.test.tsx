@@ -38,7 +38,10 @@ const SEVERAL: ServerMsg = {
 
 describe("the interface", () => {
   beforeEach(() => FakeSocket.install());
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it("asks the password only, under a user name for password managers", () => {
     history.pushState(null, "", "/sign-in?error=1");
@@ -206,6 +209,224 @@ describe("the interface", () => {
     );
     expect(screen.getByText("Codex · Sol")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Fournisseur" })).toBeNull();
+  });
+
+  const withModels = {
+    type: "threads",
+    threads: [summary(1, "Fronde", "10:00", { model: "small", can_choose_model: true })],
+    providers: [
+      {
+        id: "claude",
+        name: "Claude",
+        models: [{ id: "small", name: "Small" }, { id: "large", name: "Large" }],
+      },
+    ],
+  } satisfies ServerMsg;
+
+  it("localizes the new chat picker and both actions when a provider disappears", async () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-GB"]);
+    await open("/new");
+    await receive(hello(1, "main", 0), withModels);
+    expect(screen.getByPlaceholderText("Write the first message…")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Attach files" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Provider" })).toBeTruthy();
+    const model = screen.getByRole("combobox", { name: "Model" });
+    expect(within(model).getByRole("option", { selected: true }).textContent).toBe("Default model");
+    await userEvent.selectOptions(model, "large");
+    await receive({ type: "threads", threads: [], providers: [{ id: "codex", name: "Codex", models: [] }] });
+    expect(screen.getByRole("alert").textContent).toContain("Your previous choice is no longer available.");
+    expect(screen.getByRole("button", { name: "Use this selection" })).toBeTruthy();
+    await receive({ type: "threads", threads: [] });
+    expect(screen.getByRole("button", { name: "Reset" })).toBeTruthy();
+  });
+
+  it("localizes the current, unavailable and default models without changing the draft", async () => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+    await open();
+    await receive(hello(1, "main", 0), withModels);
+    const picker = screen.getByRole("combobox", { name: "Modèle" }) as HTMLSelectElement;
+    expect(picker.title).toBe("Claude : modèle du prochain message. La réponse en cours ne change pas.");
+    await userEvent.selectOptions(picker, "large");
+    languages.mockReturnValue(["en-US"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(screen.getByRole("combobox", { name: "Model" })).toBe(picker);
+    expect(screen.getByPlaceholderText("Message Fronde…")).toBeTruthy();
+    expect(picker.title).toBe("Claude: model for the next message. The current reply won’t change.");
+    expect(picker.getAttribute("aria-description")).toBe(picker.title);
+    expect(picker.options[0]?.text).toBe("Small · current");
+    expect(picker.value).toBe("large");
+    await receive({ ...withModels, providers: [{ id: "claude", name: "Claude", models: [{ id: "alt", name: "Alt" }] }] });
+    expect(picker.options[0]?.text).toBe("small (unavailable)");
+    await userEvent.click(screen.getByRole("button", { name: "Keep current model" }));
+    await receive({ ...withModels, threads: [summary(1, "Fronde", "10:00", { can_choose_model: true })] });
+    expect(picker.options[0]?.text).toBe("Default model");
+    expect(sent()).toHaveLength(1);
+  });
+
+  it("translates a lost receipt at display time but leaves the server's own reason intact", async () => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["en"]);
+    await open();
+    await receive(hello(1, "main", 0), withModels);
+    await userEvent.selectOptions(screen.getByRole("combobox"), "large");
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Hello{Enter}");
+    const sentModel = sent().at(-1);
+    if (sentModel?.type !== "send_on_model") throw new Error("no model send");
+    expect(screen.getByRole("status").textContent).toBe("Sending message…");
+    await receive({ type: "thread_refused", thread: 1, client_id: sentModel.client_id, reason: "Déjà occupé." });
+    expect(screen.getByRole("alert").textContent).toBe("Déjà occupé.");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    act(() => FakeSocket.last().drop(1006));
+    expect(screen.getByRole("alert").textContent).toBe("Delivery not confirmed. Check the conversation before sending again.");
+    expect(screen.getByText("Reconnecting…")).toBeTruthy();
+    languages.mockReturnValue(["fr"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(screen.getByRole("alert").textContent).toBe("Envoi non confirmé : vérifie la conversation avant de renvoyer le message.");
+    expect(screen.getByDisplayValue("Hello")).toBeTruthy();
+  });
+
+  it("switches the model only on the next send and keeps a refused draft until acknowledgement", async () => {
+    await open();
+    await receive(hello(1, "main", 0), withModels, user(1, "Salut"));
+    const picker = () => screen.getByRole("combobox", { name: "Modèle" }) as HTMLSelectElement;
+    const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    expect(picker().selectedOptions[0]?.text).toBe("Small · actuel");
+    expect(screen.queryByRole("combobox", { name: "Fournisseur" })).toBeNull();
+    expect(within(screen.getByRole("banner")).queryByText("Claude · Small")).toBeNull();
+    await userEvent.selectOptions(picker(), "large");
+    await userEvent.type(box(), "Et après ?{Enter}");
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(sent()).toHaveLength(1);
+    await receive(entry(2, { type: "turn_ended", outcome: "done" }));
+    await userEvent.type(box(), "{Enter}");
+    const first = sent().at(-1);
+    if (first?.type !== "send_on_model") throw new Error("no model send");
+    expect(first).toEqual({
+      type: "send_on_model",
+      client_id: expect.any(String),
+      thread: 1,
+      provider: "claude",
+      model: "large",
+      text: "Et après ?",
+    });
+    await receive({ type: "thread_refused", thread: 1, client_id: first.client_id, reason: "Déjà occupé." });
+    expect(box().value).toBe("Et après ?");
+    expect(document.activeElement).toBe(box());
+    expect(picker().value).toBe("large");
+    await userEvent.type(box(), "{Enter}");
+    const retry = sent().at(-1);
+    if (retry?.type !== "send_on_model") throw new Error("no retry");
+    expect(retry.client_id).not.toBe(first.client_id);
+    await receive({ type: "sent_on_model", client_id: retry.client_id, thread: 1, log_id: "main", seq: 3 });
+    expect(box().value).toBe("");
+  });
+
+  it("never redirects a draft to another model when the catalog changes", async () => {
+    await open();
+    await receive(hello(1, "main", 0), withModels);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Modèle" }), "large");
+    await receive({ type: "threads", threads: [summary(1, "Fronde")] });
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Encore{Enter}");
+    expect(sent()).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Garder le modèle actuel" }));
+    await userEvent.click(screen.getByRole("button", { name: "Envoyer" }));
+    expect(sent().at(-1)).toEqual({ type: "send", text: "Encore", thread: 1 });
+  });
+
+  it("does not apply an identically named model on a replacement provider", async () => {
+    await open();
+    await receive(hello(1, "main", 0), withModels);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Modèle" }), "large");
+    await receive({
+      type: "threads",
+      threads: [summary(1, "Fronde", "10:00", { provider: "codex", model: "small", can_choose_model: true })],
+      providers: [{ id: "codex", name: "Codex", models: [{ id: "large", name: "Large" }] }],
+    });
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Encore{Enter}");
+    expect(sent()).toHaveLength(1);
+    expect(screen.getByRole("alert").textContent).toContain("plus disponible");
+  });
+
+  it("keeps the selected model with its own conversation's draft", async () => {
+    await open();
+    const rows: ServerMsg = {
+      ...withModels,
+      threads: [
+        summary(1, "Fronde", "10:00", { model: "small", can_choose_model: true }),
+        summary(2, "Garage", "10:01", { model: "small", can_choose_model: true }),
+      ],
+    };
+    await receive(hello(1, "main", 0), rows);
+    const picker = () => screen.getByRole("combobox", { name: "Modèle" }) as HTMLSelectElement;
+    await userEvent.selectOptions(picker(), "large");
+    const list = screen.getByRole("navigation", { name: "Conversations" });
+    await userEvent.click(within(list).getByRole("link", { name: /Garage/ }));
+    await receive(hello(2, "garage", 0));
+    expect(picker().selectedOptions[0]?.text).toBe("Small · actuel");
+    await userEvent.click(within(list).getByRole("link", { name: /Fronde/ }));
+    await receive(hello(1, "main", 0));
+    expect(picker().value).toBe("large");
+    expect(sent().map((message) => message.type)).toEqual(["hello", "hello", "hello"]);
+  });
+
+  it("requires confirmation if a chosen new conversation's destination disappeared", async () => {
+    await open("/new");
+    await receive(hello(1, "main", 0), withModels);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Modèle" }), "large");
+    await receive({ type: "threads", threads: [], providers: [{ id: "codex", name: "Codex", models: [] }] });
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Encore{Enter}");
+    expect(sent()).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Confirmer le choix affiché" }));
+    await userEvent.click(screen.getByRole("button", { name: "Envoyer" }));
+    expect(sent().at(-1)).toMatchObject({ type: "create", provider: "codex", text: "Encore" });
+  });
+
+  it("pins the default provider on the first attempt rather than retargeting a refused draft", async () => {
+    await open("/new");
+    await receive(hello(1, "main", 0), withModels);
+    const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    await userEvent.type(box(), "Ranger le garage{Enter}");
+    const first = sent().at(-1);
+    if (first?.type !== "create") throw new Error("no first attempt");
+    expect(first.provider).toBe("claude");
+    await receive(
+      { type: "thread_refused", client_id: first.client_id, reason: "Fournisseur indisponible." },
+      { type: "threads", threads: [], providers: [{ id: "codex", name: "Codex", models: [] }] },
+    );
+    expect(box().value).toBe("Ranger le garage");
+    const count = sent().length;
+    await userEvent.type(box(), "{Enter}");
+    expect(sent()).toHaveLength(count);
+    await userEvent.click(screen.getByRole("button", { name: "Confirmer le choix affiché" }));
+    await userEvent.click(screen.getByRole("button", { name: "Envoyer" }));
+    expect(sent().at(-1)).toMatchObject({ type: "create", provider: "codex", text: first.text });
+  });
+
+  it("keeps an explicit choice of the old model through a late acknowledgement", async () => {
+    await open();
+    await receive(hello(1, "main", 0), withModels);
+    const picker = () => screen.getByRole("combobox", { name: "Modèle" }) as HTMLSelectElement;
+    const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    await userEvent.selectOptions(picker(), "large");
+    await userEvent.type(box(), "Premier{Enter}");
+    const first = sent().at(-1);
+    if (first?.type !== "send_on_model") throw new Error("no first attempt");
+    await receive({ type: "sent_on_model", client_id: first.client_id, thread: 1, log_id: "main", seq: 1 }, user(1, first.text));
+    // A native select can choose the precise model even when it follows the same one.
+    expect(picker().selectedOptions[0]?.text).toBe("Small · actuel");
+    await userEvent.selectOptions(picker(), "small");
+    await receive(
+      { ...withModels, threads: [summary(1, "Fronde", "10:00", { model: "large", can_choose_model: true })] },
+      entry(2, { type: "turn_ended", outcome: "done" }),
+    );
+    expect(picker().value).toBe("small");
+    await userEvent.type(box(), "Deuxième{Enter}");
+    expect(sent().at(-1)).toMatchObject({ type: "send_on_model", provider: "claude", model: "small", text: "Deuxième" });
+  });
+
+  it("does not offer a model change in simple mode", async () => {
+    await open();
+    await receive({ type: "hello", thread: 1, log_id: "main", last_seq: 0, simple: true }, withModels);
+    expect(screen.queryByRole("combobox", { name: "Modèle" })).toBeNull();
   });
 
   it("links a sub-agent's result to its thread, and shows a refused message", async () => {

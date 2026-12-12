@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,8 +16,16 @@ function Viewers() {
   return <SidePanel tabs={tabs} active={active} onSelect={setActive} onClose={close} />;
 }
 
+function viewport(width: number) {
+  vi.stubGlobal("innerWidth", width);
+  fireEvent(window, new Event("resize"));
+}
+
 describe("side panel", () => {
-  afterEach(() => localStorage.clear());
+  afterEach(() => {
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  });
 
   it("shows one tab at a time and closes", async () => {
     render(<Viewers />);
@@ -71,6 +79,123 @@ describe("side panel", () => {
     screen.getByRole("textbox", { name: "Recherche interne" }).focus();
     await userEvent.keyboard("{Escape}");
     expect(close).not.toHaveBeenCalled();
+  });
+
+  it("keeps the default compact and reports the rendered width without saving a preference", () => {
+    viewport(1440);
+    render(<Viewers />);
+    const handle = screen.getByRole("separator", { name: "Largeur du panneau" });
+    const dialog = screen.getByRole("dialog");
+    expect(handle.getAttribute("aria-controls")).toBe(dialog.id);
+    for (const [screenWidth, width] of [[1440, 432], [1920, 440], [1024, 360]] as const) {
+      viewport(screenWidth);
+      expect(handle.getAttribute("aria-valuenow")).toBe(String(width));
+      expect(handle.getAttribute("aria-valuetext")).toBe(`${width} px`);
+      expect(dialog.style.getPropertyValue("--panel-width")).toBe(`${width}px`);
+    }
+    expect(localStorage.getItem("fronde.panel.width")).toBeNull();
+  });
+
+  it("keeps a saved width across smaller windows and resizes from the visible edge", async () => {
+    viewport(1440);
+    localStorage.setItem("fronde.panel.width", "700");
+    render(<Viewers />);
+    const handle = screen.getByRole("separator");
+    handle.focus();
+    viewport(1024);
+    expect(handle.getAttribute("aria-valuemax")).toBe("384");
+    expect(handle.getAttribute("aria-valuenow")).toBe("384");
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(localStorage.getItem("fronde.panel.width")).toBe("700");
+    viewport(1440);
+    expect(handle.getAttribute("aria-valuenow")).toBe("700");
+    viewport(1024);
+    await userEvent.keyboard("{ArrowRight}");
+    expect(handle.getAttribute("aria-valuenow")).toBe("352");
+    expect(localStorage.getItem("fronde.panel.width")).toBe("352");
+    expect(document.activeElement).toBe(handle);
+  });
+
+  it("respects the announced limits and leaves modified shortcuts alone", async () => {
+    viewport(1440);
+    localStorage.setItem("fronde.panel.width", "Infinity");
+    render(<Viewers />);
+    const handle = screen.getByRole("separator");
+    handle.focus();
+    expect(handle.getAttribute("aria-valuenow")).toBe("432");
+    expect(handle.getAttribute("aria-valuemin")).toBe("320");
+    expect(handle.getAttribute("aria-valuemax")).toBe("800");
+    await userEvent.keyboard("{Home}{ArrowRight}");
+    expect(handle.getAttribute("aria-valuenow")).toBe("320");
+    await userEvent.keyboard("{End}{ArrowLeft}");
+    expect(handle.getAttribute("aria-valuenow")).toBe("800");
+    await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}{Control>}{Home}{/Control}");
+    expect(handle.getAttribute("aria-valuenow")).toBe("800");
+  });
+
+  it("returns to the opener when the mobile layout hides the focused handle", async () => {
+    const media = Object.assign(new EventTarget(), { matches: false });
+    vi.stubGlobal("matchMedia", () => media);
+    render(<button>Ouvrir</button>);
+    const opener = screen.getByRole("button");
+    opener.focus();
+    render(<Viewers />);
+    const handle = screen.getByRole("separator");
+    handle.focus();
+    // The browser blurs the hidden separator before the resize event.
+    handle.blur();
+    media.matches = true;
+    viewport(390);
+    expect(screen.getByRole("dialog").getAttribute("aria-modal")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Un" }));
+    await userEvent.keyboard("{Escape}");
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("accepts an exact width without dragging and cancels an edit without closing the panel", async () => {
+    viewport(1440);
+    const keyboard = userEvent.setup();
+    render(<Viewers />);
+    const handle = screen.getByRole("separator");
+    fireEvent.click(handle);
+    const field = screen.getByRole("spinbutton", { name: /Largeur du panneau/ });
+    expect(document.activeElement).toBe(field);
+    await keyboard.clear(field);
+    await keyboard.keyboard("801{Enter}");
+    expect(localStorage.getItem("fronde.panel.width")).toBeNull();
+    await keyboard.clear(field);
+    await keyboard.keyboard("485");
+    await keyboard.click(screen.getByRole("button", { name: "OK" }));
+    expect(handle.getAttribute("aria-valuenow")).toBe("485");
+    expect(document.activeElement).toBe(handle);
+    await keyboard.keyboard("{Enter}");
+    expect(document.activeElement).toBe(screen.getByRole("spinbutton"));
+    await keyboard.keyboard("621{Escape}");
+    expect(screen.queryByRole("spinbutton")).toBeNull();
+    expect(localStorage.getItem("fronde.panel.width")).toBe("485");
+    expect(document.activeElement).toBe(handle);
+  });
+
+  it("keeps a valid draft on resize and otherwise shows the visible width", () => {
+    viewport(1440);
+    render(<Viewers />);
+    fireEvent.click(screen.getByRole("separator"));
+    const field = screen.getByRole<HTMLInputElement>("spinbutton");
+    expect(field.value).toBe("432");
+    viewport(1024);
+    expect(field.max).toBe("384");
+    expect(field.value).toBe("360");
+    viewport(1440);
+    expect(field.value).toBe("432");
+    fireEvent.change(field, { target: { value: "371" } });
+    viewport(1024);
+    expect(field.value).toBe("371");
+    viewport(1440);
+    fireEvent.change(field, { target: { value: "620" } });
+    viewport(1024);
+    expect(field.value).toBe("360");
+    expect(document.activeElement).toBe(field);
+    expect(localStorage.getItem("fronde.panel.width")).toBeNull();
   });
 
   it("remembers the width that the keys give it", async () => {

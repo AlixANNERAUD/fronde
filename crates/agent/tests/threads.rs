@@ -1107,6 +1107,126 @@ async fn model_is_applied_again_after_resume() {
     assert!(third.config_sets.is_empty(), "{third:?}");
 }
 
+#[tokio::test]
+async fn model_send_overrides_a_retired_model_on_resume_only_for_owner_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let (connector, started) = fake_connector(FakeScript {
+        resume: true,
+        models: true,
+        ..FakeScript::default()
+    });
+    let threads = open(dir.path(), connector).await;
+    let id = ThreadId::MAIN;
+    let main = threads.main();
+    main.send("Un".into()).await;
+    wait_for_turns(&main, 1).await;
+    assert!(main.stop_agent().await);
+    threads.set_model(id, Some("retired")).await.unwrap();
+    let account = threads.account(&threads.existing(id).await.unwrap());
+    for (starter, parent) in [
+        (StartedBy::Thread(id), Some(id)),
+        (StartedBy::Mcp("external".into()), None),
+        (StartedBy::Schedule(1), None),
+    ] {
+        let row = threads.create(starter, parent, "Autre").await.unwrap();
+        assert!(!summary_of(&threads.summaries().await.unwrap(), row.id).can_choose_model);
+        let refused = threads
+            .send_on_model(
+                row.id,
+                "claude",
+                "fake-large".into(),
+                "Non".into(),
+                Default::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused.downcast_ref(),
+            Some(&fronde_agent::threads::Refusal::FixedModel)
+        );
+    }
+    threads
+        .send_on_model(
+            id,
+            "claude",
+            "fake-large".into(),
+            "Deux".into(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    wait_for_turns(&main, 2).await;
+    assert!(main.stop_agent().await);
+    main.send("Trois".into()).await;
+    wait_for_turns(&main, 3).await;
+    let row = threads.existing(id).await.unwrap();
+    assert_eq!(row.model.as_deref(), Some("fake-large"));
+    assert_eq!(threads.account(&row), account);
+    let handles = started.lock().unwrap();
+    assert_eq!(handles.len(), 3);
+    for (handle, text) in handles[1..].iter().zip(["Deux", "Trois"]) {
+        let record = handle.record();
+        assert_eq!(record.resumes.len(), 1);
+        assert!(record.new_sessions.is_empty());
+        assert_eq!(
+            record.config_sets,
+            [(FAKE_MODEL_OPTION.into(), "fake-large".into())]
+        );
+        assert_eq!(record.prompts, [text]);
+    }
+}
+
+#[tokio::test]
+async fn model_resume_restores_the_implicit_model_after_an_uncertain_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved_model = Arc::new(Mutex::new("fake-small".to_owned()));
+    let (connector, started) = fake_connector(FakeScript {
+        resume: true,
+        models: true,
+        saved_model: Some(saved_model.clone()),
+        interrupt_model: Some("fake-large"),
+        ..FakeScript::default()
+    });
+    let id = ThreadId::MAIN;
+    let threads = open(dir.path(), connector.clone()).await;
+    let main = threads.main();
+    main.send("Un".into()).await;
+    wait_for_turns(&main, 1).await;
+    assert_eq!(threads.existing(id).await.unwrap().model, None);
+    threads
+        .send_on_model(
+            id,
+            "claude",
+            "fake-large".into(),
+            "Pas transmis".into(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    timeout(WAIT, async {
+        while started.lock().unwrap()[0].record().config_sets.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(*saved_model.lock().unwrap(), "fake-large");
+    main.cancel().await;
+    wait_for_turns(&main, 2).await;
+    assert_eq!(started.lock().unwrap()[0].record().prompts, ["Un"]);
+    drop(main);
+    drop(threads);
+    let reopened = open(dir.path(), connector).await;
+    let main = reopened.main();
+    main.send("Deux".into()).await;
+    wait_for_turns(&main, 3).await;
+    let second = started.lock().unwrap()[1].record();
+    assert_eq!(second.resumes.len(), 1);
+    assert!(second.new_sessions.is_empty());
+    assert_eq!(second.prompts, ["Deux"]);
+    assert_eq!(second.prompt_models, ["fake-small"]);
+}
+
 /// A model the agent does not offer fails the turn's start before any prompt reaches it.
 #[tokio::test]
 async fn unknown_thread_model_fails_the_start() {
@@ -5244,4 +5364,248 @@ async fn antigravity_holds_results_for_the_owner_and_cannot_run_as_a_sub_agent()
     let text = &record.prompts[0];
     assert!(text.contains("Show the result"));
     assert!(text.contains("sub-agent result(s) came"));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_turn_keeps_only_the_difference_it_observed_in_its_own_checkout() {
+    use std::fs;
+    use std::os::unix::fs::{MetadataExt, symlink};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = fronde_db::open(dir.path()).await.unwrap();
+    let pause = Arc::new(Notify::new());
+    let paused = Arc::new(tokio::sync::Semaphore::new(0));
+    let (connector, _) = fake_connector(FakeScript {
+        updates: vec![text_chunk("I am working.")],
+        pause: Some((0, pause.clone())),
+        paused: Some(paused.clone()),
+        ..FakeScript::default()
+    });
+    let mut spec = spec();
+    spec.held.configured = vec!["a-held-value".into()].into();
+    let threads = Threads::open(db.clone(), dir.path(), spec, connector)
+        .await
+        .unwrap();
+    let task = threads
+        .create(StartedBy::User, None, "Project")
+        .await
+        .unwrap();
+    let assistant = threads.assistant(task.id).await.unwrap().unwrap();
+    let work = fronde_agent::threads::thread_dirs(dir.path(), task.id).work;
+    let checkout = work.join("checkout");
+    fs::create_dir_all(checkout.join("src")).unwrap();
+    fs::write(checkout.join(".git"), "gitdir: /outside").unwrap();
+    fs::write(checkout.join(".gitignore"), "private/\n").unwrap();
+    let metadata = checkout.metadata().unwrap();
+    let binding = serde_json::json!({
+        "thread": task.id, "checkout_dev": metadata.dev(), "checkout_ino": metadata.ino(),
+    });
+    fronde_db::kv::set(
+        &db,
+        "git-tasks",
+        &task.id.to_string(),
+        serde_json::to_vec(&binding).unwrap(),
+        None,
+    )
+    .await
+    .unwrap();
+    let scope = format!("turn-changes:{}:{}", task.id, assistant.log().log_id());
+    let read = |key| fronde_db::kv::get(&db, &scope, key);
+    fs::write(checkout.join("untouched.rs"), "dirty before the turn\n").unwrap();
+    fs::write(
+        checkout.join("src/lib.rs"),
+        "pre-existing edit\nunchanged\n",
+    )
+    .unwrap();
+    fs::write(checkout.join("old.txt"), "removed\n").unwrap();
+    fs::write(
+        checkout.join("database.yaml"),
+        "dsn: postgres://reader:fixture-before@db.example.test/app\n",
+    )
+    .unwrap();
+    let outside = work.join("not-in-the-checkout.rs");
+    fs::write(&outside, "outside the checkout").unwrap();
+
+    assistant.send("Edit".into()).await;
+    timeout(WAIT, paused.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    assert!(read("1").await.unwrap().is_none());
+    fs::write(checkout.join("src/lib.rs"), "first turn\nunchanged\n").unwrap();
+    fs::write(checkout.join("new.txt"), "new\n").unwrap();
+    fs::remove_file(checkout.join("old.txt")).unwrap();
+    fs::write(checkout.join(".env"), "hidden value").unwrap();
+    fs::write(checkout.join("notes.txt"), "a-held-value").unwrap();
+    fs::write(checkout.join("passwd.txt"), "fixture-opaque").unwrap();
+    fs::write(checkout.join("database.yaml"), "dsn: local\n").unwrap();
+    fs::write(checkout.join("a-held-value.rs"), "do not show this path").unwrap();
+    fs::create_dir_all(checkout.join("private")).unwrap();
+    fs::write(checkout.join("private/ignored.rs"), "ignored source").unwrap();
+    symlink(&outside, checkout.join("alias.rs")).unwrap();
+    fs::hard_link(&outside, checkout.join("second.rs")).unwrap();
+    pause.notify_one();
+    wait_for_turns(&assistant, 1).await;
+
+    let saved = read("1")
+        .await
+        .unwrap()
+        .expect("a completed turn has a frozen diff");
+    let text = std::str::from_utf8(&saved).unwrap();
+    for hidden in [
+        "untouched.rs",
+        "dirty before",
+        "outside",
+        "a-held-value",
+        "hidden value",
+        "ignored source",
+        "passwd.txt",
+        "database.yaml",
+        "fixture-opaque",
+        "fixture-before",
+    ] {
+        assert!(!text.contains(hidden), "{text}");
+    }
+    let changes: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(changes["seq"], 1);
+    let files = changes["files"].as_array().unwrap();
+    assert_eq!(files.len(), 3, "{text}");
+    assert_eq!(files[0]["change"], "added");
+    assert_eq!(files[1]["change"], "deleted");
+    assert_eq!(files[2]["path"], "src/lib.rs");
+    assert_eq!(files[2]["change"], "modified");
+    assert!(
+        files[2]["patch"]
+            .as_str()
+            .unwrap()
+            .contains("-pre-existing edit\n+first turn\n")
+    );
+    assert_eq!(files[2]["additions"], 1);
+    assert_eq!(files[2]["deletions"], 1);
+
+    // Replacing a directory with another, even one containing a .git, must not look like a rewrite.
+    assistant.send("Again".into()).await;
+    timeout(WAIT, paused.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    fs::rename(&checkout, work.join("moved")).unwrap();
+    fs::create_dir(&checkout).unwrap();
+    fs::write(checkout.join("other.rs"), "wrong checkout").unwrap();
+    pause.notify_one();
+    wait_for_turns(&assistant, 2).await;
+    assert_eq!(read("1").await.unwrap().unwrap(), saved);
+    let rows = fronde_db::kv::values(&db, &scope).await.unwrap();
+    assert!(
+        rows.iter()
+            .all(|row| !String::from_utf8_lossy(row).contains("wrong checkout"))
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stopping_a_project_during_capture_does_not_deliver_or_spend_its_wake() {
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+
+    // Hold the only blocking worker once both fake agents are running, so the checkout
+    // snapshot cannot finish before Stop. Neither fake ACP peer uses that worker.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let (threads, pooled) = open_woken(dir.path()).await;
+        let parent = new_thread(&threads, StartedBy::User).await;
+        assert_eq!(parent.thread(), ThreadId(2));
+        parent.send("Start".into()).await;
+        until_done(&parent).await;
+        assert_eq!(prompts(&pooled, parent.thread()), ["Start"]);
+        pooled.gate(ThreadId(3));
+        let (child, _) = child_of(&threads, parent.thread(), "Finish").await;
+        pooled.until_held(child.thread()).await;
+        let checkout = fronde_agent::threads::thread_dirs(dir.path(), parent.thread())
+            .work
+            .join("checkout");
+        fs::create_dir_all(&checkout).unwrap();
+        fs::write(checkout.join("lib.rs"), "// starting point\n").unwrap();
+        let db = fronde_db::open(dir.path()).await.unwrap();
+        let meta = checkout.metadata().unwrap();
+        let binding = serde_json::json!({
+            "thread": parent.thread(), "checkout_dev": meta.dev(), "checkout_ino": meta.ino(),
+        });
+        fronde_db::kv::set(
+            &db,
+            "git-tasks",
+            &parent.thread().to_string(),
+            serde_json::to_vec(&binding).unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+
+        let (started, occupied) = tokio::sync::oneshot::channel();
+        let (release, blocker) = std::sync::mpsc::channel::<()>();
+        let occupied_worker = tokio::task::spawn_blocking(move || {
+            started.send(()).unwrap();
+            let _ = blocker.recv();
+        });
+        occupied.await.unwrap();
+        pooled.open(child.thread());
+        wait_until(&parent, "the child never told the parent", |events| {
+            children_ended(events) == 1
+        })
+        .await;
+        // The worker is unavailable. A Woken event can only come from committing delivery too
+        // early. Let either that event or the wait for capture become observable before Stop.
+        let premature = timeout(
+            Duration::from_millis(450),
+            wait_until(&parent, "the wake did not go out", |events| {
+                woken_count(events) > 0
+            }),
+        )
+        .await;
+        parent.cancel().await;
+        let stopped = timeout(Duration::from_secs(2), until_done(&parent)).await;
+        release.send(()).unwrap();
+        occupied_worker.await.unwrap();
+        assert!(
+            premature.is_err(),
+            "the wake was committed before the snapshot"
+        );
+        assert!(
+            stopped.is_ok(),
+            "Stop waited for the unavailable snapshot worker"
+        );
+        let shown = events(&parent);
+        assert_eq!(woken_count(&shown), 0);
+        assert!(matches!(
+            shown.last(),
+            Some(Event::TurnEnded {
+                outcome: TurnOutcome::Cancelled
+            })
+        ));
+        assert_eq!(prompts(&pooled, parent.thread()), ["Start"]);
+        assert!(
+            threads
+                .change_history(parent.thread(), parent.log().log_id())
+                .await
+                .unwrap()
+                .unwrap()
+                .turns
+                .is_empty()
+        );
+
+        parent.send("Next".into()).await;
+        until_done(&parent).await;
+        let given = prompts(&pooled, parent.thread());
+        assert_eq!(given.len(), 2);
+        assert!(given[1].starts_with("1 sub-agent result(s) came"));
+        assert!(given[1].ends_with("The message:\nNext"));
+    });
 }

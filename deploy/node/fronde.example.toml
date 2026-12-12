@@ -1,0 +1,20 @@
+[server]
+listen = "0.0.0.0:8484"
+token = { file = "/run/secrets/fronde_token" }
+
+[data]
+dir = "/data"
+timezone = "UTC"
+user = "owner"
+
+[web]
+password = { file = "/run/secrets/fronde_password" }
+secure_cookie = true
+
+[secrets]
+backend = "file"
+master_key = { file = "/keys/master.key" }
+
+# Sign in under My connections after starting the node.
+[accounts.chatgpt]
+provider = "codex"

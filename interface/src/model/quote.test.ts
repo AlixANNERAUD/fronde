@@ -95,10 +95,20 @@ describe("quotes", () => {
 
   it(`takes ${MAX_QUOTES} quotes at most`, () => {
     const quotes = new DraftQuotes();
-    for (let index = 0; index <= MAX_QUOTES; index += 1) quotes.add({ text: `q${index}`, prefix: "", suffix: "" });
+    for (let index = 0; index <= MAX_QUOTES; index += 1) quotes.add({ text: `q${index}`, prefix: "", suffix: "" }, 0);
     expect(quotes.items).toHaveLength(MAX_QUOTES);
-    expect(quotes.notice).toBe("8 citations au plus par message.");
+    expect(quotes.notice).toBe("limit");
     quotes.remove(quotes.items[0]!.key);
     expect(quotes.notice).toBeUndefined();
+  });
+
+  it("keeps only quotes from the active history, without sending its generation", () => {
+    const quotes = new DraftQuotes();
+    quotes.add({ text: "old", prefix: "", suffix: "" }, 1);
+    quotes.add({ text: "new", prefix: "", suffix: "" }, 2);
+    quotes.keepGeneration(2);
+    expect(quotes.notice).toBe("historyChanged");
+    expect(quotes.items.map(({ text }) => text)).toEqual(["new"]);
+    expect(quoteMessage(quotes.items, "")).not.toContain("generation");
   });
 });
