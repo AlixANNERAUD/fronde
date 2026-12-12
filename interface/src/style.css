@@ -265,3 +265,26 @@
 .file-code .tok-heading, .file-code .tok-strong { font-weight: 600; }
 .file-code .tok-emphasis { font-style: italic; }
 .file-code .tok-link { text-decoration: underline; }
+
+/* A full quota is not a success. Use a neutral fill and name the provider's status in text. */
+@media (forced-colors: none) {
+  .limit-meter {
+    appearance: none;
+    border: 0;
+    border-radius: 9999px;
+    background: var(--muted);
+  }
+  .limit-meter::-webkit-meter-bar {
+    height: 100%;
+    border: 0;
+    background: var(--muted);
+  }
+  .limit-meter::-webkit-meter-optimum-value {
+    border-radius: 9999px;
+    background: var(--primary);
+  }
+  .limit-meter::-moz-meter-bar {
+    border-radius: 9999px;
+    background: var(--primary);
+  }
+}
