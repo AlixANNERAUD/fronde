@@ -78,6 +78,12 @@ const fr = {
   enlargeDiagram: "Agrandir le diagramme",
   fitDiagram: "Ajuster le diagramme à la largeur",
 
+  // Attachments
+  filesToSend: "Fichiers à envoyer",
+  uploadingFile: (name: string) => `Envoi de ${name}`,
+  removeFile: (name: string) => `Retirer ${name}`,
+  attachments: "Pièces jointes",
+
   // Message composer
   firstMessage: "Écris le premier message…",
   messageFronde: "Écris à Fronde…",
@@ -98,6 +104,24 @@ const fr = {
   sendUnconfirmed: "Envoi non confirmé : vérifie la conversation avant de renvoyer le message.",
   quoteLimit: (limit: number) => `${limit} citations au plus par message.`,
   quotesRemoved: "L’historique a changé. Fronde a retiré les anciennes citations.",
+  dictation: {
+    setup: "Configurer la dictée sur cet appareil",
+    confirm: "Le navigateur peut télécharger un module de français. Le micro reste éteint.",
+    enable: "Activer le français",
+    enabling: "Activation du français…",
+    enabled: "Le français est prêt. Clique sur le micro pour dicter.",
+    ready: "Dicter en français sur cet appareil",
+    opening: "Accès au micro…",
+    listening: "À l’écoute sur cet appareil…",
+    finishing: "Transcription sur cet appareil…",
+    stop: "Arrêter la dictée",
+    cancel: "Annuler la dictée",
+    dismiss: "Fermer le message de dictée",
+    denied: "Accès au micro refusé. Vérifie les autorisations du site ou utilise le clavier.",
+    silent: "Aucune parole détectée. Réessaie ou utilise le clavier.",
+    timeout: "Délai de dictée dépassé. Ton brouillon est intact.",
+    unavailable: "Dictée locale indisponible. Utilise le clavier.",
+  },
 
   // Node administration
   system: "Système et stockage",
@@ -214,6 +238,10 @@ const fr = {
   // Machines
   machines: "Machines",
   machinesFailed: "Impossible de charger les machines.",
+  newChatOn: (name: string) => `Nouvelle conversation sur ${name}`,
+  machineUnavailable: "Impossible d’ouvrir cette machine. Vérifie sa connexion et réessaie.",
+  singleConversationOnly: "Cette machine est en mode simple. Elle ne propose qu’une seule conversation.",
+  openExisting: "Ouvrir la conversation existante",
   actionFailed: "Impossible de faire cela. Recharge la page et réessaie.",
   removeMachine: (name: string) => `Retirer ${name} ? Il faudra la lier à nouveau.`,
   noMachines: "Aucune machine liée à ce nœud.",
@@ -322,6 +350,12 @@ const en: typeof fr = {
   enlargeDiagram: "Enlarge diagram",
   fitDiagram: "Fit diagram to width",
 
+  // Attachments
+  filesToSend: "Files to send",
+  uploadingFile: (name: string) => `Uploading ${name}`,
+  removeFile: (name: string) => `Remove ${name}`,
+  attachments: "Attachments",
+
   // Message composer
   firstMessage: "Write the first message…",
   messageFronde: "Message Fronde…",
@@ -342,6 +376,24 @@ const en: typeof fr = {
   sendUnconfirmed: "Delivery not confirmed. Check the conversation before sending again.",
   quoteLimit: (limit: number) => `You can add up to ${limit} quotes per message.`,
   quotesRemoved: "Fronde removed old quotes because the conversation history changed.",
+  dictation: {
+    setup: "Set up on-device dictation",
+    confirm: "Your browser may download the English language pack. The microphone stays off.",
+    enable: "Enable English",
+    enabling: "Enabling English…",
+    enabled: "English is ready. Click the microphone to dictate.",
+    ready: "Dictate in English on this device",
+    opening: "Requesting microphone access…",
+    listening: "Listening on this device…",
+    finishing: "Transcribing on this device…",
+    stop: "Stop dictation",
+    cancel: "Cancel dictation",
+    dismiss: "Dismiss dictation message",
+    denied: "Microphone access denied. Check the site permissions or use the keyboard.",
+    silent: "No speech detected. Try again or use the keyboard.",
+    timeout: "Dictation timed out. Your draft is unchanged.",
+    unavailable: "On-device dictation unavailable. Use the keyboard.",
+  },
 
   // Node administration
   system: "System and storage",
@@ -457,6 +509,10 @@ const en: typeof fr = {
   // Machines
   machines: "Machines",
   machinesFailed: "Could not load machines.",
+  newChatOn: (name: string) => `New conversation on ${name}`,
+  machineUnavailable: "Could not open this machine. Check its connection and try again.",
+  singleConversationOnly: "This machine is in simple mode. It only has one conversation.",
+  openExisting: "Open the existing conversation",
   actionFailed: "Could not complete the action. Reload the page and try again.",
   removeMachine: (name: string) => `Remove ${name}? You will need to pair it again.`,
   noMachines: "No machines linked to this node.",

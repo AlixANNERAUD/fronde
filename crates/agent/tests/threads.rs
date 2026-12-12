@@ -597,9 +597,11 @@ async fn pool_caps_running_agents() {
         pooled.gate(thread.thread());
     }
 
+    // Sending starts a turn in the background, so wait for each agent to take its slot in order.
     main.send("Un".into()).await;
+    pooled.until_held(main.thread()).await;
     second.send("Deux".into()).await;
-    pooled.wait_for_starts(2).await;
+    pooled.until_held(second.thread()).await;
     third.send("Trois".into()).await;
     wait_until(&third, "the third turn never said it waits", |events| {
         events.contains(&waiting())

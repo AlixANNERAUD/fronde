@@ -11,11 +11,13 @@ import type { Status } from "../session";
 import { DraftChips } from "./Files";
 import { ArrowUp, Paperclip, Square } from "./icons";
 import { QuoteChips } from "./Quotes";
+import { useDictation } from "./useDictation";
 import { Button, cn, Spinner } from "./primitives";
 
 type Props = {
   running: boolean;
   status: Status;
+  socketSignal: AbortSignal | undefined;
   /** The provider/model controls belong to the same bar as Send. */
   controls?: ReactNode;
   /** A missing selection must not silently fall back to another destination. */
@@ -51,9 +53,11 @@ export function Composer(props: Props) {
     setDraft(text);
     onDraft(text);
   };
+  const dictation = useDictation(open ? props.socketSignal : undefined, write);
   const submit = () => {
     // The server refuses a message while a turn runs: the draft stays for later.
     if (running || !open || waiting || empty) return;
+    dictation.cancel();
     if (props.onSubmit(quoteMessage(quotes.items, trim(draft)), files.attachments()) && !keepUntilConfirmed) {
       write("");
       files.clear();
@@ -113,10 +117,15 @@ export function Composer(props: Props) {
       )}
       <textarea
         id="message"
+        ref={dictation.field}
         value={draft}
         placeholder={props.placeholder}
         aria-label="Message"
-        onChange={(event) => write(event.target.value)}
+        onChange={(event) => {
+          dictation.cancel();
+          write(event.target.value);
+        }}
+        onCompositionStart={dictation.cancel}
         onKeyDown={keys}
         onPaste={paste}
         // 16 px at least on phones, or iOS zooms in on focus.
@@ -135,10 +144,12 @@ export function Composer(props: Props) {
       ) : files.failed ? (
         <p className="px-3 pb-2 text-xs text-muted-foreground">{t.removeFailedFiles}</p>
       ) : null}
-      <div className="flex items-center gap-1 border-t p-2">
+      {dictation.notice}
+      <div className={cn("flex items-center gap-1 border-t p-2", dictation.button && "max-sm:px-1")}>
         <Button variant="ghost" size="icon" aria-label={t.attachFiles} onClick={() => picker.current?.click()}>
           <Paperclip />
         </Button>
+        {dictation.button}
         <input
           ref={picker}
           type="file"

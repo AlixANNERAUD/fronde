@@ -29,6 +29,7 @@ export class Session {
   readonly threads: Threads;
   status: Status = "connecting";
   private socket: WebSocket | undefined;
+  private lifetime: AbortController | undefined;
   private connection = new Connection();
   private retry: ReturnType<typeof setTimeout> | undefined;
   private drawing: ReturnType<typeof setTimeout> | undefined;
@@ -52,6 +53,11 @@ export class Session {
   /** Changes each time the threads or the status do. */
   readonly snapshot = () => this.version;
 
+  /** Cancel local work as soon as its socket goes away, even before the next redraw. */
+  get socketSignal(): AbortSignal | undefined {
+    return this.lifetime?.signal;
+  }
+
   /** Opens the socket; the returned function closes it for good. */
   start(): () => void {
     this.connection = new Connection();
@@ -70,6 +76,7 @@ export class Session {
       this.drawing = undefined;
       const socket = this.socket;
       this.socket = undefined;
+      this.lifetime?.abort();
       this.threads.resetStream();
       socket?.close();
     };
@@ -218,6 +225,8 @@ export class Session {
     // must no longer affect the stream.
     this.loseModelSends();
     this.threads.resetStream();
+    this.lifetime?.abort();
+    this.lifetime = new AbortController();
     const socket = new WebSocket(this.options.url);
     this.socket = socket;
     socket.onopen = () => {
@@ -261,6 +270,7 @@ export class Session {
     socket.onclose = (event: CloseEvent) => {
       if (this.socket !== socket) return;
       this.socket = undefined;
+      this.lifetime?.abort();
       this.threads.resetStream();
       this.loseModelSends();
       const action = this.connection.onClose(event.code);

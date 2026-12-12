@@ -75,6 +75,32 @@ The selector is absent for sub-agents, scheduled jobs and non-default OpenCode a
 Antigravity works only in conversations you write in yourself:
 its answers to sub-agents' results wait for your next message.
 
+## Dictate a draft on desktop
+
+In the web app, place the cursor in the message box. A microphone next to the paperclip
+means the browser offers local dictation in the interface language (French or US English).
+
+1. If prompted, choose **Enable English** or **Activer le français**. The browser may
+   download a language pack, even if another site already uses that language. This does
+   not start the microphone. Closing this notice does not cancel a browser download.
+2. Click the microphone to start. Allow the site to use the microphone if you want to
+   continue. Wait for **Listening**, then speak one phrase.
+3. Choose **Stop dictation** or pause to finish. The cross next to the paperclip cancels
+   instead. The final words appear at the cursor, after any selection. Review them,
+   edit the draft and send it yourself.
+
+Typing, sending, switching conversations, hiding the page, opening the side panel or
+losing the connection cancels unfinished dictation. Each attempt times out after one minute.
+
+This experiment requires a secure HTTPS page in desktop Chrome 150 or newer on Windows,
+macOS or Linux, with [on-device dictation](https://developer.chrome.com/release-notes/150)
+available. Fronde does not receive or store audio. Remote transcription would send audio
+to a provider. Fronde does not offer that option or fall back to it. Only the text you
+choose to send goes to the node, like any typed message.
+
+If the microphone is missing or permission is denied, use the keyboard. On mobile,
+you can also use your keyboard's own dictation, subject to its privacy settings.
+
 ## Switch between threads
 
 Tap a row. Each thread keeps the message you were typing and where you had scrolled, so you can

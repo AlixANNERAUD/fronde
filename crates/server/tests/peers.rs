@@ -21,6 +21,8 @@ use tokio_tungstenite::tungstenite::{self, Message};
 
 const DESKTOP: &str = "<!doctype html><title>Desktop</title>";
 const LAPTOP: &str = "<!doctype html><title>Laptop</title>";
+// Exercise the real interface's opt-in so a change to its opening tag cannot disable it silently.
+const NEW_CHAT: &str = include_str!("../../../interface/index.html");
 /// [`PASSWORD`] as a form sends it.
 const SIGN_IN: &str = "password=the+node%27s+own+password";
 
@@ -246,8 +248,17 @@ async fn chat_on(
 
 /// Opens the machine `id` as its button does: the host of its origin, and the path that
 /// exchanges the token.
-async fn open(address: SocketAddr, id: &str, session: &str) -> (String, String) {
-    let answer = json(post(address, &format!("/auth/machines/{id}/open"), "", session).await).await;
+async fn open(address: SocketAddr, id: &str, session: &str, action: &str) -> (String, String) {
+    let answer = json(
+        post(
+            address,
+            &format!("/auth/machines/{id}/{action}"),
+            "",
+            session,
+        )
+        .await,
+    )
+    .await;
     let url = url::Url::parse(answer["url"].as_str().unwrap()).unwrap();
     assert_eq!(url.scheme(), "http");
     assert_eq!(url.port(), Some(address.port()));
@@ -258,8 +269,8 @@ async fn open(address: SocketAddr, id: &str, session: &str) -> (String, String) 
 }
 
 /// The cookies of the origin of a machine, from the answer that exchanged a token.
-fn machine_cookies(entered: &reqwest::Response) -> String {
-    assert_eq!(entered.headers()[LOCATION], "/");
+fn machine_cookies(entered: &reqwest::Response, destination: &str) -> String {
+    assert_eq!(entered.headers()[LOCATION], destination);
     let session = entered
         .headers()
         .get_all(SET_COOKIE)
@@ -360,6 +371,10 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
     assert_eq!(list["peers"][0]["name"], "laptop");
     assert_eq!(list["peers"][0]["route"], address.to_string());
     let id = list["peers"][0]["id"].as_str().unwrap().to_owned();
+    // A legacy interface still opens normally, but never as a fresh conversation.
+    let refused = post(address, &format!("/auth/machines/{id}/new"), "", &session).await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    assert_eq!(list["peers"][0]["can_start"], false);
     let laptop_session = sign_in(laptop.address).await;
     let list = machines_when(laptop.address, &laptop_session, |list| {
         list["links"][0]["active"] == format!("http://{address}")
@@ -386,7 +401,7 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
         .unwrap();
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 
-    let (host, enter) = open(address, &id, &session).await;
+    let (host, enter) = open(address, &id, &session, "open").await;
     let machine = Origin {
         address,
         host: &host,
@@ -429,7 +444,7 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
     // The token becomes the cookie of that origin, once.
     let entered = machine.get(&enter, None).await;
     assert_eq!(entered.status(), StatusCode::SEE_OTHER);
-    let cookies = machine_cookies(&entered);
+    let cookies = machine_cookies(&entered, "/");
     assert!(cookies.contains("fronde_peer_name=laptop"), "{cookies}");
     let again = machine.get(&enter, None).await;
     assert_eq!(again.status(), StatusCode::FORBIDDEN);
@@ -447,8 +462,12 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
     let relayed = json(machine.get("/auth/machines", Some(&cookies)).await).await;
     assert_eq!(relayed["can_open"], false);
     assert_eq!(relayed["links"][0]["name"], "desktop");
-    let chained = machine.post(&open_path, &cookies).await;
-    assert_eq!(chained.status(), StatusCode::FORBIDDEN);
+    for action in ["open", "new"] {
+        let chained = machine
+            .post(&format!("/auth/machines/{id}/{action}"), &cookies)
+            .await;
+        assert_eq!(chained.status(), StatusCode::FORBIDDEN);
+    }
     // The settings there are the laptop's: no sign-in, so no password to change.
     let settings = json(machine.get("/auth/settings", Some(&cookies)).await).await;
     assert_eq!(settings["password"]["change"], false);
@@ -572,8 +591,8 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
     assert_eq!(closed.status(), StatusCode::FORBIDDEN);
 
     // A new password ends them too.
-    let (_, enter) = open(address, &id, &session).await;
-    let cookies = machine_cookies(&machine.get(&enter, None).await);
+    let (_, enter) = open(address, &id, &session, "open").await;
+    let cookies = machine_cookies(&machine.get(&enter, None).await, "/");
     let mut socket = chat_on(address, &host, &format!("http://{host}"), &cookies)
         .await
         .unwrap();
@@ -601,8 +620,8 @@ async fn the_owner_opens_a_paired_machine_through_their_node() {
     assert_eq!(closed.status(), StatusCode::FORBIDDEN);
 
     // Removing the machine closes it.
-    let (_, enter) = open(address, &id, &session).await;
-    let cookies = machine_cookies(&machine.get(&enter, None).await);
+    let (_, enter) = open(address, &id, &session, "open").await;
+    let cookies = machine_cookies(&machine.get(&enter, None).await, "/");
     let mut socket = chat_on(address, &host, &format!("http://{host}"), &cookies)
         .await
         .unwrap();
@@ -649,29 +668,68 @@ async fn a_machine_that_is_off_shows_the_way_back() {
     link(&laptop_config, &[format!("http://{address}")], code)
         .await
         .unwrap();
-    let laptop = start(&laptop_config, LAPTOP).await;
+    let laptop = start(&laptop_config, NEW_CHAT).await;
     let list = machines_when(address, &session, |list| {
         list["peers"][0]["connected"] == true
     })
     .await;
+    assert_eq!(list["peers"][0]["can_start"], true);
     let id = list["peers"][0]["id"].as_str().unwrap().to_owned();
-    let (host, enter) = open(address, &id, &session).await;
+    let (host, enter) = open(address, &id, &session, "new").await;
     let machine = Origin {
         address,
         host: &host,
     };
-    let cookies = machine_cookies(&machine.get(&enter, None).await);
+    let destination = "/new?from=machines";
+    let entered = machine.get(&enter, None).await;
+    assert_eq!(entered.status(), StatusCode::SEE_OTHER);
+    let cookies = machine_cookies(&entered, destination);
+    let page = machine.get(destination, Some(&cookies)).await;
+    assert_eq!(page.text().await.unwrap(), NEW_CHAT);
+    assert_eq!(
+        machine.get(&enter, None).await.status(),
+        StatusCode::FORBIDDEN
+    );
 
+    // The node reads its interface on each request. Replacing it without restarting must
+    // never expose a legacy composer that would silently switch to the main conversation.
+    let back = format!("href=\"http://{address}/connections\"");
+    let index = laptop_config.with_file_name("site").join("index.html");
+    let custom = |opening: &str| format!("<!doctype html>\n{opening}\n</html>");
+    for html in [
+        LAPTOP.to_owned(),
+        custom(r#"<html lang="fr" data-fronde-peer-new="2">"#),
+        custom(r#"<!-- <html lang="fr" data-fronde-peer-new="1"> --><html>"#),
+        custom(r#"<html><body data-fronde-peer-new="1"></body>"#),
+        custom(r#"<html lang="fr" data-fronde-peer-new="2" data-fronde-peer-new="1">"#),
+        custom(
+            r#"<html lang="fr" data-fronde-peer-new="1">
+<body DATA-FRONDE-PEER-NEW="1"></body>"#,
+        ),
+    ] {
+        std::fs::write(&index, &html).unwrap();
+        let response = machine.get(destination, Some(&cookies)).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{html}");
+        assert!(!response.headers().contains_key(LOCATION));
+        assert!(response.text().await.unwrap().contains(&back));
+    }
+    std::fs::write(&index, NEW_CHAT).unwrap();
+    let (_, pending) = open(address, &id, &session, "new").await;
     laptop.server.abort();
     machines_when(address, &session, |list| {
         list["peers"][0]["connected"] == false
     })
     .await;
-    let page = machine.get("/", Some(&cookies)).await;
+    let stale = post(address, &format!("/auth/machines/{id}/new"), "", &session).await;
+    assert_eq!(stale.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let stale = machine.get(&pending, None).await;
+    assert!(!stale.headers().contains_key(LOCATION));
+    assert!(!stale.headers().contains_key(SET_COOKIE));
+    assert!(stale.text().await.unwrap().contains(&back));
+    let page = machine.get(destination, Some(&cookies)).await;
     assert_eq!(page.status(), StatusCode::SERVICE_UNAVAILABLE);
     let page = page.text().await.unwrap();
     assert!(page.contains("laptop est hors ligne"), "{page}");
-    let back = format!("href=\"http://{address}/connections\"");
     assert!(page.contains(&back), "{page}");
     desktop.server.abort();
 }
@@ -733,10 +791,12 @@ async fn opening_a_machine_requires_a_password_on_the_accepting_node() {
 
     // Reject the request before even looking up a machine; no peer or remote service is needed.
     let id = uuid::Uuid::new_v4();
-    let path = format!("/auth/machines/{id}/open");
-    let refused = post(desktop.address, &path, "", "").await;
-    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
-    assert!(!refused.headers().contains_key(SET_COOKIE));
+    for action in ["open", "new"] {
+        let path = format!("/auth/machines/{id}/{action}");
+        let refused = post(desktop.address, &path, "", "").await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert!(!refused.headers().contains_key(SET_COOKIE));
+    }
     let list = json(get(desktop.address, "/auth/machines", None).await).await;
     assert_eq!(list["can_open"], false);
     assert_eq!(

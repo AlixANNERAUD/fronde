@@ -58,3 +58,39 @@ runs at most `[threads] child_turn_timeout` plus the wait limit.
 
 See [Set up a recurring task](../how-to/set-up-a-recurring-task.md). The choices and
 their limits are in [ADR 0019](decisions/0019-scheduling.md).
+
+## Proposal: a private reminder for one event
+
+**Not available yet.** Today the [calendar tools](../reference/tools.md#reminders)
+write tasks (`VTODO`) to a calendar. This proposal would instead use the node's
+scheduler to put a reminder in the owner's private Assistant thread. No model turn,
+calendar write, search of other threads or work on Central is needed.
+
+The owner would pick one timed, non-repeating event and confirm how many minutes
+before it to be reminded. Show the node, calendar, event and both times with their
+offsets in the node's configured time zone. Subtract the minutes in UTC: in Paris on
+29 March 2026, 45 minutes before 03:30 (+02:00) is 01:45 (+01:00).
+
+Keep one watch per **owner, node, connection, collection, UID and occurrence**.
+The occurrence is always `single` here. Neither the start nor the ETag identifies
+the event. Before delivery, check that exact event again:
+
+- If it moved, recalculate the due time. Deliver from that time until just before
+  the start, even after downtime. Never deliver after the event starts.
+- A confirmed cancellation or deletion ends the watch. Absence from a list proves
+  neither: [unreadable events can be omitted](../how-to/configure-calendar.md#what-to-expect).
+  Distinguish an ambiguous match from an unavailable read. In either case, wait for
+  a fresh, unambiguous result instead of using the old time.
+- Pause, cancellation and revoked access invalidate outstanding checks. Resume
+  requires a fresh check. Never switch nodes or accounts to find a match.
+
+In one transaction, verify permission and the watch revision and save a single
+receipt under that key. The receipt is the private reminder, identifying the event
+and its start. Retries, restarts and later edits must not add another. A generic
+device notification is optional and comes after commit. Its success or failure
+neither marks the reminder read nor changes delivery. Only the owner can acknowledge it.
+
+Run the offline examples with Python 3.10+ and system time zone data:
+`python3 docs/contracts/test_assistant_reminder.py`. They model the decisions only.
+Fronde still needs an exact calendar read that preserves cancellation and recurrence
+information, durable storage, and integration with the scheduler and chat.

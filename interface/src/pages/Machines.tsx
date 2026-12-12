@@ -3,17 +3,21 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useLanguage } from "../Language";
-import { isMachines, linkState, peerState, type Machines as State, type Peer } from "../model/machines";
+import { isMachineEntry, isMachines, linkState, peerState, type Machines as State, type Peer } from "../model/machines";
 
 const REFRESH = 5_000;
 const BUTTON =
-  "inline-flex min-h-11 items-center rounded-md border px-3 text-sm outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-9";
+  "inline-flex min-h-11 items-center rounded-md border px-3 text-sm outline-none hover:bg-accent hover:text-accent-foreground focus-visible:outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50 md:min-h-9";
+
+const leave = (url: string) => location.assign(url);
+type Opening = { id: string; action: "open" | "new" };
 
 /** `go`: leaves the app for `url`. */
-export function Machines({ go = (url: string) => location.assign(url) }: { go?: (url: string) => void }) {
+export function Machines({ go = leave }: { go?: (url: string) => void }) {
   const { t, language } = useLanguage();
   const [state, setState] = useState<State>();
-  const [failed, setFailed] = useState<"machinesFailed" | "actionFailed">();
+  const [failed, setFailed] = useState<"machinesFailed" | "actionFailed" | "machineUnavailable">();
+  const [opening, setOpening] = useState<Opening>();
   const [code, setCode] = useState<string>();
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -21,14 +25,20 @@ export function Machines({ go = (url: string) => location.assign(url) }: { go?: 
     if (!response.ok) throw new Error("Cannot list the machines");
     const answer: unknown = await response.json();
     if (!isMachines(answer)) throw new Error("Cannot list the machines");
-    setState(answer);
+    if (!signal?.aborted) {
+      setState(answer);
+      setFailed((error) => error === "machinesFailed" ? undefined : error);
+    }
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     const refresh = () =>
       load(controller.signal).catch(() => {
-        if (!controller.signal.aborted) setFailed("machinesFailed");
+        if (!controller.signal.aborted) {
+          setState(undefined);
+          setFailed("machinesFailed");
+        }
       });
     void refresh();
     const timer = setInterval(() => void refresh(), REFRESH);
@@ -59,12 +69,40 @@ export function Machines({ go = (url: string) => location.assign(url) }: { go?: 
     await load();
   }
 
-  /** A machine shows on an origin of its own, which the node names. */
-  async function open(peer: Peer) {
-    const response = await act(`/auth/machines/${encodeURIComponent(peer.id)}/open`);
-    const { url } = (await response.json()) as { url: string };
-    go(url);
+  function open(id: string, action: Opening["action"]) {
+    setFailed(undefined);
+    setOpening({ id, action });
   }
+
+  // Leaving the page or losing the selected machine cancels the navigation, even after a slow POST.
+  const available = state?.can_open && state.peers.some((peer) =>
+    peer.id === opening?.id && peer.connected && (opening.action === "open" || peer.can_start === true)
+  );
+  useEffect(() => {
+    if (!opening) return;
+    if (!available) {
+      setFailed("machineUnavailable");
+      setOpening(undefined);
+      return;
+    }
+    const { id, action } = opening;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function follow() {
+      const path = `/auth/machines/${encodeURIComponent(id)}/${action}`;
+      const response = await fetch(path, { method: "POST", redirect: "error", signal });
+      if (!response.ok) throw new Error("Refused");
+      const { url } = await response.json();
+      if (!isMachineEntry(url, id, location)) throw new Error("Invalid machine address");
+      if (!signal.aborted) go(url);
+    }
+    void follow().catch(() => {
+      if (!signal.aborted) setFailed("machineUnavailable");
+    }).finally(() => {
+      if (!signal.aborted) setOpening(undefined);
+    });
+    return () => controller.abort();
+  }, [opening, available, go]);
 
   return (
     <section aria-labelledby="machines">
@@ -83,18 +121,29 @@ export function Machines({ go = (url: string) => location.assign(url) }: { go?: 
             <ul className="divide-y">
               {state.peers.map((peer) => (
                 <li key={peer.id} className="flex flex-wrap items-center gap-2 py-3">
-                  <div className="min-w-0 flex-1 wrap-break-word">
+                  <div className="min-w-0 flex-1 basis-40 wrap-break-word">
                     <h3 className="font-medium">{peer.name}</h3>
                     <p className="text-sm text-muted-foreground">
                       {peer.platform} · {peerState(peer, language)}
                     </p>
                   </div>
                   {state.can_open && peer.connected && (
-                    <button type="button" className={BUTTON} onClick={() => void open(peer).catch(fail)}>
+                    <button type="button" className={BUTTON} disabled={!!opening} onClick={() => open(peer.id, "open")}>
                       {t.open}
                     </button>
                   )}
-                  <button type="button" className={BUTTON} onClick={() => void remove(peer).catch(fail)}>
+                  {state.can_open && peer.connected && peer.can_start === true && (
+                    <button
+                      type="button"
+                      aria-label={t.newChatOn(peer.name)}
+                      className={BUTTON}
+                      disabled={!!opening}
+                      onClick={() => open(peer.id, "new")}
+                    >
+                      {t.newChat}
+                    </button>
+                  )}
+                  <button type="button" className={BUTTON} disabled={!!opening} onClick={() => void remove(peer).catch(fail)}>
                     {t.remove}
                   </button>
                 </li>

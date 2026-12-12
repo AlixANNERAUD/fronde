@@ -340,12 +340,36 @@ async fn cache_forever(mut response: Response) -> Response {
     response
 }
 
+/// A node can serve a separately deployed interface. Advertise only what that page implements.
+pub(crate) async fn offers_new_conversation(site: &Path) -> bool {
+    fronde_link::registry::offers_new_conversation(serve_index(site).await.headers())
+}
+
+/// Recognize the shipped opening lines only. A custom page can mention the marker in a
+/// comment or elsewhere without implementing the route. An ambiguous offer is no offer.
+fn index_offers_new_conversation(html: &str) -> bool {
+    let mut lines = html.lines();
+    lines.next() == Some("<!doctype html>")
+        && lines.next() == Some(r#"<html lang="fr" data-fronde-peer-new="1">"#)
+        && !lines.any(|line| line.to_ascii_lowercase().contains("data-fronde-peer-new"))
+}
+
 /// The interface's page, read at each request and checked again by browsers each time: a new
 /// build names new assets.
 async fn serve_index(site: &Path) -> Response {
     let index = site.join("index.html");
     match tokio::fs::read_to_string(&index).await {
-        Ok(html) => ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response(),
+        Ok(html) => {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            if index_offers_new_conversation(&html) {
+                headers.insert(
+                    fronde_link::registry::NEW_CONVERSATION_HEADER,
+                    HeaderValue::from_static("1"),
+                );
+            }
+            (headers, Html(html)).into_response()
+        }
         Err(error) if error.kind() == ErrorKind::NotFound => {
             (StatusCode::SERVICE_UNAVAILABLE, not_built(site)).into_response()
         }
