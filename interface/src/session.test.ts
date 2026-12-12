@@ -48,6 +48,39 @@ describe("session", () => {
     expect(session.threads.chat().rows).toHaveLength(2);
   });
 
+  it.each(["drop", "replacement"])("keeps usage on a thread switch, not a socket %s", (reason) => {
+    const first = FakeSocket.last();
+    first.open();
+    receive(hello(1, "main", 0));
+    const usage = (account: string): ServerMsg => ({
+      type: "usage", reserve: 30,
+      accounts: [{ account, provider: "codex", running: 0, idle: 0, queued: 0 }],
+      usage: [{ account, known_since: "2026-11-17T10:00:00Z", windows: [] }],
+    });
+    receive(usage("first"));
+    session.show(2);
+    expect(session.threads.usage?.accounts[0]?.account).toBe("first");
+    if (reason === "drop") {
+      first.drop(1006);
+      expect(session.threads.usage).toBeUndefined();
+      vi.advanceTimersByTime(1000);
+    } else {
+      session.show(1);
+      first.receive({ type: "thread_refused", thread: 2, reason: "Conversation introuvable." });
+    }
+    const second = FakeSocket.last();
+    expect(second).not.toBe(first);
+    expect(session.threads.usage).toBeUndefined();
+    second.open();
+    first.receive(usage("late"));
+    expect(session.threads.usage).toBeUndefined();
+    second.receive(usage("second"));
+    first.receive(usage("late"));
+    expect(session.threads.usage?.readings.map((row) => row.account)).toEqual(["second"]);
+    second.receive({ type: "usage", reserve: 30, usage: [] });
+    expect(session.threads.usage).toEqual({ reserve: 30, accounts: [], readings: [] });
+  });
+
   it.each(["send", "cancel", "send_on_model"] as const)("blocks %s when switching A → B → A until the final replay", (type) => {
     const socket = FakeSocket.last();
     socket.open();

@@ -253,6 +253,8 @@ export class Threads {
 
   /** A new socket can never answer the previous one's hello. */
   resetStream(): void {
+    // Usage belongs to the socket, not a thread. Its replacement may send no snapshot.
+    this.usage = undefined;
     this.streamed = undefined;
     this.awaiting = undefined;
   }

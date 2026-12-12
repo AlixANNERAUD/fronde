@@ -4,7 +4,8 @@ The gear (*Réglages* or *Settings*) in the chat opens `/settings`. The three se
 the same sign-in as the chat. Each node serves one owner. These sections group controls by
 purpose, not by permission.
 
-- **My profile** (*Mon profil*, `/settings`): choose the interface language or manage your
+- **My profile** (*Mon profil*, `/settings`): choose the interface language,
+  [check usage limits](#usage-limits) or manage your
   [scheduled tasks](#scheduled-tasks) and [private routines](#preview-a-saved-comparison).
 - **My connections** (*Mes connexions*, `/connections`): see service origins and credential
   lifetimes, open [Browsers](connect-a-service-in-the-browser.md), [pair machines](pair-two-machines.md)
@@ -25,6 +26,22 @@ French. The choice does not translate conversations.
 The browser stores only the language override for this origin (scheme, host and port). Another
 browser or a paired machine at another address has its own choice. Selecting *Automatic* removes
 the override. If the browser blocks storage, the change lasts until you reload the page.
+
+## Usage limits
+
+Open *My profile* → *Usage limits* (*Limites d’utilisation*, `/settings?section=usage`) in
+either mode. This read-only page uses the chat connection. It shows accounts on **this node**
+only, grouped by provider. It does not combine limits across accounts or request a new reading.
+
+Each window shows when Fronde read it and, if known, when it resets, in your local time.
+**0% used** is a reading. Missing data is not zero. After a reset, usage stays unknown until a
+new reading arrives. Without a reset time, a dated percentage describes only the last observation.
+If the connection drops, the page waits for a new snapshot. A node without configured accounts
+may not send one.
+
+Claude readings come from turns that report limits. Codex readings require Linux and agent
+confinement. OpenCode and Antigravity do not report usage. See
+[Usage and quotas](../explanation/subscriptions.md#usage-and-quotas).
 
 ## Accounts
 

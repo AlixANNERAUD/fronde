@@ -122,6 +122,26 @@ const fr = {
   extra: "usage payant",
   percentage: (used: number) => `${used} %`,
 
+  // Usage limits
+  usageLimits: "Limites d’utilisation",
+  usageNode: "Ce nœud",
+  usageScope: "Derniers relevés par compte, en heure locale.",
+  usagePending: "Ce nœud n’a pas encore transmis de relevé.",
+  usageEmpty: "Ce relevé ne contient aucun compte.",
+  unknownProvider: "Fournisseur inconnu",
+  noReadings: "Aucun relevé disponible.",
+  missingWindow: (name: string) => `${name} : aucun relevé`,
+  unknownUsage: "Utilisation inconnue",
+  usageUsed: (value: number) => `${value} % utilisé${value > 1 ? "s" : ""}`,
+  usageStatus: { allowed: "Sous la limite", warning: "Limite proche", rejected: "Limite atteinte" },
+  extraInUse: "En cours d’utilisation",
+  observed: "Relevé le",
+  unknownObservation: "Date du relevé inconnue",
+  resets: "Réinitialisation le",
+  resetSince: "Réinitialisé depuis le relevé",
+  unknownReset: "Réinitialisation inconnue",
+  historical: "Relevé historique · Réinitialisation inconnue",
+
   // Schedules
   schedules: "Tâches planifiées",
   scheduleHint: "Pour en créer une, demande-la dans la conversation : Fronde propose la règle et tu l'approuves sur sa carte.",
@@ -303,6 +323,26 @@ const en: typeof fr = {
   weekly: "Week",
   extra: "Paid usage",
   percentage: (used: number) => `${used}%`,
+
+  // Usage limits
+  usageLimits: "Usage limits",
+  usageNode: "This node",
+  usageScope: "Latest readings by account, in local time.",
+  usagePending: "No usage snapshot from this node yet.",
+  usageEmpty: "No accounts in this snapshot.",
+  unknownProvider: "Unknown provider",
+  noReadings: "No readings available.",
+  missingWindow: (name: string) => `${name}: no reading`,
+  unknownUsage: "Usage unknown",
+  usageUsed: (value: number) => `${value}% used`,
+  usageStatus: { allowed: "Within limit", warning: "Near limit", rejected: "Limit reached" },
+  extraInUse: "In use",
+  observed: "Observed",
+  unknownObservation: "Observation time unknown",
+  resets: "Resets",
+  resetSince: "Reset since reading",
+  unknownReset: "Reset unknown",
+  historical: "Historical reading · Reset unknown",
 
   // Schedules
   schedules: "Scheduled tasks",

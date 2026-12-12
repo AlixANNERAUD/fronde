@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { ArrowLeft } from "../components/icons";
+import { ArrowLeft, ChevronRight } from "../components/icons";
 import { Routines } from "../components/Routines";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Badge, Button, buttonClass, Input, Select, Spinner } from "../components/primitives";
@@ -84,6 +84,9 @@ function Preferences() {
       </label>
       <p id="language-scope" className="text-sm text-muted-foreground">{t.languageScope}</p>
       {temporary && <p role="status" className="text-sm">{t.temporary}</p>}
+      <PlaceLink place={{ view: "usage" }} className={buttonClass({ variant: "outline", className: "w-fit" })}>
+        {t.usageLimits} <ChevronRight />
+      </PlaceLink>
     </Section>
   );
 }

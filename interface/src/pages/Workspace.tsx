@@ -17,6 +17,7 @@ import { navigate, type Place } from "../router";
 import { Session, socketUrl } from "../session";
 import { ChatView, type Kept } from "./ChatView";
 import { Settings } from "./Settings";
+import { UsagePage } from "./Usage";
 import { useNodeSettings } from "./useNodeSettings";
 
 /** The signed-in pages share one session, which moving between them keeps. */
@@ -95,6 +96,11 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   if (redirected) return null;
   if (threads.simple === undefined && developmentPage) {
     return <p role="status" className="p-4 text-sm text-muted-foreground">Connexion à Fronde…</p>;
+  }
+
+  // Limits come with the socket, not the writable node settings.
+  if (place.view === "usage") {
+    return <UsagePage thread={threads.current} status={status} usage={threads.usage} />;
   }
 
   if (section) {

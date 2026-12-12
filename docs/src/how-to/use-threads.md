@@ -175,7 +175,10 @@ refusal carried (see [Usage and quotas](../explanation/subscriptions.md#usage-an
 
 ## See how much of your subscription is used
 
-The chat header shows « Abonnements » until Fronde has a reading. With a reading, the pill
+In either mode, see [Usage limits](use-the-settings-page.md#usage-limits) under *My profile*
+for readings by account and provider.
+
+In developer mode, the chat header shows « Abonnements » until Fronde has a reading. The pill
 shows the window nearest its limit, such as « 5 h 42 % ». It uses a default account's reading
 when available. Its colour says how close the window is to its limit:
 grey well below your reserve's line, amber within 10 points of it, orange at the line (background

@@ -13,6 +13,7 @@ export type Place =
   | { view: "new" }
   | { view: "connections" }
   | { view: "settings" }
+  | { view: "usage" }
   | { view: "administration" };
 
 export type Page = Place | { view: "sign_in"; error: string };
@@ -25,9 +26,9 @@ export function pageOf(path: string, search = ""): Page {
   if (path === "/new") return { view: "new" };
   if (path === "/connections") return { view: "connections" };
   if (path === "/settings") {
-    return new URLSearchParams(search).get("section") === "administration"
-      ? { view: "administration" }
-      : { view: "settings" };
+    const section = new URLSearchParams(search).get("section");
+    if (section === "usage" || section === "administration") return { view: section };
+    return { view: "settings" };
   }
   const thread = /^\/t\/(\d+)$/.exec(path);
   return { view: "thread", id: thread ? Number(thread[1]) : MAIN_THREAD };
@@ -38,7 +39,7 @@ export function hrefOf(place: Place): string {
   if (place.view === "new") return "/new";
   if (place.view === "connections") return "/connections";
   if (place.view === "settings") return "/settings";
-  if (place.view === "administration") return "/settings?section=administration";
+  if (place.view === "administration" || place.view === "usage") return `/settings?section=${place.view}`;
   return place.id === MAIN_THREAD ? "/" : `/t/${place.id}`;
 }
 
