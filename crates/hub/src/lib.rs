@@ -13,6 +13,7 @@ pub mod memory;
 pub mod opencode;
 pub mod origin;
 pub mod private;
+pub mod routines;
 pub mod schedules;
 pub mod search;
 pub mod services;
@@ -169,14 +170,18 @@ impl Hub {
                 }));
             }
             if threads.is_some() {
-                own.extend(schedules::tools(
-                    db.clone(),
-                    &config,
-                    user::Asking {
-                        requests: requests.clone(),
-                        threads: threads.clone(),
-                    },
-                ));
+                let asking = user::Asking {
+                    requests: requests.clone(),
+                    threads: threads.clone(),
+                };
+                if routines::enabled(&config) {
+                    own.push(routines::tool(
+                        db.clone(),
+                        config.data.user.clone(),
+                        asking.clone(),
+                    ));
+                }
+                own.extend(schedules::tools(db.clone(), &config, asking));
             }
             own.extend(user::user_tools(requests.clone(), threads.clone()));
         }

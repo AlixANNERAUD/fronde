@@ -5,6 +5,7 @@ import type { WindowKind } from "../protocol/generated";
 import type { Language } from "./language";
 import { messages } from "./messages";
 import { windowLabel } from "./usage";
+import type { Routine } from "./routines";
 
 export type SignIn = {
   state: "starting" | "waiting" | "done" | "failed";
@@ -54,6 +55,7 @@ export type Schedule = {
 };
 
 export type Settings = {
+  routines?: Routine[];
   accounts: Account[];
   accounts_error?: string;
   restart_needed: boolean;

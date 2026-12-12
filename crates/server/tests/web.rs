@@ -4870,3 +4870,6 @@ async fn files_alone_start_a_thread_once() {
 #[cfg(target_os = "linux")]
 #[path = "support/projects.rs"]
 mod projects;
+
+#[path = "support/routines.rs"]
+mod routines;

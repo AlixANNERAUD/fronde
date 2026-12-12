@@ -42,7 +42,7 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `GET /new` | An empty chat whose first message starts a thread. Without a sign-in, a redirect to `/sign-in`. |
 | `GET /connections` | The **My connections** section (services, machines and accounts). Without a sign-in, a redirect to `/sign-in`. |
 | `GET /settings` | The [settings page](../how-to/use-the-settings-page.md) opens **My profile**, or **Administration** with `?section=administration`. Without a sign-in, a redirect to `/sign-in`. |
-| `GET /auth/settings` | The settings page's data, as JSON: the accounts (name, provider, default, signed in, how they sign in, usage windows, the sign-in under way), the schedules and whether the password can change. Requires the same sign-in as the chat. No token or password. |
+| `GET /auth/settings` | The settings page's data, as JSON: the accounts (name, provider, default, signed in, how they sign in, usage windows, the sign-in under way), the schedules, private routine versions (only on a password-protected personal node without an outgoing link) and whether the password can change. Requires the same sign-in as the chat. No token or password. |
 | `POST /auth/settings/accounts` | JSON `provider` and `name`: adds the account to `fronde.toml`. |
 | `DELETE /auth/settings/accounts/<name>` | Removes the account from `fronde.toml` and deletes its sign-in. |
 | `POST` and `DELETE /auth/settings/accounts/<name>/sign-in` | Starts or stops the sign-in of a Codex or Antigravity account. `GET /auth/settings` shows its page and code. |
@@ -53,6 +53,7 @@ For URL examples and journal details, see [Service gateway and writes](../explan
 | `POST /auth/settings/accounts/<name>/token` | JSON `token`: the Claude token, stored sealed in `fronde.db`. |
 | `POST /auth/settings/schedules/<id>` | JSON `{"enabled": false}` pauses a schedule. `{"enabled": true}` resumes it at the next time in its rule, without catch-up. Repeating the current state does nothing. Returns `204`, `404` if missing or `400` for an invalid request or a rule that cannot resume. `GET /auth/settings` shows `enabled` and a null `next_run` while paused. |
 | `DELETE /auth/settings/schedules/<id>` | Deletes the schedule, or `404`. |
+| `POST /auth/settings/routines/preview` | Send a saved `revision` from the signed-in owner's `routines` list plus two fresh arrays of references, `left` and `right`. Returns one-based line numbers: `matched` pairs, `left_only`, `right_only`, `ambiguous_left` and `ambiguous_right`. No write or external call. `400` for invalid input, `403` when unavailable, `404` for a revision not on this owner's node, `413` above 256 KiB. |
 | `POST /auth/settings/password` | JSON `current`, `new`, `again`: writes the new password, signs every other browser out, ends the sessions of the paired machines and sets a new cookie. `429` while another check runs. |
 | `GET /auth/machines` | JSON with `peers` (`id`, `name`, `platform`, `connected`, `route`, `last_seen`), `links` (`name`, `routes`, `active`, `problem`) and `can_open`. Requires the same sign-in as the chat. |
 | `POST /auth/machines/code` | Makes a pairing code: JSON `{ "code" }`. Requires web sign-in and the same origin. |

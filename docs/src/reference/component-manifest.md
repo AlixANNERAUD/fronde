@@ -65,7 +65,7 @@ whose prefix:
 
 - is the name of another `[[sources]]` entry followed by `_` (an upstream MCP server named
   `github` has the tools `github_…`);
-- is reserved for the hub's own tools: `accounts_`, `browser_`, `code_`, `hub_`, `integrations_`, `memory_`, `schedules_`, `search_`, `services_`, `skill_`, `threads_`, `use_` and `user_`;
+- is reserved for the hub's own tools: `accounts_`, `browser_`, `code_`, `hub_`, `integrations_`, `memory_`, `routine_`, `schedules_`, `search_`, `services_`, `skill_`, `threads_`, `use_` and `user_`;
 - is also declared by another component.
 
 ## `[permissions]`

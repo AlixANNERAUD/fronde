@@ -585,6 +585,23 @@ impl Requests {
         texts.iter().any(|text| redact(text) != *text)
     }
 
+    /// The signed-in owner approved this exact, unredacted change before the card expired.
+    pub async fn approved_change(
+        &self,
+        id: RequestId,
+        owner: &str,
+        message: &str,
+    ) -> anyhow::Result<bool> {
+        Ok(self.find(id).await?.is_some_and(|row| {
+            row.kind == ELICITATION
+                && row.status == ANSWERED
+                && row.answered_by.as_deref() == Some(owner)
+                && row.admin_only
+                && row.card["message"].as_str() == Some(message)
+                && matches!((row.resolved_at, row.expires_at), (Some(at), Some(end)) if at < end && Utc::now() < end)
+        }))
+    }
+
     pub fn set_proposal_handler(&self, handler: Arc<dyn ProposalHandler>) {
         self.proposals.get_or_init(|| handler);
     }

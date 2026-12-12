@@ -135,6 +135,70 @@ pub(crate) enum NotShown {
 }
 
 impl Asking {
+    /// Wait for the owner's decision on a single change. No approval survives the call.
+    pub(crate) async fn approve_change(
+        &self,
+        context: &CallContext,
+        tool: &str,
+        message: String,
+        submit: &str,
+    ) -> Result<fronde_protocol::RequestId, ToolOutput> {
+        check_asker(&context.caller).map_err(ToolOutput::error)?;
+        if matches!(context.caller, Caller::Thread(_)) && context.turn.is_none() {
+            return Err(ToolOutput::error("ask for approval during an active turn"));
+        }
+        let card = Card::Form {
+            message,
+            fields: Vec::new(),
+            submit: Some(submit.into()),
+            truncated: false,
+            replaced: false,
+            during: Vec::new(),
+            url: None,
+            body: None,
+        };
+        card.check().map_err(ToolOutput::error)?;
+        let ask = Ask {
+            topic: context.topic.clone(),
+            turn: context.turn,
+            caller: context.caller.clone(),
+            client_request_id: None,
+            card,
+            admin_only: true,
+            timeout: Duration::from_secs(600),
+            tied: true,
+            secret_fields: false,
+            proposal: None,
+        };
+        let waiter = self.open(tool, context, ask).await.map_err(|error| {
+            ToolOutput::error(match error {
+                NotShown::Refused(message) => message,
+                NotShown::TurnOver => "ask again during an active turn".into(),
+                NotShown::Reused(_) | NotShown::Failed => {
+                    "the approval card could not open; try again from the chat".into()
+                }
+            })
+        })?;
+        let id = waiter.id();
+        let resolution = tokio::select! {
+            biased;
+            resolution = waiter.wait() => resolution,
+            () = context.cancelled.cancelled() => {
+                if let Err(error) = self.requests.cancel(id).await {
+                    tracing::error!("cannot cancel {tool} approval {id}: {error:#}");
+                }
+                Resolution::Cancelled
+            }
+        };
+        let status = match resolution {
+            Resolution::Answered(Response::Form { .. }) => return Ok(id),
+            Resolution::Declined => "declined",
+            Resolution::Expired => "expired",
+            _ => "cancelled",
+        };
+        Err(ToolOutput::ok(json!({"status": status})))
+    }
+
     /// Opens `ask` and shows its card. A thread's card tied to its turn goes through `threads`,
     /// which show it while that turn still runs, so that the turn's end cancels it before its own
     /// end is logged; the turn the call came in may have ended since. Any other card (an outside

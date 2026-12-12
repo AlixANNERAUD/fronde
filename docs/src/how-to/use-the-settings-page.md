@@ -5,7 +5,7 @@ the same sign-in as the chat. Each node serves one owner. These sections group c
 purpose, not by permission.
 
 - **My profile** (*Mon profil*, `/settings`): choose the interface language or manage your
-  [scheduled tasks](#scheduled-tasks).
+  [scheduled tasks](#scheduled-tasks) and [private routines](#preview-a-saved-comparison).
 - **My connections** (*Mes connexions*, `/connections`): see service origins and credential
   lifetimes, open [Browsers](connect-a-service-in-the-browser.md), [pair machines](pair-two-machines.md)
   and manage [subscription accounts](#accounts). The key in the chat opens this section directly.
@@ -94,6 +94,27 @@ Pausing or deleting a task leaves runs that already started alone.
 
 The page does not create tasks. Ask for them in the chat: see
 [Set up a recurring task](set-up-a-recurring-task.md).
+
+## Preview a saved comparison
+
+On a password-protected personal node without an outgoing link, ask the agent after
+comparing two lists: “Save this as a private routine named Monthly check. Compare
+Payments with Receipts by exact reference.” Check the labels, rule and version on
+the card, then select *Enregistrer*. This saves the rule, not the lists. It does
+not create a shared skill or schedule.
+
+1. Open *My profile* (*Mon profil*) → *Routines*. This section appears after the first save.
+2. Select a version. Enter one reference per line on each side, without secrets,
+   surrounding spaces or blank lines. Use 1 to 500 lines per list and at most
+   128 UTF-8 bytes per reference.
+3. Select *Preview* (*Simuler*). A pair such as `3 ↔ 1` means the third line of the first list
+   matched the first line of the second. Repeated references on either side are
+   ambiguous. The report lists unmatched and ambiguous line numbers separately.
+
+Each preview sends the lists only to this node. It does not keep them, contact
+a service, run a script or start another agent. For a different rule, ask the
+agent to propose the same title again. Approval adds a version; switching versions
+clears the form. Choosing the previous one never restores any permission.
 
 ## Password
 

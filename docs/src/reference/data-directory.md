@@ -72,6 +72,11 @@ The `exec_approvals` table holds one row per folder that you approved for good (
 ce dossier*): the canonical path, whether commands may write there, and when you approved it. An
 approval for one conversation stays in memory.
 
+The `kv` scope `private-routines-v1` holds approved comparison versions under
+the node owner's name. Each version has a random identifier, a number, a title,
+two labels and a matching rule. The input lists and preview reports are not stored.
+The node serves one owner; changing the owner's name does not transfer these versions.
+
 The `schedules` table holds approved recurring tasks. Each row has an identifier, a
 title, a task, a cron rule, a provider, an optional named account, creation and run
 timestamps, and an enabled flag. Timestamps are stored in UTC. The last run time is
@@ -83,7 +88,7 @@ To start a new conversation, stop Fronde, delete `fronde.db`, `fronde.db-wal` an
 and start it again. This also drops the memory's search index, rebuilt at the start, signs every
 browser out, forgets the component and folder approvals stored there (hashes in the configuration
 stay),
-drops the schedules and
+drops the private routines, schedules and
 the stored secrets: set them again afterwards (the master key can stay). A `reports/`
 directory that an earlier version made stays on disk. To remove it, delete it while Fronde is
 stopped (`rm -rf reports`). Fronde deletes the files of `attachments/` that the new database does not
