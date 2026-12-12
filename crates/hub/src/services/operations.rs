@@ -226,7 +226,7 @@ pub(super) async fn describe(db: &DatabaseConnection, name: &str) -> anyhow::Res
         }))
 }
 
-fn split_name(name: &str) -> Option<(&str, &str, &str)> {
+pub(super) fn split_name(name: &str) -> Option<(&str, &str, &str)> {
     let (service, operation) = name.strip_prefix("services/")?.split_once('/')?;
     let (authority, key) = operation.split_once('/')?;
     Some((service, authority, key))

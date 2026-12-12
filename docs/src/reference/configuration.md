@@ -271,7 +271,9 @@ stored secret, or after it expires, restart Fronde.
 ## `[python]`
 
 Optional. With it, Fronde serves `code_run_python`, which runs Python in a sandbox for
-calculations (see [Tools](tools.md#python)). Without it, there is no such tool.
+calculations. On a node with chat enabled it also serves `code_run_python_plan` to preview
+matches in a turn started by the owner's chat message (see [Tools](tools.md#preview-matches)).
+Without `[python]`, neither tool is available.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -283,7 +285,7 @@ dir = "/app/python"
 ```
 
 At start, Fronde checks that `python.wasm` is the CPython build it pins and compiles it, which
-takes about a second. If that fails (another build, a missing directory), the tool is left out
+takes about a second. If that fails (another build, a missing directory), both tools are left out
 with a warning and the rest of Fronde starts. `fronde check` loads it the same way and prints
 `python: approved (CPython 3.15.2)`, or the error.
 

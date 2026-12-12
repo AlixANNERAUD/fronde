@@ -23,7 +23,8 @@ does. Text shown only to people (card labels, page text, French chat notices) is
   `memory_*` (`crates/hub/src/memory/tools.rs`), `threads_*` (`crates/hub/src/threads.rs`),
   `user_ask` and `user_secret` (`crates/hub/src/user.rs`), `schedules_*`
   (`crates/hub/src/schedules/tools.rs`), `integrations_request_setup`
-  (`crates/hub/src/integrations.rs`) and `code_run_python` (`crates/wasm/src/python.rs`).
+  (`crates/hub/src/integrations.rs`), `code_run_python` (`crates/wasm/src/python.rs`) and
+  `code_run_python_plan` (`crates/hub/src/services/plan.rs`).
 - Texts returned to the agent that steer it: the unknown tool answer (`unknown_tool` in
   `crates/hub/src/tools.rs`), the `exec_in_folder` refusals and hints (`crates/hub/src/exec.rs`,
   and the folder refusals `Refused::folder` in `crates/agent/src/confine.rs`), the `threads_*`
@@ -74,6 +75,26 @@ the history gives no reason, the entry says so.
   calculates in Python instead of in its head and does not try to install or import what is not
   there. Observed: not recorded. Scope: general (only Claude Code has read it). Evaluation:
   `guide.rs` rule test; none for the description.
+
+- 2026-12-12, this commit. Surface: `services/plan.rs` `DESCRIPTION`, schema and refusals.
+  Change: preview existing record pairs in Python without remote calls, approval or writes.
+  Rationale: a successful simulation is not consent. Expected: a thread agent submits only
+  non-secret facts, checks ambiguous matches and never reports a preview as applied.
+  Observed: to observe. Scope: general. Evaluation: `python_tool_is_served_when_configured`
+  and `preview_joins_scoped_status_and_snapshots_without_spending_an_existing_lease`.
+
+- 2026-12-12, this commit. Surface: `services/plan.rs` `DESCRIPTION` and turn refusal.
+  Change: tell the agent to preview only on explicit request. Check that the same direct chat
+  turn is live before and after the preview, including when the owner chooses a model.
+  Keep UTC in the sandbox. Rationale: a scheduled or delegated task is not a chat message, no
+  result or error should cross turns and the snapshots already specify their time data.
+  Expected: wait for a new preview request rather than retrying in a background turn.
+  Observed: to observe. Scope: general. Evaluation: `preview_refuses_the_schedulers_task`,
+  `preview_follows_the_chat_message_sent_on_a_chosen_model`,
+  `preview_does_not_follow_delegation_from_a_chat_message`,
+  `preview_discards_errors_after_its_owner_turn_ends`,
+  `preview_discards_result_after_its_owner_turn_ends` and
+  `preview_joins_scoped_status_and_snapshots_without_spending_an_existing_lease`.
 
 ## Agent does not find a tool, or calls one it may not use
 

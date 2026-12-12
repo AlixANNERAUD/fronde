@@ -1313,9 +1313,9 @@ What a run is granted:
 - its arguments, which are fixed: the interpreter in isolated mode and Fronde's own runner;
 - standard input, which carries the code, the data and the user's time zone as JSON;
 - standard output, to a buffer in memory of at most 64 KiB, which carries the reply;
-- standard error, to Fronde's log as warnings under `python`, at most 100 lines a run. The socket
-  functions of WASI preview 1, which would each log a warning, are replaced by ones that fail
-  silently: no socket exists here;
+- standard error, discarded for match previews and otherwise sent to Fronde's log as warnings
+  under `python`, at most 100 lines a run. The socket functions of WASI preview 1, which would
+  each log a warning, are replaced by ones that fail silently: no socket exists here;
 - the clocks and random numbers;
 - one directory, the standard library, read-only at `/lib`.
 
@@ -1341,6 +1341,16 @@ source, and the file is hashed and compiled from the same bytes, at start. Any o
 refused with its hash. The standard library is not hashed. It only ever runs inside the sandbox,
 so changing it gains nothing the code sent to the tool could not already do, and changing it
 needs write access to the installation, which would also allow replacing the `fronde` binary.
+
+For [match previews](../reference/tools.md#preview-matches) the host reads only the local
+operation catalogue, service policy and selected journal statuses. It derives the node, thread
+and turn from Fronde, not the script. The script receives UTC, not the user's time zone, and
+receives no service descriptions, journal bodies or tool dispatcher. Only a direct chat message
+can start a turn that may preview matches. The host uses the message's origin in the running
+node, not a display name or tool argument. It checks the same thread and turn before starting
+and again before returning either matches or an error.
+A service lease limits a number of writes, not their contents. A preview never requests or uses
+a lease, even if an earlier run has one.
 
 ## The central
 

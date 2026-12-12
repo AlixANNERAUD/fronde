@@ -3,9 +3,9 @@
 //! A host-side profile, not a WIT world: `python.wasm` is a plain `wasm32-wasip1` command run with
 //! an argv, a JSON envelope on stdin and a JSON reply on stdout. It has its own core linker, which
 //! holds WASI preview 1 and nothing else, so a module importing anything more (sockets, HTTP)
-//! cannot instantiate. Its WASI grants arguments, stdin, a capped stdout, stderr to the log, the
-//! clocks, random, and one read-only directory, the standard library at `/lib`: no environment, no
-//! other file, no `/tmp` (prints are captured in memory), no network.
+//! cannot instantiate. Its WASI grants arguments, stdin, a capped stdout, stderr to the log
+//! (discarded for previews), the clocks, random, and one read-only directory, the standard library
+//! at `/lib`: no environment, no other file, no `/tmp` (prints are captured in memory), no network.
 //!
 //! The module is compiled once, in memory, from the bytes whose hash matched the pinned build.
 //! Each run gets a fresh store and instance, with its own memory, CPU, time and handle limits, so
@@ -23,6 +23,7 @@ use crate::host::{ComponentHost, Limits, TICK, bounded, meter};
 use anyhow::{Context, bail, ensure};
 use async_trait::async_trait;
 use fronde_hub::config::PYTHON_SOURCE;
+use fronde_hub::services::CheckOwnerTurn;
 use fronde_hub::source::{Session, Tool, ToolSource};
 use fronde_hub::tools::{ToolDef, ToolHandler, ToolOutput};
 use serde::Deserialize;
@@ -91,6 +92,7 @@ struct ScriptState {
 pub struct Python {
     inner: Arc<Inner>,
     limits: Limits,
+    log_stderr: bool,
 }
 
 struct Inner {
@@ -176,6 +178,7 @@ impl Python {
                 runs: Semaphore::new(MAX_RUNS),
             }),
             limits: script_limits(),
+            log_stderr: true,
         })
     }
 
@@ -209,7 +212,6 @@ impl Python {
         wasi.args(&["python", "-I", "-B", "-c", RUNNER])
             .stdin(MemoryInputPipe::new(envelope))
             .stdout(stdout.clone())
-            .stderr(GuestLog::new("python"))
             .allow_tcp(false)
             .allow_udp(false)
             .allow_ip_name_lookup(false)
@@ -219,6 +221,10 @@ impl Python {
             // for the preopen only. Off for the rest: with it on, `poll_oneoff` sleeps a lone
             // relative timeout (`select`, `poll`) on this thread, out of the call timeout's reach.
             .allow_blocking_current_thread(true);
+        // A plan may include private facts. Its script cannot echo them to the node's log.
+        if self.log_stderr {
+            wasi.stderr(GuestLog::new("python"));
+        }
         if let Err(e) = wasi.preopened_dir(&self.inner.lib, "/lib", FsPerms::ReadOnly) {
             return ToolOutput::error(format!(
                 "Python's standard library cannot be opened ({e:#}); the hub's [python] dir needs \
@@ -345,6 +351,7 @@ pub struct PythonSource {
     dir: PathBuf,
     timezone: String,
     host: ComponentHost,
+    planner: Option<(fronde_db::DatabaseConnection, String, CheckOwnerTurn)>,
 }
 
 impl PythonSource {
@@ -354,7 +361,19 @@ impl PythonSource {
             dir,
             timezone: timezone.into(),
             host,
+            planner: None,
         }
+    }
+
+    /// Keep the catalogue and node identity on the host, outside the interpreter.
+    pub fn with_planner(
+        mut self,
+        db: fronde_db::DatabaseConnection,
+        node_id: String,
+        check_owner_turn: CheckOwnerTurn,
+    ) -> Self {
+        self.planner = Some((db, node_id, check_owner_turn));
+        self
     }
 }
 
@@ -371,7 +390,18 @@ impl ToolSource for PythonSource {
             "python: approved (CPython {PYTHON_VERSION}), compiled in {:.1} s",
             started.elapsed().as_secs_f32()
         );
-        Ok(Session::lasting(vec![python.tool(&self.timezone)]))
+        let mut tools = vec![python.tool(&self.timezone)];
+        if let Some((db, node_id, check_owner_turn)) = &self.planner {
+            let mut quiet = python;
+            quiet.log_stderr = false;
+            tools.push(fronde_hub::services::python_plan(
+                db.clone(),
+                node_id.clone(),
+                quiet.tool("UTC").1,
+                check_owner_turn.clone(),
+            ));
+        }
+        Ok(Session::lasting(tools))
     }
 }
 

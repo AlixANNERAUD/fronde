@@ -623,6 +623,122 @@ mod tests {
             .unwrap()
     }
 
+    #[tokio::test]
+    async fn preview_refuses_the_schedulers_task() {
+        let gate = Arc::new(Notify::new());
+        let bench = Bench::open(held(&gate), 2).await;
+        let now = Utc::now();
+        let schedule = bench.schedule(now).await;
+        bench.scheduler.tick(now).await;
+        let run = bench.run_thread(schedule.id).await;
+        let turn = run.current_turn().await.unwrap();
+        let check = crate::preview_turn_check(bench.scheduler.threads.clone());
+        assert!(!check(run.thread(), turn).await);
+        gate.notify_waiters();
+    }
+
+    #[tokio::test]
+    async fn preview_does_not_follow_delegation_from_a_chat_message() {
+        let gate = Arc::new(Notify::new());
+        let bench = Bench::open(held(&gate), 3).await;
+        let threads = &bench.scheduler.threads;
+        let check = crate::preview_turn_check(threads.clone());
+        let main = threads.main();
+        main.send("Inspect the records".into()).await;
+        let turn = main.current_turn().await.unwrap();
+        assert!(check(main.thread(), turn).await);
+        let child = start_child(&bench, &main).await;
+        let task = child.current_turn().await.unwrap();
+        assert!(threads.is_owner_turn(child.thread(), Some(task)).await);
+        assert!(!check(child.thread(), task).await);
+        child.cancel().await;
+        wait_for(&child, |event| matches!(event, Event::TurnEnded { .. })).await;
+        let next = threads
+            .send_child(main.thread(), Some(turn), child.thread(), "Continue".into())
+            .await
+            .unwrap();
+        assert!(!check(child.thread(), next).await);
+        assert!(check(main.thread(), turn).await);
+        gate.notify_waiters();
+    }
+
+    #[tokio::test]
+    async fn preview_requires_direct_input_even_when_no_writer_is_named() {
+        let gate = Arc::new(Notify::new());
+        let bench = Bench::open(held(&gate), 3).await;
+        let threads = &bench.scheduler.threads;
+        let check = crate::preview_turn_check(threads.clone());
+        let main = threads.main();
+        let turn = main.try_send("Task".into(), None).await.unwrap().unwrap();
+        assert!(!check(main.thread(), turn).await);
+
+        let row = threads
+            .create(StartedBy::User, None, "Cards")
+            .await
+            .unwrap();
+        let thread = threads.assistant(row.id).await.unwrap().unwrap();
+        thread
+            .answer_late(fronde_requests::LateAnswer {
+                request: 1,
+                text: "Yes".into(),
+                note: None,
+            })
+            .await;
+        assert!(!check(row.id, thread.current_turn().await.unwrap()).await);
+        gate.notify_waiters();
+    }
+
+    #[tokio::test]
+    async fn preview_is_bound_to_the_exact_live_chat_message() {
+        let gate = Arc::new(Notify::new());
+        let bench = Bench::open(held(&gate), 2).await;
+        let threads = &bench.scheduler.threads;
+        let check = crate::preview_turn_check(threads.clone());
+        let (row, _) = threads
+            .create_from_chat("first", "Compare", None, None, &Default::default())
+            .await
+            .unwrap();
+        let chat = threads.assistant(row.id).await.unwrap().unwrap();
+        let turn = chat.current_turn().await.unwrap();
+        assert!(check(row.id, turn).await);
+        assert!(!check(row.id, turn + 1).await);
+        assert!(!check(ThreadId::MAIN, turn).await);
+        chat.cancel().await;
+        assert!(!check(row.id, turn).await);
+        gate.notify_waiters();
+    }
+
+    #[tokio::test]
+    async fn preview_follows_the_chat_message_sent_on_a_chosen_model() {
+        let gate = Arc::new(Notify::new());
+        let mut script = held(&gate);
+        script.models = true;
+        let bench = Bench::open(script, 2).await;
+        let threads = &bench.scheduler.threads;
+        let check = crate::preview_turn_check(threads.clone());
+        let main = threads.main();
+        // The agent offers its models on the first turn.
+        main.send("Hello".into()).await;
+        let first = main.current_turn().await.unwrap();
+        gate.notify_one();
+        wait_for(&main, |event| matches!(event, Event::TurnEnded { .. })).await;
+        let (turn, _) = threads
+            .send_on_model(
+                main.thread(),
+                "claude",
+                "fake-large".into(),
+                "Preview the matches".into(),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert!(check(main.thread(), turn).await);
+        assert!(!check(main.thread(), first).await);
+        main.cancel().await;
+        assert!(!check(main.thread(), turn).await);
+        gate.notify_one();
+    }
+
     /// With the default card timeouts, which are shorter than the schedule's wait limit.
     #[tokio::test]
     async fn cards_of_a_run_and_its_sub_agents_wait_for_the_scheduler() {
