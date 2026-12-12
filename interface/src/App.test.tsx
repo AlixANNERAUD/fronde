@@ -110,6 +110,8 @@ describe("the interface", () => {
     expect(location.pathname).toBe("/t/4");
     expect(sent().at(-1)).toEqual({ type: "hello", last_seq: 0, thread: 4 });
     await receive(hello(4, "quatre", 0));
+    expect(screen.queryByRole("navigation", { name: "Demandes en attente" })).toBeNull();
+    await receive(SEVERAL);
     expect(screen.getByRole("heading", { name: "Impôts" })).toBeTruthy();
     const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
     expect(box().value).toBe("");

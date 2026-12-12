@@ -208,6 +208,11 @@ const fr = {
   connecting: "Connexion…",
   onMachine: (name: string) => `Tu es sur ${name}.`,
   backToNode: "Revenir à ce nœud",
+
+  pendingRequests: "Demandes en attente",
+  pendingCount: (count: number) => count === 1 ? "1 demande en attente" : `${count} demandes en attente`,
+  request: "Demande",
+  elsewhere: "Ailleurs :",
 };
 
 const en: typeof fr = {
@@ -418,6 +423,11 @@ const en: typeof fr = {
   connecting: "Connecting…",
   onMachine: (name: string) => `You are on ${name}.`,
   backToNode: "Return to this node",
+
+  pendingRequests: "Pending requests",
+  pendingCount: (count: number) => count === 1 ? "1 pending request" : `${count} pending requests`,
+  request: "Request",
+  elsewhere: "Elsewhere:",
 };
 
 export const messages = { fr, en };

@@ -6,6 +6,7 @@
 import type { Choice } from "./model/choice";
 import { Connection } from "./model/connection";
 import { Threads, type Overview } from "./model/threads";
+import { trayOf } from "./model/tray";
 import { FirstMessage } from "./model/turns";
 import { MAIN_THREAD, type Attachment, type ClientMsg, type ServerMsg, type ThreadId } from "./protocol/generated";
 
@@ -89,6 +90,10 @@ export class Session {
   /** A socket can already be closing while its last list is still on screen. */
   overview(thread: ThreadId): Overview | undefined {
     return this.socket?.readyState === WebSocket.OPEN ? this.threads.overview(thread) : undefined;
+  }
+
+  tray(shown: ThreadId | undefined) {
+    return trayOf(this.threads, shown, () => this.socket?.readyState === WebSocket.OPEN);
   }
 
   /** Do not append a quote to a draft that a pending receipt would clear. */
