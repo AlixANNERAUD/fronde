@@ -1,0 +1,293 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0](https://github.com/AlixANNERAUD/fronde/releases/tag/v0.1.0) - 2026-12-12
+
+### Added
+
+- *(threads)* let the owner stop retries after a rejected review ([#47](https://github.com/AlixANNERAUD/fronde/pull/47))
+- preview versioned record matches in sandboxed Python ([#43](https://github.com/AlixANNERAUD/fronde/pull/43))
+- save private, versioned dry-run routines ([#33](https://github.com/AlixANNERAUD/fronde/pull/33))
+- choose the model for the next message in the chat composer ([#41](https://github.com/AlixANNERAUD/fronde/pull/41))
+- review worktree changes in their task thread ([#34](https://github.com/AlixANNERAUD/fronde/pull/34))
+- start side conversations and preserve the first message on reconnect ([#6](https://github.com/AlixANNERAUD/fronde/pull/6))
+- start isolated thread worktrees from local Git projects
+- pause and resume scheduled tasks from settings
+- run a command in a folder the owner approves
+- show what the agent did during a turn
+- snooze, settle, pin and mark threads unread
+- browse each thread's working folder and remove reports
+- *(central)* give each node its own origin
+- let an OpenCode account name its default model
+- run threads on OpenCode, on the account's model providers
+- own only the tabs of Fronde and ask for the user's tab
+- type ephemeral secrets in browser_type
+- send files with a chat message to the agent
+- let the owner choose how long a service credential lasts
+- let the owner choose how long a secret lasts
+- *(desktop)* add the desktop application for Linux
+- *(server)* start and stop a node inside a process
+- *(server)* tell the agent that the owner paused a browser tab
+- pair two nodes without a central, with several routes for each link
+- *(server)* serve the routes of the settings page
+- *(server)* add and remove accounts in the configuration file
+- offer the browser extension when no browser is connected
+- choose the provider and model of a new conversation
+- connect browser devices to the node
+- relay paired nodes through fronde-central
+- show account activity in the subscription meter
+- expose subscription accounts through tools and the command line
+- *(agent)* add the Antigravity provider
+- *(agent)* accept authorization codes from secret cards
+- *(agent)* allow ephemeral TCP bind in the sandbox policy
+- run due schedules in background threads
+- approve schedule changes through the chat
+- review completed work for proposals
+- *(cli)* submit skill and memory proposals
+- review skill and memory proposals
+- support read-only workspaces in the sandbox
+- apply team policy to delegated tasks
+- *(agent)* read Codex subscription usage
+- *(agent)* run threads on Codex accounts
+- *(interface)* list configured services
+- publish and read conversation reports
+- add the simple mode
+- *(server)* serve the React interface by default
+- remove services and their credentials
+- expose service operations and enforce phase write policy
+- configure services and approve write leases
+- serve the service gateway
+- *(agent)* put the fronde client on the agent's PATH
+- *(agent)* write instructions and skills into the thread's home
+- *(agent)* turn on the shell and file tools
+- add the fronde command-line client and Python module
+- *(agent)* run each thread on an account its owner may use
+- give each person a conversation of their own at /
+- *(hub)* let several people use one account and one person several
+- keep usage, the reserve and the daily counts per account
+- *(server)* sign each person in with their own name and password
+- *(agent)* sign each thread's agent in with its owner's account
+- let each thread act for the person it belongs to
+- *(hub)* list the people who sign in to Fronde
+- *(hub)* name provider accounts in the configuration
+- print the subscription's usage in fronde check
+- *(web)* show the subscription's usage and the background pause
+- *(agent)* keep a share of the subscription for the owner
+- set up an integration from a card
+- *(agent)* keep the latest usage reading per provider
+- *(agent)* capture usage readings from the agent's updates and errors
+- *(hub)* read upstream MCP tokens from the secret store
+- *(agent)* bound sub-agents in depth, number and time, and cancel them as a tree
+- *(agent)* wake the parent thread with its sub-agent's result
+- *(web)* list, start, rename and archive conversations
+- *(hub)* let agents start and follow sub-agents with threads_*
+- *(server)* stream any thread over the chat socket
+- *(agent)* run at most a few agents at once and stop idle ones
+- *(agent)* give each thread its own agent, directories and hub identity
+- *(agent)* keep conversations as threads, the chat being the first
+- *(hub)* show upstream MCP servers' forms to the admin as cards
+- *(agent)* show the agent's forms, AskUserQuestion among them, as cards
+- *(protocol)* add text, number and toggle fields to forms
+- *(secrets)* rotate the master key and move it between backends
+- *(agent)* run the agent in a capped systemd scope when available
+- *(agent)* sign the agent in with a token and keep the hub's token off command lines
+- *(agent)* keep the agent away from Unix sockets
+- *(hub)* ask the user for a secret with user_secret
+- *(agent)* confine the agent with Landlock
+- *(agent)* start the agent through fronde __confine with an explicit environment
+- *(secrets)* keep the master key in the keychain or a systemd credential
+- *(hub)* ask the user multiple-choice questions with user_ask
+- *(requests)* persist requests to the user with one answer path
+- *(wasm)* resolve stored credentials when preparing a component
+- *(db)* store secrets encrypted with a master key
+- *(hub)* code_run_python for calculations
+- *(wasm)* approve through one lookup and type the refusal
+- *(server)* keep web sessions in the database
+- *(agent)* keep the conversation in the database
+- *(db)* add the SQLite database with SeaORM migrations
+- *(server)* install Fronde as a systemd user service
+- *(wasm)* approve shipped components and namespace component tools
+- *(hub)* load tool components from [[sources]]
+- *(config)* list tool sources in [[sources]]
+- *(hub)* supervise tool sources
+- *(server)* add fronde init and per-user defaults
+- *(agent)* let Jarvis search and read the web
+- *(server)* serve the Dioxus build
+- *(app)* add the web chat
+- *(server)* add sign-in and the chat WebSocket
+
+### Fixed
+
+- redact held secrets from the cards that hub tools open
+- keep the data rule with the refusals and say how to fix a changed folder
+- keep the working-folder refusal with a linked data directory
+- grant nothing without the owner's home and refuse credential folders first
+- apply the folder rules to both homes and keep read-only folders read-only
+- refuse hidden folders of the home and escape control characters in the approval card
+- keep an approved command from tokens, credentials and the hub
+- cap unsent uploads and preserve pasted text
+- redact secrets inside longer Base64 texts and in option ids
+- redact held secrets from cards, replies and their encoded forms
+- read the sealed secrets once to keep them out of the log
+- keep the secrets Fronde holds out of the log of a turn
+- *(central)* refuse a hand-over without its origin and keep the node's policy
+- keep a typed secret where the owner put it
+- *(server)* log the agent sandbox with the port that the node listens on
+- *(server)* enable the serde feature of zeroize
+- end the machine sessions when the settings page changes the password
+- *(server)* check the machine identifier and the scheme of a machine origin again
+- drop Clear-Site-Data from relayed answers
+- bind the stored token of a link to the name of the link
+- check one pairing code at a time and make a wrong one wait
+- use plain http for a link on loopback only
+- open each paired machine on a browser origin of its own
+- *(server)* delete a Codex sign-in only through real directories
+- *(server)* serve only a regular file as the extension package
+- keep tool results small enough to return in a Result
+- warn that a direct write may have applied after a send failure
+- reduce the size of browser file results
+- name browser downloads by MIME type
+- distinguish refused and uncertain browser writes
+- save files returned through the tool dispatcher
+- show the offline card only for paired browsers
+- check browser leases and cookie fallback before sending
+- save browser files on the command line
+- give actionable browser request errors
+- require explicit browser sign-in confirmation
+- report unknown browser write outcomes
+- align browser routing with the service gateway
+- *(central)* refuse the node service worker in every spelling
+- retry a node link after a bad request
+- zero the pairing response buffer on drop
+- close relayed browser sockets after a password reset
+- share process hardening with the central
+- connect directly when pairing a node
+- count account activity while an agent connects
+- *(hub)* refuse a schedule on a provider with no account
+- refuse and skip Antigravity schedules
+- adapt the Antigravity provider to the main branch
+- *(server)* name the descriptor limit and a separate hash reference
+- *(server)* report Antigravity directory removal limits
+- *(server)* handle deep Antigravity directories
+- *(hub)* omit agy from sub-agent unknown provider refusal
+- *(server)* avoid symlink races in Antigravity home setup
+- *(agent)* run schedules of every configured provider
+- adapt scheduling to the current thread and card types
+- tell agents to keep schedule approval cards open
+- give your reply in the thread of a run the kept slot
+- skip an occurrence while the previous run is active
+- pause a schedule while the reserve holds it
+- let scheduled runs wait for card answers
+- preserve proposals until review
+- settle delegated reviews and retries before reporting results
+- *(agent)* run one usage read at a time per account
+- *(agent)* turn off Codex browser, computer and in-app features
+- *(agent)* run the Codex sign-in in a home no agent can write
+- *(server)* name FRONDE_SITE_ROOT in missing interface messages
+- *(server)* check report size before UTF-8 and explain 401
+- *(server)* tell threads how to publish reports
+- *(server)* name the interface build in the not-built message
+- preserve service gateway responses
+- enforce service transport rules before connecting
+- use client logging for service commands
+- capture refused service write bodies
+- *(agent)* refuse Multipath TCP sockets in the agent sandbox
+- *(agent)* follow up on shell tools and home files
+- harden the command-line client
+- *(server)* limit sign-in attempts and refuse the token as password
+- follow up on the single-owner node
+- *(agent)* keep the last agent slot for your own threads
+- *(hub)* refuse connect_ports without the command sandbox
+- *(server)* make command source sandboxing opt-in
+- *(hub)* restore proxy and local HTTP support for upstreams
+- *(server)* isolate upstream MCP command sources
+- keep thread-less sends on the thread a page shows
+- *(server)* close a session's other sockets when it signs out
+- close the gaps left between people's threads
+- keep each person's threads, homes and tokens apart
+- *(db)* leave no file behind when fronde check reads the database
+- *(server)* never let made-up names keep a person out of the chat
+- *(server)* bind sessions to passwords and harden the sign-in throttle
+- keep the later usage reading and drop the ones no account has
+- keep the owner's data and grants the owner's alone
+- keep each person's credentials and sign-in their own
+- keep a stale usage reading from lifting the reserve
+- keep running integrations known and check the file before storing secrets
+- harden the integration setup card
+- *(agent)* close the follow-up gaps in wakes, sub-agent turns and late answers
+- *(agent)* bound wakes, keep woken turns from the owner's grants, and retire whole trees
+- *(hub)* show a turn's user_ask and user_secret cards under its lock
+- *(agent)* bound sub-agents per parent, act only during a turn, and hand results to waiters under one lock
+- *(server)* refuse a Claude token split over lines, keep dev secrets private, and warn once about home grants
+- *(agent)* let archived and exited agents go, tie MCP sessions to their token
+- *(agent)* stop leftover agent scopes once at start, not at each agent's
+- *(server)* skip the install hint after init when the adapter is already on PATH
+- *(agent)* keep permission cards honest about what they grant
+- *(server)* keep WebSocket logs off whatever RUST_LOG says, and stop claiming frames are wiped
+- *(agent)* close the gaps left in the agent's sandbox
+- *(secrets)* make one master key per first secret, and never wait on the keychain
+- *(hub)* cap request cards and keep outside askers apart
+- *(hub)* cancel a question when its call or its turn ends
+- *(db)* keep the master key beside the configuration, out of the data directory
+- *(db)* keep fronde check read-only and refuse malformed approval hashes
+- *(server)* store session ids hashed and restart a panicked purge
+- keep secrets out of long-lived copies, errors and other processes
+- *(server)* escape dollar signs in the service unit's command line
+- keep secrets and personal data private on disk
+- *(web)* let dx serve the sign-in page in development
+- *(server)* expire sessions after 30 days without use
+- *(protocol)* number permissions by the log and name the log
+- *(server)* give the agent the hub at the address Jarvis listens on
+- *(agent)* keep the owner's Claude settings out of Jarvis's session
+- *(app)* survive log resets, expired sessions and early Enter
+- *(server)* throttle sign-in and expire sessions
+
+### Other
+
+- Build native packages and stage release-plz versions ([#8](https://github.com/AlixANNERAUD/fronde/pull/8))
+- give the exec test's agent its held secrets
+- give the log canary's chat message its attachments field
+- *(server)* move the command line into the library
+- give a node of the link tests more time to start
+- give the test agents of the link tests an empty PATH
+- *(server)* give test agents an empty PATH
+- wrap the site fixture comment
+- name the interface build in the site fixtures
+- check the gateway answers with and without a paired browser
+- keep binary_body a String
+- *(server)* expect method not allowed from the publish relay
+- read team route load from the account counts
+- explain when to release the parent turn
+- cover account selection and activity transitions
+- cover schedule approvals and run limits
+- expect the review model in the thread list
+- start the second agent before the first usage read is held
+- expect the shell client sentence in a Codex thread's instructions
+- retry the right password while a slow wrong attempt still waits
+- synchronize child cancellation and allow slow test events
+- verify service guidance in the thread home
+- check the home instructions and the client live
+- describe the kept slot's waits and the sign-in limits
+- sign in with one password or none on loopback
+- serve one person per node
+- keep one person's accounts with a default per provider
+- *(server)* keep the wake turn held until the hub calls are made
+- *(agent)* gather Claude's specifics in a provider profile and choose models over ACP
+- *(secrets)* make FRONDE_KEYCHAIN=off visible, and set it for Cargo without mise
+- *(agent)* ask permissions through requests
+- *(secrets)* keep the serve tests off the keychain and gate the config hooks
+- *(server)* check the assistant's hub token never reaches the log
+- hold resolved secrets in secrecy types
+- *(wasm)* load only components that prepare approved
+- rename the project to Fronde
+- lock the Claude adapter with npm and mise
+- *(server)* reconnect in the middle of an answer
+- *(server)* add a live chat check against the real agent
+- package the web chat and the agent adapter
+- adopt the house workspace layout
