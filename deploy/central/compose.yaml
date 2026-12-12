@@ -1,0 +1,25 @@
+name: fronde-central
+services:
+  central:
+    build:
+      context: ../..
+      target: central
+    ports: ["127.0.0.1:8485:8485"]
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 128
+    ulimits:
+      core: 0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes:
+      - central-data:/data
+      - type: bind
+        source: ${FRONDE_CENTRAL_CONFIG:-/etc/fronde/central.toml}
+        target: /config/central.toml
+        read_only: true
+        bind: {create_host_path: false}
+volumes:
+  central-data:

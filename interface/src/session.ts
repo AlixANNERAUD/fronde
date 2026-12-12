@@ -7,7 +7,7 @@ import type { Choice } from "./model/choice";
 import { Connection } from "./model/connection";
 import { Threads } from "./model/threads";
 import { FirstMessage } from "./model/turns";
-import type { Attachment, ClientMsg, ServerMsg, ThreadId } from "./protocol/generated";
+import { MAIN_THREAD, type Attachment, type ClientMsg, type ServerMsg, type ThreadId } from "./protocol/generated";
 
 /** `connecting`: waiting for the socket to open or the shown chat to catch up. */
 export type Status = "connecting" | "open" | "reconnecting";
@@ -31,6 +31,9 @@ export class Session {
   private connection = new Connection();
   private retry: ReturnType<typeof setTimeout> | undefined;
   private drawing: ReturnType<typeof setTimeout> | undefined;
+  private readonly modelSends = new Map<ThreadId, {
+    id: string; logId: string; generation: number; after: number; recorded: () => void;
+  }>();
   private version = 0;
   private readonly listeners = new Set<() => void>();
 
@@ -66,6 +69,7 @@ export class Session {
       this.drawing = undefined;
       const socket = this.socket;
       this.socket = undefined;
+      this.threads.resetStream();
       socket?.close();
     };
   }
@@ -74,10 +78,17 @@ export class Session {
   readonly send = (message: ClientMsg): boolean => {
     // Browsers drop, without an error, what is sent to a closing socket.
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
-    if ((message.type === "send" || message.type === "cancel") && !this.threads.canSend(message)) return false;
+    if (message.type === "send" || message.type === "send_on_model" || message.type === "cancel") {
+      const thread = message.thread ?? MAIN_THREAD;
+      if (!this.threads.canSend(message) || (message.type !== "cancel" && this.sendingModel(thread))) return false;
+    }
     this.socket.send(JSON.stringify(message));
     return true;
   };
+
+  /** Do not append a quote to a draft that a pending receipt would clear. */
+  readonly acceptsReview = (thread: ThreadId, logId: string): boolean =>
+    this.socket?.readyState === WebSocket.OPEN && this.threads.live(thread, logId) && !this.sendingModel(thread);
 
   /** Shows thread `id`, asking only for what its chat does not have yet. */
   show(id: ThreadId): void {
@@ -97,6 +108,38 @@ export class Session {
     return true;
   };
 
+  sendingModel(thread: ThreadId): boolean {
+    return this.modelSends.has(thread);
+  }
+
+  /** One receipt per thread. Unlike create, this is not an idempotent command. */
+  readonly sendOnModel = (
+    thread: ThreadId,
+    choice: Required<Choice>,
+    text: string,
+    files: Attachment[],
+    recorded: () => void,
+  ): boolean => {
+    const chat = this.threads.chatOf(thread);
+    if (!chat || chat.logId === undefined) return false;
+    const { logId, generation, lastSeq: after } = chat;
+    const id = clientId();
+    const message: ClientMsg = {
+      type: "send_on_model",
+      client_id: id,
+      thread,
+      provider: choice.provider,
+      model: choice.model,
+      text,
+      ...(files.length > 0 && { attachments: files.map((file) => file.id) }),
+    };
+    if (!this.send(message)) return false;
+    this.modelSends.set(thread, { id, logId, generation, after, recorded });
+    if (this.threads.refusal?.thread === thread) this.threads.dismissRefusal();
+    this.draw();
+    return true;
+  };
+
   readonly dismissRefusal = (): void => {
     this.threads.dismissRefusal();
     this.draw();
@@ -107,27 +150,67 @@ export class Session {
     this.draw();
   };
 
+  /** A model attempt is not a first-message create or an uncorrelated hello refusal. */
+  private finishModelSend(message: ServerMsg): boolean {
+    if ((message.type !== "sent_on_model" && message.type !== "thread_refused") || message.thread === undefined) {
+      return false;
+    }
+    const pending = this.modelSends.get(message.thread);
+    if (!pending || pending.id !== message.client_id) return false;
+    if (message.type === "sent_on_model") {
+      // Compare with the log at send time. An entry live-streamed after sending may
+      // already be visible by the time the receipt arrives.
+      if (message.log_id !== pending.logId || !Number.isSafeInteger(message.seq) || message.seq <= pending.after) {
+        this.replaceSocket();
+        return true;
+      }
+      this.threads.expectEntry(message.thread, message.log_id, message.seq);
+    }
+    this.modelSends.delete(message.thread);
+    if (message.type === "sent_on_model") {
+      pending.recorded();
+    } else {
+      this.threads.refusal = { thread: message.thread, clientId: message.client_id, reason: message.reason };
+    }
+    return true;
+  }
+
+  private loseModelSends(thread?: ThreadId): void {
+    if (!this.modelSends.size) return;
+    if (thread === undefined) this.modelSends.clear();
+    else if (!this.modelSends.delete(thread)) return;
+    this.threads.refusal = { thread, local: "sendUnconfirmed" };
+  }
+
   private syncStream(): void {
     const socket = this.socket;
     if (socket?.readyState !== WebSocket.OPEN) return;
     if (this.threads.needsNewSocket) {
-      this.status = "reconnecting";
-      this.connect();
-      socket.close();
+      this.replaceSocket();
       return;
     }
     const request = this.threads.nextHello();
     if (request) this.send(request);
   }
 
+  private replaceSocket(): void {
+    const old = this.socket;
+    this.status = "reconnecting";
+    this.connect();
+    old?.close();
+  }
+
   private connect(): void {
+    // An intentional replacement installs its socket before the old close callback, which
+    // must no longer affect the stream.
+    this.loseModelSends();
+    this.threads.resetStream();
     const socket = new WebSocket(this.options.url);
     this.socket = socket;
     socket.onopen = () => {
       if (this.socket !== socket) return;
       this.connection.onOpen();
       this.status = "open";
-      this.threads.resetStream();
       this.syncStream();
       // A reply lost with the last socket must not make a second thread: same `client_id`.
       const create = this.threads.pendingCreate();
@@ -142,8 +225,17 @@ export class Session {
       } catch {
         return;
       }
-      if (message.type === "hello") this.connection.onHello();
+      if (this.finishModelSend(message)) {
+        this.drawSoon();
+        return;
+      }
       const result = this.threads.apply(message);
+      if (message.type === "hello") {
+        this.connection.onHello();
+        const thread = message.thread ?? MAIN_THREAD;
+        const pending = this.modelSends.get(thread);
+        if (pending && pending.generation !== this.threads.chatOf(thread)?.generation) this.loseModelSends(thread);
+      }
       if (message.type === "hello" || message.type === "thread_refused" || result) this.syncStream();
       if (result?.type === "created") {
         result.acknowledged?.();
@@ -156,6 +248,8 @@ export class Session {
     socket.onclose = (event: CloseEvent) => {
       if (this.socket !== socket) return;
       this.socket = undefined;
+      this.threads.resetStream();
+      this.loseModelSends();
       const action = this.connection.onClose(event.code);
       if (action.type === "sign_in") {
         // The session expired, or the server restarted and forgot it.
@@ -183,7 +277,7 @@ export class Session {
 }
 
 /**
- * A new thread's `client_id`: random, so that no two pages share one. `getRandomValues` also
+ * A new thread or model send's `client_id`: random, so that no two pages share one. `getRandomValues` also
  * works over plain http, where `randomUUID` does not exist.
  */
 function clientId(): string {

@@ -227,7 +227,7 @@ fn program(node_dir: &Path, name: &str, body: &str) {
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
-const CHANGES: [(&str, &str); 12] = [
+const CHANGES: [(&str, &str); 13] = [
     ("POST", "/auth/settings/accounts"),
     ("DELETE", "/auth/settings/accounts/claude"),
     ("POST", "/auth/settings/accounts/claude/sign-in"),
@@ -245,6 +245,7 @@ const CHANGES: [(&str, &str); 12] = [
     ),
     ("POST", "/auth/settings/schedules/1"),
     ("DELETE", "/auth/settings/schedules/1"),
+    ("POST", "/auth/settings/routines/preview"),
     ("POST", "/auth/settings/password"),
 ];
 

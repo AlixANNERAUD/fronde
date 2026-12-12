@@ -494,3 +494,147 @@ async fn sign_out_removal_and_a_new_password_end_the_sessions() {
     assert_eq!(location(&response), "/central/");
     assert!(!central.holds(&id, &session).await);
 }
+
+fn with_oidc(directory: &Path) -> String {
+    format!(
+        r#"[server]
+listen = "127.0.0.1:0"
+secure_cookie = true
+node_domain = "central.example"
+
+[data]
+dir = {:?}
+
+[oidc]
+issuer = "https://id.example/realm"
+client_id = "fronde"
+
+[oidc.subjects]
+"subject-42" = "alice"
+"#,
+        directory.join("data").display().to_string()
+    )
+}
+
+#[tokio::test]
+async fn oidc_is_optional_and_password_recovery_needs_no_provider() {
+    let local = start().await;
+    let sign_in = "/central/sign-in";
+    let oidc = "/central/oidc/start";
+    let callback = "/central/oidc/callback";
+    let page = local.get(DOMAIN, sign_in, None).await.text().await.unwrap();
+    assert!(!page.contains(oidc));
+    assert_eq!(local.post(DOMAIN, oidc, "", None).await.status(), 404);
+    assert_eq!(local.get(DOMAIN, callback, None).await.status(), 404);
+
+    let directory = tempfile::tempdir().unwrap();
+    let config: fronde_central::config::Config =
+        toml::from_str(&with_oidc(directory.path())).unwrap();
+    let db = fronde_central::open(&config.data.dir).await.unwrap();
+    let password = people::add(&db, "alice").await.unwrap();
+    let (address, _) = fronde_central::start(config).await.unwrap();
+    let central = Central {
+        address,
+        db,
+        _directory: directory,
+    };
+    let page = central
+        .get(DOMAIN, sign_in, None)
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains(oidc));
+    assert!(page.contains("autocomplete=\"current-password\""));
+    let session = central.sign_in("alice", &password).await;
+    assert_eq!(
+        central
+            .get(DOMAIN, "/central/", Some(&session))
+            .await
+            .status(),
+        200
+    );
+    let id = central.paired("alice").await;
+    assert_eq!(
+        central.get(&node_host(&id), callback, None).await.status(),
+        404
+    );
+    assert_eq!(
+        central.post(&node_host(&id), oidc, "", None).await.status(),
+        404
+    );
+    assert_eq!(
+        central
+            .post("central.example:8443", oidc, "", None)
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(
+        central
+            .send(Request {
+                host: DOMAIN,
+                method: Method::POST,
+                path: oidc,
+                origin: Some("https://other.example"),
+                cookie: None,
+                headers: &[("x-forwarded-host", "other.example")],
+                body: "",
+            })
+            .await
+            .status(),
+        403
+    );
+}
+
+#[tokio::test]
+async fn oidc_requires_https_isolation_and_explicit_subjects() {
+    let directory = tempfile::tempdir().unwrap();
+    let text = with_oidc(directory.path());
+    for (from, to) in [
+        ("node_domain = \"central.example\"", ""),
+        ("secure_cookie = true", "secure_cookie = false"),
+        ("https://id.example/realm", "http://id.example/realm"),
+        ("https://id.example/realm", "https://central.example"),
+        (
+            "https://id.example/realm",
+            "https://central.example:7443/realm",
+        ),
+        ("https://id.example/realm", "https://central.example./other"),
+        (
+            "https://id.example/realm",
+            "https://7f6c3b1a-52a4-4d0e-9a51-0c2b8f3d6e11.central.example:8443/issuer",
+        ),
+        ("https://id.example/realm", "https://id.example/realm?foo"),
+        (
+            "https://id.example/realm",
+            "https://id.example/realm#fragment",
+        ),
+        ("https://id.example/realm", "https://user@id.example"),
+        ("client_id = \"fronde\"", "client_id = \"\""),
+        ("\"subject-42\" = \"alice\"", ""),
+        ("\"subject-42\"", "\"\""),
+        ("\"alice\"", "\"Invalid name\""),
+    ] {
+        let config = toml::from_str(&text.replace(from, to)).unwrap();
+        assert!(
+            fronde_central::start(config).await.is_err(),
+            "{from} -> {to}"
+        );
+    }
+    for key in ["client_secret", "redirect_uri", "allow_sign_up"] {
+        let invalid = text.replace("[oidc]", &format!("[oidc]\n{key} = \"never\""));
+        assert!(toml::from_str::<fronde_central::config::Config>(&invalid).is_err());
+    }
+}
+
+#[test]
+fn the_configuration_error_never_shows_a_pasted_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("central.toml");
+    let text =
+        with_oidc(dir.path()).replace("[oidc]", "[oidc]\nclient_secret = \"do-not-log-this\"");
+    std::fs::write(&path, text).unwrap();
+    let error = fronde_central::config::load(&path).unwrap_err();
+    assert!(!format!("{error:#}").contains("do-not-log-this"));
+}

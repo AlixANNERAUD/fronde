@@ -7,7 +7,6 @@
 //! [`Delegation::NoSuchThread`], so that an agent learns nothing of the threads it did not
 //! start. The caller is always the thread whose token the hub's gate saw, never an argument.
 
-use crate::attachments::Picked;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -28,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::team::{FollowUp, Route, RouteFilters, TurnWork};
 use super::{StartedBy, ThreadId, ThreadRow, Threads, lock};
-use crate::assistant::{Assistant, Refused};
+use crate::assistant::{Assistant, Refused, Submission};
 use crate::log::{Entry, Event, TurnOutcome};
 
 /// A sub-agent's system prompt: it works alone, from its task, for a parent that reads its last
@@ -1268,10 +1267,10 @@ impl Threads {
             Ok(assistant) => assistant
                 .try_send_with(
                     child.task,
-                    Some(parent_row.title.clone()),
+                    Submission::Internal(Some(parent_row.title.clone())),
                     origin,
                     work,
-                    Picked::default(),
+                    None,
                 )
                 .await
                 .map_err(|refused| match refused {

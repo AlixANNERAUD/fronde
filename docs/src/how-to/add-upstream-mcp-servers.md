@@ -93,8 +93,10 @@ turned into `_`, cut at 64 characters.
 ## How the agent finds them
 
 Upstream tools are **deferred**: they do not appear in the tool list. The hub's instructions list
-their names, and the agent calls `search_tools` with its need, then `use_tool` with the name it
-found. This keeps the agent's context small however many servers you add.
+their names, not their schemas. The agent calls [`search_tools`](../reference/tools.md#tool-search)
+with its need, checks the matching schemas, then calls `use_tool` with the chosen name. If two
+servers expose similar tools, prefix the need with the server name, as in `work: list events`.
+If `work` is unavailable, this search does not suggest tools from a different server.
 
 ## When a server asks you something
 

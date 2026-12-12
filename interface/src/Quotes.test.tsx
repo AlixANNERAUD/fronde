@@ -117,6 +117,23 @@ describe("quoting a reply", () => {
     expect(box().value).toBe("");
   });
 
+  it("removes quoted replies from a reset history, even when the next reply reuses the event number", async () => {
+    await open();
+    await quote("Le garage");
+    await userEvent.type(box(), "Brouillon");
+    await receive(hello(1, "main", 0), hello(1, "main", 0), user(1, "Autre"), assistant(2, "Le salon."), ended(3));
+    expect(chips()).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("L’historique a changé");
+    expect(box().value).toBe("Brouillon");
+    expect(sent().every(({ type }) => type === "hello")).toBe(true);
+    await quote("Le salon");
+    await userEvent.type(box(), "{Enter}");
+    const next = sent().at(-1);
+    if (next?.type !== "send") throw new Error("no send");
+    expect(next.text).toContain("Le salon");
+    expect(next.text).not.toContain("Le garage");
+  });
+
   it("starts a separate conversation with only the reviewed selection, even during a turn", async () => {
     await open();
     await receive(

@@ -17,6 +17,7 @@
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.2",
     "@lezer/highlight": "1.2.5",
+    "@mermaid-js/tiny": "12.4.1",
     "highlight.js": "11.11.1",
     "katex": "0.19.1",
     "lowlight": "3.3.0",

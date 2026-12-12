@@ -1120,6 +1120,19 @@ async fn python_tool_is_served_when_configured() {
     .await;
     assert!(failed, "{text}");
     assert!(text.contains("invalid arguments"), "{text}");
+
+    // A server without chat has no owner turns, even if a client supplies a thread identity.
+    assert!(
+        !instructions.contains("code_run_python_plan"),
+        "{instructions}"
+    );
+    let (failed, text) = use_tool(
+        &client,
+        "code_run_python_plan",
+        serde_json::json!({"thread": 1}),
+    )
+    .await;
+    assert!(failed && text.contains("unknown tool"), "{text}");
 }
 
 #[tokio::test]

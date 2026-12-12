@@ -1451,3 +1451,6 @@ async fn service_setup_refuses_a_held_value() {
     }
     assert!(bench.cards.try_recv().is_err(), "no card");
 }
+
+#[path = "services/plan.rs"]
+mod plan;

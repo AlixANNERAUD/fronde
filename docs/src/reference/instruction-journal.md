@@ -23,7 +23,8 @@ does. Text shown only to people (card labels, page text, French chat notices) is
   `memory_*` (`crates/hub/src/memory/tools.rs`), `threads_*` (`crates/hub/src/threads.rs`),
   `user_ask` and `user_secret` (`crates/hub/src/user.rs`), `schedules_*`
   (`crates/hub/src/schedules/tools.rs`), `integrations_request_setup`
-  (`crates/hub/src/integrations.rs`) and `code_run_python` (`crates/wasm/src/python.rs`).
+  (`crates/hub/src/integrations.rs`), `code_run_python` (`crates/wasm/src/python.rs`) and
+  `code_run_python_plan` (`crates/hub/src/services/plan.rs`).
 - Texts returned to the agent that steer it: the unknown tool answer (`unknown_tool` in
   `crates/hub/src/tools.rs`), the `exec_in_folder` refusals and hints (`crates/hub/src/exec.rs`,
   and the folder refusals `Refused::folder` in `crates/agent/src/confine.rs`), the `threads_*`
@@ -75,6 +76,26 @@ the history gives no reason, the entry says so.
   there. Observed: not recorded. Scope: general (only Claude Code has read it). Evaluation:
   `guide.rs` rule test; none for the description.
 
+- 2026-12-12, this commit. Surface: `services/plan.rs` `DESCRIPTION`, schema and refusals.
+  Change: preview existing record pairs in Python without remote calls, approval or writes.
+  Rationale: a successful simulation is not consent. Expected: a thread agent submits only
+  non-secret facts, checks ambiguous matches and never reports a preview as applied.
+  Observed: to observe. Scope: general. Evaluation: `python_tool_is_served_when_configured`
+  and `preview_joins_scoped_status_and_snapshots_without_spending_an_existing_lease`.
+
+- 2026-12-12, this commit. Surface: `services/plan.rs` `DESCRIPTION` and turn refusal.
+  Change: tell the agent to preview only on explicit request. Check that the same direct chat
+  turn is live before and after the preview, including when the owner chooses a model.
+  Keep UTC in the sandbox. Rationale: a scheduled or delegated task is not a chat message, no
+  result or error should cross turns and the snapshots already specify their time data.
+  Expected: wait for a new preview request rather than retrying in a background turn.
+  Observed: to observe. Scope: general. Evaluation: `preview_refuses_the_schedulers_task`,
+  `preview_follows_the_chat_message_sent_on_a_chosen_model`,
+  `preview_does_not_follow_delegation_from_a_chat_message`,
+  `preview_discards_errors_after_its_owner_turn_ends`,
+  `preview_discards_result_after_its_owner_turn_ends` and
+  `preview_joins_scoped_status_and_snapshots_without_spending_an_existing_lease`.
+
 ## Agent does not find a tool, or calls one it may not use
 
 - 2026-11-16, `cedf361`. Surface: `tools.rs` `unknown_tool`. Change: the unknown tool answer
@@ -121,6 +142,14 @@ the history gives no reason, the entry says so.
   with the memory, and every tool. Rationale: one Fronde serves one person, so no agent acts for
   anyone else. Expected: none beyond the removal. Observed: to observe. Scope: general (only
   Claude Code has read it). Evaluation: `instructions_list_deferred_and_core`.
+- 2026-12-12, commit `feat: rank deferred tools by source, action and topic`. Surface:
+  `tools.rs` `meta_tools` and `SearchTools::search`. Change: the search description names exact
+  names, sources and short needs and asks the agent to check the description and schema before
+  calling a tool. A miss suggests a short action and object, an exact name or a source.
+  Rationale: a verb alone can rank unrelated tools, including mutations, above a lookup.
+  Expected: the agent narrows the search rather than guessing a call. Observed: to observe.
+  Scope: general. Evaluation: `bilingual_tool_discovery` and
+  `no_match_explains_how_to_refine_without_dumping_tools` use a local mock catalog, not a model.
 
 ## Agent asks for secrets in plain chat
 
@@ -812,6 +841,16 @@ the history gives no reason, the entry says so.
   run. Observed: to observe. Scope: general. Evaluation: `a_paused_schedule_lists_no_next_run`
   checks the list.
 
+- 2026-12-11, private comparison routines. Surface: `guide.rs` `tool_rules` and
+  `routines.rs` `routine_propose`. Change: propose a matching rule and labels only
+  after a useful comparison. Explain that approval saves a version, not a shared
+  skill, write permission or schedule. Refuse sub-agents and background reviews
+  before checking for duplicates. Reject stale approvals and held secrets.
+  Rationale: preserve the procedure, not personal data or privileges.
+  Expected: the agent offers a local preview with fresh inputs. Observed: to observe.
+  Scope: general. Evaluation: `only_the_owner_can_preview_a_saved_revision_with_fresh_inputs`
+  and `saving_is_bound_to_the_owner_and_revision_shown_on_the_card`.
+
 ## The owner sends files with a message
 
 - 2026-12-10, commit `feat: send files with a chat message to the agent`. Surface:
@@ -992,7 +1031,7 @@ the history gives no reason, the entry says so.
 | Persona | `crates/server/src/lib.rs` `system_prompt` | 2026-12-08 |
 | Sub-agent persona | `crates/agent/src/threads/children.rs` `SYSTEM_PROMPT` | 2026-11-17 |
 | MCP instructions | `crates/hub/src/guide.rs` `instructions`, `tool_rules`; sent by `crates/hub/src/mcp.rs` | 2026-12-08 |
-| `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools` | 2026-12-08 |
+| `search_tools`, `use_tool` | `crates/hub/src/tools.rs` `meta_tools`, `SearchTools::search` | 2026-12-12 |
 | Service tools | `crates/hub/src/services/tools.rs`, listing in `crates/hub/src/services.rs` | 2026-12-10 |
 | Browser tools | `crates/server/src/browser/tools.rs`, `setup.rs` | 2026-12-10 |
 | Gateway refusals and hints | `crates/server/src/gateway.rs` | 2026-12-10 |
@@ -1002,6 +1041,7 @@ the history gives no reason, the entry says so.
 | `threads_*` descriptions, refusals and hints | `crates/hub/src/threads.rs`, `crates/agent/src/threads/children.rs` | 2026-12-11 |
 | `user_ask` | `crates/hub/src/user.rs` `DESCRIPTION` | 2026-11-17 |
 | `user_secret` | `crates/hub/src/user.rs` `SECRET_DESCRIPTION` | 2026-12-10 |
+| `routine_propose` | `crates/hub/src/routines.rs`, `guide.rs` | 2026-12-11 |
 | `schedules_*` | `crates/hub/src/schedules/tools.rs`, `ScheduleCommand` in `crates/server/src/client.rs` | 2026-12-11 |
 | `integrations_request_setup` | `crates/hub/src/integrations.rs` `DESCRIPTION` | 2026-11-17 |
 | `code_run_python` | `crates/wasm/src/python.rs` `DESCRIPTION` | 2026-11-17 |

@@ -197,6 +197,22 @@ fn files_error(refused: Refused) -> anyhow::Error {
 /// Why a thread message failed, when it is not the page's fault.
 const UNAVAILABLE: &str = "Impossible pour le moment ; réessaie plus tard.";
 
+fn valid_client_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_CLIENT_ID
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn upload_error(error: anyhow::Error) -> anyhow::Error {
+    if error.is::<Unavailable>() {
+        Invalid(FILE_GONE).into()
+    } else {
+        error
+    }
+}
+
 impl Talk<'_> {
     /// Does what the page asked; an error when the socket failed.
     async fn handle(&mut self, socket: &mut WebSocket, message: ClientMsg) -> Result<(), ()> {
@@ -224,6 +240,48 @@ impl Talk<'_> {
                         }
                     }
                     Err(error) => refuse(socket, thread, None, &error).await,
+                }
+            }
+            ClientMsg::SendOnModel {
+                client_id,
+                thread,
+                provider,
+                model,
+                text,
+                attachments,
+            } => {
+                let accepted = async {
+                    if self.web.simple || self.current.as_ref().map(|a| a.thread()) != Some(thread)
+                    {
+                        bail!(Refusal::FixedModel);
+                    }
+                    if !valid_client_id(&client_id) {
+                        bail!(Invalid("Identifiant de message invalide."));
+                    }
+                    if text.trim().is_empty() && attachments.is_empty() {
+                        bail!(Invalid("Le message est vide."));
+                    }
+                    self.web
+                        .threads
+                        .send_on_model(thread, &provider, model, text, self.picked(attachments))
+                        .await
+                        .map_err(upload_error)
+                }
+                .await;
+                match accepted {
+                    Ok((seq, log_id)) => {
+                        send(
+                            socket,
+                            &ServerMsg::SentOnModel {
+                                client_id,
+                                thread,
+                                log_id,
+                                seq,
+                            },
+                        )
+                        .await
+                    }
+                    Err(error) => refuse(socket, Some(thread), Some(client_id), &error).await,
                 }
             }
             ClientMsg::Cancel { thread } => {
@@ -392,12 +450,7 @@ impl Talk<'_> {
         (provider, model): (Option<&str>, Option<&str>),
     ) -> Result<(), ()> {
         let created = async {
-            if client_id.is_empty()
-                || client_id.chars().count() > MAX_CLIENT_ID
-                || !client_id
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-            {
+            if !valid_client_id(&client_id) {
                 bail!(Invalid("Identifiant de conversation invalide."));
             }
             if text.trim().is_empty() && files.ids.is_empty() {
@@ -408,10 +461,7 @@ impl Talk<'_> {
                 .threads
                 .create_from_chat(&client_id, &text, provider, model, &files)
                 .await
-                .map_err(|error| match error.downcast_ref::<Unavailable>() {
-                    Some(_) => Invalid(FILE_GONE).into(),
-                    None => error,
-                })?;
+                .map_err(upload_error)?;
             Ok(row.id)
         };
         match created.await {

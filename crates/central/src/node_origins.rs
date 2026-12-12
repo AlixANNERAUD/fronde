@@ -32,6 +32,13 @@ pub(crate) fn is_node_id(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
 }
 
+/// Hosts assigned to nodes are reserved even before pairing. Both names are lowercase.
+pub(crate) fn node_id<'a>(domain: &str, host: &'a str) -> Option<&'a str> {
+    host.strip_suffix(domain)?
+        .strip_suffix('.')
+        .filter(|id| is_node_id(id))
+}
+
 /// The host and port of the request.
 fn authority(headers: &HeaderMap, uri: &Uri) -> Option<Authority> {
     // Two `Host` headers could be read one way here and another way by the node.
@@ -54,12 +61,9 @@ fn site(domain: &str, headers: &HeaderMap, uri: &Uri) -> Site {
     if host == domain {
         return Site::Central;
     }
-    match host
-        .strip_suffix(domain)
-        .and_then(|label| label.strip_suffix('.'))
-    {
-        Some(label) if is_node_id(label) => Site::Node(label.to_owned()),
-        _ => Site::Unknown,
+    match node_id(domain, &host) {
+        Some(label) => Site::Node(label.to_owned()),
+        None => Site::Unknown,
     }
 }
 

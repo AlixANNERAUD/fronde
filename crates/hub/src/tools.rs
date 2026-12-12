@@ -30,6 +30,14 @@ pub struct ToolDef {
     pub source: String,
 }
 
+/// The same thread-only rule applies to the MCP instructions and deferred search.
+/// Each handler must still enforce it when called by name.
+pub(crate) fn thread_only(name: &str) -> bool {
+    name.starts_with("integrations_")
+        || name.starts_with("threads_")
+        || matches!(name, crate::exec::TOOL | crate::services::PLAN_TOOL)
+}
+
 #[derive(Debug, Clone)]
 pub struct ToolOutput {
     pub value: Value,
@@ -319,11 +327,25 @@ impl Registry {
         // Read before listing the tools: a change in between makes the next search rebuild
         // again, never keeps an index older than its generation.
         let generation = self.generation.load(Ordering::Acquire);
-        self.index
+        let names = self
+            .index
             .search(generation, || self.deferred(), query, limit)
-            .await
+            .await;
+        self.resolve_search(generation, &names)
+    }
+
+    fn resolve_search(&self, generation: u64, names: &[String]) -> Vec<ToolDef> {
+        // A source can disappear or the same name can be registered again during the await.
+        // Check and resolve under one read lock so these schemas belong to the indexed names.
+        let tools = self.tools.read().expect("registry lock");
+        if self.generation.load(Ordering::Acquire) != generation {
+            return Vec::new();
+        }
+        names
             .iter()
-            .filter_map(|n| self.get(n))
+            .filter_map(|name| tools.get(name))
+            .filter(|(def, _)| def.deferred)
+            .map(|(def, _)| def.clone())
             .collect()
     }
 
@@ -465,17 +487,25 @@ struct SearchTools {
 }
 
 impl SearchTools {
-    /// The tools matching `a.need`; with `integrations` (a thread's agent calls), the shipped
-    /// components not set up yet it may be about too.
-    async fn search(&self, a: SearchArgs, integrations: bool) -> ToolOutput {
+    /// Only a main thread may see setup offers. A sub-agent can still use thread tools.
+    async fn search(&self, a: SearchArgs, caller: Option<&Caller>) -> ToolOutput {
+        let in_thread = matches!(caller, Some(Caller::Thread(_)));
+        let integrations = match (caller, &self.threads) {
+            (Some(Caller::Thread(thread)), Some(threads)) => !threads.is_sub_agent(*thread).await,
+            _ => false,
+        };
         let Some(r) = self.registry.upgrade() else {
             return ToolOutput::error("hub is shutting down");
         };
         let limit = a.limit.unwrap_or(5).clamp(1, 10) as usize;
+        // The match planner is the only deferred tool restricted to threads. An outside
+        // client should still find the calculator when its search limit is one.
         let mut found: Vec<Value> = r
-            .search(&a.need, limit)
+            .search(&a.need, limit + usize::from(!in_thread))
             .await
             .into_iter()
+            .filter(|d| in_thread || !thread_only(&d.name))
+            .take(limit)
             .map(|d| json!({"name": d.name, "description": d.description, "input_schema": d.input_schema}))
             .collect();
         let tools = found.len();
@@ -509,7 +539,7 @@ impl SearchTools {
         }
         match (tools, listed.len()) {
             (0, 0) => ToolOutput::ok(found)
-                .with_next("No tool matches. Rephrase the need, or answer without a tool."),
+                .with_next("No tool matches. Rephrase as a short action and object (e.g. 'list events'), try an exact tool name or source, or answer without a tool."),
             (0, _) => ToolOutput::ok(found).with_next(
                 "No tool matches yet. An integration listed may bring some: call integrations_request_setup with its name, and the owner sets it up.",
             ),
@@ -525,7 +555,7 @@ impl SearchTools {
 impl ToolHandler for SearchTools {
     async fn call(&self, args: Value) -> ToolOutput {
         match parse::<SearchArgs>(args) {
-            Ok(a) => self.search(a, false).await,
+            Ok(a) => self.search(a, None).await,
             Err(error) => error,
         }
     }
@@ -534,13 +564,7 @@ impl ToolHandler for SearchTools {
     /// client or a sub-agent is not told of them.
     async fn call_as(&self, context: &CallContext, args: Value) -> ToolOutput {
         match parse::<SearchArgs>(args) {
-            Ok(a) => {
-                let told = match (&context.caller, &self.threads) {
-                    (Caller::Thread(thread), Some(threads)) => !threads.is_sub_agent(*thread).await,
-                    _ => false,
-                };
-                self.search(a, told).await
-            }
+            Ok(a) => self.search(a, Some(&context.caller)).await,
             Err(error) => error,
         }
     }
@@ -559,7 +583,7 @@ pub fn meta_tools(
 ) -> Vec<Tool> {
     let def = ToolDef {
         name: "search_tools".to_string(),
-        description: "Find extra tools by need (e.g. 'add to shopping list'). Returns their schemas. Use before use_tool.".to_string(),
+        description: "Find extra tools by exact name, source or need (e.g. 'list events'). Check the returned description and schema before use_tool.".to_string(),
         input_schema: schema_of::<SearchArgs>(),
         deferred: false,
         source: "hub".to_string(),
@@ -678,6 +702,24 @@ mod tests {
         assert_eq!(count, 1);
         assert_eq!(r.deferred_names(), ["up_c"]);
         assert_eq!(r.search("double", 5).await.len(), 1, "the index follows");
+    }
+
+    #[tokio::test]
+    async fn search_never_resolves_a_reassigned_name_from_an_old_generation() {
+        let r = Registry::new();
+        r.replace_source("work", vec![double(true, "shared_lookup")]);
+        let generation = r.generation.load(Ordering::Acquire);
+        let names = r
+            .index
+            .search(generation, || r.deferred(), "work: lookup", 5)
+            .await;
+        assert_eq!(names, ["shared_lookup"]);
+        assert_eq!(r.resolve_search(generation, &names)[0].source, "work");
+        // Force a registry change at exactly the boundary after the SQLite await.
+        r.replace_source("work", vec![]);
+        r.replace_source("other", vec![double(true, "shared_lookup")]);
+        assert!(r.resolve_search(generation, &names).is_empty());
+        assert_eq!(r.search("other: lookup", 5).await[0].source, "other");
     }
 
     #[tokio::test]

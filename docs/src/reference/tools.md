@@ -2,9 +2,9 @@
 
 These are the tools the hub serves at `/mcp`, to its own agents and to any other client. Tool
 names match `^[a-z][a-z0-9_]{0,63}$`. The hub's own tools use the prefixes `accounts_`,
-`browser_`, `code_`, `hub_`, `integrations_`, `memory_`, `schedules_`, `search_`, `services_`,
-`skill_`, `threads_`, `use_` and `user_`. Upstream servers and components cannot use these
-prefixes.
+`browser_`, `code_`, `hub_`, `integrations_`, `memory_`, `routine_`, `schedules_`, `search_`,
+`services_`, `skill_`, `threads_`, `use_` and `user_`. Upstream servers and components cannot use
+these prefixes.
 
 ## Results
 
@@ -30,11 +30,34 @@ the current `USER.md` and `MEMORY.md`. The client does not need to search memory
 | `search_tools` | `need` (text), `limit` (1 to 10, default 5) | Finds deferred tools by need, best first, and returns their names, descriptions and input schemas. With the chat, it also lists to the agent of a thread the owner talks to (never to an outside client or a sub-agent) the shipped components not set up yet that the need may be about (all of them when no tool matches), as `{"integration", "description", "status": "available, not set up: call integrations_request_setup"}`. |
 | `use_tool` | `name`, `arguments` (object) | Calls a tool found with `search_tools`. |
 
-Deferred tools are hidden from the tool list to keep the agent's context small. Today the
-deferred tools are `code_run_python` and those of upstream MCP servers, named
-`<server>_<tool>`. The search is a
-full-text search over names and descriptions, accents ignored.
-A client named `fronde-cli` gets its deferred tools in `tools/list` with the same call permissions.
+Deferred tools are hidden from the tool list to keep the agent's context small. Examples
+include `code_run_python`, [`code_run_python_plan`](#preview-matches), upstream MCP tools named
+`<server>_<tool>` and `routine_propose`
+when [private comparison routines](#private-comparison-routines) are enabled. A client named
+`fronde-cli` gets its deferred tools in `tools/list` with the same call permissions.
+
+For deferred tools, `search_tools` and `fronde search` accept:
+
+- An exact tool name, such as `work_list_events`. This returns only that tool's schema.
+  A name with underscores is not split into a general search if it is missing. For a read
+  such as `work_list_events`, search can correct a typo in the final word only, keeping
+  the same source and verb.
+- A known source name, such as `work`, or a source and a need: `work: list events`.
+  A single valid source name followed by a colon (with or without a space before it)
+  restricts the search to that source, even without an action, as in `work: événements`.
+  An unknown or removed source with this syntax returns no deferred tools. A temporarily
+  disconnected source can still show its tool schemas, but calls fail until it reconnects.
+  Colons inside a sentence, a time or a URL do not set a source.
+- A short action and object, such as `list events` or `afficher les événements`.
+
+Search runs locally. It ignores case and accents and gives names and sources more weight than
+descriptions. It recognizes common English and French words, not arbitrary translations.
+For a recognized action it omits tools with a known conflicting action. It tries all topic words
+first, then partial matches. On a miss with a single topic word it can try one unambiguous typo
+in an identifier, not a guessed write action. If nothing matches, try the exact name or source.
+
+These rules do not change the separate service and integration listings. Search never calls a
+tool or grants permission. Check the returned description and schema before calling `use_tool`.
 
 ## Services
 
@@ -84,6 +107,23 @@ still waiting. Calls from a thread return `pending` with the request identifier 
 card opens. An outside client waits up to ten minutes, then returns `pending` if the card is
 still open. The proposal expires after seven days. Use `memory_propose` for facts derived from
 work or outside sources. Keep secrets out of proposals.
+
+## Private comparison routines
+
+On a password-protected node without `[central]` or `[links.*]`, only the owner’s
+active chat agent may propose a routine, not a sub-agent or a background review.
+Find `routine_propose` with `search_tools` and call it with
+`use_tool`. Give a `title`, two distinct list labels (`left` and `right`) and
+`matching` (`exact` or `ignore_ascii_case`, which folds A to Z only). Each label
+and the title must have 1 to 60 visible characters. Do not send references or secrets.
+
+Approval saves a new version under the title. The tool returns `status: saved`
+and `version`, or `declined`, `expired` or `cancelled` when the owner does not approve.
+The card closes with the call or turn. It normally expires after ten minutes;
+a scheduled thread can extend the wait. If the routine changed while the card
+was open, check the latest version and propose again.
+Only the [settings page](../how-to/use-the-settings-page.md#preview-a-saved-comparison)
+starts a preview. This tool cannot run the routine or grant access.
 
 ## Schedules
 
@@ -409,6 +449,52 @@ Days between two dates:
 ```json
 {"result": {"value": 38}}
 ```
+
+### Preview matches
+
+With `[python]` and chat enabled, ask for a preview in your message. The agent is instructed
+to call the deferred `code_run_python_plan` only on an explicit request. The node checks the
+message's origin, thread and live turn number, not its wording. Choosing a model for that
+message does not change these checks. Scheduled runs, delegated tasks, wakes, proposal reviews
+and late card answers cannot start a preview.
+
+The tool matches two sets of **already-read** records. It makes no remote requests, even for
+GET. The node checks operation names against the local OpenAPI catalogue. The names describe
+the records, not permission to change them. If the turn ends, the node discards both matches
+and errors. A calculation already running in the sandbox may still finish.
+
+Example with synthetic transactions and receipts. The two facts here are cents and a day number.
+Use the operation names returned by tool search for your own indexed services.
+
+```json
+{
+  "target_operation": "services/firefly/books.example/PATCH/transactions/{id}",
+  "reference_operation": "services/paperless/archive.example/GET/documents/{id}",
+  "targets": [{"id": 41, "version": 4, "facts": [1250, 7]}],
+  "references": [{"id": 91, "version": 9, "facts": [1250, 7]}],
+  "code": "[[t['id'], r['id']] for t in data['targets'] for r in data['references'] if t['facts'] == r['facts']]"
+}
+```
+
+The result includes the node, thread, turn and operation names, `dry_run: true`, `approved: false`
+and `matches`. Here the only match is
+`{"target":41,"target_version":4,"reference":91,"reference_version":9}`. Versions are caller-supplied
+snapshot revisions, **not** a check against the live service. There is no apply mode.
+
+- Use a PATCH or PUT on a service with policy `lease` or `allow` for targets, and GET for
+  references. Each operation name is at most 256 bytes. Its path has one `{id}` segment;
+  other segments contain ASCII letters, digits, underscores or hyphens.
+- Send at most 64 rows per set. IDs are unique in their set. IDs and versions are positive
+  integers. Each row has up to 16 integer facts. Use only non-secret numbers between
+  −(2<sup>53</sup> − 1) and 2<sup>53</sup> − 1. The input is at most 64 KiB of compact JSON,
+  including up to 8 KiB of Python.
+- Optionally put a journal entry number in a target's `previous_write`. Fronde checks the thread,
+  service, host, method and exact record path. Only the completed HTTP status is added to that
+  row as `status`. A missing, pending or mismatched entry rejects the whole preview.
+- Python sees IDs and facts, plus the requested statuses. Return a list of pairs of existing
+  IDs, each target at most once. Return `[]` for no matches. An invalid pair rejects the whole
+  result. Prints and exception text are discarded. The preview always uses `TZ = UTC`.
+  Unlike the calculator, it does not receive the user's time zone.
 
 ## A command in another folder
 

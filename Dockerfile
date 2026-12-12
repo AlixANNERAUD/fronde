@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1.7
 
 # The build uses the toolchain pinned in mise.toml (Rust, Node.js), like CI.
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS builder
+FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS base
+
+FROM base AS toolchain
 
 # Updating mise means updating the checksums below (SHASUMS256.txt of its release).
 ARG MISE_VERSION=2026.10.18
@@ -37,7 +39,46 @@ WORKDIR /src
 
 # Tools first, so they are cached until mise.toml changes.
 COPY mise.toml mise.ci.toml ./
-RUN mise trust --all && mise install
+RUN mise trust --all
+
+# The relay needs the pinned Rust compiler, not the node's WASI target or JavaScript tools.
+FROM toolchain AS central-builder
+WORKDIR /central
+RUN rust="$(mise --cd /src config get tools.rust.version)" \
+    && printf '[tools]\nrust = "%s"\n' "$rust" > mise.toml \
+    && mise trust --all && mise install
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+RUN --mount=type=cache,target=/opt/cargo/registry \
+    --mount=type=cache,target=/opt/cargo/git \
+    --mount=type=cache,target=/central/target,id=fronde-central-target-${TARGETARCH} \
+    mise exec -- cargo build --locked --release --package fronde-central \
+    && cp target/release/fronde-central /fronde-central
+
+FROM base AS central
+LABEL org.opencontainers.image.title="fronde-central" \
+      org.opencontainers.image.description="Sign people in and relay their traffic to paired Fronde nodes." \
+      org.opencontainers.image.source="https://github.com/AlixANNERAUD/fronde"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates tini=0.19.0-3+b8 \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /config && install -d -m 0700 -o 65532 -g 65532 /data
+COPY --from=central-builder /fronde-central /app/fronde-central
+
+USER 65532:65532
+VOLUME /data
+EXPOSE 8485
+
+# The listener opens after central.db. A loopback HTTP Host is refused with node_domain.
+HEALTHCHECK --interval=30s --timeout=6s --start-period=20s --retries=3 \
+    CMD ["/bin/bash", "-c", ": </dev/tcp/127.0.0.1/8485"]
+
+ENTRYPOINT ["tini", "--", "/app/fronde-central"]
+CMD ["serve", "--config", "/config/central.toml"]
+
+FROM toolchain AS builder
+RUN mise install
 
 # `mise run build` builds the web interface with npm, whose downloads are cached like Cargo's.
 # It builds the components before the binary, which carries their hashes and approves the files
@@ -74,7 +115,7 @@ RUN npm ci --omit=dev \
     && rm -rf node_modules/opencode-linux-* \
     && node_modules/.bin/opencode --version
 
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM base AS node
 
 LABEL org.opencontainers.image.title="fronde" \
       org.opencontainers.image.description="A personal agent: a web chat with Claude, and memory, calendar and tools over MCP." \

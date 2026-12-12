@@ -170,6 +170,48 @@ pub async fn finish(
     Ok(())
 }
 
+/// Only the status of each completed write in this thread, never its request or response.
+/// An entry number alone cannot identify the record: also match the exact operation and path.
+pub async fn completed_statuses(
+    db: &DatabaseConnection,
+    thread: i64,
+    service: &str,
+    host: &str,
+    method: &str,
+    writes: &[(i64, String)],
+) -> anyhow::Result<std::collections::BTreeMap<i64, i64>> {
+    use sea_orm::Condition;
+    use service_journal::Column;
+    if writes.is_empty() {
+        return Ok(Default::default());
+    }
+    let mut records = Condition::any();
+    for (id, path) in writes {
+        records = records.add(
+            Condition::all()
+                .add(Column::Id.eq(*id))
+                .add(Column::Path.eq(path.as_str())),
+        );
+    }
+    let matches = service_journal::Entity::find()
+        .select_only()
+        .columns([Column::Id, Column::Status])
+        .filter(Column::Thread.eq(thread))
+        .filter(Column::Service.eq(service))
+        .filter(Column::Host.eq(host))
+        .filter(Column::Method.eq(method))
+        .filter(records)
+        .filter(Column::Status.is_not_null())
+        .into_tuple::<(i64, i64)>()
+        .all(db)
+        .await?;
+    anyhow::ensure!(
+        matches.len() == writes.len(),
+        "Check the journal entries against the thread, operation and path."
+    );
+    Ok(matches.into_iter().collect())
+}
+
 pub async fn page(
     db: &DatabaseConnection,
     service: &str,

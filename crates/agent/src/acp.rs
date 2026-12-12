@@ -626,20 +626,30 @@ impl AgentClient {
     /// when it offers no choice.
     pub fn models(&self) -> Vec<Model> {
         model_option(&lock(&self.config))
-            .map(|(_, models)| models)
+            .map(|(_, _, models)| models)
             .unwrap_or_default()
+    }
+
+    /// The model the session reports as current and lists among its choices.
+    pub(crate) fn current_model(&self) -> Option<String> {
+        let (_, model, offered) = model_option(&lock(&self.config))?;
+        offered
+            .iter()
+            .any(|entry| entry.id == model)
+            .then_some(model)
     }
 
     /// Chooses the session's model with `session/set_config_option`. A model the agent does not
     /// offer is refused here, with the ones it does; so is any model when it offers no choice.
     pub async fn set_model(&self, model: &str) -> anyhow::Result<()> {
-        let (option, models) =
+        let (option, _, models) =
             model_option(&lock(&self.config)).context("this agent offers no choice of model")?;
         if !models.iter().any(|known| known.id == model) {
             let ids: Vec<&str> = models.iter().map(|known| known.id.as_str()).collect();
             bail!("unknown model {model:?}; choose one of: {}", ids.join(", "));
         }
-        let request = SetSessionConfigOptionRequest::new(self.session_id.clone(), option, model);
+        let request =
+            SetSessionConfigOptionRequest::new(self.session_id.clone(), option.clone(), model);
         let response = self
             .connection
             .send_request(request)
@@ -647,7 +657,15 @@ impl AgentClient {
             .await
             .map_err(|error| redact_acp_error(error, &self.steps.needles()))
             .with_context(|| format!("the agent refused the model {model:?}"))?;
+        let confirmed = response.config_options.iter().any(|entry| {
+            &*entry.id.0 == option
+                && entry.category == Some(SessionConfigOptionCategory::Model)
+                && matches!(&entry.kind, SessionConfigKind::Select(select) if &*select.current_value.0 == model)
+        });
         *lock(&self.config) = response.config_options;
+        if !confirmed {
+            bail!("the agent did not confirm the requested model");
+        }
         Ok(())
     }
 
@@ -1200,9 +1218,8 @@ pub struct Model {
     pub description: Option<String>,
 }
 
-/// The id of the config option of category `model`, a select, and its values; `None` when the
-/// agent has none.
-fn model_option(options: &[SessionConfigOption]) -> Option<(String, Vec<Model>)> {
+/// The model option's id, its current value, and the values it offers.
+fn model_option(options: &[SessionConfigOption]) -> Option<(String, String, Vec<Model>)> {
     options.iter().find_map(|option| {
         if option.category != Some(SessionConfigOptionCategory::Model) {
             return None;
@@ -1225,7 +1242,11 @@ fn model_option(options: &[SessionConfigOption]) -> Option<(String, Vec<Model>)>
                 description: value.description.clone(),
             })
             .collect();
-        Some((option.id.0.to_string(), models))
+        Some((
+            option.id.0.to_string(),
+            select.current_value.0.to_string(),
+            models,
+        ))
     })
 }
 

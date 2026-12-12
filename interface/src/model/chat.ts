@@ -73,8 +73,9 @@ export class Chat {
   lastSeq = 0;
   /** The log the entries come from, as the server's last hello named it. */
   logId: string | undefined;
+  /** A shortened log can reuse both the server ID and old entry numbers. */
+  generation = 0;
   private timeline = new Turns();
-  private generation = 0;
   private viewer: string | undefined;
 
   /** `thread`: the thread whose log this is, as the hello names it. */

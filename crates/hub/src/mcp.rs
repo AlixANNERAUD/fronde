@@ -116,21 +116,11 @@ impl HubServer {
         instructions(&self.hub.config.data.user, &tools, core.as_ref())
     }
 
-    /// Whether `caller` is offered the tool `name`: the `threads_*` and `integrations_*` tools
-    /// and `exec_in_folder` only to a thread's agent, and those that start or drive sub-agents
-    /// only to a thread that may still delegate. Each tool refuses the others' calls anyway.
+    /// Only a thread that may still delegate sees the tools that start or drive sub-agents.
     fn offers(name: &str, caller: &Caller, delegates: bool) -> bool {
-        // Setting up an integration is for Fronde's own agents only.
-        if name.starts_with("integrations_") || name == crate::exec::TOOL {
-            return matches!(caller, Caller::Thread(_));
-        }
-        if !name.starts_with("threads_") {
-            return true;
-        }
-        match caller {
-            Caller::Thread(_) => delegates || !crate::threads::DELEGATING_TOOLS.contains(&name),
-            Caller::Mcp(_) | Caller::Source(_) | Caller::Unknown(_) => false,
-        }
+        !crate::tools::thread_only(name)
+            || (matches!(caller, Caller::Thread(_))
+                && (delegates || !crate::threads::DELEGATING_TOOLS.contains(&name)))
     }
 }
 
@@ -397,6 +387,63 @@ mod tests {
             assert!(names.contains(&n.to_string()), "{n} missing from {names:?}");
         }
         assert!(!names.contains(&"mcphub_secret_tool".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_scoped_search_over_mcp_does_not_switch_sources_after_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = start_hub(dir.path()).await;
+        for source in ["work", "personal"] {
+            let tools = ["delete_event", "list_events", "sync_events"].map(|tool| {
+                typed_tool(&format!("{source}_{tool}"), "", true, |_: Value| async {
+                    panic!("search must not execute a tool")
+                })
+            });
+            hub.registry.replace_source(source, tools.into());
+        }
+        let client = connect(hub.clone()).await;
+        let search = async |need: &str| {
+            let args = serde_json::json!({"need": need});
+            let request = CallToolRequestParams::new("search_tools")
+                .with_arguments(args.as_object().unwrap().clone());
+            let response = client.call_tool(request).await.unwrap();
+            assert_ne!(response.is_error, Some(true));
+            serde_json::from_str::<Value>(&response.content[0].as_text().unwrap().text).unwrap()
+        };
+        let needs = [
+            ("work: supprimer un événement", "work_delete_event"),
+            ("work: événements", "work_list_events"),
+            ("work: please delete event", "work_delete_event"),
+            ("work: sync events", "work_sync_events"),
+            ("work: delete_event", "work_delete_event"),
+            ("work : delete event", "work_delete_event"),
+            ("work_delete_event", "work_delete_event"),
+            ("WORK_LIST_EVENTS", "work_list_events"),
+        ];
+        for (need, expected) in needs {
+            let found = search(need).await;
+            assert_eq!(found["result"][0]["name"], expected, "{need}");
+            assert!(
+                found["result"][0]["input_schema"].is_object(),
+                "{need}: {found}"
+            );
+            assert!(
+                found["result"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|tool| tool["name"].as_str().unwrap().starts_with("work_")),
+                "{need}: {found}"
+            );
+        }
+        hub.registry.replace_source("work", vec![]);
+        for (need, _) in needs {
+            assert_eq!(
+                search(need).await["result"],
+                serde_json::json!([]),
+                "{need}"
+            );
+        }
     }
 
     #[tokio::test]

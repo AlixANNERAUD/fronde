@@ -49,14 +49,20 @@ pub(crate) fn escape(text: &str) -> String {
     escaped
 }
 
-pub(crate) fn sign_in(error: Option<&str>) -> String {
+pub(crate) fn sign_in(error: Option<&str>, oidc: bool) -> String {
     let error = error.map_or_else(String::new, |error| {
         format!("<p class=\"notice\">{}</p>", escape(error))
     });
+    let other = if oidc {
+        "<form method=\"post\" action=\"/central/oidc/start\">\
+         <button>Se connecter avec mon fournisseur d’identité</button></form><p>ou</p>"
+    } else {
+        ""
+    };
     page(
         "Fronde : connexion",
         &format!(
-            "<h1>Fronde</h1>{error}\
+            "<h1>Fronde</h1>{error}{other}\
              <form method=\"post\" action=\"/central/sign-in\">\
              <p><label>Nom<br><input name=\"name\" autocomplete=\"username\" required \
              autocapitalize=\"none\"></label></p>\

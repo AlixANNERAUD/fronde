@@ -14,6 +14,9 @@ The quote shows above the message box with the start of its text. Its cross remo
 carries at most 8 quotes, and a quote at most 2000 characters: Fronde cuts a longer one and ends
 it with `…`. A selection that goes past one reply cannot be quoted.
 
+If the node replaces or shortens this conversation's history, Fronde removes the old quotes
+and their comments from the draft. It keeps your message and attachments without sending them.
+
 ## Ask about a passage in a separate conversation
 
 In developer mode, select text in one reply and press **Aparté** instead of **Citer**.

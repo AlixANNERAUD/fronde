@@ -8,6 +8,35 @@ port. See [ADR 0023](../explanation/decisions/0023-fronde-central.md) for the de
 The central does not run agents and does not store conversations. It stores the people, their
 nodes and the pairing codes in `central.db`.
 
+## Use Docker Compose
+
+This is an alternative to installing the binary. From the checkout on the Linux host
+(Docker Engine 28 or later, Compose with `up --wait`), copy the configuration **once**:
+
+```sh
+sudo install -D -m 0644 deploy/central/central.example.toml /etc/fronde/central.toml
+docker compose -f deploy/central/compose.yaml up --build --detach --wait
+```
+
+This builds the [central image](../reference/container-image.md#central) only. It publishes
+`127.0.0.1:8485` on the host. Keep `listen = "0.0.0.0:8485"` **inside** the container and
+`secure_cookie = true`. Put [HTTPS in front](#2-serve-it-over-https) before signing in. The
+default shares one origin. For several nodes, [give each its own origin](#give-each-node-its-own-origin)
+first. After changing the host file, run `up --force-recreate --detach --wait` with the same
+Compose file. To use a different file, export its absolute path as `FRONDE_CENTRAL_CONFIG`.
+
+Create a person in a private terminal. Replace `owner` with a name of your choice. The
+command prints their initial password once:
+
+```sh
+docker compose -f deploy/central/compose.yaml exec central \
+  /app/fronde-central person add owner --config /config/central.toml
+```
+
+Back up the `central-data` volume with the central stopped. It holds `central.db`, not a
+node's agent files. Never share a data volume between services or run `down --volumes` to
+upgrade.
+
 ## 1. Configure the central
 
 To build the binary from the repository, run `mise exec -- cargo build --release -p fronde-central`.
@@ -51,7 +80,7 @@ fronde.example.org {
 
 The central requires `secure_cookie = true` if it listens outside loopback.
 
-Then start the central:
+For a native install, start the central:
 
 ```sh
 fronde-central serve --config central.toml
@@ -99,7 +128,8 @@ You need:
    Give Caddy the variable `CLOUDFLARE_API_TOKEN`, a token that can edit the DNS records of that
    zone only.
 
-4. Set the host name of the central in `central.toml`, then restart the central:
+4. Set the host name of the central in `central.toml`, then restart the central. For Docker,
+   keep the container's existing `listen` value instead of the native one shown here:
 
    ```toml
    [server]
@@ -164,6 +194,25 @@ fronde-central person password maman --config central.toml
 
 The person opens `https://fronde.example.org` and gets the chat of their node. The central
 signed them in, so the node does not ask for its own password.
+
+### Link a Compose node
+
+For the [Compose node](run-in-docker.md#docker-compose), use these commands on the **node**
+host instead of steps 3 and 4. Replace the HTTPS address and name. Enter the code at the
+prompt. The one-off container can update the configuration in `/edit`. The running node
+still mounts it read-only.
+
+```sh
+docker compose -f deploy/node/compose.yaml stop node
+docker compose -f deploy/node/compose.yaml run --rm --no-deps \
+  --volume "${FRONDE_NODE_DIR:-/etc/fronde/node}/config:/edit" \
+  --entrypoint /bin/bash node -ec '
+    read -rs -p "One-time code: " code
+    echo
+    exec /app/fronde link https://fronde.example.org --name server \
+      --code "$code" --config /edit/fronde.toml'
+docker compose -f deploy/node/compose.yaml up --detach --wait
+```
 
 ## Choose a node
 
