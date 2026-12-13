@@ -1,0 +1,72 @@
+name: Compose HTTPS pairing
+
+# Independent of the automatic Node and Central container smoke tests. No publication.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/compose-pairing.yml
+      - deploy/test/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pair:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      COMPOSE_FILE: deploy/node/compose.yaml:deploy/central/compose.yaml:deploy/test/compose.yaml
+      COMPOSE_PROJECT_NAME: pair-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pair over HTTPS and reopen the stored link with a read-only configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d "$RUNNER_TEMP/pair.XXXXXXXX")
+          export FRONDE_NODE_DIR="$tmp/node"
+          export FRONDE_CENTRAL_CONFIG="$tmp/central.toml"
+          cleanup() {
+            local status=0
+            docker compose down --volumes || status=$?
+            sudo rm -rf -- "$tmp"
+            return "$status"
+          }
+          trap cleanup EXIT
+          sudo sh deploy/node/init.sh "$FRONDE_NODE_DIR"
+          install -m 0644 deploy/central/central.example.toml "$FRONDE_CENTRAL_CONFIG"
+          docker compose config --format json | jq -e '
+            .networks.default.internal and all(.services[];
+              (.networks | keys) == ["default"] and (.ports | length) == 0 and .read_only)
+          ' >/dev/null
+          docker compose build central
+          docker compose build node
+          docker compose up --no-build --detach --wait --wait-timeout 120
+          original=$(docker compose ps -q node)
+          test -n "$original"
+          docker compose stop node
+
+          bash deploy/test/certificates.sh "$tmp"
+          sudo chown -R 65532:65532 "$tmp/tls"
+          docker compose exec -T central /app/fronde-central person add smoke --config /config/central.toml \
+            | docker compose run --rm --no-deps -T --entrypoint /usr/local/bin/node \
+                --volume "$FRONDE_NODE_DIR/config:/edit" \
+                --volume "$tmp/tls:/tls:ro" \
+                --volume "$PWD/deploy/test/https-pairing.mjs:/pair.mjs:ro" node /pair.mjs
+
+          # Serve opens the sealed link before listening. The loopback proxy is gone:
+          # this is a startup check, not a WSS reconnection with a private test CA.
+          docker compose up --no-build --force-recreate --no-deps --detach --wait --wait-timeout 120 node
+          test "$original" != "$(docker compose ps -q node)"
+          docker compose exec -T node sh -ec '
+            test ! -w /config
+            test ! -w /config/fronde.toml
+            test ! -e /edit
+            test ! -e /tls
+            test -s /keys/master.key
+            grep -Fxq "[links.smoke]" /config/fronde.toml
+            /app/fronde healthcheck --config /config/fronde.toml
+          '
