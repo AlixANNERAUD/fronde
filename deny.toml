@@ -38,8 +38,8 @@ allow = [
   "BSL-1.0",
   "CC0-1.0",
 ]
-# The desktop application only: Tauri parses HTML and CSS and finds the user's directories with
-# these. MPL-2.0 asks to publish changes to its own files, which we do not change.
+# These Tauri dependencies appear in both the desktop and Android dependency graphs.
+# cssparser-macros runs at build time. Keep MPL-2.0 exceptions scoped to the crates below.
 exceptions = [
   { crate = "cssparser", allow = ["MPL-2.0"] },
   { crate = "cssparser-macros", allow = ["MPL-2.0"] },

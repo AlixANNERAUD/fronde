@@ -40,10 +40,21 @@ Linux checkout. Build the debug APK first. Then run:
 ```sh
 cargo tree --locked -p fronde-mobile --features app,tauri/custom-protocol \
   --target aarch64-linux-android --edges normal,build --format '{p} {l}'
+cargo tree --locked -p fronde-mobile --features app,tauri/custom-protocol \
+  --target aarch64-linux-android --edges normal,no-proc-macro --format '{p} {l}'
 python3 crates/mobile/android/build.py unsigned
 cd crates/mobile/gen/android
 ./gradlew :app:dependencies --configuration universalReleaseRuntimeClasspath
 ```
+
+`normal,build` includes build dependencies and procedural macros such as `cssparser-macros`.
+`normal,no-proc-macro` follows only normal dependencies and skips procedural macros. A blank
+`{l}` field can mean the crate declares a `license-file` in `Cargo.toml`. Read the file it
+names. For `fronde-mobile`, this is [the Android license](../../crates/mobile/LICENSE).
+
+Neither tree proves what ships in the APK. Inspect the APK and match its contents to the Rust
+crates, Maven artifacts in the Gradle report and third-party notices. Audit the bundled launcher
+and icon separately from the React interface served by the chosen server.
 
 Record the exact commit, APK path, package, version name/code and SHA-256 printed or read with
 `aapt dump badging`. The Android script checks the APK version against the root workspace version.

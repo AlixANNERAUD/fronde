@@ -48,8 +48,8 @@ phone or computer. Other agents, such as Claude Code, Codex or T3 Code, reach th
 
 Native installs run as your own user, with no root. `fronde init` writes a minimal
 `fronde.toml` and its two secrets (`fronde_token`, `fronde_password`, mode 0600) next to it. The
-data goes to `$XDG_DATA_HOME/fronde` (`~/.local/share/fronde`). For Docker, copy
-[`fronde.example.toml`](fronde.example.toml) (see [Docker](#docker)).
+data goes to `$XDG_DATA_HOME/fronde` (`~/.local/share/fronde`). For [Docker](#docker), use
+the separate Compose files for a node and an optional central.
 
 For downloadable builds, see [native packages and checksums](docs/src/how-to/release.md).
 macOS and Windows are experimental: agents there run without Linux confinement.
@@ -78,30 +78,42 @@ from `interface/dist`, where `mise run build` puts them; run it from the checkou
 
 ### Docker
 
-The image has Fronde, Node.js and the Claude adapter. Copy
-`fronde.example.toml` to `fronde.toml`, create the secrets (`openssl rand -hex 32 > fronde_token`,
-and a password in `fronde_password`, both mode 0600), set
-`listen = "0.0.0.0:8484"` and `dir = "/data"`, and point the secrets to `/run/secrets/…`. Fronde
-runs as uid 65532, which must be able to read the secret files.
+A **headless node** runs agents for one person and keeps conversations and attachments
+in the `node-data` volume. Check the
+[Linux host requirements](docs/src/how-to/run-in-docker.md#docker-compose).
+On **first install**, run these commands from the checkout on the Docker host:
 
 ```sh
-sudo chown 65532 fronde_token fronde_password
-docker build -t fronde .
-docker run -d --name fronde -p 8484:8484 \
-  -v ./fronde.toml:/config/fronde.toml:ro \
-  -v ./fronde_token:/run/secrets/fronde_token:ro \
-  -v ./fronde_password:/run/secrets/fronde_password:ro \
-  -v fronde-data:/data \
-  -e CLAUDE_CODE_OAUTH_TOKEN \
-  fronde
+sudo sh deploy/node/init.sh
+docker compose -f deploy/node/compose.yaml up --build --detach --wait
+curl -fsS http://127.0.0.1:8484/health   # ok
 ```
 
-The image builds the web interface and the server as `mise run build` does. The
-`fronde-data` volume holds the memory, the conversation and the agent's home, where Claude
-keeps its settings. Then [sign Fronde in to Claude](#signing-fronde-in-to-claude). The image
-checks itself with `fronde healthcheck`, which reads the address from `/config/fronde.toml`.
+Compose publishes HTTP on loopback only. Both services use secure cookies, so sign in
+over HTTPS even on a private network:
+
+- **Directly:** put an [HTTPS proxy](docs/src/how-to/reverse-proxy.md) in front of
+  `127.0.0.1:8484`. Open the HTTPS address and enter the
+  [node password](docs/src/how-to/run-in-docker.md#docker-compose).
+- **Through a central:** [start the relay](docs/src/how-to/set-up-a-central.md#use-docker-compose)
+  behind HTTPS on its host (`127.0.0.1:8485`), add a person and
+  [link the node](docs/src/how-to/set-up-a-central.md#link-a-compose-node). The node opens
+  the connection. The central keeps people and pairings in `central-data`, not conversations.
+
+In *My connections*, [sign in to Codex](docs/src/how-to/connect-a-codex-account.md#2-sign-it-in)
+on the preconfigured `chatgpt` account. To change providers, edit
+`/etc/fronde/node/config/fronde.toml` on the host and
+[recreate the node](docs/src/how-to/run-in-docker.md#docker-compose). Keep the configuration
+read-only in the running container.
+
+Already using [`docker run`](docs/src/how-to/run-in-docker.md#without-compose)? Keep its
+`fronde-data` volume. The Compose example does not import it.
 
 ## Configuration
+
+This example is for a node listening on loopback. For Compose, keep the settings from
+the [node](deploy/node/fronde.example.toml) and [central](deploy/central/central.example.toml)
+templates instead.
 
 ```toml
 # Secrets are never written here: use { file = "…" } or { env = "…" }.
@@ -177,21 +189,17 @@ Fronde gives each Claude Code process its own home and a limited environment.
 - **Native**: use a token as described in the [sign-in guide](docs/src/how-to/sign-in-to-claude.md).
   To run your installed Claude Code instead of the one bundled with the adapter, set
   `env = { CLAUDE_CODE_EXECUTABLE = "/home/you/.local/bin/claude" }` under `[agent]`.
-- **Docker, with a token** (recommended): on any machine with a browser, run
-  `claude setup-token`. It signs in to your subscription and prints a long-lived token. Give it to
-  the container as the `CLAUDE_CODE_OAUTH_TOKEN` environment variable, as in the `docker run`
-  above (`-e CLAUDE_CODE_OAUTH_TOKEN` passes the variable from your shell without writing it on
-  the command line), or through your orchestrator's secrets. Never put it in `fronde.toml`.
-- **Docker, with an existing sign-in**: mount a Claude configuration directory at
-  `/data/home/.claude`, owned by uid 65532, for example
-  `-v ./claude:/data/home/.claude` after `cp -r ~/.claude ./claude && sudo chown -R 65532:65532 ./claude`.
-  The copy and the original share one sign-in. If either stops working, use a token.
-  Fronde deletes `settings.json` and `settings.local.json` from the copy at each agent start.
+- **Docker:** with `docker run`, follow the
+  [Claude token guide](docs/src/how-to/sign-in-to-claude.md#docker-with-a-token-recommended).
+  The Compose example configures Codex instead. Never put a token in `fronde.toml`.
 
 When the agent is not signed in, the chat answers « L'agent n'est pas connecté à Claude » and the
 server's log has the details. When the adapter is missing, it asks to install it.
 
 ## Behind a reverse proxy
+
+This example serves a node directly. For a central, use the
+[central proxy settings](docs/src/how-to/set-up-a-central.md#2-serve-it-over-https).
 
 - Forward the `Host` header unchanged. The chat's WebSocket (`/ws`) only opens when the page's
   `Origin` matches the `Host` the server receives.
@@ -211,7 +219,7 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8484;
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         proxy_read_timeout 1h;

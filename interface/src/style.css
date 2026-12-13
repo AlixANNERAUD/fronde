@@ -317,6 +317,10 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   }
   [data-quote-view] li[id^="request-"] { scroll-margin-top: 0; }
+  /* Keep the focus ring and two lines of a choice note inside the 4rem minimum.
+     A stable height keeps the caret in view when the keyboard opens. */
+  [data-quote-view] li[id^="request-"] :is(button, input, textarea) { @apply scroll-my-1; }
+  [data-quote-view] li[id^="request-"] textarea { @apply min-h-14 max-h-14 overflow-y-auto py-0.5; }
   .chat-footer > nav > [role="status"] { @apply sticky top-0 flex min-h-11 items-center self-start; }
   .chat-footer > nav > ul, .pending-elsewhere, .pending-elsewhere > a { grid-column: 2; }
   .pending-elsewhere {

@@ -328,14 +328,17 @@ export function ChatView(props: Props) {
     const top = id === undefined ? 0 : (kept.scrolls.get(id) ?? 0);
     if (view.current && top !== 0) view.current.scrollTop = top;
   }, [id, kept]);
-  // A focused decision can be clipped when the keyboard opens or when it closes.
+  // A focused answer field or decision can be clipped as the keyboard opens or closes.
   useLayoutEffect(() => {
     const viewport = view.current;
     if (!viewport || typeof ResizeObserver === "undefined") return;
     const mobile = matchMedia("(width < 48rem)");
     const observer = new ResizeObserver(() => {
       const focused = document.activeElement;
-      if (mobile.matches && viewport.contains(focused) && focused?.matches('li[id^="request-"][tabindex="-1"] button')) {
+      if (
+        mobile.matches && viewport.contains(focused) &&
+        focused?.matches('li[id^="request-"][tabindex="-1"] :is(button, input, textarea)')
+      ) {
         focused.scrollIntoView({ block: "nearest", inline: "nearest" });
       }
     });

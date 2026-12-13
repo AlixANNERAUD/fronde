@@ -68,7 +68,7 @@ describe("the pending request tray", () => {
     expect(tray().queryByRole("button")).toBeNull();
   });
 
-  it("keeps a focused decision visible on mobile in both resize directions without answering it", async () => {
+  it("keeps the focused request control visible as the mobile keyboard opens and closes", async () => {
     let mobile = false;
     let compact = false;
     let resize = () => {};
@@ -81,20 +81,44 @@ describe("the pending request tray", () => {
       observe() {}
       disconnect = disconnect;
     });
-    await start(hello(1, "home", 1), list(home), card(1, 7));
+    const form = entry(2, {
+      type: "request",
+      id: 8,
+      card: {
+        kind: "form",
+        fields: [
+          { type: "text", key: "place", title: "Lieu", required: true },
+          {
+            type: "choice", key: "time", question: "Quand ?", options: [{ label: "Midi" }],
+            multi: false, other: false, required: true,
+          },
+        ],
+      },
+    });
+    await start(hello(1, "home", 2), list(home), card(1, 7), form);
     const choice = within(document.getElementById("request-7")!).getByRole("button");
-    choice.scrollIntoView = vi.fn();
-    choice.focus();
-    resize();
-    expect(choice.scrollIntoView).not.toHaveBeenCalled();
-    mobile = true;
-    compact = true;
-    resize();
-    expect(choice.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
-    compact = false;
-    resize();
-    expect(choice.scrollIntoView).toHaveBeenCalledTimes(2);
-    expect(document.activeElement).toBe(choice);
+    const questions = within(document.getElementById("request-8")!);
+    await userEvent.click(questions.getByRole("button", { name: "Ajouter une précision" }));
+    for (const control of [
+      choice,
+      questions.getByRole("radio"),
+      questions.getByRole("textbox", { name: "Lieu" }),
+      questions.getByRole("textbox", { name: "Précision" }),
+    ]) {
+      control.scrollIntoView = vi.fn();
+      control.focus();
+      mobile = false;
+      resize();
+      expect(control.scrollIntoView).not.toHaveBeenCalled();
+      mobile = true;
+      compact = true;
+      resize();
+      expect(control.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+      compact = false;
+      resize();
+      expect(control.scrollIntoView).toHaveBeenCalledTimes(2);
+      expect(document.activeElement).toBe(control);
+    }
     const draft = screen.getByRole("textbox", { name: "Message" });
     draft.scrollIntoView = vi.fn();
     draft.focus();

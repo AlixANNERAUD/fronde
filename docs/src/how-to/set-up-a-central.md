@@ -22,8 +22,13 @@ This builds the [central image](../reference/container-image.md#central) only. I
 `127.0.0.1:8485` on the host. Keep `listen = "0.0.0.0:8485"` **inside** the container and
 `secure_cookie = true`. Put [HTTPS in front](#2-serve-it-over-https) before signing in. The
 default shares one origin. For several nodes, [give each its own origin](#give-each-node-its-own-origin)
-first. After changing the host file, run `up --force-recreate --detach --wait` with the same
-Compose file. To use a different file, export its absolute path as `FRONDE_CENTRAL_CONFIG`.
+first. To use a different file, export its absolute path as `FRONDE_CENTRAL_CONFIG` before
+starting Compose. After editing the host file, recreate the container so it mounts the
+new file:
+
+```sh
+docker compose -f deploy/central/compose.yaml up --force-recreate --detach --wait
+```
 
 Create a person in a private terminal. Replace `owner` with a name of your choice. The
 command prints their initial password once:
@@ -33,9 +38,9 @@ docker compose -f deploy/central/compose.yaml exec central \
   /app/fronde-central person add owner --config /config/central.toml
 ```
 
-Back up the `central-data` volume with the central stopped. It holds `central.db`, not a
-node's agent files. Never share a data volume between services or run `down --volumes` to
-upgrade.
+[Back up](../reference/data-directory.md#back-up-and-restore-fronde) `central.toml` and the
+`central-data` volume with the central stopped. The volume holds `central.db`, not a node's
+files. Never share a data volume between services or run `down --volumes` to upgrade.
 
 ## 1. Configure the central
 
@@ -78,7 +83,9 @@ fronde.example.org {
 }
 ```
 
-The central requires `secure_cookie = true` if it listens outside loopback.
+The central requires `secure_cookie = true` if it listens outside loopback. Use a certificate
+for the central's hostname from a publicly trusted authority. The node's persistent connection
+uses built-in public trust roots, even if a private certificate worked for pairing.
 
 For a native install, start the central:
 
@@ -198,9 +205,9 @@ signed them in, so the node does not ask for its own password.
 ### Link a Compose node
 
 For the [Compose node](run-in-docker.md#docker-compose), use these commands on the **node**
-host instead of steps 3 and 4. Replace the HTTPS address and name. Enter the code at the
-prompt. The one-off container can update the configuration in `/edit`. The running node
-still mounts it read-only.
+host instead of steps 3 and 4. Replace the HTTPS address and name. In *Mes machines*, select
+*Ajouter une machine* and enter the one-time code at the terminal prompt. The one-off
+container can update the configuration in `/edit`. The running node still mounts it read-only.
 
 ```sh
 docker compose -f deploy/node/compose.yaml stop node
@@ -213,6 +220,12 @@ docker compose -f deploy/node/compose.yaml run --rm --no-deps \
       --code "$code" --config /edit/fronde.toml'
 docker compose -f deploy/node/compose.yaml up --detach --wait
 ```
+
+To check the link, refresh *Mes machines* at `https://fronde.example.org/central/`.
+Look for *en ligne* next to the node, then select *Ouvrir* and check that its chat loads.
+Pairing and container health alone do not confirm a live connection. If the node stays
+offline, check the [HTTPS setup](#2-serve-it-over-https) and the node's logs with
+`docker compose -f deploy/node/compose.yaml logs --tail 50 node`.
 
 ## Choose a node
 

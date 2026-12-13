@@ -56,6 +56,9 @@ Use a browser for this check: the interface's unit tests do not lay out the page
    button must stay visible. Repeat on a paired machine with a long name, several requests,
    the usage meter and 20-pixel insets. Open the thread menu and check that its last
    action can scroll into view above the bottom inset.
+5. Repeat the height changes with a request's text field focused, then with the caret at
+   the end of a six-line note on a choice. The focused field and caret must remain visible.
+   Check that the note scrolls, the draft stays and the request is still open.
 
 ## Work on the desktop application
 
