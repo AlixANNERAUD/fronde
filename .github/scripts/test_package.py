@@ -12,6 +12,9 @@ import zipfile
 SCRIPT = Path(__file__).with_name("package.py").resolve()
 LINUX = "x86_64-unknown-linux-gnu"
 WINDOWS = "x86_64-pc-windows-msvc"
+DEB = "deb/Fronde_1.2.3_amd64.deb"
+APPIMAGE = "appimage/Fronde_1.2.3_amd64.AppImage"
+RPM = "rpm/Fronde-1.2.3-1.x86_64.rpm"
 
 
 class Packages(unittest.TestCase):
@@ -50,7 +53,7 @@ class Packages(unittest.TestCase):
         for program in ["fronde", "fronde-central"]:
             self.write(f"target/release/{program}{ext}").chmod(0o755)
         for bundle in bundles:
-            self.write("target/release/bundle/" + bundle)
+            self.write("target/release/bundle/" + bundle, bundle)
         return subprocess.run(
             [sys.executable, SCRIPT, target], cwd=self.root, capture_output=True, text=True
         )
@@ -65,6 +68,8 @@ class Packages(unittest.TestCase):
         names.update(f"fronde-desktop-{stem}{ext}" for ext in extensions)
         sums = out / f"SHA256SUMS-{target}"
         self.assertEqual({p.name for p in out.iterdir()}, names | {sums.name})
+        for bundle, extension in zip(bundles, extensions, strict=True):
+            self.assertEqual((out / f"fronde-desktop-{stem}{extension}").read_bytes(), bundle.encode())
         self.assertEqual(
             sums.read_text().splitlines(),
             [f"{hashlib.sha256((out / name).read_bytes()).hexdigest()}  {name}" for name in sorted(names)],
@@ -97,11 +102,34 @@ class Packages(unittest.TestCase):
             self.assertEqual(contents, expected)
 
     def test_linux(self):
-        self.check_packages(
-            LINUX,
-            ["deb/Fronde_1.2.3_amd64.deb", "appimage/Fronde_1.2.3_amd64.AppImage"],
-            [".deb", ".AppImage"],
-        )
+        self.write("target/release/bundle/rpm/Fronde-1.2.2-1.x86_64.rpm", "stale")
+        self.check_packages(LINUX, [DEB, APPIMAGE, RPM], [".deb", ".AppImage", ".rpm"])
+
+    def check_rejected_rpm(self):
+        result = self.build(LINUX, [DEB, APPIMAGE])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(Path(RPM)), result.stderr)
+        self.assertFalse((self.root / "target/packages").exists())
+
+    def test_missing_rpm(self):
+        self.check_rejected_rpm()
+
+    def test_empty_rpm(self):
+        self.write("target/release/bundle/" + RPM, "")
+        self.check_rejected_rpm()
+
+    @unittest.skipIf(sys.platform == "win32", "creating symlinks may need privileges")
+    def test_linked_rpm_or_directory(self):
+        for link_directory in [False, True]:
+            with self.subTest(link_directory=link_directory):
+                self.new_fixture()
+                other = self.write("alternate/" + RPM)
+                expected = self.root / "target/release/bundle" / RPM
+                if link_directory:
+                    expected, other = expected.parent, other.parent
+                expected.parent.mkdir(parents=True)
+                expected.symlink_to(other, target_is_directory=link_directory)
+                self.check_rejected_rpm()
 
     def test_windows(self):
         self.check_packages(WINDOWS, ["nsis/Fronde_1.2.3_x64-setup.exe"], ["-setup.exe"])
@@ -131,19 +159,27 @@ class Packages(unittest.TestCase):
             ("x86_64-apple-darwin", "dmg/Fronde_1.2.3_aarch64.dmg"),
             (LINUX, "deb/Fronde_1.2.3_arm64.deb"),
             (LINUX, "appimage/Fronde_1.2.3_aarch64.AppImage"),
+            (LINUX, "rpm/Fronde-1.2.3-1.aarch64.rpm"),
+            (LINUX, "rpm/Fronde-1.2.3-1.amd64.rpm"),
+            (LINUX, "rpm/Fronde-1.2.2-1.x86_64.rpm"),
+            (LINUX, "rpm/Fronde-1.2.3-2.x86_64.rpm"),
+            (LINUX, "rpm/Fronde-1.2.3.x86_64.rpm"),
+            (LINUX, "rpm/fronde-1.2.3-1.x86_64.rpm"),
+            (LINUX, "rpm/Fronde-1.2.3-1.x86_64.RPM"),
             (WINDOWS, "nsis/Fronde_1.2.3_arm64-setup.exe"),
             (WINDOWS, "nsis/fronde_1.2.3_x64-setup.exe"),
         ]:
             with self.subTest(target=target, bundle=bundle):
                 self.new_fixture()
                 bundles = [bundle]
-                if bundle.startswith("deb/"):
-                    bundles.append("appimage/Fronde_1.2.3_amd64.AppImage")
-                if bundle.startswith("appimage/"):
-                    bundles.append("deb/Fronde_1.2.3_amd64.deb")
+                if target == LINUX:
+                    bundles.extend(
+                        b for b in [DEB, APPIMAGE, RPM] if Path(b).parent != Path(bundle).parent
+                    )
                 result = self.build(target, bundles)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("expected", result.stderr)
+                directory = Path("target/release/bundle") / Path(bundle).parent
+                self.assertIn(f"expected regular installer at {directory}", result.stderr)
                 self.assertFalse((self.root / "target/packages").exists())
 
     @unittest.skipIf(sys.platform == "win32", "creating symlinks may need privileges")

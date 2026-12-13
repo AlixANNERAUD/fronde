@@ -1,7 +1,7 @@
 {
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage"],
+    "targets": ["deb", "appimage", "rpm"],
     "category": "Productivity",
     "shortDescription": "Personal agent hub",
     "longDescription": "A Fronde node and its chat in one application.",

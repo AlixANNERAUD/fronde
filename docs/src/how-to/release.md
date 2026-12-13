@@ -17,10 +17,14 @@ targets and the outputs expected when every build passes:
 
 | Runner | Rust target | Node and central (separate archives) | Desktop |
 | --- | --- | --- | --- |
-| Ubuntu 24.04 | `x86_64-unknown-linux-gnu` | `.tar.gz` | `.deb`, `.AppImage` |
+| Ubuntu 24.04 | `x86_64-unknown-linux-gnu` | `.tar.gz` | `.deb`, `.AppImage`, `.rpm` |
 | macOS 15, Apple silicon | `aarch64-apple-darwin` | `.tar.gz` | `.dmg` |
 | macOS 15, Intel | `x86_64-apple-darwin` | `.tar.gz` | `.dmg` |
 | Windows 2025 | `x86_64-pc-windows-msvc` | `.zip` | NSIS `-setup.exe` |
+
+**The desktop RPM is experimental.** Before upload, the Linux job checks the package name,
+version, release, architecture, key file paths and declared GTK and WebKitGTK dependencies.
+It does not install the package or test a Fedora desktop.
 
 **macOS and Windows are experimental.** Agents on those systems have your user's file and
 network access. Only Linux has [agent confinement](../explanation/security.md#where-the-agent-runs).
@@ -60,7 +64,7 @@ To test the archive layout locally without a native build, run
    only when ready to publish. The **Release** workflow checks the bot, source repository,
    branch and merge SHA, then calls **CI** again on that exact commit. It never uses a PR's
    artifacts and does not depend on a tag push triggering a second workflow.
-4. After all four builds pass, a job with no checkout verifies the 13 files against the four
+4. After all four builds pass, a job with no checkout verifies the 14 files against the four
    checksum lists and matches the changelog heading to the version. It creates the tag at the
    tested commit and uploads the files and `SHA256SUMS` to one release.
 

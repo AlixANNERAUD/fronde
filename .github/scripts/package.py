@@ -13,7 +13,11 @@ import zipfile
 # Tauri CLI names the bundles after productName, the version and its own architecture suffix.
 # Its suffixes differ from the Rust target triples we use in the public asset names.
 BUNDLES = {
-    "x86_64-unknown-linux-gnu": [("deb", "amd64", ".deb"), ("appimage", "amd64", ".AppImage")],
+    "x86_64-unknown-linux-gnu": [
+        ("deb", "amd64", ".deb"),
+        ("appimage", "amd64", ".AppImage"),
+        ("rpm", "x86_64", ".rpm"),
+    ],
     "aarch64-apple-darwin": [("dmg", "aarch64", ".dmg")],
     "x86_64-apple-darwin": [("dmg", "x64", ".dmg")],
     "x86_64-pc-windows-msvc": [("nsis", "x64", "-setup.exe")],
@@ -58,10 +62,15 @@ def installers(release, target, number):
     found = {}
     for kind, arch, extension in BUNDLES[target]:
         directory = release / "bundle" / kind
-        source = directory / f"Fronde_{number}_{arch}{extension}"
+        # Tauri uses RPM's name-version-release.arch convention, with release 1 by default.
+        source = directory / (
+            f"Fronde-{number}-1.{arch}{extension}" if kind == "rpm"
+            else f"Fronde_{number}_{arch}{extension}"
+        )
         if (
             not source.is_file()
             or any(path.is_symlink() for path in (source, *source.parents))
+            or source.stat().st_size == 0
             or source.name not in {entry.name for entry in directory.iterdir()}
         ):
             raise SystemExit(f"expected regular installer at {source}")

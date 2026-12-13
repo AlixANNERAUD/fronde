@@ -30,7 +30,7 @@ mise run agent   # the Claude adapter, to chat with a real agent
 | `mise run interface-types` | Writes the web interface's types and test vectors from `crates/protocol` |
 | `mise run build` | Release build: `interface-build`, `components` and `python`, then `target/release/fronde`, which approves the components of `components/dist` it was built with |
 | `mise run docs` | Builds this guide into `docs/book` |
-| `mise run desktop-build` | The [desktop application](install-the-desktop-application.md)'s `.deb` and AppImage into `target/release/bundle`, after `interface-build`, `components` and `python` |
+| `mise run desktop-build` | The [desktop application](install-the-desktop-application.md)'s `.deb`, AppImage and `.rpm` into `target/release/bundle`, after `interface-build`, `components` and `python` |
 | `mise run desktop-lint` | clippy on the desktop application with its window. `lint` checks it without, so this one needs WebKitGTK |
 | `mise run extension-build` | Builds the [browser extension](install-the-browser-extension.md) into `extension/dist` |
 | `mise run extension-test` | Type check and tests of the browser extension. `test` and `check` leave it out, and no continuous integration job runs it: run it by hand after a change in `extension/` |
