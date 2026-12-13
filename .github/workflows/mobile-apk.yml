@@ -1,6 +1,6 @@
 name: Check Android test APK
 
-# Build the prospective merge without signing, uploading or publishing it.
+# Pull requests always check the unsigned APK. Neither variant leaves the runner.
 on:
   pull_request:
     branches: [main]
@@ -15,6 +15,11 @@ on:
       - interface/public/icon.svg
       - interface/scripts/mobile.test.mjs
   workflow_dispatch:
+    inputs:
+      debug:
+        description: Build and verify a debug APK
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,7 +63,14 @@ jobs:
           JAVA_HOME="$JAVA_HOME_21_X64" "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             --channel=0 "${sdk_packages[@]}"
           cargo install tauri-cli --version '=2.13.0' --locked
-      - name: Build and inspect the unsigned arm64 APK
+      - name: Build and inspect one arm64 APK
+        shell: bash
+        env:
+          DEBUG_APK: ${{ inputs.debug }}
         run: |
-          python3 crates/mobile/android/build.py unsigned
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$DEBUG_APK" == true ]]; then
+            python3 crates/mobile/android/build.py debug
+          else
+            python3 crates/mobile/android/build.py unsigned
+          fi
           git diff --exit-code -- Cargo.lock interface/package-lock.json crates/mobile

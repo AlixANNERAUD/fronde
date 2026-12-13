@@ -2,7 +2,7 @@
 // from GitHub. Never follow URLs supplied by a checkout, pull request or check provider.
 import type { ThreadId } from "../protocol/generated";
 
-export type Project = { github: string; branch: string };
+export type Project = { github: string; branch: string; binding?: string };
 export type Pull = {
   number: number;
   title: string;
@@ -85,14 +85,17 @@ export async function taskProject(thread: ThreadId, signal: AbortSignal): Promis
     }
     if (response.status === 401) return { error: "Session expirée. Reconnecte-toi à Fronde." };
     if (!response.ok) return { error: "Impossible de lire le projet de cette conversation." };
-    const { github, branch } = (await readJson(response, PROJECT_BYTES)) as { github?: unknown; branch?: unknown };
+    const { github, branch, project, base, base_commit } = (await readJson(response, PROJECT_BYTES)) as Record<string, unknown>;
     if (github === null) {
       return { error: "Ce projet n’indique aucun dépôt GitHub. Configure-le avec --github owner/repo." };
     }
     if (!githubSlug(github) || !taskBranch(thread, branch)) {
       return { error: "Nom de dépôt ou de branche invalide. Vérifie le projet Git." };
     }
-    return { data: { github, branch } };
+    // The local task identity never goes to GitHub. An incomplete binding cannot restore a reading.
+    const binding = typeof project === "string" && project && typeof base === "string" && base && commitId(base_commit)
+      ? JSON.stringify([project, github, branch, base, base_commit]) : undefined;
+    return { data: { github, branch, binding } };
   } catch (error) {
     if (error instanceof TooLarge) return { error: "Métadonnées du projet trop volumineuses." };
     return { error: "Le projet est indisponible. Vérifie la connexion au nœud." };

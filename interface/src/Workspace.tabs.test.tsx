@@ -2,9 +2,12 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { Workspace } from "./pages/Workspace";
+import { CLOSE_SIGNED_OUT } from "./protocol/generated";
+import { Session } from "./session";
 import "./components/files/CodeViewer";
 import { navigate } from "./router";
-import { assistant, ended } from "./test-messages";
+import { assistant, ended, summary } from "./test-messages";
 import { FakeSocket } from "./test-socket";
 
 const load = vi.fn(async (address: string, _init?: RequestInit) => {
@@ -20,6 +23,16 @@ const load = vi.fn(async (address: string, _init?: RequestInit) => {
   }
   return new Response(null, { status: 404 });
 });
+
+const stops: (() => void)[] = [];
+function connect(...messages: Parameters<FakeSocket["receive"]>[0][]) {
+  const session = new Session({ thread: 1, url: "ws://node.test/ws", onCreated: vi.fn(), onSignedOut: vi.fn() });
+  stops.push(session.start());
+  FakeSocket.last().open();
+  FakeSocket.last().receive({ type: "hello", thread: 1, user: "same", log_id: "main", last_seq: 0 });
+  for (const message of messages) FakeSocket.last().receive(message);
+  return <Workspace place={{ view: "thread", id: 1 }} session={session} />;
+}
 
 async function open(simple = false) {
   history.pushState(null, "", "/");
@@ -45,6 +58,7 @@ describe("temporary file tabs", () => {
     vi.stubGlobal("fetch", load);
   });
   afterEach(() => {
+    while (stops.length) stops.pop()!();
     vi.unstubAllGlobals();
     localStorage.removeItem("fronde.ui.language");
   });
@@ -148,6 +162,159 @@ describe("temporary file tabs", () => {
     await userEvent.click(action("fourth.md"));
     expect(document.activeElement).toBe(tab("fourth.md"));
     expect(reads()).toHaveLength(4);
+  });
+
+  it.each(["pinned", "ordinary", "closed", "diff"])("retires the %s file on an identical-looking new session", async mode => {
+    const page = render(connect());
+    const files = screen.getByRole("button", { name: "Fichiers" });
+    await userEvent.click(files);
+    if (mode === "diff") {
+      const turn = { seq: 1, files: 1, additions: 1, deletions: 1, partial: false };
+      const file = { path: "report.md", change: "modified", patch: "@@ -1 +1 @@\n-A\n+B", additions: 1, deletions: 1 };
+      load.mockResolvedValueOnce(Response.json({ project: true, turns: [turn] }))
+        .mockResolvedValueOnce(Response.json({ ...turn, files: [file] }));
+      await userEvent.click(tab("Modifications"));
+      await screen.findByText("report.md");
+    } else {
+      if (mode === "pinned") await pin("report.md");
+      else await userEvent.click(await screen.findByText("report.md"));
+      await screen.findByRole("heading", { name: "report.md", level: 1 });
+      if (mode === "closed") await userEvent.keyboard("{Escape}");
+    }
+    load.mockClear();
+    load.mockResolvedValueOnce(Response.json({ root: "/new", entries: [], truncated: false }));
+    page.rerender(connect());
+    expect(document.body.innerHTML).not.toContain("report.md");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(load).not.toHaveBeenCalled();
+    await userEvent.click(files);
+    await screen.findByText("Dossier vide.");
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(load.mock.calls[0]?.[0]).toBe("/ws/files/1?path=");
+    expect(document.body.innerHTML).not.toContain("report.md");
+  });
+
+  it("keeps the Files button focusable but inert while sign-in is pending", async () => {
+    render(connect());
+    const files = screen.getByRole("button", { name: "Fichiers" });
+    await userEvent.click(files);
+    await pin("report.md");
+    load.mockClear();
+    act(() => FakeSocket.last().drop(CLOSE_SIGNED_OUT));
+    expect(document.activeElement).toBe(files);
+    expect(files.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(files);
+    await userEvent.keyboard("{Enter} ");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("waits for the new conversation and verifies its Markdown links again (simple: %s)", async simple => {
+    const hello = { type: "hello", thread: 1, log_id: "main", user: "same", simple } as const;
+    history.pushState(null, "", "/");
+    render(<App />);
+    const prior = FakeSocket.last();
+    await act(async () => {
+      prior.open();
+      prior.receive({ ...hello, last_seq: 0 });
+      prior.receive(assistant(1, "[Open report](src/report.md)"));
+      prior.receive(ended(2));
+    });
+    const link = () => screen.queryByRole("button", { name: "Open report" });
+    const files = screen.getByRole("button", { name: "Fichiers" });
+    await waitFor(() => expect(link()).toBeTruthy());
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const redraw = (action: () => void) => act(async () => {
+      action();
+      await new Promise(resolve => setTimeout(resolve, 25));
+    });
+    let finish!: (response: Response) => void;
+    load.mockClear().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    try {
+      await redraw(() => prior.drop(1006));
+      await redraw(() => document.dispatchEvent(new Event("visibilitychange")));
+      const next = FakeSocket.last();
+      expect(next).not.toBe(prior);
+      await redraw(() => next.open());
+      const checkWaiting = () => {
+        expect(link()).toBeNull();
+        fireEvent.click(files);
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(load).not.toHaveBeenCalled();
+      };
+      checkWaiting();
+      await redraw(() => next.receive({ ...hello, last_seq: 2 }));
+      checkWaiting();
+      await redraw(() => next.receive({ type: "threads", threads: [summary(2, "Other")] }));
+      checkWaiting();
+      await redraw(() => next.receive({ type: "threads", threads: [summary(1, "Main")] }));
+      expect(load.mock.calls.map(([url]) => url)).toEqual(["/ws/files/1?path=src"]);
+      expect(files.getAttribute("aria-disabled")).not.toBe("true");
+      expect(link()).toBeNull();
+      await act(async () => finish(Response.json({
+        root: "/new", entries: [{ name: "report.md", kind: "file", size: 12 }], truncated: false,
+      })));
+      expect(reads()).toEqual([]);
+      await userEvent.click(link()!);
+      expect(reads()).toEqual(["/ws/files/1/raw?path=src%2Freport.md"]);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  it.each(["closing", "closed"])("does not continue resolving an old absolute path on a %s socket", async state => {
+    let finish!: (response: Response) => void;
+    load.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(connect(assistant(1, "[Open report](/agent/src/report.md)")));
+    const socket = FakeSocket.last();
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    if (state === "closed") act(() => socket.drop(CLOSE_SIGNED_OUT));
+    else socket.readyState = FakeSocket.CLOSED;
+    await act(async () => finish(Response.json({ root: "/agent", entries: [], truncated: false })));
+    expect(load.mock.calls.map(([url]) => url)).toEqual(["/ws/files/1?path="]);
+  });
+
+  it.each(["Pull requests", "Modifications"])("never falls back from %s to Files when simple mode replaces it", async name => {
+    await open();
+    await userEvent.click(tab(name));
+    load.mockClear();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    try {
+      act(() => FakeSocket.last().drop(1006));
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        FakeSocket.last().open();
+      });
+      await act(async () => {
+        FakeSocket.last().receive({ type: "hello", thread: 1, log_id: "main", last_seq: 0, simple: true });
+        FakeSocket.last().receive({ type: "threads", threads: [summary(1, "Main")] });
+        await new Promise(resolve => setTimeout(resolve, 25));
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(load).not.toHaveBeenCalled();
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  it.each(["prior click", "open file", "before redraw"])("retires file access on even a brief removal: %s", async mode => {
+    await open();
+    const button = screen.getByText("report.md");
+    if (mode !== "prior click") {
+      await userEvent.click(button);
+      await screen.findByRole("heading", { name: "report.md", level: 1 });
+    }
+    load.mockClear();
+    const list = (id: number) => FakeSocket.last().receive({ type: "threads", threads: [summary(id, "Main")] });
+    await act(async () => {
+      list(2);
+      if (mode === "open file") await new Promise(resolve => setTimeout(resolve, 25));
+      list(1);
+      if (mode === "prior click") fireEvent.click(button);
+      await new Promise(resolve => setTimeout(resolve, 25));
+    });
+    expect(load).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("does not start a tab from a socket that is closing before the redraw", async () => {

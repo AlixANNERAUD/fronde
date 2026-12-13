@@ -129,6 +129,15 @@ const fr = {
   },
 
   // Message composer
+  firstTask: {
+    title: "Essaie un premier message",
+    example: "Classe ces tâches par jour, sans utiliser d’outils : réparer le vélo samedi, rendre les livres vendredi.",
+    copy: "Copier l’exemple",
+    copied: "Exemple copié. Colle-le dans ton message.",
+    failed: "Sélectionne le texte pour le copier manuellement.",
+    account: "Besoin de connecter ton compte d’IA ?",
+    connections: "Vérifier mes connexions",
+  },
   firstMessage: "Écris le premier message…",
   messageFronde: "Écris à Fronde…",
   attachFiles: "Joindre des fichiers",
@@ -233,10 +242,21 @@ const fr = {
   // Usage limits
   usageLimits: "Limites d’utilisation",
   usageNode: "Ce nœud",
+  subscriptions: "Abonnements",
+  subscriptionUsage: "Utilisation des abonnements",
+  accountActivity: (running: number, idle: number, queued: number) =>
+    `${running} en cours, ${idle} au repos, ${queued} en attente`,
+  usageReserve: {
+    off: "Réserve désactivée. Les limites quotidiennes s’appliquent.",
+    unknown: "Relevés insuffisants pour évaluer la réserve.",
+    below: (reserve: string) => `Utilisation sous le seuil de réserve (${reserve} réservés).`,
+    near: (reserve: string) => `Seuil de réserve proche (${reserve} réservés).`,
+    paused: (reserve: string, at: string) => `Tâches de fond en pause au moins jusqu’au ${at} (réserve : ${reserve}).`,
+  },
   usageScope: "Derniers relevés par compte, en heure locale.",
   usagePending: "Ce nœud n’a pas encore transmis de relevé.",
   usageEmpty: "Ce relevé ne contient aucun compte.",
-  unknownProvider: "Fournisseur inconnu",
+  usageUnmatched: "Impossible de rattacher ces relevés à un compte de ce nœud.",
   noReadings: "Aucun relevé disponible.",
   missingWindow: (name: string) => `${name} : aucun relevé`,
   unknownUsage: "Utilisation inconnue",
@@ -448,6 +468,15 @@ const en: typeof fr = {
   },
 
   // Message composer
+  firstTask: {
+    title: "Try a first message",
+    example: "Make a checklist by day without using tools: fix the bike Saturday, return the books Friday.",
+    copy: "Copy example",
+    copied: "Example copied. Paste it into your message.",
+    failed: "Select the text to copy it manually.",
+    account: "Need to sign in to your AI account?",
+    connections: "Check my connections",
+  },
   firstMessage: "Write the first message…",
   messageFronde: "Message Fronde…",
   attachFiles: "Attach files",
@@ -552,10 +581,21 @@ const en: typeof fr = {
   // Usage limits
   usageLimits: "Usage limits",
   usageNode: "This node",
+  subscriptions: "Subscriptions",
+  subscriptionUsage: "Subscription usage",
+  accountActivity: (running: number, idle: number, queued: number) =>
+    `${running} running, ${idle} idle, ${queued} queued`,
+  usageReserve: {
+    off: "Reserve off. Daily limits apply.",
+    unknown: "Not enough recent readings to assess the reserve.",
+    below: (reserve: string) => `Below the reserve threshold (${reserve} reserved).`,
+    near: (reserve: string) => `Near the reserve threshold (${reserve} reserved).`,
+    paused: (reserve: string, at: string) => `Background work paused until at least ${at} (${reserve} reserved).`,
+  },
   usageScope: "Latest readings by account, in local time.",
   usagePending: "No usage snapshot from this node yet.",
   usageEmpty: "No accounts in this snapshot.",
-  unknownProvider: "Unknown provider",
+  usageUnmatched: "These readings could not be matched to an account on this node.",
   noReadings: "No readings available.",
   missingWindow: (name: string) => `${name}: no reading`,
   unknownUsage: "Usage unknown",

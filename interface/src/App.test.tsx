@@ -579,7 +579,7 @@ describe("the interface", () => {
     expect(screen.queryByRole("button", { name: /^Abonnements/ })).toBeNull();
   });
 
-  it("shows the subscription meter and its panel", async () => {
+  it("only identifies a subscription after opening its own row", async () => {
     await open();
     const accounts = [
       { account: "claude", provider: "claude", running: 2, idle: 3, queued: 1 },
@@ -588,28 +588,29 @@ describe("the interface", () => {
     await receive(hello(1, "main", 0));
     expect(screen.queryByRole("button", { name: /Abonnement/ })).toBeNull();
     await receive({ type: "usage", reserve: 30, accounts, usage: [] });
-    expect(screen.getByRole("button", { name: "Abonnements : utilisation inconnue" })).toBeTruthy();
+    const pill = screen.getByRole("button", { name: "Abonnements" });
+    const at = new Date().toISOString();
     await receive({
       type: "usage",
       reserve: 30,
       accounts,
-      usage: [
-        {
-          account: "claude",
-          known_since: new Date().toISOString(),
-          windows: [{ kind: "session", used: 0.72, as_of: new Date().toISOString() }],
-        },
-      ],
+      usage: [{
+        account: "claude",
+        known_since: at,
+        windows: [{ kind: "session", used: 0.72, as_of: at, resets_at: new Date(Date.now() + 60_000).toISOString() }],
+      }],
     });
-    const pill = screen.getByRole("button", { name: "Abonnements : 5 h : 72 % utilisé" });
-    expect(pill.textContent).toBe("5 h 72 %");
-    expect(pill.dataset.level).toBe("paused");
+    expect(pill.textContent).toBe("Abonnements");
+    expect(pill.dataset.level).toBeUndefined();
     await userEvent.click(pill);
     const panel = screen.getByRole("group", { name: "Utilisation des abonnements" });
-    expect(panel.textContent).toContain("réserve atteinte");
     expect(panel.textContent).toContain("2 en cours, 3 au repos, 1 en attente");
-    expect(panel.textContent).toContain("spare");
-    expect(panel.textContent).toContain("Utilisation inconnue");
+    expect(panel.textContent).not.toContain("72 %");
+    await userEvent.click(within(panel).getByRole("button", { name: "Claude · claude" }));
+    expect(within(panel).getByRole("meter", { name: /Claude · claude · 5 h/ }).getAttribute("value")).toBe("72");
+    expect(panel.textContent).toContain("Tâches de fond en pause");
+    await userEvent.click(within(panel).getByRole("button", { name: "Claude · spare" }));
+    expect(panel.textContent).toContain("Aucun relevé disponible.");
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("group", { name: "Utilisation des abonnements" })).toBeNull();
   });

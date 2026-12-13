@@ -186,7 +186,8 @@ The preview does not show the sub-agent's answer, load its history or mark it as
 Select **Ouvrir la conversation** to read the full thread or answer a request.
 
 Choose another sub-agent to replace the preview. To close just the preview, press its **×**
-or press Delete on its tab. Changing conversations, losing the connection or archiving the
+or press Delete on its tab. If you opened or selected it from another tab, you return to
+that tab if it is still open. Changing conversations, losing the connection or archiving the
 sub-agent also clears the preview. If a sub-agent disappears while files are pinned, choose
 a tab to continue. Fronde does not start a file request on its own.
 
@@ -243,21 +244,20 @@ refusal carried (see [Usage and quotas](../explanation/subscriptions.md#usage-an
 In either mode, see [Usage limits](use-the-settings-page.md#usage-limits) under *My profile*
 for readings by account and provider.
 
-In developer mode, the chat header shows « Abonnements » until Fronde has a reading. The pill
-shows the window nearest its limit, such as « 5 h 42 % ». It uses a default account's reading
-when available. Its colour says how close the window is to its limit:
-grey well below your reserve's line, amber within 10 points of it, orange at the line (background
-work paused), red when Claude refuses turns until the window resets; the words say the same for a
-screen reader. Tap it to see each window with its use and when it resets in your time
-(« réinitialisée à 16:40 », « réinitialisée lun. 09:00 », or « réinitialisée depuis le relevé »
-with « utilisation inconnue » until the next reading),
-how old the reading is (« relevé il y a 12 min »), and whether background work runs:
-« Tâches de fond permises (réserve 30 %) », « Tâches de fond en pause jusqu'à 16:40 (réserve
-30 %) », or, when no reading decides, that the daily counts limit it. Escape or a tap elsewhere
-closes it. The pill follows each new reading without reloading the page.
+In developer mode, open *Subscriptions* (*Abonnements*) in the chat header. The button
+does not show a percentage: the conversation names a provider, not the account it spends.
+The panel lists the configured accounts on this node and their running agents, idle agents
+and queued turns. Open an account to see its readings and reserve. This does not select an
+account for the conversation. *Usage limits* opens the comparison page. Use the close button,
+press Escape or tap outside to close the panel.
 
-The panel lists the quota readings, running agents, idle agents and queued turns for each
-configured account. Run `fronde accounts` to see the same information in the terminal.
+Each reading shows its own observation and reset times in your time zone. Missing readings
+and windows that have reset do not count as zero. When the reset time is missing, the
+reading is historical. The reserve notice uses dated readings only: amber means within
+10 percentage points of the reserve, orange means background work is paused. The text
+gives the same information. A provider rejection is marked separately.
+
+Run `fronde accounts` to see the account details in the terminal.
 See [Command line](../reference/command-line.md).
 
 ## Change the limits on sub-agents

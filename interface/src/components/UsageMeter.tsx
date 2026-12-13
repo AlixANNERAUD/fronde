@@ -1,119 +1,121 @@
-// The subscription meter in the chat header: a pill with the window nearest its line, coloured
-// by how full it is, which opens a panel with each window.
-
-import { useState, type KeyboardEvent } from "react";
-import { meter, type Level, type Meter, type Usage } from "../model/usage";
+import { useState } from "react";
+import { useLanguage } from "../Language";
+import { groupLimits, type AccountLimits } from "../model/limits";
+import { providerName } from "../model/settings";
+import { reserveState, type Usage } from "../model/usage";
 import { focusSoon } from "../page";
-import { cn } from "./primitives";
+import { ChevronRight, X } from "./icons";
+import { PlaceLink } from "./PlaceLink";
+import { Badge, Button, buttonClass, cn } from "./primitives";
+import { UsageWindows, resetTime, useDisplayClock } from "./UsageWindows";
 
-/** The colours by level, a word beside each so that colour is never the only cue. */
-const LEVEL_CLASSES: Record<Level, string> = {
-  low: "bg-muted text-muted-foreground",
-  near: "bg-amber-100 text-amber-950 dark:bg-amber-900/50 dark:text-amber-50",
-  paused: "bg-orange-200 text-orange-950 dark:bg-orange-900/60 dark:text-orange-50",
-  rejected: "bg-destructive text-white",
-};
-
-const LEVEL_WORDS: Record<Level, string> = {
-  low: "",
-  near: "proche de la réserve",
-  paused: "réserve atteinte",
-  rejected: "limite atteinte",
-};
-
-/** The page's offset from UTC at an instant, daylight saving time included. */
-const offset = (at: number) => -new Date(at).getTimezoneOffset();
-
+// Thread summaries identify the provider, not the subscription. No reading, even the first
+// default's, can stand in for the account of the conversation in the header.
 export function UsageMeter({ usage }: { usage: Usage }) {
+  return usage.accounts.length ? <Subscriptions usage={usage} /> : null;
+}
+
+function Subscriptions({ usage }: { usage: Usage }) {
+  const { t } = useLanguage();
   const [shown, setShown] = useState(false);
-  // Read at each render, including when the panel opens, to account for quota resets.
-  const now = Date.now();
-  const readings = new Map<string, Meter>();
-  for (const reading of usage.readings) {
-    const details = meter(reading, usage.reserve, now, offset);
-    if (details) readings.set(reading.account, details);
-  }
-  const summary = readings.values().next().value;
-  if (!summary && usage.accounts.length === 0) return null;
-  const level = summary?.level ?? "low";
-  const close = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || !shown) return;
-    event.preventDefault();
+  const close = () => {
     setShown(false);
     focusSoon("usage-meter");
   };
   return (
-    <div className="max-w-full shrink-0 md:relative" onKeyDown={close}>
-      <button
+    <div className="max-w-full shrink-0 md:relative" onKeyDown={(event) => {
+      if (event.key !== "Escape" || !shown) return;
+      event.preventDefault();
+      close();
+    }}>
+      <Button
         id="usage-meter"
-        type="button"
-        data-level={level}
-        aria-label={`Abonnements : ${summary?.label ?? "utilisation inconnue"}`}
+        variant="ghost"
+        size="small"
         aria-expanded={shown}
-        aria-controls="usage-panel"
+        aria-controls={shown ? "usage-panel" : undefined}
         onClick={() => setShown(!shown)}
-        className={cn(
-          "inline-flex min-h-11 min-w-11 max-w-full items-center justify-center rounded-full px-3 text-xs font-medium whitespace-nowrap tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-8",
-          LEVEL_CLASSES[level],
-        )}
+        className="min-w-11 max-w-full rounded-full bg-muted text-xs text-muted-foreground"
       >
-        <span className="truncate">{summary?.pill ?? "Abonnements"}</span>
-      </button>
+        <span className="truncate">{t.subscriptions}</span>
+      </Button>
       {shown && (
         <>
-          {/* A tap anywhere else closes the panel. */}
           <div className="fixed inset-0 z-10" aria-hidden="true" onClick={() => setShown(false)} />
-          <div
-            id="usage-panel"
-            role="group"
-            aria-label="Utilisation des abonnements"
-            className="absolute top-full right-2 z-20 mt-1 flex max-h-[70dvh] w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto rounded-md border bg-popover p-3 text-sm text-popover-foreground shadow-md md:right-0"
-          >
-            {usage.accounts.length === 0 && summary && <Details meter={summary} />}
-            {usage.accounts.map((account) => {
-              const details = readings.get(account.account);
-              return (
-                <section key={account.account} className="flex flex-col gap-2 border-b pb-2 last:border-b-0 last:pb-0">
-                  <h3 className="font-medium">{account.account}</h3>
-                  <p className="text-xs">
-                    {account.running} en cours, {account.idle} au repos, {account.queued} en attente
-                  </p>
-                  {details ? (
-                    <Details meter={details} />
-                  ) : (
-                    <p className="text-xs text-muted-foreground">Utilisation inconnue</p>
-                  )}
-                </section>
-              );
-            })}
-          </div>
+          <UsagePanel usage={usage} close={close} />
         </>
       )}
     </div>
   );
 }
 
-function Details({ meter }: { meter: Meter }) {
+function UsagePanel({ usage, close }: { usage: Usage; close: () => void }) {
+  const { t } = useLanguage();
+  const { groups, nextChange } = groupLimits(usage, Date.now());
+  useDisplayClock(nextChange);
   return (
-    <>
-      <ul className="flex flex-col gap-2">
-        {meter.rows.map((row) => (
-          <li key={row.name} className="flex flex-col">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="font-medium">{row.name}</span>
-              <span className={cn("rounded-full px-2 text-xs tabular-nums", LEVEL_CLASSES[row.level])}>
-                {row.used}
-              </span>
-            </div>
-            {(row.status || LEVEL_WORDS[row.level]) && (
-              <span className="text-xs">{row.status ?? LEVEL_WORDS[row.level]}</span>
-            )}
-            {row.reset && <span className="text-xs text-muted-foreground">{row.reset}</span>}
-          </li>
-        ))}
-      </ul>
-      <p className="border-t pt-2 text-xs">{meter.background}</p>
-      <p className="text-xs text-muted-foreground">{meter.age}</p>
-    </>
+    <div
+      id="usage-panel"
+      role="group"
+      aria-label={t.subscriptionUsage}
+      className="absolute top-full right-2 z-20 mt-1 flex max-h-[70dvh] w-80 max-w-[calc(100vw-1rem)] flex-col gap-2 overflow-y-auto scroll-pt-16 rounded-md border bg-popover px-3 pb-3 text-sm wrap-anywhere text-popover-foreground shadow-md md:right-0"
+    >
+      <div className="sticky top-0 z-10 flex shrink-0 flex-wrap items-center justify-between gap-1 bg-popover pt-1">
+        <Badge variant="secondary">{t.usageNode}</Badge>
+        <PlaceLink place={{ view: "usage" }} className={buttonClass({ variant: "ghost", size: "small", className: "px-1" })}>
+          {t.usageLimits} <ChevronRight />
+        </PlaceLink>
+        <Button size="icon" variant="ghost" aria-label={t.closePanel} onClick={close}><X /></Button>
+      </div>
+      {!groups.size && <p role="status">{t.usageUnmatched}</p>}
+      {[...groups].map(([provider, accounts]) => (
+        <div key={provider} className="flex flex-col gap-2">
+          {accounts.map((item) => <AccountRow key={item.account} item={item} reserve={usage.reserve} />)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function AccountRow({ item, reserve }: { item: AccountLimits; reserve: number }) {
+  const { t } = useLanguage();
+  const [expanded, setExpanded] = useState(false);
+  const { account, running, idle, queued, windows } = item;
+  const provider = providerName(item.provider);
+  return (
+    <section className="flex flex-col gap-2 border-t pt-2">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        className="flex min-h-11 items-center justify-between gap-2 rounded-md text-left font-medium hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        onClick={() => setExpanded(!expanded)}
+      >
+        {provider} · {account}
+        <ChevronRight className={cn("size-4 shrink-0", expanded && "rotate-90")} />
+      </button>
+      <p className="text-xs text-muted-foreground">{t.accountActivity(running, idle, queued)}</p>
+      {expanded && (
+        <>
+          {!!windows.length && <ReserveNotice item={item} reserve={reserve} />}
+          <UsageWindows account={account} windows={windows} provider={provider} />
+        </>
+      )}
+    </section>
+  );
+}
+
+function ReserveNotice({ item, reserve }: { item: AccountLimits; reserve: number }) {
+  const { t, language } = useLanguage();
+  const result = reserveState(item.windows, reserve);
+  const label = t.usageReserve;
+  const text = result.state === "paused"
+    ? label.paused(t.percentage(reserve), resetTime(result.until, language))
+    : result.state === "off" || result.state === "unknown" ? label[result.state] : label[result.state](t.percentage(reserve));
+  return (
+    <p className={cn(
+      "rounded-md bg-muted p-2 text-xs",
+      result.state === "near" && "bg-amber-100 text-amber-950 dark:bg-amber-900/50 dark:text-amber-50",
+      result.state === "paused" && "bg-orange-200 text-orange-950 dark:bg-orange-900/60 dark:text-orange-50",
+    )}>{text}</p>
   );
 }

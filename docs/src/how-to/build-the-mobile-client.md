@@ -59,15 +59,26 @@ Gradle uses its local debug key for `fr.anneraud.fronde.mobile.debug`. The scrip
 debuggable flag on both variants and runs [apksigner verify](https://developer.android.com/tools/apksigner)
 on the debug APK before printing the digest. A valid signature does not establish who built the
 app. Only install your own debug build. Never distribute it.
-The **Check Android test APK** workflow runs on relevant pull requests and can also be started
-manually. It compiles and inspects an unsigned APK without uploading it. This is not an
-[installable package](https://developer.android.com/studio/publish/app-signing) or a device test.
 
 To prepare an unsigned release build in a clean checkout, use `unsigned` instead of `debug`.
 No release key is needed. Use the script, not a bare `tauri android build`: the generated project
 alone lacks the Android-specific controls. See the [CLI](https://v2.tauri.app/reference/cli/),
 [sdkmanager](https://developer.android.com/tools/sdkmanager) and
 [Gradle checksum verification](https://docs.gradle.org/current/userguide/gradle_wrapper.html).
+
+## Check an Android build in CI
+
+The **Check Android test APK** workflow builds one arm64 APK per run. Relevant pull requests
+and default manual runs check an [unsigned APK](https://developer.android.com/studio/publish/app-signing),
+which you cannot install.
+
+To check debug signing, open **Actions → Check Android test APK → Run workflow** and select
+**Build and verify a debug APK** (`debug`). Gradle uses the fresh runner's local debug key.
+The script checks the `.debug` package ID and runs `apksigner verify` alongside the shared APK
+checks. No release key is needed.
+
+The workflow does not upload or cache the APK or key, publish a release or test a device.
+For the device checks below, build the debug APK locally.
 
 ## Stage a debug build on Android
 

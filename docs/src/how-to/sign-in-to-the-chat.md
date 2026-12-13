@@ -19,6 +19,13 @@ person who set it up to start it, then reload. The central does not queue messag
 
 ## Try a first task
 
+Once the main conversation is connected and empty, choose *Copy example* (*Copier l’exemple*).
+If copying is unavailable, select the example text and copy it yourself. Paste it into the
+message box, review it and send it. Copying alone does not change your draft or send anything.
+Check the reply: the books belong on Friday and the bike on Saturday.
+
+To try the same task with a file instead:
+
 1. Save a text file called `note.txt` with the line `Return books Friday. Fix bike Saturday.`
 2. Use the paperclip in the chat to [attach the file](send-files.md#add-files).
    Upload starts when you select it. If it fails, remove the file and attach it again.

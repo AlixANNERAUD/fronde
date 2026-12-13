@@ -181,6 +181,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
         fileLimit={threads.fileLimit}
         providers={threads.providers}
         summary={id === undefined ? undefined : threads.summary(id)}
+        listed={id !== undefined && threads.listedStream(id) !== undefined}
         kept={kept}
         sidebar={sidebar}
         refusal={refusal}

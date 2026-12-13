@@ -32,7 +32,7 @@ export class Folder {
   private readonly listings = new Map<string, Promise<Listed>>();
   private readonly listeners = new Set<() => void>();
 
-  constructor(readonly thread: ThreadId) {}
+  constructor(readonly thread: ThreadId, private readonly ready: () => boolean = () => true) {}
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -42,6 +42,9 @@ export class Folder {
   };
 
   list(path: string): Promise<Listed> {
+    // A folder expansion or a second lookup after resolving an absolute root
+    // can run before React withdraws a disconnected viewer.
+    if (!this.ready()) return Promise.resolve({ error: 0 });
     let listed = this.listings.get(path);
     if (!listed) {
       listed = load(listUrl(this.thread, path)).then((result) => {
@@ -54,8 +57,9 @@ export class Folder {
   }
 
   /** The path of the file that `candidate` names, when the folder holds it. */
-  async find(candidate: string, base = ""): Promise<string | undefined> {
+  async find(candidate: string, base = "", current = () => true): Promise<string | undefined> {
     if (candidate.startsWith("/") && this.root === undefined) await this.list("");
+    if (!current()) return undefined;
     const path = workPath(candidate, this.root, base);
     if (path === undefined) return undefined;
     const listed = await this.list(parentOf(path));
