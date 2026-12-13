@@ -220,6 +220,37 @@ describe("the developer's child preview tab", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Fichiers" }));
   });
 
+  it.each(["active preview", "inactive file"])("closes only the %s when Delete is held across a focus change", async target => {
+    await start();
+    await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Ouvrir dans un onglet" }));
+    await screen.findByRole("heading", { name: "Document" });
+    await show();
+    vi.mocked(fetch).mockClear();
+    const active = target === "active preview";
+    const closed = active ? tab() : tab("report.md");
+    const kept = active ? tab("report.md") : tab();
+    if (!active) await userEvent.keyboard("{ArrowLeft}");
+    await userEvent.keyboard("{Shift>}{Delete}{/Shift}");
+    expect(document.activeElement).toBe(closed);
+    fireEvent.keyDown(closed, { key: "Delete" });
+    expect(closed.isConnected).toBe(false);
+    expect(document.activeElement).toBe(kept);
+    fireEvent.keyDown(kept, { key: "Delete", repeat: true });
+    fireEvent.keyUp(kept, { key: "Delete" });
+    expect(document.activeElement).toBe(kept);
+    expect(kept.getAttribute("aria-selected")).toBe("true");
+    expect(fetch).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Delete}");
+    expect(kept.isConnected).toBe(false);
+    if (active) {
+      await userEvent.keyboard("{Delete}");
+      expect(document.activeElement).toBe(tab("Fichiers"));
+    } else {
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Fichiers" }));
+    }
+  });
+
   it("does not restore an inactive file closed from the preview", async () => {
     await start();
     await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));

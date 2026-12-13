@@ -19,7 +19,7 @@ FIXTURE_CONFIG = {
     "bundle": {"android": {"versionCode": 1000, "autoIncrementVersionCode": False}},
 }
 RELEASE = ("package: name='fr.anneraud.fronde.mobile' versionCode='1000' versionName='0.1.0'\n"
-           "targetSdkVersion:'37'\nuses-permission: name='android.permission.INTERNET'\n")
+           "sdkVersion:'26'\ntargetSdkVersion:'37'\nuses-permission: name='android.permission.INTERNET'\n")
 DEBUG = RELEASE.replace("mobile'", "mobile.debug'") + "application-debuggable\n"
 
 
@@ -148,17 +148,15 @@ class Android(unittest.TestCase):
                 build.version_config(manifest)
 
     def test_stale_apk_version_is_rejected(self):
-        permissions = "\nuses-permission: name='android.permission.INTERNET'\n"
         for info in [
             "versionCode='2' versionName='0.1.0'",
             "versionCode='1000' versionName='1.0.0'",
             "versionCode='1000'",
             "versionName='0.1.0'",
         ]:
-            with self.subTest(info=info), self.assertRaises(ValueError):
-                build.check_manifest(
-                    f"package: name='fr.anneraud.fronde.mobile.debug' {info}" + permissions, debug=True, config=FIXTURE_CONFIG
-                )
+            badging = DEBUG.replace("versionCode='1000' versionName='0.1.0'", info)
+            with self.subTest(info=info), self.assertRaisesRegex(ValueError, "package or version"):
+                build.check_manifest(badging, debug=True, config=FIXTURE_CONFIG)
 
     def apk(self, config):
         apk = self.root / "fixture.apk"
@@ -180,7 +178,7 @@ class Android(unittest.TestCase):
 
     def test_merged_permissions_and_package(self):
         info = ("package: name='fr.anneraud.fronde.mobile.debug' versionCode='1000' versionName='0.1.0'\n"
-                "targetSdkVersion:'37'\napplication-debuggable\n")
+                "sdkVersion:'26'\ntargetSdkVersion:'37'\napplication-debuggable\n")
         internet = "uses-permission: name='android.permission.INTERNET'\n"
         receiver = "uses-permission: name='fr.anneraud.fronde.mobile.debug.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'\n"
         build.check_manifest(info + internet + receiver, debug=True, config=FIXTURE_CONFIG)
@@ -197,6 +195,23 @@ class Android(unittest.TestCase):
             build.check_manifest(RELEASE + "application-debuggable\n", debug=False, config=FIXTURE_CONFIG)
         with self.assertRaisesRegex(ValueError, "debuggable"):
             build.check_manifest(DEBUG.replace("application-debuggable", ""), debug=True, config=FIXTURE_CONFIG)
+
+    def test_inspection_requires_one_matching_minimum_sdk_in_both_variants(self):
+        apk = self.apk(FIXTURE_CONFIG)
+        aapt = self.root / "sdk tools/aapt"
+        for debug, manifest in [(True, DEBUG), (False, RELEASE)]:
+            for minimum in [
+                "", "sdkVersion:'25'\n", "sdkVersion:'27'\n", "sdkVersion:'26'\n" * 2,
+                "sdkVersion:'26'\nsdkVersion:'27'\n", "sdkVersion:'26'\nsdkVersion:''\n",
+            ]:
+                badging = manifest.replace("sdkVersion:'26'\n", minimum)
+                with (
+                    self.subTest(debug=debug, minimum=minimum),
+                    patch("subprocess.check_output", return_value=badging),
+                    patch("subprocess.run"),
+                    self.assertRaisesRegex(ValueError, "minimum.*26"),
+                ):
+                    build.inspect_apk(apk, aapt, debug, FIXTURE_CONFIG)
 
     def test_only_a_verified_debug_apk_can_be_staged(self):
         apk = self.apk(FIXTURE_CONFIG)

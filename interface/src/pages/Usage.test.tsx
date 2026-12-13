@@ -189,6 +189,67 @@ describe("usage limits", () => {
     for (const socket of [first, second]) expect(socket.sent.map(({ type }) => type)).toEqual(["hello"]);
   });
 
+  it("previews the next observed reset in the collapsed subscription, not its percentage or its background pause", () => {
+    vi.useFakeTimers({ now });
+    localStorage.setItem("fronde.ui.language", "en");
+    history.pushState(null, "", "/");
+    render(<App />);
+    const socket = FakeSocket.last();
+    act(() => socket.open());
+    const later = "2026-11-18T10:00:00.000Z";
+    receive(
+      { type: "hello", thread: 1, log_id: "main", last_seq: 0, simple: false },
+      frame(
+        { kind: "weekly", used: 0.9, as_of: at, resets_at: later },
+        { kind: "session", used: 0.2, as_of: at, resets_at: reset },
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Subscriptions" }));
+    const panel = screen.getByRole("group", { name: "Subscription usage" });
+    const next = () => within(panel).getByText("Next known reset").querySelector("time")!;
+    const short = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
+    expect(next().dateTime).toBe(reset);
+    expect(next().textContent).toBe(short.format(new Date("2026-11-17T12:01:00Z")));
+    expect(panel.textContent).not.toMatch(/%|paused/);
+    const work = within(panel).getByRole("button", { name: "Codex · work", description: /Next known reset/ });
+    expect(within(panel).getByRole("button", { name: "Codex · home", description: "" })).toBeTruthy();
+    fireEvent.click(work);
+    expect(next().closest("li")?.textContent).toContain("5 h");
+    expect(within(panel).getByText(/Background work paused/).textContent).toContain(short.format(new Date(later)));
+    fireEvent.click(work);
+    act(() => vi.advanceTimersByTime(979));
+    expect(next().dateTime).toBe(reset);
+    act(() => vi.advanceTimersByTime(1));
+    expect(next().dateTime).toBe(later);
+    expect(panel.textContent).not.toMatch(/%|paused/);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(socket.sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+  });
+
+  it("withdraws a collapsed reset preview for missing, expired or unobserved readings", () => {
+    vi.useFakeTimers({ now });
+    history.pushState(null, "", "/");
+    render(<App />);
+    act(() => FakeSocket.last().open());
+    const session: Window = { kind: "session", as_of: at, resets_at: reset };
+    receive({ type: "hello", thread: 1, log_id: "main", last_seq: 0, simple: false }, frame(session));
+    fireEvent.click(screen.getByRole("button", { name: "Abonnements" }));
+    const label = "Prochaine réinitialisation connue le";
+    expect(screen.getByText(label).querySelector("time")?.dateTime).toBe(reset);
+    receive(frame(
+      { ...session, reset_since_reading: true },
+      { kind: "weekly", used: 0.5, as_of: at },
+      { kind: "extra", as_of: "invalid", resets_at: reset },
+      { kind: "weekly_model:opus", as_of: "2026-11-17T12:00:00.250Z", resets_at: reset },
+    ));
+    expect(screen.queryByText(label)).toBeNull();
+    act(() => vi.advanceTimersByTime(210));
+    expect(screen.getByText(label).querySelector("time")?.dateTime).toBe(reset);
+    act(() => vi.advanceTimersByTime(750));
+    expect(screen.queryByText(label)).toBeNull();
+    expect(screen.getByRole("button", { name: "Codex · work", description: "" })).toBeTruthy();
+  });
+
   it("closes without Escape and never reopens itself when accounts reappear", () => {
     vi.useFakeTimers({ now });
     history.pushState(null, "", "/");

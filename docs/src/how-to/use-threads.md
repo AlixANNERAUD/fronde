@@ -267,8 +267,10 @@ for readings by account and provider.
 In developer mode, open *Subscriptions* (*Abonnements*) in the chat header. The button
 does not show a percentage: the conversation names a provider, not the account it spends.
 The panel lists the configured accounts on this node and their running agents, idle agents
-and queued turns. Open an account to see its readings and reserve. This does not select an
-account for the conversation. *Usage limits* opens the comparison page. Use the close button,
+and queued turns. Each collapsed account shows its next known window reset, if any.
+Open an account to see which window resets next and check the readings and reserve.
+Other windows can keep background work paused longer. Opening an account does not select
+it for the conversation. *Usage limits* opens the comparison page. Use the close button,
 press Escape or tap outside to close the panel.
 
 Each reading shows its own observation and reset times in your time zone. Missing readings

@@ -190,6 +190,8 @@ export function SidePanel({ tabs, active, focusFrom, onSelect, onClose }: Props)
     const close = tabs[index]?.onClose;
     if (close && event.key === "Delete") {
       event.preventDefault();
+      // Closing moves focus to another tab before the reader releases Delete.
+      if (event.repeat) return;
       if (shown && shown !== tabs[index]) document.getElementById(tabId(shown.id))?.focus();
       close();
       return;
