@@ -392,15 +392,18 @@ async fn stored_check<C: ConnectionTrait>(db: &C) -> anyhow::Result<Option<Vec<u
         .context("cannot read the master key's check in the database")
 }
 
+pub(crate) const KEY_RECOVERY: &str = "`fronde secret list` shows only secrets in `sources`. \
+                                      Even if the list is empty, service credentials and \
+                                      link tokens may remain sealed. See \"Lost keys\" under \
+                                      \"Data directory\" in the user guide.";
+
 /// Whether `key` opens the stored key check `check`: an error if not, else whether the check is
 /// in the older format and is to be sealed again.
 fn opens(key: &MasterKey, check: &[u8]) -> anyhow::Result<bool> {
     let wrong = || {
         format!(
             "this master key (from {}) is not the one that sealed the stored secrets; restore \
-             the right key from a backup. Without it, remove each stored secret (`fronde secret \
-             list`, then `fronde secret remove <name>`) and store them again: once the last one \
-             is removed, they are stored under this key",
+             the matching key from a backup. {KEY_RECOVERY}",
             key.backend()
         )
     };

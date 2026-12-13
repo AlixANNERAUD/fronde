@@ -328,7 +328,7 @@ export function ChatView(props: Props) {
     const top = id === undefined ? 0 : (kept.scrolls.get(id) ?? 0);
     if (view.current && top !== 0) view.current.scrollTop = top;
   }, [id, kept]);
-  // A focused answer field or decision can be clipped as the keyboard opens or closes.
+  // Resizing the reversed chat can clip a focused request control or the open file guide.
   useLayoutEffect(() => {
     const viewport = view.current;
     if (!viewport || typeof ResizeObserver === "undefined") return;
@@ -337,7 +337,10 @@ export function ChatView(props: Props) {
       const focused = document.activeElement;
       if (
         mobile.matches && viewport.contains(focused) &&
-        focused?.matches('li[id^="request-"][tabindex="-1"] :is(button, input, textarea)')
+        focused?.matches(
+          'li[id^="request-"][tabindex="-1"] :is(button, input, textarea), ' +
+          '[aria-labelledby="first-task"] > details[open] > summary',
+        )
       ) {
         focused.scrollIntoView({ block: "nearest", inline: "nearest" });
       }

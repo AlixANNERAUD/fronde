@@ -605,6 +605,11 @@ async fn rotate_key_from_the_command_line() {
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(shown.contains("rotated the master key"), "{shown}");
     assert!(shown.contains("2 stored secret(s) sealed again"), "{shown}");
+    assert!(
+        shown.contains("Keep the previous key") && shown.contains("backups made before"),
+        "{shown}"
+    );
+    assert!(!shown.contains("opens nothing"), "{shown}");
     let new = key_material(&path);
     assert_ne!(new, old);
     for material in [&old, &new, &CANARY.to_owned()] {

@@ -206,6 +206,19 @@ fn key_format_is_checked() {
     }
 }
 
+fn assert_key_recovery(message: &str) {
+    for hint in [
+        "restore the matching",
+        "`sources`",
+        "service credentials",
+        "link tokens",
+        "Lost keys",
+    ] {
+        assert!(message.contains(hint), "missing {hint:?}: {message}");
+    }
+    assert!(!message.contains("secret remove"), "{message}");
+}
+
 #[tokio::test]
 async fn wrong_key_is_reported_as_such() {
     let (dir, db) = setup().await;
@@ -224,6 +237,7 @@ async fn wrong_key_is_reported_as_such() {
         "{err}"
     );
     assert!(err.contains(&file.display().to_string()), "{err}");
+    assert_key_recovery(&err);
     let err = format!(
         "{:#}",
         master_key::load_or_create(&db, &key_file(dir.path()))
@@ -349,6 +363,7 @@ async fn missing_key_file_while_secrets_exist_is_an_error_and_makes_no_key() {
         err.contains("is missing") && err.contains("restore"),
         "{err}"
     );
+    assert_key_recovery(&err);
     let err = format!(
         "{:#}",
         master_key::load_or_create(&db, &key_file(dir.path()))

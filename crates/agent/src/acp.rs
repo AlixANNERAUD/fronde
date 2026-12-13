@@ -37,6 +37,9 @@ use tokio_util::sync::CancellationToken;
 
 pub use crate::provider::ASK_USER_QUESTION;
 
+#[cfg(all(test, feature = "testing"))]
+mod effort;
+
 /// The variable that carries the hub token to the shell client. Providers that expand MCP
 /// headers also read the token from this variable.
 pub const HUB_TOKEN_VAR: &str = "FRONDE_HUB_TOKEN";

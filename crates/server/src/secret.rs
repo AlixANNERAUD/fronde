@@ -174,7 +174,8 @@ pub async fn rotate_key(config: &Config, out: &mut impl Write) -> anyhow::Result
     writeln!(
         out,
         "rotated the master key {}: {} stored secret(s) sealed again with the new key. Back up \
-         the new key apart from the data directory: the old one opens nothing now",
+         the new key apart from the data directory. Keep the previous key for backups made \
+         before this rotation.",
         rotated.place, rotated.secrets
     )?;
     Ok(())
