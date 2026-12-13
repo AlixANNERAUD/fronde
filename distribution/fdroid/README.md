@@ -69,8 +69,8 @@ F-Droid must first verify that it matches the rebuild and uses the expected sign
 
 Check the builder against `python3 crates/mobile/android/build.py sdk-packages`: both platforms
 `android-36` and `android-37.0`, Build Tools 36.0.0 and final NDK r29 (29.0.14206865). The
-build checks the APK target (API 37) and permissions. These pins do **not** lock platform
-package revisions or every Maven artifact.
+build checks the APK minimum (API 26), target (API 37) and permissions. These pins do **not**
+lock platform package revisions or every Maven artifact.
 
 Do not generate `crates/mobile/gen/android` in `prebuild` and then run `build.py unsigned`
 unchanged in `build`. F-Droid's source scan removes `gradlew` and `gradle-wrapper.jar` between

@@ -131,6 +131,10 @@ def check_manifest(badging, debug, config):
         raise ValueError(f"Unexpected APK package or version, expected {expected}")
     if ("application-debuggable" in badging.splitlines()) != debug:
         raise ValueError(f"Expected APK debuggable={debug}")
+    minimum = json.loads((MOBILE / "tauri.conf.json").read_text())["bundle"]["android"]["minSdkVersion"]
+    sdk_lines = [line for line in badging.splitlines() if line.startswith("sdkVersion:")]
+    if sdk_lines != [f"sdkVersion:'{minimum}'"]:
+        raise ValueError(f"Expected APK minimum Android API {minimum} from tauri.conf.json")
     if re.findall(r"^targetSdkVersion:'([^']+)'$", badging, re.M) != [str(TARGET_SDK)]:
         raise ValueError(f"APK must target Android API {TARGET_SDK}")
     permissions = set(re.findall(r"^uses-permission[^:]*: name='([^']+)'", badging, re.M))

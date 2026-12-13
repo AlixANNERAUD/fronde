@@ -27,6 +27,15 @@ export function resetTime(at: number, language: Language) {
   return dateTime(new Date(Math.ceil(at / 60_000) * 60_000).toISOString(), language);
 }
 
+export function UpcomingReset({ at, next }: { at: number; next: boolean }) {
+  const { t, language } = useLanguage();
+  return (
+    <span>
+      {next ? t.nextKnownReset : t.resets} <time dateTime={new Date(at).toISOString()}>{resetTime(at, language)}</time>
+    </span>
+  );
+}
+
 type AccountProps = { account: string; provider: string };
 
 /** Both the comparison page and the chat menu show the same dated, account-labelled readings. */
@@ -35,7 +44,7 @@ export function UsageWindows({ windows, reserve, comparison, ...details }: Accou
 }) {
   const { t, language } = useLanguage();
   if (!windows.length) return <p className="text-sm text-muted-foreground">{t.noReadings}</p>;
-  const next = comparison ? nextKnownReset(windows) : undefined;
+  const next = nextKnownReset(windows);
   return (
     <>
       <ReserveNotice windows={windows} reserve={reserve} warningsOnly={comparison} />
@@ -54,15 +63,14 @@ function WindowRow({ row, account, provider, next }: AccountProps & { row: Limit
   const { kind, observed, resets, expired, used, status } = row;
   const name = windowLabel(kind, language);
   const value = used === undefined ? t.unknownUsage : t.usageUsed(used);
-  function time(at: number, upcoming = false) {
+  function time(at: number) {
     const iso = new Date(at).toISOString();
-    return <time dateTime={iso}>{upcoming ? resetTime(at, language) : dateTime(iso, language)}</time>;
+    return <time dateTime={iso}>{dateTime(iso, language)}</time>;
   }
   let reset = <span>{row.historical ? t.historical : t.unknownReset}</span>;
   if (expired) reset = <span>{t.resetSince}{resets !== undefined && <> · {time(resets)}</>}</span>;
   else if (resets !== undefined) {
-    const label = observed !== undefined && resets === next ? t.nextKnownReset : t.resets;
-    reset = <span>{label} {time(resets, true)}</span>;
+    reset = <UpcomingReset at={resets} next={observed !== undefined && resets === next} />;
   }
   return (
     <li className="flex flex-col gap-2 py-3 text-sm first:pt-0 last:pb-0">

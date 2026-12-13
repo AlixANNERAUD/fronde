@@ -1,13 +1,13 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useLanguage } from "../Language";
-import { groupLimits, type AccountLimits } from "../model/limits";
+import { groupLimits, nextKnownReset, type AccountLimits } from "../model/limits";
 import { providerName } from "../model/settings";
 import type { Usage } from "../model/usage";
 import { focusSoon } from "../page";
 import { ChevronRight, X } from "./icons";
 import { PlaceLink } from "./PlaceLink";
 import { Badge, Button, buttonClass, cn } from "./primitives";
-import { UsageWindows, useDisplayClock } from "./UsageWindows";
+import { UpcomingReset, UsageWindows, useDisplayClock } from "./UsageWindows";
 
 // Thread summaries identify the provider, not the subscription. No reading, even the first
 // default's, can stand in for the account of the conversation in the header.
@@ -82,11 +82,14 @@ function AccountRow({ item, reserve }: { item: AccountLimits; reserve: number })
   const [expanded, setExpanded] = useState(false);
   const { account, running, idle, queued, windows } = item;
   const provider = providerName(item.provider);
+  const resetId = useId();
+  const next = expanded ? undefined : nextKnownReset(windows);
   return (
     <section className="flex flex-col gap-2 border-t pt-2">
       <button
         type="button"
         aria-expanded={expanded}
+        aria-describedby={next === undefined ? undefined : resetId}
         className="flex min-h-11 items-center justify-between gap-2 rounded-md text-left font-medium hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
         onClick={() => setExpanded(!expanded)}
       >
@@ -94,6 +97,9 @@ function AccountRow({ item, reserve }: { item: AccountLimits; reserve: number })
         <ChevronRight className={cn("size-4 shrink-0", expanded && "rotate-90")} />
       </button>
       <p className="text-xs text-muted-foreground">{t.accountActivity(running, idle, queued)}</p>
+      {next !== undefined && (
+        <p id={resetId} className="text-xs text-muted-foreground tabular-nums"><UpcomingReset at={next} next /></p>
+      )}
       {expanded && <UsageWindows account={account} windows={windows} provider={provider} reserve={reserve} />}
     </section>
   );

@@ -1,5 +1,6 @@
 use fronde_agent::acp::{AgentClient, AgentSpec};
 use fronde_agent::assistant::{Assistant, Connector, TOPIC, no_account};
+use fronde_agent::attachments::{Attachments, Picked};
 use fronde_agent::fake::{
     FAKE_MODEL_OPTION, FAKE_MODELS, FAKE_SESSION_ID, FakeHandle, FakeScript, fake_agent, text_chunk,
 };
@@ -1110,6 +1111,79 @@ async fn model_is_applied_again_after_resume() {
     wait_for_turns(&main, 3).await;
     let third = started.lock().unwrap()[2].record();
     assert!(third.config_sets.is_empty(), "{third:?}");
+}
+
+/// A notice can advance an idle chat after the page read its cursor. Only an explicit
+/// retry on the new cursor may claim the upload and start a turn.
+#[tokio::test]
+async fn stale_plain_send_leaves_the_upload_for_an_explicit_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let (threads, pooled) = open_pooled(dir.path(), 1).await;
+    let db = fronde_db::open(dir.path()).await.unwrap();
+    let main = threads.main();
+    let log = main.log();
+    let after = log.last_seq();
+    let body = futures::stream::iter([Ok::<_, std::io::Error>(b"document")]);
+    let file = threads
+        .attachments()
+        .upload(ALIX, "note.txt", 100, body)
+        .await
+        .unwrap();
+    let picked = Picked {
+        owner: ALIX.into(),
+        ids: vec![file.id.clone()],
+    };
+    let send = |cursor| {
+        threads.send_with_receipt(
+            main.thread(),
+            log.log_id(),
+            cursor,
+            "Read this".into(),
+            picked.clone(),
+        )
+    };
+    let notice = log
+        .append(Event::Notice { text: "new".into() })
+        .await
+        .unwrap();
+    assert_eq!(notice.seq, after + 1);
+    let refused = send(after).await.unwrap_err();
+    assert_eq!(
+        refused.downcast_ref(),
+        Some(&fronde_agent::threads::Refusal::NotRecorded)
+    );
+    assert_eq!(log.since(after), [notice]);
+    assert_eq!(main.status(), ThreadStatus::Idle);
+    assert_eq!(main.current_turn().await, None);
+    assert!(pooled.threads().is_empty());
+    assert_eq!(
+        Attachments::check(&db, &picked).await.unwrap(),
+        std::slice::from_ref(&file)
+    );
+
+    let receipt = send(after + 1).await.unwrap();
+    assert_eq!(receipt, after + 2);
+    wait_for_turns(&main, 1).await;
+    let users: Vec<_> = log
+        .since(after)
+        .into_iter()
+        .filter(|entry| matches!(entry.event, Event::User { .. }))
+        .map(|entry| (entry.seq, entry.event))
+        .collect();
+    assert_eq!(
+        users,
+        [(
+            receipt,
+            Event::User {
+                text: "Read this".into(),
+                by: None,
+                attachments: vec![file],
+            }
+        )]
+    );
+    let given = prompts(&pooled, main.thread());
+    assert_eq!(given.len(), 1);
+    assert!(given[0].starts_with("Read this") && given[0].contains("note.txt"));
 }
 
 #[tokio::test]
