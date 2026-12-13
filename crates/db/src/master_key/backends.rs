@@ -9,6 +9,7 @@
 
 use super::keychain::KeychainError;
 use super::{Backend, Keychain, MasterKey, systemd};
+use crate::secrets::KEY_RECOVERY;
 use anyhow::{Context as _, bail};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 use std::path::{Path, PathBuf};
@@ -579,24 +580,23 @@ impl Backends {
 
     fn missing(&self, backend: Backend, entry: &str) -> anyhow::Error {
         let without = "Fronde does not make a new key while secrets are stored: it could not \
-                       open them. Without the key, remove each stored secret (`fronde secret \
-                       list`, then `fronde secret remove <name>`) and store them again: once the \
-                       last one is removed, the first one stored makes a new key";
+                       open them.";
         match backend {
             Backend::File => anyhow::anyhow!(
                 "the master key {} is missing, but the database holds secrets sealed with it; \
-                 restore the file from a backup. {without}",
+                 restore the matching key file from a backup. {without} {KEY_RECOVERY}",
                 self.file.display()
             ),
             Backend::Keychain => anyhow::anyhow!(
                 "the master key is missing from {}, but the database holds secrets sealed with \
-                 it; restore the entry from a backup of the key (on Linux, `secret-tool search \
-                 service fronde` lists the entries Fronde made). {without}",
+                 it; restore the matching entry from a backup of the key (on Linux, `secret-tool \
+                 search service fronde` lists the entries Fronde made). {without} {KEY_RECOVERY}",
                 self.keychain.describe(entry)
             ),
             Backend::Systemd => self.no_credential().context(format!(
                 "the database holds secrets sealed with the master key, which is not there. \
-                 {without}"
+                 To recover, restore the matching key as the systemd credential. {without} \
+                 {KEY_RECOVERY}"
             )),
         }
     }

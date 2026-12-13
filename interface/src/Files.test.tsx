@@ -117,6 +117,65 @@ describe("files in a message", () => {
     expect(sent()).toHaveLength(1);
   });
 
+  it.each([
+    ["fr", "Essayer avec un fichier"],
+    ["en", "Try with a file"],
+  ])("keeps only the focused, open file guide in view on mobile resize (%s)", async (language, title) => {
+    let mobile = false;
+    let resize = () => {};
+    vi.spyOn(navigator, "languages", "get").mockReturnValue([language]);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      get matches() { return mobile && query === "(width < 48rem)"; },
+    }));
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private readonly callback: () => void) {}
+      observe(viewport: Element) {
+        if (viewport.hasAttribute("data-quote-view")) resize = this.callback;
+      }
+      disconnect() {}
+    });
+    const person = userEvent.setup();
+    await open();
+    await receive({ type: "threads", threads: [summary(1, "Fronde")] });
+    const pick = vi.spyOn(screen.getByTestId("files"), "click");
+    await person.type(box(), "My draft");
+    const toggle = screen.getByText(title);
+    const scroll = vi.fn();
+    toggle.scrollIntoView = scroll;
+    await person.click(toggle);
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: "start" })));
+    scroll.mockClear();
+    resize();
+    expect(scroll).not.toHaveBeenCalled();
+    mobile = true;
+    resize();
+    resize();
+    const nearest = { block: "nearest", inline: "nearest" };
+    expect(scroll.mock.calls).toEqual([[nearest], [nearest]]);
+    expect(document.activeElement).toBe(toggle);
+
+    scroll.mockClear();
+    const copy = within(toggle.closest("section")!).getByRole("button");
+    copy.scrollIntoView = vi.fn();
+    copy.focus();
+    resize();
+    expect(copy.scrollIntoView).not.toHaveBeenCalled();
+    expect(scroll).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(copy);
+
+    await person.click(toggle);
+    await waitFor(() => expect(scroll).toHaveBeenCalledOnce());
+    expect(toggle.closest("details")!.open).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+    scroll.mockClear();
+    resize();
+    expect(scroll).not.toHaveBeenCalled();
+    expect(pick).not.toHaveBeenCalled();
+    expect(FakeUpload.all).toHaveLength(0);
+    expect(box().value).toBe("My draft");
+    expect(sent()).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+  });
+
   it("keeps a new paired conversation, pasted and dropped files on the displayed machine", async () => {
     document.cookie = "fronde_peer_name=portable; Path=/";
     try {

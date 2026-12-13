@@ -74,6 +74,9 @@ pub struct FakeScript {
     /// Offer a model option ([`FAKE_MODELS`]) in the config options of `session/new` and
     /// `session/resume`, as the Claude adapter does, starting on the first model.
     pub models: bool,
+    /// When scripted, answer each successive configuration request with this raw ACP result
+    /// instead of the model fixture. A missing reply holds the request open until disconnect.
+    pub config_replies: Vec<Option<serde_json::Value>>,
     /// Acknowledge a model request but return the first model as still current.
     pub ignore_model: bool,
     /// The model saved by a fake adapter across connections, for a single session.
@@ -107,6 +110,7 @@ impl Default for FakeScript {
             leave_elicitation_pending: false,
             withdraw_elicitation: None,
             models: false,
+            config_replies: Vec::new(),
             ignore_model: false,
             saved_model: None,
             interrupt_model: None,
@@ -220,6 +224,15 @@ pub async fn serve_on_stdio(script: FakeScript) -> Result<(), Error> {
     scripted(script, Arc::default()).connect_to(stdio).await
 }
 
+// A typed responder's erase_to_json re-decodes its input as a typed reply. It would drop
+// malformed entries before a client can see them. Keep the request typed and the reply raw.
+#[derive(
+    Clone, Debug, serde::Serialize, serde::Deserialize, agent_client_protocol::JsonRpcRequest,
+)]
+#[serde(transparent)]
+#[request(method = "session/set_config_option", response = serde_json::Value)]
+struct ConfigRequest(SetSessionConfigOptionRequest);
+
 /// The fake agent, replaying `script` and writing what it receives to `record`.
 fn scripted(script: FakeScript, record: Arc<Mutex<FakeRecord>>) -> impl ConnectTo<Client> {
     let script = Arc::new(script);
@@ -296,33 +309,51 @@ fn scripted(script: FakeScript, record: Arc<Mutex<FakeRecord>>) -> impl ConnectT
             {
                 let record = record.clone();
                 let script = script.clone();
-                async move |request: SetSessionConfigOptionRequest, responder, _cx| {
+                async move |request: ConfigRequest, responder, cx| {
+                    let request = request.0;
                     let value = request
                         .value
                         .as_value_id()
                         .map(|value| value.0.to_string())
                         .unwrap_or_default();
-                    if !script.models
-                        || &*request.config_id.0 != FAKE_MODEL_OPTION
-                        || !FAKE_MODELS.contains(&value.as_str())
-                    {
+                    let model = script.models
+                        && &*request.config_id.0 == FAKE_MODEL_OPTION
+                        && FAKE_MODELS.contains(&value.as_str());
+                    if !model && script.config_replies.is_empty() {
                         return responder.respond_with_error(Error::invalid_params());
                     }
-                    if !script.ignore_model
-                        && let Some(model) = &script.saved_model
+                    if model
+                        && !script.ignore_model
+                        && let Some(saved) = &script.saved_model
                     {
-                        *lock(model) = value.clone();
+                        *lock(saved) = value.clone();
                     }
-                    lock(&record)
-                        .config_sets
-                        .push((request.config_id.0.to_string(), value.clone()));
+                    let index = {
+                        let mut sent = lock(&record);
+                        sent.config_sets
+                            .push((request.config_id.0.to_string(), value.clone()));
+                        sent.config_sets.len() - 1
+                    };
+                    if !script.config_replies.is_empty() {
+                        return match script.config_replies.get(index) {
+                            Some(Some(reply)) => responder.respond(reply.clone()),
+                            Some(None) => cx.clone().spawn(async move {
+                                cx.incoming_closed().await;
+                                drop(responder);
+                                Ok(())
+                            }),
+                            None => responder.respond_with_error(Error::invalid_params()),
+                        };
+                    }
                     if script.interrupt_model == Some(value.as_str()) {
                         std::future::pending::<()>().await;
                     }
                     let options =
                         config_options(&script, (!script.ignore_model).then_some(value.as_str()))
                             .unwrap_or_default();
-                    responder.respond(SetSessionConfigOptionResponse::new(options))
+                    responder.respond(serde_json::to_value(SetSessionConfigOptionResponse::new(
+                        options,
+                    ))?)
                 }
             },
             agent_client_protocol::on_receive_request!(),
