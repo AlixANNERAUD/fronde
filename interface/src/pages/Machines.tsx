@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useLanguage } from "../Language";
-import { isMachineEntry, isMachines, linkState, peerState, type Machines as State, type Peer } from "../model/machines";
+import { linkState, machineEntry, peerState, readMachines, type Machines as State, type Peer } from "../model/machines";
 
 const REFRESH = 5_000;
 const BUTTON =
@@ -21,10 +21,7 @@ export function Machines({ go = leave }: { go?: (url: string) => void }) {
   const [code, setCode] = useState<string>();
 
   const load = useCallback(async (signal?: AbortSignal) => {
-    const response = await fetch("/auth/machines", { signal });
-    if (!response.ok) throw new Error("Cannot list the machines");
-    const answer: unknown = await response.json();
-    if (!isMachines(answer)) throw new Error("Cannot list the machines");
+    const answer = await readMachines(signal);
     if (!signal?.aborted) {
       setState(answer);
       setFailed((error) => error === "machinesFailed" ? undefined : error);
@@ -89,11 +86,7 @@ export function Machines({ go = leave }: { go?: (url: string) => void }) {
     const controller = new AbortController();
     const { signal } = controller;
     async function follow() {
-      const path = `/auth/machines/${encodeURIComponent(id)}/${action}`;
-      const response = await fetch(path, { method: "POST", redirect: "error", signal });
-      if (!response.ok) throw new Error("Refused");
-      const { url } = await response.json();
-      if (!isMachineEntry(url, id, location)) throw new Error("Invalid machine address");
+      const url = await machineEntry(id, action, signal);
       if (!signal.aborted) go(url);
     }
     void follow().catch(() => {

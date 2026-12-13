@@ -170,6 +170,12 @@ export class Threads {
     return this.streamed?.listed && this.live(id) ? this.streamNumber : undefined;
   }
 
+  /** The list inbox needs both a signed-in hello and its matching conversation in this list. */
+  inboxStream(): number | undefined {
+    if (this.noSignIn || !this.streamed?.chat.identified || !this.summary(this.current)) return undefined;
+    return this.listedStream(this.current);
+  }
+
   overview(id: ThreadId): Overview | undefined {
     const stream = this.listedStream(id);
     if (this.simple !== false || stream === undefined || !this.summary(id)) return;

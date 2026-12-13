@@ -82,6 +82,7 @@ describe("the settings page", () => {
   beforeEach(() => FakeSocket.install());
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     localStorage.clear();
   });
@@ -258,6 +259,58 @@ describe("the settings page", () => {
     expect(sent).toEqual([
       { method: "POST", path: "/auth/settings/accounts", body: { provider: "codex", name: "home" } },
     ]);
+  });
+
+  it("explains the account name limit in the current language and accepts a correction without truncating", async () => {
+    const sent = node(() => view());
+    const user = userEvent.setup();
+    await open();
+    await user.click(screen.getByRole("button", { name: "Ajouter un compte" }));
+    const field = screen.getByRole("textbox", { name: "Nom du compte" });
+    await user.click(field);
+    await user.paste("a".repeat(65));
+    await user.keyboard("{Enter}");
+    expect(sent).toEqual([]);
+    expect(screen.getByRole("alert").textContent).toContain("64 caractères");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("textbox", { description: /64 caractères/ })).toBe(field);
+
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-GB"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(screen.getByRole("textbox", { name: "Account name", description: /64 characters/ })).toBe(field);
+    expect(document.activeElement).toBe(field);
+    await user.keyboard("{Backspace}");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(field.hasAttribute("aria-invalid")).toBe(false);
+    expect(field.hasAttribute("aria-describedby")).toBe(false);
+    await user.keyboard("{Enter}");
+    expect(sent).toEqual([
+      { method: "POST", path: "/auth/settings/accounts", body: { provider: "claude", name: "a".repeat(64) } },
+    ]);
+  });
+
+  it("clears old account errors on provider change or cancel without treating a node refusal as a name error", async () => {
+    const sent = node(() => view(), () => Response.json({ error: "Fichier en lecture seule." }, { status: 400 }));
+    const user = userEvent.setup();
+    await open();
+    const add = () => user.click(screen.getByRole("button", { name: "Ajouter un compte" }));
+    const submit = () => user.click(screen.getByRole("button", { name: "Ajouter" }));
+    await add();
+    await submit();
+    expect(screen.getByRole("alert")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Fournisseur"), "codex");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await submit();
+    await user.click(screen.getByRole("button", { name: "Annuler" }));
+    await add();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(sent).toEqual([]);
+    const field = screen.getByRole("textbox", { name: "Nom du compte" });
+    await user.type(field, "home");
+    await submit();
+    expect((await screen.findByRole("alert")).textContent).toBe("Fichier en lecture seule.");
+    expect(field.hasAttribute("aria-invalid")).toBe(false);
+    expect(field.hasAttribute("aria-describedby")).toBe(false);
   });
 
   it("lists the schedules and removes one after a confirmation", async () => {

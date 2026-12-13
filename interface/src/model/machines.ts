@@ -36,6 +36,46 @@ export function isMachines(value: unknown): value is Machines {
   return Array.isArray(machines?.peers) && Array.isArray(machines.links);
 }
 
+export async function readMachines(signal?: AbortSignal): Promise<Machines> {
+  const response = await fetch("/auth/machines", { signal, redirect: "error", cache: "no-store" });
+  if (!response.ok) throw new Error("Cannot list the machines");
+  const answer: unknown = await response.json();
+  if (!isMachines(answer)) throw new Error("Cannot list the machines");
+  return answer;
+}
+
+/** Never send a draft, a file or a return address to the handover endpoint. */
+export async function machineEntry(id: string, action: "open" | "new", signal: AbortSignal): Promise<string> {
+  const path = `/auth/machines/${encodeURIComponent(id)}/${action}`;
+  const response = await fetch(path, { method: "POST", redirect: "error", signal });
+  if (!response.ok) throw new Error("Refused");
+  const { url } = await response.json();
+  if (!isMachineEntry(url, id, location)) throw new Error("Invalid machine address");
+  return url;
+}
+
+/** Only loopback pages can offer a handover. The node still decides on every request. */
+export function localPage(host: string): boolean {
+  return host === "localhost" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
+// The pairing service assigns canonical UUIDs, which become browser origin labels.
+const NODE_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+export function destinations(list: Machines): Peer[] {
+  if (list.can_open !== true) return [];
+  const ids = new Set<string>();
+  const peers: Peer[] = [];
+  for (const peer of list.peers) {
+    if (!peer || typeof peer.id !== "string" || !NODE_ID.test(peer.id) || ids.has(peer.id)) return [];
+    ids.add(peer.id);
+    if (peer.connected === true && peer.can_start === true && typeof peer.name === "string" && peer.name.trim()) {
+      peers.push(peer);
+    }
+  }
+  return peers;
+}
+
 /** Only the selected machine's one-use entry point, on this node's listener. */
 export function isMachineEntry(value: unknown, id: string, page: Location): value is string {
   if (typeof value !== "string" || !URL.canParse(value)) return false;

@@ -4,18 +4,21 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowLeft } from "../components/icons";
-import { PeerFrame } from "../components/PeerFrame";
+import { MachineFrame, PeerFrame } from "../components/PeerFrame";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Refusal } from "../components/Refusal";
+import { ThreadInbox } from "../components/ThreadInbox";
 import { ThreadList } from "../components/ThreadList";
 import { useLanguage } from "../Language";
 import { Chat } from "../model/chat";
 import type { Choice } from "../model/choice";
+import { localPage, openedMachine } from "../model/machines";
 import { tabTitle, trayCount } from "../model/tray";
 import { MAIN_THREAD, type ThreadId } from "../protocol/generated";
 import { navigate, type Place } from "../router";
 import { Session, socketUrl } from "../session";
 import { ChatView, type Kept } from "./ChatView";
+import { NewConversation } from "./NewConversation";
 import { Settings } from "./Settings";
 import { UsagePage } from "./Usage";
 import { useNodeSettings } from "./useNodeSettings";
@@ -50,14 +53,21 @@ export function Workspace({ place, session }: { place: Place; session: Session }
     shown: new Map(),
   }));
   const [models, setModels] = useState(() => new Map<ThreadId, Required<Choice>>());
+  const [showHere, setShowHere] = useState(false);
+  const [attempt, setAttempt] = useState<AbortSignal>();
+  useEffect(() => {
+    if (place.view !== "new") setAttempt(undefined);
+  }, [place.view]);
   const { threads, status, send } = session;
   const section = place.view === "connections" || place.view === "settings" || place.view === "administration"
     ? place.view
     : undefined;
   const nodeSettings = useNodeSettings(section);
   const developmentPage = place.view === "list" || place.view === "new";
-  // A paired machine can be in simple mode. Do not silently substitute an existing thread.
-  const unavailable = threads.simple === true && place.view === "new" && place.fromMachine;
+  // Neither a simple peer nor a local restart in simple mode can substitute another thread.
+  const unavailable = threads.simple === true && place.view === "new" && (place.fromMachine || !!attempt);
+  const cancelled = place.view === "new" && attempt && (attempt.aborted || session.machineSignal !== attempt ||
+    place.fromMachine || openedMachine(document.cookie));
   const redirected = threads.simple === true && developmentPage && !unavailable;
   useEffect(() => {
     if (redirected) navigate({ view: "thread", id: MAIN_THREAD }, true);
@@ -73,7 +83,8 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   const archived = threads.rows("archived");
   // The shown thread's open cards from its chat, the others' from the list.
   const tray = session.tray(id);
-  const title = tabTitle(trayCount(tray));
+  const inbox = place.view === "list" ? threads.inboxStream() : undefined;
+  const title = tabTitle(place.view === "list" && inbox === undefined ? 0 : trayCount(tray));
   // « (N) Fronde » while cards wait for an answer, in any thread.
   useEffect(() => {
     document.title = title;
@@ -97,12 +108,13 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   const refusal = refused?.clientId && refused.thread !== undefined && refused.thread !== id ? undefined : refused?.reason;
 
   if (redirected) return null;
-  if (unavailable) {
+  if (unavailable || cancelled) {
     return (
       <main className="mx-auto max-w-lg p-6 text-sm">
-        <p>{t.singleConversationOnly}</p>
-        <PlaceLink place={{ view: "thread", id: MAIN_THREAD }} className="inline-flex min-h-11 items-center underline">
-          {t.openExisting}
+        <p role="alert">{unavailable ? t.singleConversationOnly : t.machineUnavailable}</p>
+        <PlaceLink place={{ view: "thread", id: unavailable ? MAIN_THREAD : threads.current }}
+          className="inline-flex min-h-11 items-center underline">
+          {unavailable ? t.openExisting : t.back}
         </PlaceLink>
       </main>
     );
@@ -136,7 +148,12 @@ export function Workspace({ place, session }: { place: Place; session: Session }
           </div>
         </header>
         {refusal && <Refusal reason={refusal} onDismiss={session.dismissRefusal} />}
-        <main className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">{list}</main>
+        <main className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
+          {inbox !== undefined && tray.elsewhere.length > 0 && (
+            <ThreadInbox key={inbox} tray={tray} current={() => threads.inboxStream() === inbox} />
+          )}
+          {list}
+        </main>
       </div>
     );
   }
@@ -145,8 +162,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
   const chatStatus = status === "open" && id !== undefined && !threads.live(id)
     ? threads.replaying(id) ? "replaying" : "connecting"
     : status;
-  // On a paired machine the banner takes part of the viewport, including above the composer.
-  return (
+  const chat = (
     <div className="flex h-dvh *:max-h-full">
       {sidebar && <aside className="hidden w-72 shrink-0 flex-col border-r md:flex">{list}</aside>}
       {/* One per thread: its draft, scroll and menus are its own. */}
@@ -192,5 +208,27 @@ export function Workspace({ place, session }: { place: Place; session: Session }
         simple={threads.simple}
       />
     </div>
+  );
+
+  const page = showHere ? <MachineFrame>{chat}</MachineFrame> : chat;
+  if (place.view !== "new" || place.fromMachine || !localPage(location.hostname) ||
+    openedMachine(document.cookie)) return page;
+
+  const resume = threads.pendingCreate() !== undefined || !!kept.drafts.get(undefined) || !!kept.choice ||
+    !!kept.files.get(undefined)?.items.length || !!kept.quotes.get(undefined)?.items.length;
+  const unsaved = [...kept.drafts.values()].some(Boolean) || models.size > 0 ||
+    [...kept.files.values(), ...kept.quotes.values()].some(draft => draft.items.length > 0);
+  return (
+    <NewConversation
+      thread={threads.current}
+      session={session}
+      socket={session.machineSignal}
+      resume={resume}
+      unsaved={unsaved}
+      onHere={() => { setAttempt(undefined); setShowHere(true); }}
+      onRemote={setAttempt}
+    >
+      {page}
+    </NewConversation>
   );
 }
