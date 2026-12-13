@@ -19,10 +19,11 @@ import { RowView, UserBubble } from "../components/Rows";
 import { SidePanel } from "../components/SidePanel";
 import { Work } from "../components/Steps";
 import { Renamer, ThreadMenu } from "../components/ThreadList";
-import { ThreadOverview } from "../components/ThreadOverview";
+import { ChildTab, ThreadOverview } from "../components/ThreadOverview";
 import { UsageMeter } from "../components/UsageMeter";
 import { useLanguage } from "../Language";
 import type { Chat, Row } from "../model/chat";
+import type { ChildPreview } from "../model/childPreview";
 import { DraftFiles } from "../model/files";
 import { DraftQuotes } from "../model/quote";
 import { Folder } from "../model/folder";
@@ -41,12 +42,15 @@ import {
   type ThreadId,
   type ThreadSummary,
 } from "../protocol/generated";
-import type { Session, Status } from "../session";
+import type { ChatStatus, Delivery, Session } from "../session";
 import { discardUpload, upload } from "../upload";
 
 const HOME = { view: "thread", id: MAIN_THREAD } as const;
 const fileId = (path: string) => "file:" + encodeURIComponent(path);
 const isFileTab = (tab?: string) => tab?.startsWith("file:");
+const CHILD = "child";
+const EXPIRED = "expired";
+const isChildTab = (tab?: string) => tab === CHILD || tab === EXPIRED;
 const PULLS = "Pull requests";
 // Each tab may retain a 10 MiB document and its editor state.
 const MAX_FILE_TABS = 3;
@@ -71,16 +75,19 @@ type Props = {
   /** The thread shown; `undefined` for a thread not made yet. */
   id: ThreadId | undefined;
   chat: Chat;
-  status: Status;
+  status: ChatStatus;
   socketSignal: AbortSignal | undefined;
   send: Send;
   getOverview: () => Overview | undefined;
+  getPreview: (child: ThreadId) => ChildPreview | undefined;
+  previewPending: (child: ThreadId, key: symbol) => boolean;
   fileStream: Session["fileStream"];
   acceptsReview: (thread: ThreadId, logId: string) => boolean;
   draftModel: Required<Choice> | undefined;
   pickModel: (model?: Required<Choice>) => void;
-  sendOnModel: Session["sendOnModel"];
-  sendingModel: boolean;
+  sendMessage: Session["sendMessage"];
+  delivery: Delivery | undefined;
+  reviewed: Session["reviewed"];
   /** Starts a thread with its first message. */
   create: (text: string, choice: Choice, files: Attachment[], acknowledged?: () => void) => boolean;
   /** The most bytes one attached file may have, once the server said it. */
@@ -126,15 +133,16 @@ export function ChatView(props: Props) {
     kept.quotes.set(id, quotes);
   }
   useSyncExternalStore(quotes.subscribe, quotes.snapshot);
-  const { logId, generation } = chat;
+  const { logId, generation, lastSeq } = chat;
   const reviewReady = useCallback(() => id !== undefined && logId !== undefined &&
     generation === chat.generation && acceptsReview(id, logId), [id, logId, generation, chat, acceptsReview]);
   useLayoutEffect(() => {
     if (logId !== undefined) quotes.keepGeneration(generation);
   }, [quotes, logId, generation]);
   // Check again when sending, in case the socket changed before React redrew the composer.
-  const canSendDraft = () => quotes.items.length === 0 ||
-    (reviewReady() && quotes.items.every((quote) => quote.generation === generation));
+  const currentView = () => generation === chat.generation && logId === chat.logId && lastSeq === chat.lastSeq;
+  const canSendDraft = () => currentView() &&
+    (quotes.items.length === 0 || (reviewReady() && quotes.items.every((quote) => quote.generation === generation)));
   const { t } = useLanguage();
   const open = status === "open";
   const fresh = id === undefined;
@@ -172,28 +180,48 @@ export function ChatView(props: Props) {
   // something. A card left open by an earlier turn does not hide it.
   const last = chat.rows.at(-1)?.item;
   const asked = last?.kind === "request" && last.outcome === null;
-  const working = simple && chat.running && !asked;
+  const working = simple && open && chat.running && !asked;
   const [folder] = useState(() => (id === undefined ? undefined : new Folder(id)));
   const [panel, setPanel] = useState(kept.panel);
   // The selected tab survives navigation, but a new conversation has no folder yet.
   const panelVisible = panel !== undefined && folder !== undefined;
   const [file, setFile] = useState(() => (id === undefined ? undefined : kept.shown.get(id)));
   const [extra, setExtra] = useState<{ stream: number; paths: string[] }>();
+  const [picked, setPicked] = useState<{ id: ThreadId; key: symbol; menuButton: string; fromFiles: boolean }>();
+  const candidate = picked && props.getPreview(picked.id);
+  const preview = candidate && candidate.key === picked?.key ? candidate : undefined;
+  const previewWaiting = picked && !preview && props.previewPending(picked.id, picked.key);
+  const childLabel = preview ? `${t.preview} #${preview.child.id}` : previewWaiting || panel === EXPIRED ? t.preview : undefined;
   const { fileStream } = props;
   const stream = developer && id !== undefined ? fileStream(id) : undefined;
   const currentFileStream = useCallback(() => stream !== undefined && id !== undefined &&
     fileStream(id) === stream, [fileStream, id, stream]);
   const paths = extra?.paths ?? [];
   const full = paths.length >= MAX_FILE_TABS;
-  // Unlike the built-in tabs, file tabs must never be restored by a different session.
+  const lastPath = paths.at(-1);
+  const neighbour = lastPath !== undefined && extra?.stream === stream ? fileId(lastPath) : undefined;
+  // Expiry must not implicitly start a suspended file request. With pinned files keep
+  // only an empty slot until the reader chooses a tab. No tab outlives its stream.
+  if (picked && !preview && !previewWaiting) {
+    setPicked(undefined);
+    if (panel === CHILD) setPanel(neighbour ? EXPIRED : undefined);
+  }
   if (extra && extra.stream !== stream) {
     setExtra(undefined);
-    if (isFileTab(panel)) setPanel(undefined);
+    if (isFileTab(panel) || isChildTab(panel)) setPanel(undefined);
   }
   const openPanel = (tab: string | undefined) => {
-    kept.panel = isFileTab(tab) ? undefined : tab;
-    if (tab === undefined) setExtra(undefined);
+    kept.panel = isFileTab(tab) || isChildTab(tab) ? undefined : tab;
+    if (tab === undefined) {
+      setExtra(undefined);
+      setPicked(undefined);
+    }
     setPanel(tab);
+  };
+  const closeChild = () => {
+    if (!currentFileStream()) return openPanel(undefined);
+    setPicked(undefined);
+    if (isChildTab(panel)) openPanel(neighbour ?? (picked?.fromFiles ? "files" : undefined));
   };
   const openTab = stream === undefined || !open ? undefined : (path: string) => {
     if (!currentFileStream()) return;
@@ -240,12 +268,15 @@ export function ChatView(props: Props) {
   // The pending receipt briefly replaces the editor. Restore keyboard focus only if the
   // owner stayed here and has not moved to another control.
   const sending = useRef(false);
+  const waiting = props.delivery === "pending";
+  const progress = props.delivery === "recorded" ? t.messageRecorded
+    : status === "connecting" || status === "replaying" ? t[status] : undefined;
   useLayoutEffect(() => {
-    if (sending.current && !props.sendingModel && document.activeElement === document.body) {
+    if (sending.current && !waiting && document.activeElement === document.body) {
       document.getElementById("message")?.focus({ preventScroll: true });
     }
-    sending.current = props.sendingModel;
-  }, [props.sendingModel]);
+    sending.current = waiting;
+  }, [waiting]);
   const view = useRef<HTMLDivElement>(null);
   // Showing a thread takes its unread mark back; a mark set while it shows stays.
   const looked = useRef(false);
@@ -326,6 +357,15 @@ export function ChatView(props: Props) {
                         menuButton={menuButton}
                         stream={overview.stream}
                         getOverview={props.getOverview}
+                        getPreview={props.getPreview}
+                        onPreview={({ child, key }) => {
+                          dismiss();
+                          setPicked({
+                            id: child.id, key, menuButton,
+                            fromFiles: panel === "files" || (panel === CHILD && !!picked?.fromFiles),
+                          });
+                          openPanel(CHILD);
+                        }}
                         onChanges={changes}
                       />
                     );
@@ -438,7 +478,7 @@ export function ChatView(props: Props) {
             </p>
           ) : props.simple === undefined && id !== MAIN_THREAD ? (
             <p role="status" className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
-              Connexion à Fronde…
+              {t.connecting}
             </p>
           ) : archived ? (
             <p role="status" className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
@@ -457,7 +497,7 @@ export function ChatView(props: Props) {
                 focusSoon("message");
               }}
             />
-          ) : props.sendingModel ? (
+          ) : waiting ? (
             <p role="status" className="mx-auto flex max-w-3xl items-center gap-2 py-2 text-sm text-muted-foreground">
               <Spinner className="size-3" />
               {t.sendingMessage}
@@ -483,21 +523,35 @@ export function ChatView(props: Props) {
                   </Button>
                 </p>
               )}
+              {progress && (
+                <p role="status" className="mx-auto mb-1 max-w-3xl text-sm text-muted-foreground">
+                  {progress}
+                </p>
+              )}
+              {props.delivery === "unconfirmed" && id !== undefined && (
+                <div className="mx-auto mb-2 flex max-w-3xl flex-wrap items-center gap-2 text-sm">
+                  <p role="alert" className="flex-1">{t.sendUnconfirmed}</p>
+                  <Button size="small" variant="outline" disabled={!open} onClick={() => {
+                    if (currentView()) props.reviewed(id);
+                  }}>
+                    {t.checkedConversation}
+                  </Button>
+                </div>
+              )}
               <Composer
                 controls={controls}
-                blocked={unavailable}
+                blocked={unavailable || props.delivery === "unconfirmed"}
                 quotes={quotes}
                 running={chat.running}
                 status={status === "open" && !canSendDraft() ? "reconnecting" : status}
                 socketSignal={panelVisible ? undefined : props.socketSignal}
-                keepUntilConfirmed={fresh || props.draftModel !== undefined}
                 placeholder={fresh ? t.firstMessage : t.messageFronde}
                 draft={kept.drafts.get(id) ?? ""}
                 onDraft={(text) => kept.drafts.set(id, text)}
                 files={files}
                 fileLimit={props.fileLimit}
                 onSubmit={(text, attached) => {
-                  if (!canSendDraft()) return false;
+                  if (!canSendDraft()) return;
                   const recorded = () => {
                     kept.drafts.delete(id);
                     files.clear();
@@ -509,17 +563,9 @@ export function ChatView(props: Props) {
                     const sent = props.create(text, destination, attached, recorded);
                     // A retry is still the same draft, even when its original choice was implicit.
                     if (sent) pick(destination);
-                    return sent;
+                    return;
                   }
-                  if (props.draftModel !== undefined) {
-                    return props.sendOnModel(id, props.draftModel, text, attached, recorded);
-                  }
-                  return send({
-                    type: "send",
-                    text,
-                    thread: id,
-                    ...(attached.length > 0 && { attachments: attached.map((file) => file.id) }),
-                  });
+                  props.sendMessage(id, props.draftModel, text, attached, recorded);
                 }}
                 onStop={() => send({ type: "cancel", thread: id })}
               />
@@ -529,11 +575,12 @@ export function ChatView(props: Props) {
       </div>
       {panelVisible && (
         <SidePanel
+          focusFrom={panel === CHILD ? picked : undefined}
           tabs={[
             {
               id: "files",
               label: t.files,
-              retain: developer && (panel === "files" || isFileTab(panel)),
+              retain: developer && (panel === "files" || isFileTab(panel) || isChildTab(panel)),
               content: (
                 <FilesTab
                   folder={folder}
@@ -548,7 +595,7 @@ export function ChatView(props: Props) {
               const close = () => closeTab(path);
               const name = nameOf(path);
               const duplicate = paths.some(other => other !== path && nameOf(other) === name);
-              const label = [t.files, t.changes, PULLS].includes(name) ? "./" + path : duplicate ? path : name;
+              const label = [t.files, t.changes, PULLS, childLabel].includes(name) ? "./" + path : duplicate ? path : name;
               return {
                 id: fileId(path),
                 label,
@@ -558,6 +605,15 @@ export function ChatView(props: Props) {
                 content: <FilesTab folder={folder} file={path} onClose={close} ready={currentFileStream} />,
               };
             }),
+            ...(childLabel ? [{
+              id: picked ? CHILD : EXPIRED,
+              label: childLabel,
+              title: preview?.child.title,
+              retain: true,
+              onClose: closeChild,
+              content: <ChildTab key={preview?.child.id} preview={preview} waiting={previewWaiting} onClose={closeChild}
+                current={() => !!preview && props.getPreview(preview.child.id)?.key === preview.key} />,
+            }] : []),
             // Keep the selected tab during a switch. Falling back to Files would load the folder.
             ...(developer && (logId || panel === "changes") ? [{
               id: "changes",

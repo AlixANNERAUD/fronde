@@ -1,20 +1,35 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { useLanguage } from "../Language";
+import type { ChildPreview } from "../model/childPreview";
 import type { Overview } from "../model/threads";
 import type { ThreadId } from "../protocol/generated";
-import { ChevronRight, FileText } from "./icons";
+import { ChevronRight, FileText, Plus, X } from "./icons";
 import { PlaceLink } from "./PlaceLink";
 import { Button, buttonClass } from "./primitives";
 
 type Props = {
   stream: number;
   getOverview: () => Overview | undefined;
+  getPreview: (id: ThreadId) => ChildPreview | undefined;
+  onPreview: (preview: ChildPreview) => void;
   menuButton: string;
   onChanges?: () => void;
 };
 
-/** A disclosure in the title's Actions group. Only the explicit Changes action opens a viewer. */
-export function ThreadOverview({ stream, getOverview, menuButton, onChanges }: Props) {
+// Cancel both the browser default and PlaceLink's own handler for a stale destination.
+function guard(valid: () => boolean | undefined) {
+  const check = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (valid()) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  return { onClickCapture: check, onAuxClickCapture: check };
+}
+
+const FOCUS = "focus-visible:outline-hidden focus-visible:outline-offset-0 focus-visible:ring-muted-foreground";
+
+/** Expanding the title's Actions group never opens a viewer by itself. */
+export function ThreadOverview({ stream, getOverview, menuButton, onChanges, getPreview, onPreview }: Props) {
   const { t } = useLanguage();
   const id = useId();
   const [shown, setShown] = useState(false);
@@ -27,16 +42,6 @@ export function ThreadOverview({ stream, getOverview, menuButton, onChanges }: P
     return latest?.stream === stream && (onChanges || latest.children.length) ? latest : undefined;
   }
   const overview = shown ? current() : undefined;
-  // Cancel both the browser default and PlaceLink's own handler for a stale destination.
-  function guard(child?: ThreadId) {
-    const check = (event: MouseEvent<HTMLAnchorElement>) => {
-      const latest = current();
-      if (child === undefined ? latest?.more : latest?.children.some(({ id }) => id === child)) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    return { onClickCapture: check, onAuxClickCapture: check };
-  }
   // A fresh list can remove the focused link or the entire overview, but must not take
   // focus back from someone who has already moved on to the editor or another action.
   const restore = useCallback((element: HTMLElement | null) => {
@@ -75,27 +80,47 @@ export function ThreadOverview({ stream, getOverview, menuButton, onChanges }: P
         {t.overview}
       </Button>
       <section id={id} aria-label={t.overview} hidden={!overview} className="mb-1 rounded-md bg-muted/50 p-1">
-        {overview?.children.map((child) => (
-          <PlaceLink
-            key={child.id}
-            {...guard(child.id)}
-            ref={restore}
-            place={{ view: "thread", id: child.id }}
-            title={child.title}
-            className={buttonClass({
-              variant: "ghost",
-              className: "flex h-auto w-full flex-col items-start gap-0 px-3 py-1.5 md:h-auto",
-            })}
-          >
-            <span className="w-full truncate">{child.title}</span>{" "}
-            <span className="text-xs text-muted-foreground">
-              {t.childStatus[child.open_requests > 0 ? "waiting" : child.status]}
-            </span>
-          </PlaceLink>
-        ))}
+        {overview?.children.map((child) => {
+          const listed = () => current()?.children.some(({ id }) => id === child.id);
+          const preview = getPreview(child.id);
+          return (
+            <div key={child.id} className="flex items-center gap-1">
+              <PlaceLink
+                {...guard(listed)}
+                ref={restore}
+                place={{ view: "thread", id: child.id }}
+                title={child.title}
+                className={buttonClass({
+                  variant: "ghost",
+                  className: "flex h-auto min-w-0 flex-1 flex-col items-start gap-0 px-3 py-1.5 md:h-auto",
+                })}
+              >
+                <span className="w-full truncate">{child.title}</span>{" "}
+                <span className="text-xs text-muted-foreground">
+                  {t.childStatus[child.open_requests > 0 ? "waiting" : child.status]}
+                </span>
+              </PlaceLink>
+              {preview && (
+                <Button
+                  ref={restore}
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t.showChild(child.title)}
+                  title={t.showChild(child.title)}
+                  className={FOCUS}
+                  onClick={() => {
+                    if (listed() && getPreview(child.id)?.key === preview.key) onPreview(preview);
+                  }}
+                >
+                  <Plus />
+                </Button>
+              )}
+            </div>
+          );
+        })}
         {overview?.more && (
           <PlaceLink
-            {...guard()}
+            {...guard(() => current()?.more)}
             ref={restore}
             place={{ view: "list" }}
             className={buttonClass({ variant: "ghost", className: "w-full justify-start px-3" })}
@@ -110,6 +135,56 @@ export function ThreadOverview({ stream, getOverview, menuButton, onChanges }: P
           </Button>
         )}
       </section>
+    </div>
+  );
+}
+
+/** Current status from the list, optional last turn from the parent stream. No second chat. */
+export function ChildTab({ preview, waiting, current, onClose }: {
+  preview?: ChildPreview;
+  waiting?: boolean;
+  current: () => boolean;
+  onClose: () => void;
+}) {
+  const { t, language } = useLanguage();
+  if (!preview) {
+    return (
+      <div className="space-y-4 p-4 text-sm">
+        <p role="status">{waiting ? t.reviewPending : t.childUnavailable}</p>
+        <Button size="small" variant="outline" className={FOCUS} onClick={onClose}>{t.closeChild}</Button>
+      </div>
+    );
+  }
+  const { child, lastTurn } = preview;
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-11 shrink-0 items-center gap-1 border-b px-2">
+        <Button size="icon" variant="ghost" aria-label={t.closeChild} title={t.closeChild}
+          className={FOCUS} onClick={onClose}>
+          <X />
+        </Button>
+        <span className="px-2 text-sm text-muted-foreground" role="status">
+          {t.childStatus[child.open_requests > 0 ? "waiting" : child.status]}
+        </span>
+      </div>
+      <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4 text-sm">
+        <h2 className="text-base font-semibold wrap-anywhere" dir="auto">{child.title}</h2>
+        {lastTurn && (
+          <dl className="space-y-1">
+            <dt className="text-xs text-muted-foreground">{t.lastChildTurn}</dt>
+            <dd className="flex flex-wrap items-baseline justify-between gap-1">
+              <span>{t.childOutcome[lastTurn.outcome]}</span>
+              <time className="text-xs text-muted-foreground" dateTime={lastTurn.at}>
+                {new Date(lastTurn.at).toLocaleString(language, { dateStyle: "short", timeStyle: "short" })}
+              </time>
+            </dd>
+          </dl>
+        )}
+        <PlaceLink {...guard(current)} place={{ view: "thread", id: child.id }}
+          className={buttonClass({ variant: "outline", size: "small", className: FOCUS })}>
+          {t.openChild} <ChevronRight />
+        </PlaceLink>
+      </div>
     </div>
   );
 }

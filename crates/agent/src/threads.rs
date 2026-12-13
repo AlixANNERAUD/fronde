@@ -555,6 +555,10 @@ pub enum Refusal {
     FixedModel,
     /// Another message already started a turn in this chat.
     ModelBusy,
+    /// The chat cursor changed before admission or the log did not confirm the write.
+    NotRecorded,
+    /// Only the original task thread accepts more messages.
+    FollowUp,
     /// A new thread named a provider that is not configured.
     UnknownProvider,
     /// A new thread named a provider with no account; its product name.
@@ -572,6 +576,8 @@ impl std::fmt::Display for Refusal {
         f.write_str(match self {
             Self::FixedModel => "Le modèle de cette conversation ne peut pas être modifié.",
             Self::ModelBusy => "Une réponse est en cours : attends la fin avant d’envoyer.",
+            Self::NotRecorded => "Enregistrement non confirmé : vérifie la conversation avant de renvoyer le message.",
+            Self::FollowUp => "Écris dans la conversation de la tâche d’origine.",
             Self::UnknownProvider => {
                 "Ce fournisseur n'est pas configuré : choisis-en un dans la liste."
             }
@@ -1450,6 +1456,38 @@ impl Threads {
                             .default_of(&row.provider)
                             .is_some_and(|default| default.account == binding.account)
                 })
+    }
+
+    /// Admit a plain owner message only on the log the page saw, under the same lock as
+    /// model changes, archival and account selection. A receipt is not a provider reply.
+    pub async fn send_with_receipt(
+        &self,
+        id: ThreadId,
+        log_id: &str,
+        last_seq: u64,
+        text: String,
+        files: Picked,
+    ) -> anyhow::Result<u64> {
+        let _starting = self.children.starting.lock().await;
+        if self.existing(id).await?.archived_at.is_some() {
+            bail!(Refusal::Archived);
+        }
+        let assistant = self.assistant(id).await?.ok_or(Refusal::NotFound)?;
+        if assistant.log().log_id() != log_id {
+            bail!(Refusal::NotRecorded);
+        }
+        let submission = assistant::Submission::ChatAfter(files, last_seq);
+        match assistant
+            .try_send_with(text, submission, None, None, None)
+            .await
+        {
+            Ok(Some(seq)) => Ok(seq),
+            Ok(None) | Err(assistant::Refused::FilesFailed) => bail!(Refusal::NotRecorded),
+            Err(assistant::Refused::Busy) => bail!(Refusal::ModelBusy),
+            Err(assistant::Refused::Archived) => bail!(Refusal::Archived),
+            Err(assistant::Refused::TeamFollowUp) => bail!(Refusal::FollowUp),
+            Err(assistant::Refused::Files) => bail!(crate::attachments::Unavailable),
+        }
     }
 
     /// Sends an owner message with its model request. The account and archive cannot change

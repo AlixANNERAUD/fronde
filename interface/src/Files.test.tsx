@@ -17,11 +17,13 @@ async function receive(...messages: ServerMsg[]) {
 }
 
 /** Opens the chat with its socket open and the server's hello. */
-async function open(limit?: number) {
+async function open(limit?: number, receipts = false) {
   history.pushState(null, "", "/");
   render(<App />);
   await act(async () => FakeSocket.last().open());
-  await receive({ ...(hello(1, "main", 0) as ServerMsg & { type: "hello" }), attachment_size: limit });
+  await receive({
+    type: "hello", thread: 1, log_id: "main", last_seq: 0, attachment_size: limit, send_receipts: receipts,
+  });
 }
 
 const sent = () => FakeSocket.last().sent;
@@ -30,9 +32,18 @@ const sendButton = () => screen.getByRole("button", { name: "Envoyer" }) as HTML
 const chips = () => screen.queryByRole("list", { name: "Fichiers à envoyer" });
 const png = (name = "image.png") => new File(["\x89PNG"], name, { type: "image/png" });
 const text = (name: string, content = "x") => new File([content], name, { type: "text/plain" });
+const inProgress = "Trop de téléversements en cours. Attends que l’un se termine, puis réessaie.";
+const pendingLimit = "Trop de fichiers en attente. Envoie ou retire les fichiers déjà ajoutés. Ceux d’une page rechargée comptent jusqu’à leur expiration, au plus 24 heures.";
 
 function paste(files: File[], data: Record<string, string> = {}) {
   return fireEvent.paste(box(), { clipboardData: { files, getData: (type: string) => data[type] ?? "" } });
+}
+
+function reply(index: number, status: number, body: string, type = "text/plain") {
+  const upload = FakeUpload.all[index]!;
+  upload.responseText = body;
+  upload.responseTypeHeader = type;
+  upload.refuse(status);
 }
 
 async function keep(index: number, id: string, media_type?: string) {
@@ -85,8 +96,8 @@ describe("files in a message", () => {
     }
   });
 
-  it("uploads a pasted image, waits for it, then sends it with the message", async () => {
-    await open();
+  it("waits for the upload and then for the node to record the message and file", async () => {
+    await open(undefined, true);
     expect(paste([png()])).toBe(false);
     expect(FakeUpload.all[0]!.url).toBe("/ws/attachments?name=image.png");
     expect(within(chips()!).getByText("image.png")).toBeTruthy();
@@ -94,13 +105,117 @@ describe("files in a message", () => {
     expect((screen.getByRole("progressbar", { name: "Envoi de image.png" }) as HTMLProgressElement).value).toBe(0.25);
     await userEvent.type(box(), "Regarde{Enter}");
     expect(sendButton().disabled).toBe(true);
-    expect(sent().some((message) => message.type === "send")).toBe(false);
+    expect(sent()).toHaveLength(1);
     await keep(0, "a1", "image/png");
     expect(sendButton().disabled).toBe(false);
     await userEvent.click(sendButton());
-    expect(sent().at(-1)).toEqual({ type: "send", text: "Regarde", thread: 1, attachments: ["a1"] });
+    const first = sent().at(-1);
+    expect(first).toEqual({
+      type: "send_with_receipt", client_id: expect.any(String), log_id: "main", last_seq: 0,
+      text: "Regarde", thread: 1, attachments: ["a1"],
+    });
+    if (first?.type !== "send_with_receipt") throw new Error("no receipt requested");
+    expect(screen.getByText("Envoi du message…")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    await receive({ type: "sent", client_id: first.client_id, thread: 1, log_id: "main", seq: 1 });
     expect(box().value).toBe("");
     expect(chips()).toBeNull();
+    expect(screen.getByText(/Message enregistré par Fronde/)).toBeTruthy();
+    await userEvent.type(box(), "Ensuite{Enter}");
+    expect(sent()).toHaveLength(2);
+    await receive(entry(1, { type: "user", text: "Regarde" }));
+    expect(screen.queryByText(/Message enregistré par Fronde/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(box().value).toBe("Ensuite");
+  });
+
+  it("keeps the exact draft and uploaded file through refusal and a lost receipt, without reuploading", async () => {
+    await open(undefined, true);
+    const request = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", request);
+    const draft = "  Un brouillon\nà vérifier  ";
+    fireEvent.change(box(), { target: { value: draft } });
+    paste([text("devis.txt")]);
+    await keep(0, "a1");
+    await userEvent.click(sendButton());
+    const first = sent().at(-1);
+    if (first?.type !== "send_with_receipt") throw new Error("no receipt requested");
+    expect(first.text).toBe(draft.trim());
+    await receive({ type: "thread_refused", thread: 1, client_id: first.client_id, reason: "Occupé." });
+    expect(screen.getByRole("alert").textContent).toBe("Occupé.");
+    expect(box().value).toBe(draft);
+    expect(within(chips()!).getByText("devis.txt")).toBeTruthy();
+    await userEvent.click(sendButton());
+    const retry = sent().at(-1);
+    if (retry?.type !== "send_with_receipt") throw new Error("no retry");
+    expect(retry).toEqual({ ...first, client_id: expect.any(String) });
+    expect(retry.client_id).not.toBe(first.client_id);
+    await receive({ type: "sent", thread: 1, log_id: "main", client_id: first.client_id, seq: 1 });
+    expect(screen.getByText("Envoi du message…")).toBeTruthy();
+    act(() => FakeSocket.last().drop(1006));
+    expect(box().value).toBe(draft);
+    expect(within(chips()!).getByText("devis.txt")).toBeTruthy();
+    expect(screen.getByText(/Envoi non confirmé/)).toBeTruthy();
+    expect(sendButton().disabled).toBe(true);
+    expect(FakeUpload.all).toHaveLength(1);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each([4, 999])("keeps the draft and file when the plain receipt skips from 2 to %i", async (seq) => {
+    await open(undefined, true);
+    await receive(entry(1, { type: "user", text: "Bonjour" }), entry(2, { type: "turn_ended", outcome: "done" }));
+    const draft = "  Un autre\nmessage  ";
+    fireEvent.change(box(), { target: { value: draft } });
+    paste([text("devis.txt")]);
+    await keep(0, "a1");
+    const old = FakeSocket.last();
+    await userEvent.click(sendButton());
+    const first = old.sent.at(-1);
+    if (first?.type !== "send_with_receipt") throw new Error("no receipt requested");
+    expect(first.last_seq).toBe(2);
+    const receipt = { type: "sent", thread: 1, log_id: "main", client_id: first.client_id, seq } as const;
+    await receive(receipt);
+    const next = FakeSocket.last();
+    expect(next).not.toBe(old);
+    act(() => {
+      old.receive({ ...receipt, seq: 3 });
+      next.open();
+    });
+    await receive(
+      { type: "hello", thread: 1, log_id: "main", last_seq: 4, send_receipts: true },
+      entry(3, { type: "user", text: first.text }),
+      entry(4, { type: "turn_ended", outcome: "done" }),
+      { ...receipt, seq: 3 },
+    );
+    expect(screen.getByText(/Envoi non confirmé/)).toBeTruthy();
+    expect(box().value).toBe(draft);
+    expect(within(chips()!).getByText("devis.txt")).toBeTruthy();
+    expect(sendButton().disabled).toBe(true);
+    expect(FakeUpload.all).toHaveLength(1);
+    expect(next.sent).toEqual([{ type: "hello", thread: 1, log_id: "main", last_seq: 2 }]);
+  });
+
+  it("keeps a legacy send unconfirmed until the owner checks the chat, even after identical text replays", async () => {
+    await open();
+    await userEvent.type(box(), "Original{Enter}");
+    expect(sent().at(-1)).toEqual({ type: "send", text: "Original", thread: 1 });
+    await receive(entry(1, { type: "user", text: "Original" }), entry(2, { type: "turn_ended", outcome: "done" }));
+    expect(screen.getByText(/Envoi non confirmé/)).toBeTruthy();
+    expect(box().value).toBe("Original");
+    expect(sendButton().disabled).toBe(true);
+    await userEvent.type(box(), "{Enter}");
+    const checked = screen.getByRole("button", { name: "J’ai vérifié" });
+    const socket = FakeSocket.last();
+    act(() => {
+      socket.receive(entry(3, { type: "notice", text: "Mise à jour." }));
+      fireEvent.click(checked); // This version of the conversation has not been drawn.
+    });
+    expect(sendButton().disabled).toBe(true);
+    await screen.findByText("Mise à jour.");
+    await userEvent.click(screen.getByRole("button", { name: "J’ai vérifié" }));
+    expect(sent()).toHaveLength(2);
+    expect(box().value).toBe("Original");
+    expect(sendButton().disabled).toBe(false);
   });
 
   it("leaves a text paste alone, even with a picture of it", async () => {
@@ -202,16 +317,12 @@ describe("files in a message", () => {
     await act(async () => {
       FakeUpload.all[0]!.refuse(500);
       FakeUpload.all[1]!.refuse(413);
-      FakeUpload.all[2]!.responseText = "Envoie les fichiers déjà ajoutés ou attends leur expiration.";
-      FakeUpload.all[2]!.responseTypeHeader = "text/plain; charset=utf-8";
-      FakeUpload.all[2]!.refuse(429);
-      FakeUpload.all[3]!.responseText = "<html>Rate limited</html>";
-      FakeUpload.all[3]!.responseTypeHeader = "text/html";
-      FakeUpload.all[3]!.refuse(429);
+      reply(2, 429, pendingLimit, "text/plain; charset=utf-8");
+      reply(3, 429, "<html>Rate limited</html>", "text/html");
     });
     expect(screen.getByText(/L’envoi de « 0.txt » a échoué/)).toBeTruthy();
     expect(screen.getByText("« 1.txt » est trop volumineux.")).toBeTruthy();
-    expect(screen.getByText("Envoie les fichiers déjà ajoutés ou attends leur expiration.")).toBeTruthy();
+    expect(screen.getByText(pendingLimit)).toBeTruthy();
     expect(screen.getByText("Trop de fichiers à envoyer. Réessaie plus tard.")).toBeTruthy();
     expect(screen.queryByText(/Rate limited/)).toBeNull();
     for (let index = 4; index < 10; index += 1) await keep(index, `f${index}`);
@@ -221,6 +332,93 @@ describe("files in a message", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retirer 2.txt" }));
     await userEvent.click(screen.getByRole("button", { name: "Retirer 3.txt" }));
     expect(sendButton().disabled).toBe(false);
+  });
+
+  it("updates upload failures in place without retrying, discarding or sending", async () => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+    await open();
+    const request = vi.fn();
+    vi.stubGlobal("fetch", request);
+    const name = "été <em> & notes.txt";
+    await userEvent.type(box(), "Brouillon");
+    paste([text(name), text("b"), text("c"), text("d"), text("e"), text("f")]);
+    await act(async () => {
+      FakeUpload.all[0]!.refuse(413);
+      FakeUpload.all[1]!.refuse(401);
+      FakeUpload.all[2]!.refuse(408);
+      reply(3, 429, inProgress, "Text/Plain; charset=utf-8");
+      reply(4, 429, pendingLimit);
+      FakeUpload.all[5]!.onerror?.();
+    });
+    const failures = () => screen.getAllByRole("alert").map((alert) => alert.textContent);
+    expect(failures()).toEqual([
+      `« ${name} » est trop volumineux.`,
+      "Reconnecte-toi, puis ajoute le fichier de nouveau.",
+      "L’envoi a expiré. Retire le fichier puis ajoute-le de nouveau.",
+      inProgress,
+      pendingLimit,
+      "L’envoi de « f » a échoué : retire-le puis ajoute-le de nouveau.",
+    ]);
+    const remove = screen.getByRole("button", { name: `Retirer ${name}` });
+    remove.focus();
+    languages.mockReturnValue(["en"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(failures()).toEqual([
+      `“${name}” is too large.`,
+      "Sign in, then add the file again.",
+      "Upload timed out. Remove the file and add it again.",
+      "Too many uploads in progress. Wait for one to finish, then try again.",
+      "Too many pending files. Send or remove the files you’ve already added. Files from a reloaded page still count for up to 24 hours.",
+      "Couldn’t upload “f”. Remove it and add it again.",
+    ]);
+    expect(screen.getByRole("list", { name: "Files to send" }).querySelector("em")).toBeNull();
+    expect(document.activeElement).toBe(remove);
+    expect(box().value).toBe("Brouillon");
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(FakeUpload.all).toHaveLength(6);
+    expect(request).not.toHaveBeenCalled();
+    expect(sent().some((message) => message.type === "send")).toBe(false);
+  });
+
+  it("never displays unrecognized error text or interprets a non-plain response as a node hint", async () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en"]);
+    await open();
+    paste([text("a"), text("b"), text("c"), text("d")]);
+    await act(async () => {
+      reply(0, 429, inProgress + " <strong>proxy details</strong>");
+      reply(1, 429, pendingLimit, "text/html");
+      reply(2, 502, pendingLimit);
+      reply(3, 201, "proxy details");
+    });
+    expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toEqual([
+      "Too many uploads. Try again later.",
+      "Too many uploads. Try again later.",
+      "Couldn’t upload “c”. Remove it and add it again.",
+      "Couldn’t upload “d”. Remove it and add it again.",
+    ]);
+    expect(document.body.textContent).not.toContain("proxy details");
+  });
+
+  it("localizes skipped file names, byte limits and the count limit without starting extra uploads", async () => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+    await open(1536);
+    const name = "été <em> & notes.txt";
+    const accepted = Array.from({ length: 10 }, (_, n) => text(`${n}.txt`, "x".repeat(1536)));
+    paste([text(name, "x".repeat(1537)), ...accepted, text("extra"), text("big", "y".repeat(2000)), text("extra2")]);
+    const notice = screen.getByRole("alert");
+    expect(notice.textContent).toBe(`« ${name} » dépasse 1,5 Ko. « big » dépasse 1,5 Ko. 10 fichiers au plus par message.`);
+    const remove = screen.getByRole("button", { name: "Retirer 0.txt" });
+    remove.focus();
+
+    languages.mockReturnValue(["en"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(notice.textContent).toBe(`“${name}” exceeds 1.5 KiB. “big” exceeds 1.5 KiB. You can add up to 10 files per message.`);
+    expect(notice.querySelector("em")).toBeNull();
+    expect(document.activeElement).toBe(remove);
+    expect(FakeUpload.all.map((upload) => upload.body?.name)).toEqual(accepted.map((file) => file.name));
+    await userEvent.keyboard("{Enter}");
+    expect(FakeUpload.all[0]!.aborted).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("makes a new thread with its files", async () => {

@@ -424,6 +424,17 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
     },
+    /// An owner message for the exact chat the page has seen. Only after a hello with
+    /// `send_receipts`. The client id correlates the reply, not a key for retries.
+    SendWithReceipt {
+        client_id: String,
+        thread: ThreadId,
+        log_id: String,
+        last_seq: u64,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
+    },
     /// An owner message that requests a specific model on the current thread. A separate
     /// command so an older node cannot silently ignore the selection. The client id correlates
     /// the receipt or refusal; this command must not be automatically replayed.
@@ -652,6 +663,9 @@ pub enum ServerMsg {
         /// The most bytes one file may have: `[web] attachment_size`.
         #[serde(default, skip_serializing_if = "is_unset")]
         attachment_size: u64,
+        // The page can use SendWithReceipt instead of Send.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        send_receipts: bool,
     },
     Entry(Entry),
     /// The answer to the request `id` was refused, for this page only: the request did not
@@ -673,6 +687,13 @@ pub enum ServerMsg {
     Created {
         client_id: String,
         thread: ThreadId,
+    },
+    /// The node saved a plain message and its files. The turn may still be queued.
+    Sent {
+        client_id: String,
+        thread: ThreadId,
+        log_id: String,
+        seq: u64,
     },
     /// The node recorded this message. The agent must still confirm the model before
     /// receiving the prompt; a later refusal is visible in the thread.
@@ -959,6 +980,7 @@ mod tests {
             no_sign_in: false,
             simple: false,
             attachment_size: 0,
+            send_receipts: false,
         };
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(json, r#"{"type":"hello","log_id":"0f3c","last_seq":12}"#);
@@ -971,6 +993,7 @@ mod tests {
             no_sign_in: false,
             simple: false,
             attachment_size: 0,
+            send_receipts: false,
         };
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(
@@ -1010,6 +1033,25 @@ mod tests {
             serde_json::to_string(&ToolState::Running).unwrap(),
             r#""running""#
         );
+    }
+
+    #[test]
+    fn send_with_receipt_requires_the_viewed_log_and_cursor() {
+        let json = r#"{"type":"send_with_receipt","client_id":"c1","thread":2,"log_id":"abc","last_seq":4,"text":"Salut"}"#;
+        let message = serde_json::from_str::<ClientMsg>(json).unwrap();
+        assert_eq!(serde_json::to_string(&message).unwrap(), json);
+        for field in ["client_id", "thread", "log_id", "last_seq"] {
+            let mut value = serde_json::to_value(&message).unwrap();
+            value.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<ClientMsg>(value).is_err());
+        }
+        for json in [
+            r#"{"type":"hello","log_id":"abc","last_seq":4,"send_receipts":true}"#,
+            r#"{"type":"sent","client_id":"c1","thread":2,"log_id":"abc","seq":5}"#,
+        ] {
+            let message = serde_json::from_str::<ServerMsg>(json).unwrap();
+            assert_eq!(serde_json::to_string(&message).unwrap(), json);
+        }
     }
 
     #[test]
@@ -1115,6 +1157,7 @@ mod tests {
             no_sign_in: false,
             simple: false,
             attachment_size: 0,
+            send_receipts: false,
         };
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(

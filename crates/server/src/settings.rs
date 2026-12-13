@@ -26,7 +26,7 @@ use secrecy::zeroize::Zeroizing;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::oneshot;
@@ -250,6 +250,9 @@ struct View {
     /// Absent outside a personal node, null if the stored preference could not be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     on_rejection: Option<Option<OnRejection>>,
+    /// Exact matches only, not a route or an account's current capabilities.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delegated_models: Option<BTreeSet<DelegatedModel>>,
     password: PasswordView,
 }
 
@@ -423,27 +426,87 @@ async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
             reason: Some(reason),
         },
     };
+    let on_rejection = if personal_node(&web) {
+        Some(
+            OnRejection::read(&web.database, &web.owner)
+                .await
+                .inspect_err(|error| {
+                    tracing::error!("cannot read the review preference: {error:#}");
+                })
+                .ok(),
+        )
+    } else {
+        None
+    };
     let view = View {
         accounts: shown,
         accounts_error,
         restart_needed,
         schedules,
         routines: private_routines(&web).await?,
-        on_rejection: if personal_node(&web) {
-            Some(
-                OnRejection::read(&web.database, &web.owner)
-                    .await
-                    .inspect_err(|error| {
-                        tracing::error!("cannot read the review preference: {error:#}");
-                    })
-                    .ok(),
-            )
+        on_rejection,
+        delegated_models: if matches!(on_rejection, Some(Some(_)))
+            && settings.config.threads.max_depth > 0
+            && !restart_needed
+            && accounts_error.is_none()
+        {
+            Some(delegated_models(&web).await)
         } else {
             None
         },
         password,
     };
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(view)).into_response())
+}
+
+#[derive(Serialize, PartialEq, Eq, PartialOrd, Ord)]
+struct DelegatedModel {
+    role: &'static str,
+    provider: &'static str,
+    model: String,
+}
+
+/// Intersect the running policy (not pending file edits) with each provider's last catalog.
+/// Never expose ladder order, account names, descriptions or unobserved fallback rules.
+async fn delegated_models(web: &Web) -> BTreeSet<DelegatedModel> {
+    let team = &web.settings.config.threads.team;
+    let mut matches = BTreeSet::new();
+    for provider in web.threads.providers() {
+        if !Provider::named(provider).is_some_and(|p| p.background_turns)
+            || web.threads.account_on(provider, None).is_none()
+        {
+            continue;
+        }
+        let Ok(models) = web.threads.models(provider).await else {
+            continue;
+        };
+        let observed: HashSet<_> = models.into_iter().map(|model| model.id).collect();
+        for (role, ladder) in [
+            ("lookup", &team.lookup),
+            ("mechanical", &team.mechanical),
+            ("implement", &team.implement),
+            ("hard", &team.hard),
+            ("review", &team.review),
+        ] {
+            for choice in ladder.iter().flatten() {
+                let id = &choice.model;
+                if choice.provider == provider
+                    && observed.contains(id)
+                    && id.len() <= 256
+                    && !id
+                        .chars()
+                        .any(|c| c.is_whitespace() || fronde_protocol::text::hidden(c))
+                {
+                    matches.insert(DelegatedModel {
+                        role,
+                        provider,
+                        model: id.clone(),
+                    });
+                }
+            }
+        }
+    }
+    matches
 }
 
 fn personal_node(web: &Web) -> bool {

@@ -1,6 +1,7 @@
 // The settings page: what `/auth/settings` answers (`crates/server/src/settings.rs`), the
 // requests that change it, and the checks the page makes before sending.
 
+import { HIDDEN } from "../protocol/check";
 import type { WindowKind } from "../protocol/generated";
 import type { Language } from "./language";
 import { messages } from "./messages";
@@ -56,7 +57,21 @@ export type Schedule = {
 
 export type OnRejection = "node" | "stop";
 
+export const DELEGATED_ROLES = ["lookup", "mechanical", "implement", "hard", "review"] as const;
+export type DelegatedModel = { role: typeof DELEGATED_ROLES[number]; provider: string; model: string };
+
+/** Never lose the review form or present a partial, malformed snapshot as evidence. */
+export function validDelegatedModels(value: unknown): value is DelegatedModel[] {
+  const id = (text: unknown) =>
+    typeof text === "string" && text.length > 0 && !/\s/u.test(text) && !HIDDEN.test(text);
+  return Array.isArray(value) && value.every(
+    (entry) => DELEGATED_ROLES.includes(entry?.role) && id(entry.provider) && id(entry.model),
+  );
+}
+
 export type Settings = {
+  /** Exact matches in the last recorded catalogs, not a selection or a promise of availability. */
+  delegated_models?: DelegatedModel[];
   /** Absent if not authorized; null if this node could not read the preference. */
   on_rejection?: OnRejection | null;
   routines?: Routine[];

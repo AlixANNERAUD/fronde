@@ -61,7 +61,7 @@ describe("the interface", () => {
     await open();
     expect(sent()).toEqual([{ type: "hello", last_seq: 0, thread: 1 }]);
     await receive(
-      hello(1, "main", 0),
+      { type: "hello", thread: 1, log_id: "main", last_seq: 0, send_receipts: true },
       user(1, "Salut", "Vacances"),
       entry(2, { type: "tool", id: "t", title: "Consulte l'agenda", state: "running" }),
       entry(3, { type: "assistant", text: "Rien " }),
@@ -76,8 +76,67 @@ describe("the interface", () => {
     await receive(entry(5, { type: "turn_ended", outcome: "done" }));
     const box = screen.getByRole("textbox", { name: "Message" });
     await userEvent.type(box, "Merci{Shift>}{Enter}{/Shift}beaucoup{Enter}");
-    expect(sent().at(-1)).toEqual({ type: "send", text: "Merci\nbeaucoup", thread: 1 });
-    expect((box as HTMLTextAreaElement).value).toBe("");
+    const message = sent().at(-1);
+    if (message?.type !== "send_with_receipt") throw new Error("no receipt requested");
+    expect(message).toMatchObject({ text: "Merci\nbeaucoup", thread: 1, log_id: "main", last_seq: 5 });
+    await receive({ type: "sent", client_id: message.client_id, thread: 1, log_id: "main", seq: 6 });
+    expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("only clears the confirmed thread when the owner switched to another draft", async () => {
+    await open();
+    const main = { type: "hello", thread: 1, log_id: "main", last_seq: 0, send_receipts: true } as const;
+    await receive(main, SEVERAL);
+    const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    await userEvent.type(box(), "Premier{Enter}");
+    const message = sent().at(-1);
+    if (message?.type !== "send_with_receipt") throw new Error("no receipt requested");
+    const list = screen.getByRole("navigation", { name: "Conversations" });
+    await userEvent.click(within(list).getByRole("link", { name: /Impôts/ }));
+    await receive({ ...main, thread: 4, log_id: "four" });
+    await userEvent.type(box(), "Autre brouillon");
+    await receive({ type: "sent", thread: 1, log_id: "main", client_id: message.client_id, seq: 1 });
+    expect(box().value).toBe("Autre brouillon");
+    expect(document.activeElement).toBe(box());
+    await userEvent.click(within(list).getByRole("link", { name: /Fronde/ }));
+    await receive({ ...main, last_seq: 2 }, user(1, message.text), entry(2, { type: "turn_ended", outcome: "refused" }));
+    expect(box().value).toBe("");
+    expect(sent().filter(({ type }) => type !== "hello")).toEqual([message]);
+  });
+
+  it("distinguishes connecting and replay on a linked node, and rejects stale composer actions", async () => {
+    document.cookie = "fronde_peer_name=portable; Path=/";
+    try {
+      await open();
+      expect(screen.getByText(/Tu es sur portable/)).toBeTruthy();
+      expect(screen.getByText("Connexion…")).toBeTruthy();
+      const greeting = { type: "hello", thread: 1, log_id: "peer", last_seq: 2, send_receipts: true } as const;
+      await receive(greeting, user(1, "Bonjour"));
+      expect(screen.getByText("Synchronisation de la conversation…")).toBeTruthy();
+      expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(true);
+      await receive(entry(2, { type: "turn_ended", outcome: "cancelled" }));
+      expect(screen.queryByText("Synchronisation de la conversation…")).toBeNull();
+      await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Brouillon");
+      const button = screen.getByRole("button", { name: "Envoyer" });
+      const socket = FakeSocket.last();
+      const replacement = { ...greeting, log_id: "replacement", last_seq: 0 };
+      act(() => {
+        socket.receive(replacement);
+        socket.receive(replacement);
+        fireEvent.click(button); // The new hello has not been drawn yet.
+      });
+      expect(sent().every(({ type }) => type === "hello")).toBe(true);
+      await receive({ type: "threads", threads: [summary(1, "Fronde")] });
+      expect(screen.getByDisplayValue("Brouillon")).toBeTruthy();
+      await userEvent.click(screen.getByRole("button", { name: "Envoyer" }));
+      expect(sent().at(-1)).toMatchObject({
+        type: "send_with_receipt", thread: 1, log_id: "replacement", last_seq: 0, text: "Brouillon",
+      });
+      expect(FakeSocket.all).toHaveLength(1);
+      expect(new URL(socket.url).host).toBe(location.host);
+    } finally {
+      document.cookie = "fronde_peer_name=; Path=/; Max-Age=0";
+    }
   });
 
   it("lists the threads, sub-agents indented, archived folded", async () => {

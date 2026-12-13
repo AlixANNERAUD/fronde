@@ -2914,6 +2914,193 @@ async fn create_runs_on_the_chosen_provider_and_model() {
     }
 }
 
+fn receipted(
+    client: &str,
+    log: &str,
+    last_seq: u64,
+    text: &str,
+    attachments: Vec<String>,
+) -> ClientMsg {
+    ClientMsg::SendWithReceipt {
+        client_id: client.into(),
+        thread: ThreadId::MAIN,
+        log_id: log.into(),
+        last_seq,
+        text: text.into(),
+        attachments,
+    }
+}
+
+async fn receipt(socket: &mut Socket, client: &str, log: &str) -> u64 {
+    loop {
+        match next_message(socket).await {
+            ServerMsg::Threads { .. } => {}
+            ServerMsg::Sent {
+                client_id,
+                thread,
+                log_id,
+                seq,
+            } => {
+                assert_eq!(
+                    (client_id.as_str(), thread, log_id.as_str()),
+                    (client, ThreadId::MAIN, log)
+                );
+                return seq;
+            }
+            other => panic!("missing plain message receipt: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn send_with_receipt_commits_once_and_refuses_a_busy_or_old_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Notify::new());
+    let (connector, handles) = recording_script(FakeScript {
+        updates: vec![text_chunk("Un"), text_chunk(" !")],
+        pause: Some((1, gate.clone())),
+        ..FakeScript::default()
+    });
+    let mut config = config(dir.path(), true);
+    config.web.as_mut().unwrap().mode = WebMode::Simple;
+    let addr = start_with(config, connector, &site(dir.path())).await;
+    let cookie = sign_in(addr).await;
+    let mut socket = open_chat(addr, &cookie).await;
+    let main = ThreadId::MAIN;
+    say(
+        &mut socket,
+        ClientMsg::Hello {
+            thread: Some(main),
+            last_seq: 0,
+            log_id: None,
+        },
+    )
+    .await;
+    let ServerMsg::Hello {
+        log_id,
+        send_receipts: true,
+        ..
+    } = next_message(&mut socket).await
+    else {
+        panic!("receipt support missing");
+    };
+    let first = receipted("first", &log_id, 0, "Question", vec![]);
+    say(&mut socket, first.clone()).await;
+    let saved = receipt(&mut socket, "first", &log_id).await;
+    let user = next_entry(&mut socket).await;
+    assert_eq!(saved, user.seq);
+    assert!(matches!(user.event, Event::User { text, .. } if text == "Question"));
+    let live = next_entry(&mut socket).await;
+    assert!(matches!(live.event, Event::Assistant { .. }));
+    say(
+        &mut socket,
+        receipted("busy", &log_id, live.seq, "Encore", vec![]),
+    )
+    .await;
+    let (thread, client, reason) = next_thread_refusal(&mut socket).await;
+    assert_eq!((thread, client.as_deref()), (Some(main), Some("busy")));
+    assert!(reason.contains("en cours"), "{reason}");
+    gate.notify_one();
+    let last = until_turn_ended(&mut socket).await.last().unwrap().seq;
+    say(&mut socket, first).await;
+    let (thread, client, _) = next_thread_refusal(&mut socket).await;
+    assert_eq!((thread, client.as_deref()), (Some(main), Some("first")));
+    let mut again = open_chat(addr, &cookie).await;
+    let (same, newest, _) = hello_thread(&mut again, main, 0, None).await;
+    assert_eq!((same, newest), (log_id, last));
+    let replay = until_turn_ended(&mut again).await;
+    assert_eq!(replay[0].seq, saved);
+    assert_eq!(handles.lock().unwrap()[0].record().prompts, ["Question"]);
+}
+
+#[tokio::test]
+async fn send_with_receipt_rejects_bad_attempts_before_claiming_the_upload() {
+    let dir = tempfile::tempdir().unwrap();
+    let (connector, handles) = recording_connector(true);
+    let addr = start_with(config(dir.path(), true), connector, &site(dir.path())).await;
+    let cookie = sign_in(addr).await;
+    let file = attach(addr, &cookie, "shot.png", PNG).await;
+    let mut socket = open_chat(addr, &cookie).await;
+    let main = ThreadId::MAIN;
+    let (log, _, _) = hello_thread(&mut socket, main, 0, None).await;
+    let mut other = receipted("other", &log, 0, "", vec![file.id.clone()]);
+    if let ClientMsg::SendWithReceipt { thread, .. } = &mut other {
+        *thread = ThreadId(2);
+    }
+    for msg in [
+        other,
+        receipted("wrong", "other-log", 0, "", vec![file.id.clone()]),
+        receipted("ahead", &log, 1, "", vec![file.id.clone()]),
+        receipted("bad id", &log, 0, "Non", vec![]),
+        receipted("empty", &log, 0, " ", vec![]),
+        receipted("gone", &log, 0, "", vec!["gone".to_owned()]),
+    ] {
+        say(&mut socket, msg.clone()).await;
+        let (thread, client, _) = next_thread_refusal(&mut socket).await;
+        let ClientMsg::SendWithReceipt {
+            thread: id,
+            client_id,
+            ..
+        } = msg
+        else {
+            unreachable!()
+        };
+        assert_eq!((thread, client), (Some(id), Some(client_id)));
+    }
+    assert!(handles.lock().unwrap().is_empty());
+    say(
+        &mut socket,
+        receipted("file", &log, 0, "", vec![file.id.clone()]),
+    )
+    .await;
+    assert_eq!(receipt(&mut socket, "file", &log).await, 1);
+    let turn = until_turn_ended(&mut socket).await;
+    assert!(matches!(&turn[0].event, Event::User { attachments, .. } if attachments == &[file]));
+}
+
+#[tokio::test]
+async fn send_with_receipt_neither_confirms_nor_runs_a_failed_append() {
+    let dir = tempfile::tempdir().unwrap();
+    let (connector, handles) = recording_connector(true);
+    let addr = start_with(config(dir.path(), true), connector, &site(dir.path())).await;
+    let cookie = sign_in(addr).await;
+    let file = attach(addr, &cookie, "shot.png", PNG).await;
+    let mut socket = open_chat(addr, &cookie).await;
+    let (log, _, _) = hello_thread(&mut socket, ThreadId::MAIN, 0, None).await;
+    let db = database(dir.path()).await;
+    let pool = db.get_sqlite_connection_pool();
+    sqlx::query(
+        "CREATE TRIGGER broken_send BEFORE INSERT ON stream_entries \
+         BEGIN SELECT RAISE(FAIL, 'test write failure'); END",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    for (client, files) in [("text", vec![]), ("file", vec![file.id.clone()])] {
+        say(&mut socket, receipted(client, &log, 0, "Non", files)).await;
+        let (thread, attempt, reason) = next_thread_refusal(&mut socket).await;
+        assert_eq!(
+            (thread, attempt.as_deref()),
+            (Some(ThreadId::MAIN), Some(client))
+        );
+        assert!(!reason.contains("test write failure"));
+    }
+    assert!(handles.lock().unwrap().is_empty());
+    sqlx::query("DROP TRIGGER broken_send")
+        .execute(pool)
+        .await
+        .unwrap();
+    say(
+        &mut socket,
+        receipted("retry", &log, 0, "Oui", vec![file.id.clone()]),
+    )
+    .await;
+    assert_eq!(receipt(&mut socket, "retry", &log).await, 1);
+    let turn = until_turn_ended(&mut socket).await;
+    assert!(matches!(&turn[0].event, Event::User { attachments, .. } if attachments == &[file]));
+    assert_eq!(handles.lock().unwrap()[0].record().prompts, ["Oui"]);
+}
+
 fn on_model(client_id: &str, model: &str, attachments: Vec<String>) -> ClientMsg {
     ClientMsg::SendOnModel {
         client_id: client_id.into(),

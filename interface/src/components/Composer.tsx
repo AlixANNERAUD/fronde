@@ -7,8 +7,8 @@ import { pasteFiles, type DraftFiles } from "../model/files";
 import { MAX_QUOTES, quoteMessage, type DraftQuotes } from "../model/quote";
 import { trim } from "../protocol/check";
 import type { Attachment } from "../protocol/generated";
-import type { Status } from "../session";
-import { DraftChips } from "./Files";
+import type { ChatStatus } from "../session";
+import { DraftChips, FileNotices } from "./Files";
 import { ArrowUp, Paperclip, Square } from "./icons";
 import { QuoteChips } from "./Quotes";
 import { useDictation } from "./useDictation";
@@ -16,14 +16,12 @@ import { Button, cn, Spinner } from "./primitives";
 
 type Props = {
   running: boolean;
-  status: Status;
+  status: ChatStatus;
   socketSignal: AbortSignal | undefined;
   /** The provider/model controls belong to the same bar as Send. */
   controls?: ReactNode;
   /** A missing selection must not silently fall back to another destination. */
   blocked?: boolean;
-  /** A pending draft is cleared on confirmation, not when its message goes out. */
-  keepUntilConfirmed: boolean;
   placeholder: string;
   /** The draft the page kept for this chat. */
   draft: string;
@@ -32,14 +30,14 @@ type Props = {
   quotes: DraftQuotes;
   /** The most bytes one file may have, once the server said it. */
   fileLimit: number | undefined;
-  /** False when the message did not go out: the draft stays. */
-  onSubmit: (text: string, files: Attachment[]) => boolean;
+  /** Only the page's receipt callback clears the draft and files. */
+  onSubmit: (text: string, files: Attachment[]) => void;
   onStop: () => void;
 };
 
 export function Composer(props: Props) {
   const { t } = useLanguage();
-  const { running, status, keepUntilConfirmed, onDraft, files, quotes } = props;
+  const { running, status, onDraft, files, quotes } = props;
   const [draft, setDraft] = useState(props.draft);
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -58,11 +56,7 @@ export function Composer(props: Props) {
     // The server refuses a message while a turn runs: the draft stays for later.
     if (running || !open || waiting || empty) return;
     dictation.cancel();
-    if (props.onSubmit(quoteMessage(quotes.items, trim(draft)), files.attachments()) && !keepUntilConfirmed) {
-      write("");
-      files.clear();
-      quotes.clear();
-    }
+    props.onSubmit(quoteMessage(quotes.items, trim(draft)), files.attachments());
   };
   const keys = (event: KeyboardEvent) => {
     // Enter while an input method composes confirms the text; it does not send.
@@ -110,11 +104,7 @@ export function Composer(props: Props) {
         </p>
       )}
       {files.items.length > 0 && <DraftChips files={files.items} onRemove={(key) => files.remove(key)} />}
-      {files.notice !== undefined && (
-        <p role="alert" className="px-3 pt-2 text-xs text-destructive">
-          {files.notice}
-        </p>
-      )}
+      {files.notices.length > 0 && <FileNotices notices={files.notices} />}
       <textarea
         id="message"
         ref={dictation.field}

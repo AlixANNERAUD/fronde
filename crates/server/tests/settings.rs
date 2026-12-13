@@ -280,6 +280,95 @@ async fn every_route_needs_the_sign_in_and_every_change_its_own_origin() {
 }
 
 #[tokio::test]
+async fn delegated_models_show_only_exact_provider_and_role_matches_from_the_running_node() {
+    let node = start(
+        r#"
+[accounts.personal]
+provider = "codex"
+[accounts.second]
+provider = "opencode"
+[threads.team]
+lookup = [[{ provider = "codex", model = "bad\u202Eid" }]]
+mechanical = [[{ provider = "opencode", model = "build" }]]
+implement = [
+  [{ provider = "codex", model = "build" }],
+  [{ provider = "codex", model = "build" }],
+]
+hard = [[{ provider = "claude", model = "not-configured" }]]
+review = [[{ provider = "codex", model = "critic", model_prefix = "critic-" }]]
+"#,
+    )
+    .await;
+    let cookie = node.sign_in().await;
+    let db = fronde_db::open(&node.data()).await.unwrap();
+    let before = node.config_text();
+    assert_eq!(node.settings(&cookie).await["delegated_models"], json!([]));
+    let catalog = json!([
+        {"id":"build", "name":"private account", "description":"private description"},
+        {"id":"critic-2", "name":"critic"},
+        {"id":"bad\u{202e}id", "name":"bad"},
+        {"id":"not-configured", "name":"Not a configured provider"},
+    ]);
+    for provider in ["codex", "claude"] {
+        fronde_db::kv::set(
+            &db,
+            &format!("provider/{provider}"),
+            "models",
+            catalog.to_string().into_bytes(),
+            None,
+        )
+        .await
+        .unwrap();
+    }
+    let expected = json!([{"role":"implement", "provider":"codex", "model":"build"}]);
+    let response = node
+        .request(Method::GET, "/auth/settings", Some(&cookie), None, None)
+        .await;
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let settings = response.json::<Value>().await.unwrap();
+    assert_eq!(settings["delegated_models"], expected);
+    assert_eq!(node.config_text(), before);
+    // A broken provider catalog must not hide another provider or break the profile.
+    fronde_db::kv::set(
+        &db,
+        "provider/opencode",
+        "models",
+        b"invalid".to_vec(),
+        None,
+    )
+    .await
+    .unwrap();
+    // Editing the file alone must not change the running policy.
+    std::fs::write(
+        node.dir.path().join("fronde.toml"),
+        before.replace("build", "critic-2"),
+    )
+    .unwrap();
+    assert_eq!(node.settings(&cookie).await["delegated_models"], expected);
+    fronde_db::kv::set(&db, "provider/codex", "models", b"invalid".to_vec(), None)
+        .await
+        .unwrap();
+    let settings = node.settings(&cookie).await;
+    assert_eq!(settings["delegated_models"], json!([]));
+    assert_eq!(settings["on_rejection"], "node");
+    std::fs::write(
+        node.dir.path().join("fronde.toml"),
+        format!("{before}\n[accounts.new]\nprovider = \"agy\""),
+    )
+    .unwrap();
+    let pending = node.settings(&cookie).await;
+    assert_eq!(pending["restart_needed"], true);
+    assert!(pending.get("delegated_models").is_none());
+}
+
+#[tokio::test]
+async fn delegated_models_stay_hidden_when_delegation_is_off() {
+    let node = start("[threads]\nmax_depth = 0").await;
+    let settings = node.settings(&node.sign_in().await).await;
+    assert!(settings.get("delegated_models").is_none());
+}
+
+#[tokio::test]
 async fn review_preference_is_private_to_the_configured_owner_and_resets_to_node_policy() {
     let path = "/auth/settings/delegated-work";
     let node = start("").await;
@@ -292,6 +381,7 @@ async fn review_preference_is_private_to_the_configured_owner_and_resets_to_node
         json!({"on_rejection": false}),
         json!(["stop"]),
         json!({"on_rejection": "stop", "owner": "other"}),
+        json!({"on_rejection": "stop", "delegated_models": []}),
         json!({"on_rejection": "stop", "review_rejections": 255}),
         json!({}),
     ] {
@@ -334,6 +424,7 @@ async fn review_preference_does_not_replace_an_unreadable_value_or_hide_other_se
         .unwrap();
     let settings = node.settings(&cookie).await;
     assert_eq!(settings.get("on_rejection"), Some(&Value::Null));
+    assert!(settings.get("delegated_models").is_none());
     assert_eq!(settings["restart_needed"], false);
     let response = node
         .post(
@@ -367,7 +458,9 @@ async fn review_preference_requires_both_sign_in_and_a_named_personal_owner() {
         } else {
             String::new()
         };
-        assert!(node.settings(&cookie).await.get("on_rejection").is_none());
+        let settings = node.settings(&cookie).await;
+        assert!(settings.get("on_rejection").is_none());
+        assert!(settings.get("delegated_models").is_none());
         let response = node
             .post(
                 "/auth/settings/delegated-work",

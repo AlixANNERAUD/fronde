@@ -15,7 +15,8 @@ Use one of these three ways:
 
 Each file shows above the message box while it uploads. Press its cross to stop the upload or
 delete the uploaded file. The send button waits until every upload ends. If an upload fails,
-remove the file and add it again.
+check the message next to the file in your interface language. Remove the failed file before
+sending. To retry, add it again. Fronde does not retry automatically.
 You can send files without text.
 
 One message carries at most 10 files. One file has at most 20 MiB, unless

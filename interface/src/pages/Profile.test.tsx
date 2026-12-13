@@ -25,12 +25,12 @@ function node() {
   return fetch;
 }
 
-function reviewNode(initial: unknown, save = async () => true) {
+function reviewNode(initial: unknown, save = async () => true, delegated_models?: unknown) {
   let on_rejection = initial;
   const writes: unknown[] = [];
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     if (path === "/auth/settings") return Response.json({
-      accounts: [], schedules: [], password: { change: false }, restart_needed: false, on_rejection,
+      accounts: [], schedules: [], password: { change: false }, restart_needed: false, on_rejection, delegated_models,
     });
     if (path !== "/auth/settings/delegated-work" || init?.method !== "POST") throw new Error("Unexpected request");
     const body = JSON.parse(String(init.body));
@@ -130,6 +130,55 @@ describe("profile preferences", () => {
     expect(socket.sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
   });
 
+  it("shows role matches on request without picking a model or saving the preview", async () => {
+    const writes = reviewNode("node", undefined, [
+      { role: "implement", provider: "opencode", model: "example/build" },
+      { role: "review", provider: "codex", model: "read-only" },
+    ]);
+    const user = userEvent.setup();
+    render(<App />);
+    const summary = await screen.findByText("Modèles par rôle");
+    const details = summary.closest("details")!;
+    expect(details.open).toBe(false);
+    await user.click(summary);
+    expect(details.open).toBe(true);
+    expect(within(details).getByText("Développement").nextElementSibling?.textContent).toContain("OpenCode · example/build");
+    expect(within(details).getByText("Revue").nextElementSibling?.textContent).toContain("Codex · read-only");
+    expect(within(details).getByText("Recherche").nextElementSibling?.textContent).toContain("Inconnu");
+    expect(within(details).queryByRole("combobox")).toBeNull();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Langue de l’interface" }), "English");
+    expect(within(details).getByText("Models by role")).toBeTruthy();
+    expect(within(details).getByText("Review").nextElementSibling?.textContent).toContain("Codex · read-only");
+    expect(within(details).getByText(/last recorded catalogs/)).toBeTruthy();
+    expect(writes).toEqual([]);
+    await user.click(screen.getByRole("radio", { name: /Stop/ }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved.");
+    expect(writes).toEqual([{ on_rejection: "stop" }]);
+  });
+
+  it("treats a missing match as unknown, not as a disabled role", async () => {
+    reviewNode("node", undefined, []);
+    render(<App />);
+    const summary = await screen.findByText("Modèles par rôle");
+    await userEvent.click(summary);
+    const details = within(summary.closest("details")!);
+    expect(details.getByText(/Aucune correspondance exacte/)).toBeTruthy();
+    expect(details.queryByRole("list")).toBeNull();
+  });
+
+  it.each([
+    { role: "review", provider: "example", model: { name: "not-an-id" } },
+    { role: "review", provider: "example", model: "hidden\u202eid" },
+    { role: "unsupported", provider: "example", model: "build" },
+    null,
+  ])("keeps the review form usable without displaying malformed evidence: %j", async (entry) => {
+    reviewNode("node", undefined, [entry]);
+    render(<App />);
+    expect(await screen.findByRole("radio", { name: /Suivre/, checked: true })).toBeTruthy();
+    expect(screen.queryByText("Modèles par rôle")).toBeNull();
+  });
+
   it("shows a failed write without claiming the choice was saved", async () => {
     const writes = reviewNode("stop", async () => false);
     render(<App />);
@@ -146,21 +195,25 @@ describe("profile preferences", () => {
     reviewNode("node", async () => {
       vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
       return true;
-    });
+    }, [{ role: "review", provider: "codex", model: "outdated" }]);
     render(<App />);
+    await userEvent.click(await screen.findByText("Modèles par rôle"));
+    expect(screen.getByText("outdated")).toBeTruthy();
     await userEvent.click(await screen.findByRole("radio", { name: /Arrêter/ }));
     await userEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     expect(await screen.findByText("Impossible de charger les réglages.")).toBeTruthy();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByText("Choix enregistré.")).toBeNull();
+    expect(screen.queryByText("outdated")).toBeNull();
   });
 
   it.each([undefined, null, "unsupported"])("never edits a missing or unreadable review choice: %s", async (value) => {
-    const writes = reviewNode(value);
+    const writes = reviewNode(value, undefined, [{ role: "review", provider: "codex", model: "hidden" }]);
     render(<App />);
     expect(await screen.findByText("Aucune tâche planifiée.")).toBeTruthy();
     expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByText("Modèles par rôle")).toBeNull();
     if (value === undefined) expect(screen.queryByText("Travail délégué")).toBeNull();
     else expect(screen.getByRole("alert").textContent).toContain("indisponible");
     expect(writes).toEqual([]);

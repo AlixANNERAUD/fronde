@@ -195,6 +195,7 @@ export type ModelChoice = { id: string, name: string, };
 
 export type ClientMsg = { "type": "hello", last_seq: number, log_id?: string, thread?: ThreadId, }
   | { "type": "send", text: string, thread?: ThreadId, attachments?: Array<string>, }
+  | { "type": "send_with_receipt", client_id: string, thread: ThreadId, log_id: string, last_seq: number, text: string, attachments?: Array<string>, }
   | { "type": "send_on_model", client_id: string, thread: ThreadId, provider: string, model: string, text: string, attachments?: Array<string>, }
   | { "type": "cancel", thread?: ThreadId, }
   | { "type": "answer", id: number, response: Response, }
@@ -220,11 +221,12 @@ export type ServerMsg = { "type": "hello", log_id: string, last_seq: number, use
 /**
  * The most bytes one file may have: `[web] attachment_size`.
  */
-attachment_size?: number, }
+attachment_size?: number, send_receipts?: boolean, }
   | { "type": "entry" } & Entry
   | { "type": "refused", id: number, reason: string, }
   | { "type": "threads", threads: Array<ThreadSummary>, providers?: Array<ProviderChoice>, }
   | { "type": "created", client_id: string, thread: ThreadId, }
+  | { "type": "sent", client_id: string, thread: ThreadId, log_id: string, seq: number, }
   | { "type": "sent_on_model", client_id: string, thread: ThreadId, log_id: string, seq: number, }
   | { "type": "thread_refused", thread?: ThreadId, client_id?: string, reason: string, }
   | { "type": "usage", reserve: number, usage: Array<AccountUsage>, accounts?: Array<AccountActivity>, };

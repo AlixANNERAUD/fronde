@@ -13,6 +13,7 @@ import {
   type ThreadSummary,
 } from "../protocol/generated";
 import { Chat } from "./chat";
+import { ChildPreviews } from "./childPreview";
 import { agentLabel } from "./choice";
 import type { FirstMessage } from "./turns";
 import type { Usage } from "./usage";
@@ -97,11 +98,8 @@ export function indicator(row: ListRow, open: boolean): Indicator | undefined {
   }
 }
 
-/** Keep server text verbatim. The page translates a local warning in its current language. */
-export type ThreadRefusal = { thread?: ThreadId; clientId?: string } & (
-  | { reason: string; local?: never }
-  | { reason?: never; local: "sendUnconfirmed" }
-);
+/** Keep server text verbatim. */
+export type ThreadRefusal = { thread?: ThreadId; clientId?: string; reason: string };
 
 /** Only the reply for our attempt confirms the save. Streaming its log is a separate step. */
 type Created = {
@@ -130,7 +128,10 @@ export class Threads {
    * The thread the server streams, as its last hello said: its entries go to its chat. It
    * differs from `current` between a switch and the server's answer.
    */
-  private streamed: { chat: Chat; through: number; ready: boolean; listed: boolean } | undefined;
+  private streamed: {
+    chat: Chat; through: number; ready: boolean; listed: boolean; receipts: boolean; recorded?: boolean;
+    previews?: ChildPreviews;
+  } | undefined;
   private streamNumber = 0;
   /** One switch on the wire at a time: its reply names a thread, not a request ID. */
   private awaiting: { thread: ThreadId; possiblyRefused?: boolean } | undefined;
@@ -300,6 +301,16 @@ export class Threads {
       stream.chat.lastSeq >= stream.through && (expectedLog === undefined || stream.chat.logId === expectedLog);
   }
 
+  preview(parent: ThreadId, child: ThreadId) {
+    return this.live(parent) ? this.streamed?.previews?.get(child) : undefined;
+  }
+
+  /** A receipt can get ahead of its entry. Keep the existing tab key, not its contents. */
+  previewPending(parent: ThreadId, child: ThreadId, key: symbol): boolean {
+    return this.fileStream(parent) !== undefined && !this.live(parent) &&
+      this.streamed?.previews?.get(child)?.key === key;
+  }
+
   /** Temporary viewers belong to the hello that opened them, never its replacement. */
   fileStream(id: ThreadId): number | undefined {
     const stream = this.streamed;
@@ -311,10 +322,25 @@ export class Threads {
     const stream = this.streamed;
     if (stream?.chat.thread === id && stream.chat.logId === logId) {
       stream.through = Math.max(stream.through, seq);
+      stream.recorded = true;
     }
   }
 
-  canSend(message: Extract<ClientMsg, { type: "send" | "send_on_model" | "cancel" }>): boolean {
+  get sendReceipts(): boolean {
+    return this.streamed?.receipts === true;
+  }
+
+  replaying(id: ThreadId): boolean {
+    const stream = this.streamed;
+    return stream?.chat.thread === id && stream.ready && stream.chat.lastSeq < stream.through;
+  }
+
+  awaitingEntry(id: ThreadId): boolean {
+    const stream = this.streamed;
+    return stream?.chat.thread === id && stream.recorded === true && stream.chat.lastSeq < stream.through;
+  }
+
+  canSend(message: Extract<ClientMsg, { type: "send" | "send_with_receipt" | "send_on_model" | "cancel" }>): boolean {
     if (!this.live(message.thread ?? MAIN_THREAD)) return false;
     return this.chat().running === (message.type === "cancel");
   }
@@ -347,13 +373,19 @@ export class Threads {
         this.streamed = {
           chat: this.chatFor(id),
           through: message.last_seq,
+          receipts: message.send_receipts === true,
           listed: false,
           ready: awaited && this.current === id,
+          previews: awaited && this.current === id && !this.simple && !this.noSignIn && message.user && message.log_id
+            ? new ChildPreviews(id, message.last_seq) : undefined,
         };
         this.streamed.chat.apply(message);
         break;
       }
       case "entry":
+        if (this.streamed?.ready && message.seq > this.streamed.chat.lastSeq) {
+          this.streamed.previews?.receive(message);
+        }
         this.streamed?.chat.apply(message);
         break;
       // Request ids are global: only the chat that shows the request changes.
@@ -362,6 +394,7 @@ export class Threads {
         break;
       case "threads":
         if (this.streamed) this.streamed.listed = true;
+        if (this.streamed?.ready) this.streamed.previews?.list(message.threads);
         this.seen.update(this.list, message.threads);
         this.list = message.threads;
         this.providers = message.providers ?? [];
