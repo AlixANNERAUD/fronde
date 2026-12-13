@@ -33,9 +33,10 @@ The button shows in developer mode and in [simple mode](use-simple-mode.md).
 
 ## Keep several files open
 
-In developer mode, select **+** beside a file to open it in a separate panel tab.
-Select the file name instead for the usual preview in **Fichiers**. You can keep up to
-three file tabs. Selecting **+** again goes to the existing tab.
+In developer mode, select **+** beside a file in the list to open it in a separate panel tab.
+If you opened a file from a chat message or selected its name in the list, select **+** in
+the **Fichiers** preview header instead. Selecting **+** again returns to the existing tab.
+You can keep three file tabs open. Close one before opening a fourth.
 
 Each tab keeps its own preview, source search and reading position. **Actualiser** in a
 file tab reads that file again. To close one file, select the cross next to its path or

@@ -94,6 +94,32 @@ describe("temporary file tabs", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Fichiers" }));
   });
 
+  it("opens a chat link in its own tab from the preview and reuses that tab without reloading", async () => {
+    render(connect(assistant(1, "[Open report](src/report.md)"), ended(2)));
+    await userEvent.click(await screen.findByRole("button", { name: "Open report" }));
+    await screen.findByRole("heading", { name: "src/report.md", level: 1 });
+    expect(tab("Fichiers").getAttribute("aria-selected")).toBe("true");
+    const add = screen.getByRole("button", { name: "Ouvrir dans un onglet" });
+    expect(add.getAttribute("aria-description")).toBe("src/report.md");
+    add.focus();
+    await userEvent.keyboard("{Enter}");
+    const pinned = tab("report.md");
+    expect(document.activeElement).toBe(pinned);
+    expect(pinned.title).toBe("src/report.md");
+    expect(screen.queryByRole("button", { name: "Ouvrir dans un onglet" })).toBeNull();
+    await userEvent.click(await screen.findByRole("button", { name: "Source" }));
+    await screen.findByRole("textbox", { name: "report.md" });
+
+    await userEvent.click(tab("Fichiers"));
+    expect(screen.getByRole("heading", { name: "src/report.md", level: 1 })).toBeTruthy();
+    load.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Ouvrir dans un onglet" }));
+    expect(tab("report.md")).toBe(pinned);
+    expect(document.activeElement).toBe(pinned);
+    expect(screen.getByRole("button", { name: "Source", pressed: true })).toBeTruthy();
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it("does not fetch or resolve a Markdown link for an inactive file when a turn ends", async () => {
     await open();
     await pin("report.md");
@@ -116,6 +142,9 @@ describe("temporary file tabs", () => {
 
   it("leaves files alone in simple mode", async () => {
     await open(true);
+    expect(screen.queryByRole("button", { name: "Ouvrir dans un onglet" })).toBeNull();
+    await userEvent.click(screen.getByText("report.md"));
+    await screen.findByRole("heading", { name: "report.md", level: 1 });
     expect(screen.queryByRole("button", { name: "Ouvrir dans un onglet" })).toBeNull();
     expect(screen.getAllByRole("tab")).toEqual([tab("Fichiers")]);
   });
@@ -154,14 +183,30 @@ describe("temporary file tabs", () => {
     }
     expect(action("fourth.md").disabled).toBe(true);
     expect(action("main.rs").disabled).toBe(false);
+    await userEvent.click(screen.getByText("fourth.md"));
+    await screen.findByRole("heading", { name: "fourth.md", level: 1 });
+    const add = screen.getByRole<HTMLButtonElement>("button", { name: "Open in tab" });
+    expect(add.disabled).toBe(true);
+    const limit = "Close a file tab to open another one.";
+    expect(screen.getAllByRole("status").map(item => item.textContent)).toContain(limit);
+    const before = screen.getAllByRole("tab");
+    await userEvent.click(add);
+    expect(screen.getAllByRole("tab")).toEqual(before);
+    expect(reads()).toHaveLength(4);
+    await userEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    await userEvent.click(screen.getByRole("button", { name: /^report\.md/ }));
+    await screen.findByRole("heading", { name: "report.md", level: 1 });
+    expect(screen.queryByText(limit)).toBeNull();
     await userEvent.click(action("report.md"));
+    expect(document.activeElement).toBe(tab("report.md"));
     await userEvent.keyboard("{ArrowRight}{Delete}");
     expect(screen.queryByRole("tab", { name: "main.rs" })).toBeNull();
     expect(document.activeElement).toBe(tab("report.md"));
     await userEvent.click(tab("Files"));
+    await userEvent.click(screen.getByRole("button", { name: "Back to list" }));
     await userEvent.click(action("fourth.md"));
     expect(document.activeElement).toBe(tab("fourth.md"));
-    expect(reads()).toHaveLength(4);
+    expect(reads()).toHaveLength(6);
   });
 
   it.each(["pinned", "ordinary", "closed", "diff"])("retires the %s file on an identical-looking new session", async mode => {
@@ -315,6 +360,23 @@ describe("temporary file tabs", () => {
     });
     expect(load).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each(["disconnect", "removal"])("ignores a preview tab click before redraw on %s", async change => {
+    await open();
+    await userEvent.click(screen.getByText("report.md"));
+    await screen.findByRole("heading", { name: "report.md", level: 1 });
+    const add = screen.getByRole("button", { name: "Ouvrir dans un onglet" });
+    load.mockClear();
+    await act(async () => {
+      const socket = FakeSocket.last();
+      if (change === "disconnect") socket.drop(1006);
+      else socket.receive({ type: "threads", threads: [summary(2, "Other")] });
+      fireEvent.click(add);
+      await new Promise(resolve => setTimeout(resolve, 25));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(load).not.toHaveBeenCalled();
   });
 
   it("does not start a tab from a socket that is closing before the redraw", async () => {

@@ -95,3 +95,34 @@ its response, including credentials that it echoes.
 Export the journal with `fronde journal inventory`. Backups and undo scripts depend on the
 service. Export affected data before a write batch if the service needs a backup. Use the
 journal to recover the affected operations and prepare an undo dry run.
+
+## Proposal: approve one routine preview
+
+**Not available today.** Fronde can
+[preview a saved comparison](../how-to/use-the-settings-page.md#preview-a-saved-comparison)
+but keeps no preview history. Saving a rule or granting a service lease would
+not approve the changes in a routine.
+
+Each simulation would get a new run ID and a private, immutable plan. Only the
+owner could approve the latest run, once. A read-only result needs no write
+approval. A new simulation never inherits one.
+
+Under one lock, the writer would claim the approval, read fresh inputs and
+compare the new plan with the approved one. Check the owner, node, routine
+revision, scope, overrides and every change: target, amount in minor units,
+currency and evidence revision. A: 30, B: 70 differs from A: 70, B: 30 even
+though the total is the same. Ignore only the calculation time and display
+order of independent changes. Keep duplicates. Missing or changed inputs make
+the approval stale. Start a new simulation instead of replacing the approved plan.
+
+Record intent before sending the checked changes. Do not recalculate them at
+send time. A crash after intent, a lost reply or an HTTP success without an
+independent check leaves the outcome unknown.
+Block further attempts until the service state is verified. Never infer success,
+failure or rollback from the gateway journal. The owner's summary would show
+the node, state, **planned** count and a reference to the original run, without
+copying private inputs, credentials or request bodies.
+
+Run `python3 docs/contracts/test_routine_preview.py` with Python 3.10+.
+These synthetic examples stop at intent. They do not test storage, concurrency,
+a connector or recovery after a real crash.

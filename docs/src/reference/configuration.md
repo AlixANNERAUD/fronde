@@ -344,7 +344,7 @@ digits, `-`, `_` or `.`.
 
 ```toml
 [links.maison]
-routes = ["http://192.168.1.10:8484", "https://desktop.example.org"]
+routes = ["https://desktop.local.example.org", "https://desktop.example.org"]
 token = { stored = "maison" }
 ```
 
