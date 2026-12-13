@@ -1,0 +1,9 @@
+# Test overlay only. No host ports, and only the disposable containers share this bridge.
+services:
+  node:
+    ports: !reset []
+  central:
+    ports: !reset []
+networks:
+  default:
+    internal: true
