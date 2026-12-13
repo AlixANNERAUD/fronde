@@ -24,6 +24,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+pub use fronde_protocol::exec::{Command, End, Output};
+
 /// The tool's name.
 pub const TOOL: &str = "exec_in_folder";
 
@@ -41,34 +43,6 @@ const ONCE: &str = "once";
 const CONVERSATION: &str = "conversation";
 const ALWAYS: &str = "always";
 const REFUSE: &str = "refuse";
-
-/// A program to run in an approved folder.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Command {
-    pub program: String,
-    pub args: Vec<String>,
-    /// Canonical, as [`Runner::folder`] gave it.
-    pub folder: PathBuf,
-    pub write: bool,
-    pub timeout: Duration,
-}
-
-/// How a command ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum End {
-    Exit(i32),
-    Signal(i32),
-    TimedOut,
-    /// Its turn ended or was stopped.
-    Stopped,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Output {
-    pub stdout: String,
-    pub stderr: String,
-    pub end: End,
-}
 
 /// A folder a command may run in.
 #[derive(Clone, Debug, PartialEq, Eq)]

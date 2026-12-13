@@ -36,6 +36,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - name: Read the tool versions, including the desktop task's CLI
         id: pins
         run: |
@@ -65,6 +66,33 @@ jobs:
       - run: mise run -j 1 check
         env:
           FRONDE_TEST_ALL: "1"
+      - name: Require Landlock for exec changes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Compare the tested merge with its first parent, not moving branch tips.
+          merge=$(git rev-list -1 --parents HEAD)
+          if [[ "$merge" != "$GITHUB_SHA $PR_BASE $PR_HEAD" ]]; then
+            echo "::error::Expected the PR merge commit and both parents"
+            exit 1
+          fi
+          # Include the protocol module declaration even when only lib.rs changes.
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD -- \
+            crates/{agent,hub,protocol,server}/src/exec.rs \
+            crates/agent/src/confine.rs crates/db/src/exec_approvals.rs \
+            crates/protocol/src/lib.rs crates/server/tests/exec.rs)
+          if [[ -z "$changed" ]]; then
+            echo "No exec boundary changes"
+            exit 0
+          fi
+          git log -1 --format='Commit %H tree %T'
+          uname -srmo
+          FRONDE_REQUIRE_LANDLOCK=1 mise exec -- cargo nextest run --locked --workspace \
+            -E 'binary_id(=fronde::exec)' --no-fail-fast --no-tests=fail --retries 0 \
+            --color never --status-level pass
       - run: mise run desktop-lint
       - run: mise run docs
       - run: mise run interface-build

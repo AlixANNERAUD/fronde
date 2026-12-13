@@ -1,6 +1,7 @@
 //! Types shared by the conversation log, the server and the frontend.
 
 pub mod changes;
+pub mod exec;
 #[cfg(test)]
 mod interface;
 pub mod node;

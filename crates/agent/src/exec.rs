@@ -21,6 +21,8 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+pub use fronde_protocol::exec::{Command, End, Output};
+
 /// The bytes kept from the start of each output stream.
 pub const OUTPUT_HEAD: usize = 8 * 1024;
 /// The bytes kept from the end of each output stream: where a build or a test says what failed.
@@ -28,36 +30,6 @@ pub const OUTPUT_TAIL: usize = 24 * 1024;
 /// How long output is still read once the command's processes are killed. Only a process that
 /// left the process group can hold a pipe open longer.
 const DRAIN: Duration = Duration::from_secs(2);
-
-/// What to run, and where.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Command {
-    pub program: String,
-    pub args: Vec<String>,
-    /// The approved folder, canonical ([`crate::confine::Refused::folder`]): the command's
-    /// working directory. [`run`] refuses a path that is not canonical any more.
-    pub folder: PathBuf,
-    /// Whether the command may write in `folder`.
-    pub write: bool,
-    pub timeout: Duration,
-}
-
-/// How a command ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum End {
-    Exit(i32),
-    Signal(i32),
-    TimedOut,
-    /// Its turn ended or was stopped.
-    Stopped,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Output {
-    pub stdout: String,
-    pub stderr: String,
-    pub end: End,
-}
 
 /// Why this kernel cannot confine a command, if it cannot. The agent starts from an older
 /// Landlock than a command needs: a program the owner approved must not signal Fronde, which the

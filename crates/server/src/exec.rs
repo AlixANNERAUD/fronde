@@ -7,7 +7,7 @@ use fronde_agent::acp::AgentSpec;
 use fronde_agent::confine::{Confine, Refused, owner_homes};
 use fronde_agent::threads::{ThreadId, Threads};
 use fronde_hub::config::Config;
-use fronde_hub::exec::{Command, End, Folder, Output, Runner};
+use fronde_hub::exec::{Command, Folder, Output, Runner};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -123,23 +123,6 @@ impl Runner for FolderRunner {
         stop: CancellationToken,
     ) -> anyhow::Result<Output> {
         let spec = self.spec(thread).await?;
-        let command = fronde_agent::exec::Command {
-            program: command.program.clone(),
-            args: command.args.clone(),
-            folder: command.folder.clone(),
-            write: command.write,
-            timeout: command.timeout,
-        };
-        let output = fronde_agent::exec::run(&self.confine, &spec, &command, stop).await?;
-        Ok(Output {
-            stdout: output.stdout,
-            stderr: output.stderr,
-            end: match output.end {
-                fronde_agent::exec::End::Exit(code) => End::Exit(code),
-                fronde_agent::exec::End::Signal(signal) => End::Signal(signal),
-                fronde_agent::exec::End::TimedOut => End::TimedOut,
-                fronde_agent::exec::End::Stopped => End::Stopped,
-            },
-        })
+        fronde_agent::exec::run(&self.confine, &spec, command, stop).await
     }
 }
