@@ -16,10 +16,10 @@ See [Release Fronde](release.md) for the other targets and their limitations.
 
 ## Get a package
 
-For x86-64 Linux, download the `fronde-desktop-v…-x86_64-unknown-linux-gnu.deb` or
-`fronde-desktop-v…-x86_64-unknown-linux-gnu.AppImage` file from
-[GitHub Releases](https://github.com/AlixANNERAUD/fronde/releases). You can also unpack the Linux
-[CI artifact](release.md#test-a-build). Check your download against its
+For x86-64 Linux, look for `fronde-desktop-v…-x86_64-unknown-linux-gnu` with the extension
+`.deb`, `.AppImage` or `.rpm` in [GitHub Releases](https://github.com/AlixANNERAUD/fronde/releases)
+or the Linux [CI artifact](release.md#test-a-build). **The RPM is experimental.** CI inspects
+the package but does not test installation on Fedora. Check your download against its
 [SHA-256 checksum](release.md#test-a-build), then skip to [Install](#install). Otherwise, build
 from a checkout.
 
@@ -45,7 +45,7 @@ from a checkout.
    ```
 
 The task builds the web interface, the components and the Python runtime, then the packages in
-`target/release/bundle/deb/` and `target/release/bundle/appimage/`. The packages are not signed.
+`deb/`, `appimage/` and `rpm/` under `target/release/bundle/`. The packages are not signed.
 To make the AppImage, the Tauri command line downloads its AppImage tools on the first run.
 
 ## Install
@@ -62,6 +62,10 @@ sudo apt install ./fronde-desktop-vX.Y.Z-x86_64-unknown-linux-gnu.deb
 ```
 
 ```sh
+sudo dnf install ./fronde-desktop-vX.Y.Z-x86_64-unknown-linux-gnu.rpm
+```
+
+```sh
 chmod +x ./fronde-desktop-vX.Y.Z-x86_64-unknown-linux-gnu.AppImage
 ./fronde-desktop-vX.Y.Z-x86_64-unknown-linux-gnu.AppImage
 ```
@@ -73,6 +77,10 @@ for a local x86-64 build:
 
 ```sh
 sudo apt install ./target/release/bundle/deb/Fronde_X.Y.Z_amd64.deb
+```
+
+```sh
+sudo dnf install ./target/release/bundle/rpm/Fronde-X.Y.Z-1.x86_64.rpm
 ```
 
 ```sh

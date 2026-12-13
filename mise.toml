@@ -232,7 +232,7 @@ depends = ["components"]
 run = "cargo clippy --package fronde-desktop --features app --all-targets -- -D warnings"
 
 [tasks.desktop-build]
-description = "Build the desktop application's Linux packages (.deb and AppImage)"
+description = "Build Linux desktop packages"
 depends = ["interface-build"]
 tools = { "npm:@tauri-apps/cli" = "2.13.0" }
 run = [

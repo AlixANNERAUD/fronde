@@ -94,7 +94,7 @@ jobs:
         include:
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            bundles: deb,appimage
+            bundles: deb,appimage,rpm
           - os: macos-15
             target: aarch64-apple-darwin
             bundles: dmg
@@ -133,7 +133,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf libfuse2t64
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf libfuse2t64 rpm
       - name: Install the pinned host toolchain and Tauri CLI
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
@@ -171,6 +171,20 @@ jobs:
           done
           git diff --exit-code -- Cargo.lock
           python .github/scripts/package.py "$TARGET"
+      - name: Inspect the desktop RPM without installing it
+        if: runner.os == 'Linux'
+        run: |
+          package="target/packages/fronde-desktop-v$VERSION-$TARGET.rpm"
+          rpm -qp --queryformat '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' "$package" |
+            grep -Fx "fronde-$VERSION-1.x86_64"
+          rpm -qlp "$package" > "$RUNNER_TEMP/rpm-files"
+          for path in /usr/bin/fronde-desktop \
+            /usr/lib/Fronde/{site/index.html,components/calendar.toml,components/calendar.wasm,python/python.wasm}; do
+            grep -Fx "$path" "$RUNNER_TEMP/rpm-files"
+          done
+          rpm -qp --requires "$package" > "$RUNNER_TEMP/rpm-requires"
+          grep -Fx 'libgtk-3.so.0()(64bit)' "$RUNNER_TEMP/rpm-requires"
+          grep -Fx 'libwebkit2gtk-4.1.so.0()(64bit)' "$RUNNER_TEMP/rpm-requires"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-${{ matrix.target }}
