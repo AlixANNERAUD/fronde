@@ -2,7 +2,9 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { Workspace } from "./pages/Workspace";
 import type { ServerMsg, ThreadSummary } from "./protocol/generated";
+import { Session } from "./session";
 import { entry, hello, summary } from "./test-messages";
 import { FakeSocket } from "./test-socket";
 
@@ -38,6 +40,139 @@ describe("the pending request tray", () => {
   afterEach(() => {
     localStorage.clear();
     vi.unstubAllGlobals();
+  });
+
+  it("groups even folded and filtered conversations without creating a portable or clickable target", async () => {
+    localStorage.setItem("fronde-thread-folds", JSON.stringify({ 2: true }));
+    const listed = list(home, run, { ...child, title: run.title }, { ...child, id: 4, archived: true });
+    await start(hello(1, "home", 0), listed, listed);
+    await userEvent.click(screen.getByRole("link", { name: "Conversations" }));
+    await userEvent.type(screen.getByRole("searchbox"), "missing");
+    const toggle = screen.getByRole("button", { name: "3 demandes en attente" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const groups = within(screen.getByRole("list", { name: "Demandes en attente" }));
+    expect(groups.getAllByRole("listitem")).toHaveLength(2);
+    expect(groups.getAllByText(run.title)).toHaveLength(2);
+    expect(groups.getByText("#2").closest("li")?.textContent).toContain("1 demande en attente");
+    expect(groups.getByText("#3").closest("li")?.textContent).toContain("2 demandes en attente");
+    expect(groups.queryByRole("link")).toBeNull();
+    expect(groups.queryByRole("button")).toBeNull();
+    await userEvent.click(groups.getByText("#3"));
+    expect(location.pathname).toBe("/threads");
+    expect(FakeSocket.last().sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+  });
+
+  it("keeps keyboard focus on the scroll area during reordering and withdraws it on disconnect", async () => {
+    localStorage.setItem("fronde.ui.language", "en");
+    history.pushState(null, "", "/threads");
+    render(<App />);
+    const socket = FakeSocket.last();
+    await act(async () => socket.open());
+    await receive(hello(1, "home", 0), list(home, run, child));
+    const toggle = screen.getByRole("button", { name: "3 pending requests" });
+    const groups = () => screen.queryByRole("list", { name: "Pending requests" });
+    socket.readyState = FakeSocket.CLOSED;
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    socket.readyState = FakeSocket.OPEN;
+    await userEvent.click(toggle);
+    await userEvent.keyboard("{Escape}");
+    expect(groups()).toBeNull();
+    await userEvent.click(toggle);
+    await userEvent.tab();
+    const area = groups();
+    expect(document.activeElement).toBe(area);
+    await receive(list(home, run, { ...child, pinned: true }));
+    expect(area?.firstElementChild?.textContent).toContain(child.title);
+    expect(document.activeElement).toBe(area);
+    await userEvent.keyboard("{Escape}");
+    expect(document.activeElement).toBe(toggle);
+    expect(groups()).toBeNull();
+    await userEvent.click(toggle);
+    await act(async () => socket.drop(1006));
+    expect(document.title).toBe("Fronde");
+    expect(screen.queryByRole("button", { name: /pending requests/ })).toBeNull();
+    expect(groups()).toBeNull();
+  });
+
+  it("never opens a cached conversation or sends its cursor after a change of node", async () => {
+    history.pushState(null, "", "/t/3");
+    render(<App />);
+    const first = FakeSocket.last();
+    await act(async () => first.open());
+    await receive(hello(3, "old-child", 1), list(home, run, child), card(1, 901));
+    expect(document.getElementById("request-901")).toBeTruthy();
+    await userEvent.click(screen.getByRole("link", { name: "Conversations" }));
+    await userEvent.click(document.getElementById("tl-1")!);
+    await receive(hello(1, "old-home", 0), list(home, run, child));
+    await userEvent.click(screen.getByRole("link", { name: "Conversations" }));
+    const toggle = () => screen.queryByRole("button", { name: /^\d+ demandes? en attente$/ });
+    await userEvent.click(toggle()!);
+    await act(async () => first.drop(1006));
+    expect(toggle()).toBeNull();
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    const next = FakeSocket.last();
+    expect(next).not.toBe(first);
+    await act(async () => next.open());
+    const before = [...next.sent];
+    first.receive(list(home, run, child));
+    await receive(hello(1, "new-home", 0));
+    expect(toggle()).toBeNull();
+    await receive(list(home, summary(3, "New run", "12:00", { open_requests: 1 })));
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(toggle()!);
+    const groups = within(document.getElementById(toggle()!.getAttribute("aria-controls")!)!);
+    expect(groups.queryByText(child.title)).toBeNull();
+    await userEvent.click(groups.getByText("New run"));
+    expect(next.sent).toEqual(before);
+    expect(document.getElementById("request-901")).toBeNull();
+    expect(location.pathname).toBe("/threads");
+  });
+
+  it.each([
+    { user: undefined }, { user: " " }, { log_id: "" }, { no_sign_in: true },
+  ])("withholds the list inbox without an identified signed-in stream: %o", async (missing) => {
+    history.pushState(null, "", "/threads");
+    render(<App />);
+    await act(async () => FakeSocket.last().open());
+    await receive({ type: "hello", thread: 1, log_id: "home", last_seq: 0, user: "owner", ...missing }, list(home, run));
+    expect(document.title).toBe("Fronde");
+    expect(screen.queryByRole("button", { name: /demande en attente/ })).toBeNull();
+  });
+
+  it("withdraws the list count when the current conversation is no longer listed", async () => {
+    await start(hello(1, "home", 0), list(home, run));
+    await userEvent.click(screen.getByRole("link", { name: "Conversations" }));
+    const toggle = screen.getByRole("button", { name: "1 demande en attente" });
+    FakeSocket.last().receive(list(run));
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await receive(list(run));
+    expect(document.title).toBe("Fronde");
+    expect(screen.queryByRole("button", { name: /demande en attente/ })).toBeNull();
+  });
+
+  it("withdraws the grouped counts even when sign-in navigation stalls", async () => {
+    const signedOut = vi.fn();
+    const session = new Session({ thread: 1, url: "wss://node.example.test/ws", onCreated: vi.fn(), onSignedOut: signedOut });
+    const stop = session.start();
+    try {
+      render(<Workspace place={{ view: "list" }} session={session} />);
+      await act(async () => FakeSocket.last().open());
+      await receive(hello(1, "home", 0), list(home, run));
+      expect(document.title).toBe("(1) Fronde");
+      await userEvent.click(screen.getByRole("button", { name: "1 demande en attente" }));
+      expect(screen.getByRole("list", { name: "Demandes en attente" }).textContent).toContain(run.title);
+      await act(async () => FakeSocket.last().drop(4401));
+      expect(signedOut).toHaveBeenCalledOnce();
+      expect(document.title).toBe("Fronde");
+      expect(screen.queryByRole("list", { name: "Demandes en attente" })).toBeNull();
+    } finally {
+      stop();
+    }
   });
 
   it("counts a folded run and its child once each, then focuses only the chosen live card", async () => {

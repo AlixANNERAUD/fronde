@@ -52,7 +52,8 @@ export function ThreadSearch({ summaries, current, children }: Props) {
       else links?.[to]?.focus();
     }
   };
-  const scroll = "-mx-1 min-h-0 flex-1 overflow-y-auto p-1";
+  // Keep absolutely positioned screen reader labels inside the scroller when the inbox opens.
+  const scroll = "relative -mx-1 min-h-0 flex-1 overflow-y-auto p-1";
   return (
     <>
       <div className="relative shrink-0">

@@ -85,6 +85,12 @@ export class Chat {
     return this.timeline.running;
   }
 
+  /** Does the latest hello name both the viewer and the log? */
+  get identified(): boolean {
+    return typeof this.viewer === "string" && this.viewer.trim() !== "" &&
+      typeof this.logId === "string" && this.logId.trim() !== "";
+  }
+
   get turns() {
     return this.timeline.history;
   }

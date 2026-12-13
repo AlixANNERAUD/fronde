@@ -215,9 +215,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** A refusal of the server, under what was refused. */
-function Problem({ text }: { text: string | undefined }) {
-  return text ? <p role="alert" className="text-sm text-destructive">{text}</p> : null;
+/** A validation error or a node refusal, under the affected control. */
+function Problem({ text, id }: { text: string | undefined; id?: string }) {
+  return text ? <p id={id} role="alert" className="text-sm text-destructive">{text}</p> : null;
 }
 
 /** A button that asks before it does something that cannot be undone. */
@@ -565,7 +565,7 @@ function AddAccount({ act, busy }: { act: Act; busy: boolean }) {
   const [open, setOpen] = useState(false);
   const [provider, setProvider] = useState(PROVIDERS[0]!.id);
   const [name, setName] = useState("");
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<"name" | { message: string }>();
   if (!open) {
     return (
       <Button variant="outline" size="small" className="w-fit" disabled={busy} onClick={() => setOpen(true)}>
@@ -573,22 +573,23 @@ function AddAccount({ act, busy }: { act: Act; busy: boolean }) {
       </Button>
     );
   }
+  const invalid = accountNameProblem(name, language);
+  const nameErrorId = problem === "name" ? "account-name-error" : undefined;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const invalid = accountNameProblem(name, language);
     if (invalid) {
-      setProblem(invalid);
+      setProblem("name");
       return;
     }
     const error = await act("POST", "accounts", { provider, name });
-    setProblem(error);
+    setProblem(error ? { message: error } : undefined);
     if (!error) {
       setName("");
       setOpen(false);
     }
   };
   return (
-    <form onSubmit={(event) => void submit(event)}>
+    <form onSubmit={(event) => void submit(event)} onChange={() => setProblem(undefined)}>
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-2">
         <label className="flex flex-col gap-1 text-sm">
           {t.provider}
@@ -600,13 +601,19 @@ function AddAccount({ act, busy }: { act: Act; busy: boolean }) {
         </label>
         <label className="flex flex-col gap-1 text-sm">
           {t.accountName}
-          <Input value={name} autoCapitalize="none" onChange={(event) => setName(event.target.value)} />
+          <Input
+            value={name}
+            autoCapitalize="none"
+            aria-invalid={problem === "name" || undefined}
+            aria-describedby={nameErrorId}
+            onChange={(event) => setName(event.target.value)}
+          />
         </label>
         <div className="flex flex-wrap gap-2">
           <Button type="submit" size="small">{t.add}</Button>
-          <Button variant="ghost" size="small" onClick={() => setOpen(false)}>{t.cancel}</Button>
+          <Button variant="ghost" size="small" onClick={() => { setProblem(undefined); setOpen(false); }}>{t.cancel}</Button>
         </div>
-        <Problem text={problem} />
+        <Problem id={nameErrorId} text={problem === "name" ? invalid : problem?.message} />
       </fieldset>
     </form>
   );

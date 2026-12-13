@@ -42,11 +42,19 @@ recherche* to return to the list.
 
 ## Start a thread
 
-Press *Nouvelle* in the list, or the plus button at the top right of a chat. Write the first
-message and send it: that message creates the thread and becomes its title (its first 60
-characters). If the connection drops before Fronde answers, the page asks again for the same
-thread. If Fronde refuses to start the thread, your draft,
-files and model choice stay in the composer so you can correct them and try again.
+Press *Nouvelle conversation* in the list or the plus button at the top right of a chat.
+If you can start a conversation on a [paired machine](pair-two-machines.md), choose that
+machine or *Ce nœud* before you write. Otherwise the message box opens on the current node.
+Check the banner after choosing: files go to that machine as soon as you add them.
+
+A first message you already started stays on its node. If another chat has an unsent draft,
+Fronde does not switch machines in that tab. Keep the tab open and open Fronde in another tab
+to choose a different machine. If the connection or machine changes before the switch finishes,
+go back and choose again.
+
+Send the first message to create the thread. Its first 60 characters become the title. If the
+connection drops before Fronde answers, the page asks again for the same thread. If Fronde
+refuses, your draft, files and model choice stay in the composer so you can try again.
 
 You can keep typing while the chat catches up after opening or reconnecting. *Envoyer* and
 *Stop* wait for the latest messages. If a node restart interrupted the reply, your saved
@@ -116,13 +124,22 @@ come back to it.
 ## Find the cards waiting for you
 
 While the tab is connected, its title counts open cards on this node, for example *(2) Fronde*.
-Find **Pending requests** above the message box. Under **Elsewhere**, choose the thread that
-needs you, even if it is a sub-agent hidden in the list. This works for
-[scheduled tasks](../explanation/scheduling.md) too.
+To find a thread that needs you, including a [scheduled task](../explanation/scheduling.md):
 
-Choose a title to focus its card. If there are several, the oldest is first. Read the card before
-you answer: choosing a title never approves a request. If the connection drops, the tray returns
-after the thread and its list are up to date. A closed browser tab receives no push alerts.
+- In **Conversations**, expand the pending request count above the search box. This
+  read-only list shows each waiting thread once, even if a fold or search hides it.
+  The number beside each title identifies the thread. Scroll to see more, or press
+  **Tab** and use the arrow keys. Press **Escape** to collapse the list.
+- In a chat, look under **Elsewhere** above the message box.
+
+In the thread, choose a title under **Pending requests** to focus its card. If there are
+several, the oldest is first. Read the card before you answer: choosing a title never approves
+a request. After a disconnect, the grouped counts return when this tab has a signed-in
+connection and both the current thread and the list have caught up.
+
+Through [Fronde Central](set-up-a-central.md#give-each-node-its-own-origin), the count still
+covers only the node connected to this tab. It does not combine machines. A closed browser
+tab receives no push alerts.
 
 Some cards stay open after a restart or after a tool call stops waiting. See
 [Late answers](../explanation/requests.md#late-answers).

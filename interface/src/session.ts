@@ -34,6 +34,7 @@ export class Session {
   status: Status = "connecting";
   private socket: WebSocket | undefined;
   private lifetime: AbortController | undefined;
+  private handover: AbortController | null | undefined;
   private connection = new Connection();
   private retry: ReturnType<typeof setTimeout> | undefined;
   private drawing: ReturnType<typeof setTimeout> | undefined;
@@ -62,6 +63,12 @@ export class Session {
   /** Cancel local work as soon as its socket goes away, even before the next redraw. */
   get socketSignal(): AbortSignal | undefined {
     return this.lifetime?.signal;
+  }
+
+  /** One authenticated hello on an open socket. Null means local only, undefined means wait. */
+  get machineSignal(): AbortSignal | null | undefined {
+    if (this.socket?.readyState !== WebSocket.OPEN) return;
+    return this.handover === null ? null : this.handover?.signal;
   }
 
   /** Opens the socket; the returned function closes it for good. */
@@ -267,6 +274,8 @@ export class Session {
     this.threads.resetStream();
     this.lifetime?.abort();
     this.lifetime = new AbortController();
+    this.handover = undefined;
+    this.lifetime.signal.addEventListener("abort", () => this.handover?.abort());
     const socket = new WebSocket(this.options.url);
     this.socket = socket;
     socket.onopen = () => {
@@ -293,6 +302,10 @@ export class Session {
       }
       const result = this.threads.apply(message);
       if (message.type === "hello") {
+        // A pending handover must notice a change of owner or mode before the next redraw.
+        this.handover?.abort();
+        this.handover = !message.no_sign_in && !message.simple && typeof message.user === "string" && message.user.trim()
+          ? new AbortController() : null;
         this.connection.onHello();
         const thread = message.thread ?? MAIN_THREAD;
         const pending = this.sends.get(thread);

@@ -446,7 +446,7 @@ describe("files in a message", () => {
     ];
     await receive({ type: "threads", threads: [summary(1, "Fronde")], providers });
     await goToNew();
-    const fetch = vi.fn().mockResolvedValue({ ok: true });
+    const fetch = vi.fn(async () => Response.json({ peers: [], links: [], can_open: true }));
     vi.stubGlobal("fetch", fetch);
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Fournisseur" }), "Codex");
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Modèle" }), "Sol");
@@ -487,7 +487,8 @@ describe("files in a message", () => {
     expect(box().value).toBe("");
     expect(chips()).toBeNull();
     expect((screen.getByRole("combobox", { name: "Fournisseur" }) as HTMLSelectElement).value).toBe("claude");
-    expect(fetch).not.toHaveBeenCalled();
+    // Looking up destinations for the next new chat must not discard the accepted file.
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/auth/machines", expect.anything());
   });
 
   it("shows a message's images as pictures and its other files as downloads", async () => {

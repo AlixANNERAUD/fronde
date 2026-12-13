@@ -78,7 +78,7 @@ windows.
 ### Add an account
 
 1. Select *Ajouter un compte*.
-2. Choose the provider and type a name: a lowercase letter, then letters, digits or `_`.
+2. Choose a provider and a name of 1 to 64 characters (`a` to `z`, `0` to `9` or `_`). Start with a letter.
 3. Select *Ajouter*.
 
 Fronde writes the `[accounts.<name>]` section to `fronde.toml` and keeps the rest of the file,
