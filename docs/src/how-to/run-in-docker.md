@@ -19,21 +19,29 @@ curl -fsS http://127.0.0.1:8484/health   # ok
 
 The first command runs **once**. It refuses to overwrite `/etc/fronde/node`. It copies
 `deploy/node/fronde.example.toml` to `config/fronde.toml` there and creates a random MCP token
-and a separate web password in `secrets/`. In a private terminal, read the password with
-`sudo cat /etc/fronde/node/secrets/fronde_password`. Keep it out of logs.
+and a separate web password in `secrets/`. Leave `listen = "0.0.0.0:8484"` inside the container.
+Compose publishes only `127.0.0.1:8484` on the host. The HTTP health check does not test
+sign-in or an agent.
 
-Compose publishes the node on the host's loopback only. Put an
-[HTTPS reverse proxy](reverse-proxy.md) on that host and open its HTTPS address. The example
-uses secure cookies. In [My connections](use-the-settings-page.md#sign-an-account-in), sign in
-to the preconfigured [Codex account](connect-a-codex-account.md). A healthy node need not have
-a signed-in agent.
+Keep `secure_cookie = true`. Choose where the browser signs in:
+
+- **On the node:** put an [HTTPS reverse proxy](reverse-proxy.md) on the same host and
+  open its HTTPS address. Read the password in a private terminal with
+  `sudo cat /etc/fronde/node/secrets/fronde_password`. Keep it out of logs.
+- **On a central:** [set up the central](set-up-a-central.md#use-docker-compose) over HTTPS
+  and [link this node](set-up-a-central.md#link-a-compose-node). For access through the
+  central alone, the node needs no incoming proxy or public port. Use the central's login.
+
+In [My connections](use-the-settings-page.md#sign-an-account-in), sign in to the preconfigured
+[Codex account](connect-a-codex-account.md).
 
 - The running node can read but not change the configuration or web password. To add or remove
   accounts, change `[data]` or select a different provider, edit the host's configuration.
   Keep the files private (uid 65532, mode 0600). Apply changes with
   `docker compose -f deploy/node/compose.yaml up --force-recreate --detach --wait`.
-- Back up the named `node-data` volume with the node stopped. It holds `fronde.db`, the agent's
-  home and its sign-ins. Keep `/etc/fronde/node/keys/master.key` apart from those backups once
+- [Back up](../reference/data-directory.md#back-up-and-restore-fronde) the `node-data` volume
+  with the node stopped. It holds `fronde.db`, attachments, agent homes and provider sign-ins.
+  Keep `/etc/fronde/node/keys/master.key` apart from those backups once
   the first [stored secret](#stored-secrets) creates it. Keep the configuration and access files
   too. Do not use `down --volumes` to update the node.
 - To use a different host directory, export `FRONDE_NODE_DIR` as an absolute path **outside**
