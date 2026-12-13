@@ -3,7 +3,8 @@
 // markup; the server already capped them and replaced hidden characters.
 
 import { useState } from "react";
-import { PERMISSION_LABELS, TOOL_LABELS, type Outcome } from "../../protocol/generated";
+import { useLanguage } from "../../Language";
+import { TOOL_LABELS, type Outcome } from "../../protocol/generated";
 import { Badge, Button, Card, CardContent, CardFooter, CardHeader, cn } from "../primitives";
 import {
   BUTTON_CLASS,
@@ -21,6 +22,7 @@ import {
 const BODY_LINES = 6;
 
 export function PermissionCard({ item, card, open, send }: CardProps<"permission">) {
+  const { t } = useLanguage();
   const [sent, setSent] = useState(false);
   const { id, outcome, refusal } = item;
   // Sent: wait for the server to close the card, unless it refused the answer.
@@ -54,7 +56,7 @@ export function PermissionCard({ item, card, open, send }: CardProps<"permission
                   }
                 }}
               >
-                {option.label ?? PERMISSION_LABELS[option.kind]}
+                {option.label ?? t.permissionLabels[option.kind]}
               </Button>
               {option.detail !== undefined && (
                 <p className="max-w-xs text-xs wrap-break-word text-muted-foreground">« {option.detail} »</p>

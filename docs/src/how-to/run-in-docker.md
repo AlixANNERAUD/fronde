@@ -41,9 +41,9 @@ In [My connections](use-the-settings-page.md#sign-an-account-in), sign in to the
   `docker compose -f deploy/node/compose.yaml up --force-recreate --detach --wait`.
 - [Back up](../reference/data-directory.md#back-up-and-restore-fronde) the `node-data` volume
   with the node stopped. It holds `fronde.db`, attachments, agent homes and provider sign-ins.
-  Keep `/etc/fronde/node/keys/master.key` apart from those backups once
-  the first [stored secret](#stored-secrets) creates it. Keep the configuration and access files
-  too. Do not use `down --volumes` to update the node.
+  Back up `/etc/fronde/node/keys/master.key` [separately](#stored-secrets) when Fronde creates
+  it and after each rotation. Keep the configuration and access files too. Do not use
+  `down --volumes` to update the node.
 - To use a different host directory, export `FRONDE_NODE_DIR` as an absolute path **outside**
   the checkout, pass it to `sudo sh deploy/node/init.sh "$FRONDE_NODE_DIR"` on first install
   and keep it set for Compose.
@@ -106,8 +106,8 @@ line. `--ulimit core=0` keeps a crash from writing a core dump with secrets in i
 turns core dumps off for itself at start. [Sign Fronde in to Claude](sign-in-to-claude.md) says how to get it.
 
 The `fronde-data` volume keeps the memory, the conversation and the agent's home, where Claude
-keeps its settings. Back it up as a whole. It never holds the master key of
-[stored secrets](#stored-secrets), which is kept apart.
+keeps its settings. [Back up the volume](../reference/data-directory.md#make-the-backup)
+with the node stopped. Keep the master key for [stored secrets](#stored-secrets) separate.
 
 ### 4. Check it
 
@@ -196,4 +196,7 @@ docker exec -i fronde /app/fronde secret set caldav --origin https://cloud.examp
 
 With Compose, replace `docker exec -i fronde` by
 `docker compose -f deploy/node/compose.yaml exec -T node`. The first secret creates
-`/keys/master.key` in the container. Back it up once, apart from the volume's backups.
+`/keys/master.key` in the container. Back it up then and after each
+[rotation](store-a-secret.md#rotate-the-master-key). Keep the keys in protected storage
+separate from the volume backups. Record which key opens each snapshot and keep the older
+keys for as long as you keep the snapshots that need them.

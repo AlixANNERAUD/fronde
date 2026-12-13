@@ -1,3 +1,5 @@
+import { PERMISSION_LABELS } from "../protocol/generated";
+
 // Keep both catalogs in step, including the arguments of messages with values.
 const fr = {
   // Navigation and profile
@@ -357,6 +359,7 @@ const fr = {
   onMachine: (name: string) => `Tu es sur ${name}.`,
   backToNode: "Revenir à ce nœud",
 
+  permissionLabels: PERMISSION_LABELS,
   pendingRequests: "Demandes en attente",
   pendingCount: (count: number) => count === 1 ? "1 demande en attente" : `${count} demandes en attente`,
   request: "Demande",
@@ -720,6 +723,12 @@ const en: typeof fr = {
   onMachine: (name: string) => `You are on ${name}.`,
   backToNode: "Return to this node",
 
+  permissionLabels: {
+    allow_once: "Allow once",
+    allow_always: "Always allow",
+    reject_once: "Deny once",
+    reject_always: "Always deny",
+  },
   pendingRequests: "Pending requests",
   pendingCount: (count: number) => count === 1 ? "1 pending request" : `${count} pending requests`,
   request: "Request",

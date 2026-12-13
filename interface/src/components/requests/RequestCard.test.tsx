@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { LanguageProvider } from "../../Language";
 import type { RequestItem } from "../../model/chat";
 import type { Card, ClientMsg, Outcome } from "../../protocol/generated";
 import { linkOf } from "./common";
@@ -22,7 +23,7 @@ const item = (card: Card, more: Partial<RequestItem> = {}): RequestItem => ({
 
 function show(card: Card, more: Partial<RequestItem> = {}, delivered = true) {
   const send = vi.fn((_message: ClientMsg) => delivered);
-  const view = render(<RequestCard item={item(card, more)} open send={send} />);
+  const view = render(<RequestCard item={item(card, more)} open send={send} />, { wrapper: LanguageProvider });
   const answered = () => send.mock.calls.at(-1)?.[0];
   return { send, answered, ...view };
 }
@@ -63,6 +64,42 @@ const FORM: Card = {
 };
 
 describe("permission card", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["Autoriser une fois", "Allow once", "Read:A"],
+    ["Toujours autoriser", "Always allow", "Read:B"],
+    ["Refuser", "Deny once", "Read:C"],
+    ["Toujours refuser", "Always deny", "Read:D"],
+  ])("keeps the focused choice and its ID when translating %s", async (fr, en, choice) => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+    const { send } = show({
+      kind: "permission",
+      tool: "read",
+      title: "Lire notes.txt",
+      options: [
+        { id: "Read:A", kind: "allow_once" },
+        { id: "Read:B", kind: "allow_always", detail: "Pour cette session" },
+        { id: "Read:C", kind: "reject_once" },
+        { id: "Read:D", kind: "reject_always" },
+      ],
+    });
+    const focused = button(fr);
+    focused.focus();
+    languages.mockReturnValue(["en-GB"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(button(en)).toBe(focused);
+    expect(document.activeElement).toBe(focused);
+    expect(screen.getByText("Lire notes.txt")).toBeTruthy();
+    expect(screen.getByText("« Pour cette session »")).toBeTruthy();
+    expect(send).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Enter}");
+    expect(send.mock.calls).toEqual([[{ type: "answer", id: 7, response: { type: "permission", choice } }]]);
+    expect(button(en).hasAttribute("disabled")).toBe(true);
+  });
+
   it("offers one button per option, then waits for the server", async () => {
     const { answered } = show(PERMISSION);
     expect(screen.getByText("Commande")).toBeTruthy();
@@ -74,16 +111,20 @@ describe("permission card", () => {
     expect(button("Refuser").hasAttribute("disabled")).toBe(true);
   });
 
-  it("labels the buttons of Fronde's own cards as the server says", async () => {
+  it.each(["fr", "en"])("keeps explicit server labels in %s", async (language) => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue([language]);
     const { answered } = show({
       kind: "permission",
       title: "Lancer une commande dans un dossier",
       options: [
         { id: "once", kind: "allow_once", label: "Cette fois" },
         { id: "always", kind: "allow_always", label: "Toujours pour ce dossier" },
+        { id: "no", kind: "reject_once", label: "Refuser" },
       ],
     });
-    expect(screen.queryByRole("button", { name: "Toujours autoriser" })).toBeNull();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Cette fois", "Toujours pour ce dossier", "Refuser",
+    ]);
     await userEvent.click(button("Toujours pour ce dossier"));
     expect(answered()).toEqual({ type: "answer", id: 7, response: { type: "permission", choice: "always" } });
   });
