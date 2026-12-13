@@ -131,8 +131,10 @@ export class Threads {
   private streamed: {
     chat: Chat; through: number; ready: boolean; listed: boolean; receipts: boolean; recorded?: boolean;
     previews?: ChildPreviews;
+    files?: number;
   } | undefined;
   private streamNumber = 0;
+  private fileNumber = 0;
   /** One switch on the wire at a time: its reply names a thread, not a request ID. */
   private awaiting: { thread: ThreadId; possiblyRefused?: boolean } | undefined;
   private readonly chats = new Map<ThreadId, Chat>();
@@ -314,7 +316,8 @@ export class Threads {
   /** Temporary viewers belong to the hello that opened them, never its replacement. */
   fileStream(id: ThreadId): number | undefined {
     const stream = this.streamed;
-    return id === this.current && stream?.chat.thread === id && stream.ready ? this.streamNumber : undefined;
+    if (id !== this.current || !stream || (!this.live(id) && !this.awaitingEntry(id))) return;
+    return stream.files;
   }
 
   /** A receipt can arrive before the committed entry; it makes this stream wait for it. */
@@ -375,6 +378,9 @@ export class Threads {
           through: message.last_seq,
           receipts: message.send_receipts === true,
           listed: false,
+          // Only the first hello has no earlier conversation to inherit. A later
+          // stream must have its own list before resolving remembered paths.
+          files: this.streamNumber === 1 ? ++this.fileNumber : undefined,
           ready: awaited && this.current === id,
           previews: awaited && this.current === id && !this.simple && !this.noSignIn && message.user && message.log_id
             ? new ChildPreviews(id, message.last_seq) : undefined,
@@ -393,7 +399,13 @@ export class Threads {
         for (const chat of this.chats.values()) chat.apply(message);
         break;
       case "threads":
-        if (this.streamed) this.streamed.listed = true;
+        if (this.streamed) {
+          const stream = this.streamed;
+          stream.listed = true;
+          // Even withdrawal and restoration within one redraw retires old actions.
+          if (message.threads.some(thread => thread.id === stream.chat.thread)) stream.files ??= ++this.fileNumber;
+          else stream.files = undefined;
+        }
         if (this.streamed?.ready) this.streamed.previews?.list(message.threads);
         this.seen.update(this.list, message.threads);
         this.list = message.threads;

@@ -5,7 +5,7 @@ import type { Element, ElementContent } from "hast";
 import { createContext, memo, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { fileUrl } from "../model/folder";
+import { fileUrl, type Folder } from "../model/folder";
 import { imageHost, linkTarget, mayHaveMath } from "../model/markdown";
 import { hrefPath, looksLikeFile, withoutLine, workPath } from "../model/paths";
 import { CodeBlock } from "./CodeBlock";
@@ -31,18 +31,18 @@ function useFile(candidate: string | undefined): { path: string; open: () => voi
     files?.folder.subscribe ?? noSubscription,
     () => files?.folder.version ?? 0,
   );
-  const [found, setFound] = useState<{ candidate: string; path: string }>();
+  const [found, setFound] = useState<{ folder: Folder; candidate: string; path: string }>();
   useEffect(() => {
     if (!files || candidate === undefined) return;
     let current = true;
-    void files.folder.find(candidate, base).then((path) => {
-      if (current) setFound(path === undefined ? undefined : { candidate, path });
+    void files.folder.find(candidate, base, () => current).then((path) => {
+      if (current) setFound(path === undefined ? undefined : { folder: files.folder, candidate, path });
     });
     return () => {
       current = false;
     };
   }, [files, candidate, base, version]);
-  if (!files || found === undefined || found.candidate !== candidate) return undefined;
+  if (!files || found?.folder !== files.folder || found.candidate !== candidate) return undefined;
   return { path: found.path, open: () => files.open(found.path) };
 }
 

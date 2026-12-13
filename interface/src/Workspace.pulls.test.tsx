@@ -1,8 +1,12 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { Workspace } from "./pages/Workspace";
+import { CLOSE_SIGNED_OUT } from "./protocol/generated";
+import { Session } from "./session";
 import { FakeSocket } from "./test-socket";
+import { summary } from "./test-messages";
 
 const project = { project: "widget", github: "acme/widget", branch: "fronde/17-83f1521a", base: "main", base_commit: "b".repeat(40) };
 const api = "https://api.github.com/repos/acme/widget";
@@ -42,6 +46,7 @@ async function open(
 }
 
 const consult = async () => userEvent.click(await screen.findByRole("button", { name: "Consulter GitHub" }));
+const tab = (name = "Pull requests") => screen.getByRole("tab", { name });
 
 describe("the task's public pull requests", () => {
   beforeEach(() => FakeSocket.install());
@@ -233,6 +238,194 @@ describe("the task's public pull requests", () => {
     expect(await screen.findByText(/Aucune vérification/)).toBeTruthy();
     expect(calls.map(({ url }) => url)).toContain(`${api}/pulls/44/reviews?per_page=100`);
     expect(calls.map(({ url }) => url).join(" ")).not.toContain(sha);
+  });
+
+  it("restores a completed lookup only after checking the task, with no background GitHub calls", async () => {
+    let finish!: (response: Response) => void;
+    const metadata = vi.fn(async () => Response.json(project))
+      .mockImplementationOnce(async () => Response.json(project))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const calls = await open(metadata, url => {
+      if (url === list) return Response.json([pull, { ...pull, number: 44 }]);
+      if (url.includes("/check-runs?")) return Response.json({ total_count: 0, check_runs: [] });
+      if (url.includes("/status?")) return Response.json({ sha, total_count: 0, statuses: [] });
+      return Response.json([{ id: 8, user: { login: "sam" }, state: "APPROVED", commit_id: sha }]);
+    });
+    await consult();
+    const action = await screen.findByRole("button", { name: "Détails de la PR #44" });
+    action.focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("link", { name: "sam" });
+    expect(screen.getByRole("tabpanel").contains(document.activeElement)).toBe(true);
+    await userEvent.click(tab());
+    await userEvent.keyboard("{Home}{Enter}{End}");
+    expect(document.activeElement).toBe(tab());
+    expect(tab("Fichiers").getAttribute("aria-selected")).toBe("true");
+    expect(document.body.textContent).not.toContain("Handle errors");
+    expect(metadata).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard("{Enter}");
+    expect(metadata).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).not.toContain("Handle errors");
+    const draft = screen.getByRole("textbox", { name: "Message" });
+    draft.focus();
+    await act(async () => finish(Response.json(project)));
+    expect(screen.getByRole("link", { name: "sam" }).closest("article")?.textContent).toContain("#44");
+    expect(document.activeElement).toBe(draft);
+    expect(calls).toHaveLength(4);
+    expect(JSON.stringify(localStorage)).not.toContain("Handle errors");
+    await userEvent.click(tab());
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
+    await userEvent.keyboard("{End}{Enter}");
+    expect(await screen.findByRole("button", { name: "Consulter GitHub" })).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Handle errors");
+    expect(calls).toHaveLength(4);
+  });
+
+  it.each([
+    ["repository", { ...project, github: "other/widget" }],
+    ["branch", { ...project, branch: "fronde/17-12345678" }],
+    ["local project", { ...project, project: "different" }],
+    ["base", { ...project, base: "stable" }],
+    ["revision", { ...project, base_commit: "d".repeat(40) }],
+    ["missing binding", { github: project.github, branch: project.branch }],
+    ["refusal", null],
+  ] as const)("forgets the lookup permanently after a task %s change", async (_, next) => {
+    const calls = await open(vi.fn(async () => Response.json(project))
+      .mockImplementationOnce(async () => Response.json(project))
+      .mockImplementationOnce(async () => next ? Response.json(next) : new Response(null, { status: 401 })));
+    await consult();
+    await screen.findByText(/Aucune pull request ouverte/);
+    for (let visit = 0; visit < 2; visit++) {
+      await userEvent.click(tab("Fichiers"));
+      await userEvent.click(tab());
+      if (!next && !visit) await screen.findByText(/Session expirée/);
+      else {
+        await screen.findByText(visit ? project.github : next!.github);
+        expect(screen.getByRole("button", { name: "Consulter GitHub" })).toBeTruthy();
+      }
+      expect(screen.queryByText(/Aucune pull request ouverte/)).toBeNull();
+    }
+    expect(calls.map(call => call.url)).toEqual([list]);
+  });
+
+  it.each([undefined, "different-owner"])("discards the lookup before a new hello even for the same task (%s)", async user => {
+    const calls = await open(async () => Response.json(project));
+    await consult();
+    await screen.findByText(/Aucune pull request ouverte/);
+    if (user) await userEvent.click(tab("Fichiers"));
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    await act(async () => {
+      FakeSocket.last().drop(1006);
+      document.dispatchEvent(new Event("visibilitychange"));
+      FakeSocket.last().open();
+    });
+    expect(document.body.textContent).not.toContain("acme/widget");
+    expect(screen.queryByText(/Aucune pull request ouverte/)).toBeNull();
+    await act(async () => {
+      FakeSocket.last().receive({ type: "hello", thread: 17, log_id: "task", last_seq: 0, user });
+      FakeSocket.last().receive({ type: "threads", threads: [summary(17, "Main")] });
+      await new Promise(resolve => setTimeout(resolve, 25));
+    });
+    if (user) {
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
+      await userEvent.click(tab());
+    }
+    await screen.findByRole("button", { name: "Consulter GitHub" });
+    expect(screen.queryByText(/Aucune pull request ouverte/)).toBeNull();
+    expect(calls.map(call => call.url)).toEqual([list]);
+  });
+
+  it("does not start a public lookup from a stale button before the socket close redraw", async () => {
+    const calls = await open(Response.json(project));
+    const button = await screen.findByRole("button", { name: "Consulter GitHub" });
+    FakeSocket.last().readyState = FakeSocket.CLOSED;
+    fireEvent.click(button);
+    expect(calls).toEqual([]);
+  });
+
+  it.each(["details", "draft", "sign-out"])("isolates matching sessions without losing or stealing focus: %s", async focus => {
+    const calls: { url: string; signal?: AbortSignal | null }[] = [];
+    vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+      if (url === "/ws/files/17?path=") return Response.json({ root: "/task", entries: [], truncated: false });
+      if (url === "/ws/projects/17") return Response.json(project);
+      calls.push({ url, signal: options?.signal });
+      if (url === list) return Response.json([pull, { ...pull, number: 44 }]);
+      return new Promise(() => {});
+    });
+    const stops: (() => void)[] = [];
+    const signedOut = vi.fn();
+    function connect() {
+      const session = new Session({ thread: 17, url: "ws://node.test/ws", onCreated: vi.fn(), onSignedOut: signedOut });
+      stops.push(session.start());
+      FakeSocket.last().open();
+      FakeSocket.last().receive({ type: "hello", thread: 17, user: "same", log_id: "task", last_seq: 0 });
+      return <Workspace place={{ view: "thread", id: 17 }} session={session} />;
+    }
+    try {
+      const page = render(connect());
+      await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
+      await userEvent.click(tab());
+      await consult();
+      await userEvent.click(await screen.findByRole("button", { name: "Détails de la PR #42" }));
+      expect(document.activeElement?.tagName).toBe("ARTICLE");
+      const draft = screen.getByRole("textbox", { name: "Message" });
+      if (focus === "draft") draft.focus();
+      if (focus === "sign-out") {
+        act(() => FakeSocket.last().drop(CLOSE_SIGNED_OUT));
+        expect(signedOut).toHaveBeenCalledOnce();
+        expect(document.body.innerHTML).not.toContain(project.github);
+      } else {
+        page.rerender(connect());
+        await screen.findByRole("button", { name: "Consulter GitHub" });
+      }
+      expect(document.body.innerHTML).not.toContain(pull.title);
+      expect(calls).toHaveLength(4);
+      expect(calls.slice(1).every(call => call.signal?.aborted)).toBe(true);
+      expect(document.activeElement).toBe(focus === "draft" ? draft : screen.getByRole("tabpanel"));
+    } finally {
+      for (const stop of stops) stop();
+    }
+  });
+
+  it("restores only the previous completed list after interrupting a refresh", async () => {
+    const calls = await open(async () => Response.json(project), vi.fn(() => new Promise<Response>(() => {}))
+      .mockResolvedValueOnce(Response.json([])));
+    await consult();
+    await userEvent.click(await screen.findByRole("button", { name: "Actualiser sur GitHub" }));
+    await userEvent.click(tab("Fichiers"));
+    expect(calls[1]?.options?.signal?.aborted).toBe(true);
+    await userEvent.click(tab());
+    await screen.findByText(/Aucune pull request ouverte/);
+    expect(calls.map(call => call.url)).toEqual([list, list]);
+  });
+
+  it("aborts a pending search on switch and never starts details or an implicit retry", async () => {
+    let finish!: (response: Response) => void;
+    const calls = await open(async () => Response.json(project), () => new Promise(resolve => { finish = resolve; }));
+    await consult();
+    await userEvent.keyboard("{Enter}");
+    expect(calls).toHaveLength(1);
+    await userEvent.click(tab("Fichiers"));
+    expect(calls[0]?.options?.signal?.aborted).toBe(true);
+    await act(async () => finish(Response.json([pull])));
+    await userEvent.click(tab());
+    await screen.findByRole("button", { name: "Consulter GitHub" });
+    expect(calls.map(call => call.url)).toEqual([list]);
+  });
+
+  it("keeps the list, but not a pending inspection, when switching tabs", async () => {
+    const calls = await open(async () => Response.json(project), url =>
+      url === list ? Response.json([pull]) : new Promise(() => {}));
+    await consult();
+    await screen.findByText(/Lecture des vérifications/);
+    await userEvent.click(tab("Fichiers"));
+    expect(calls.slice(1).every(call => call.options?.signal?.aborted)).toBe(true);
+    await userEvent.click(tab());
+    await screen.findByText("acme/widget");
+    expect(screen.queryByRole("button", { name: "Détails de la PR #42" })).not.toBeNull();
+    expect(calls).toHaveLength(4);
   });
 
   it("stops work when the tab closes while GitHub is still responding", async () => {

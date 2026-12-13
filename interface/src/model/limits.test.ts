@@ -7,10 +7,11 @@ const reset = "2026-11-17T12:00:00Z";
 const now = Date.parse(reset);
 const sample: Window = { kind: "session", used: 0.82, status: "warning", as_of: at, resets_at: reset };
 
+const activity = (account: string, provider = "codex"): AccountActivity =>
+  ({ account, provider, running: 0, idle: 0, queued: 0 });
+
 describe("subscription limits", () => {
-  it("joins by exact name, retaining accounts without readings and readings without providers", () => {
-    const activity = (account: string, provider: string): AccountActivity =>
-      ({ account, provider, running: 0, idle: 0, queued: 0 });
+  it("joins only this snapshot’s exact account names and keeps accounts without readings", () => {
     const { groups } = groupLimits({
       reserve: 30,
       accounts: [activity("work", "claude"), activity("dev", "codex"), activity("home", "claude")],
@@ -20,16 +21,36 @@ describe("subscription limits", () => {
         { account: "codex", known_since: reset, windows: [] },
       ],
     }, now - 1);
-    expect([...groups.keys()]).toEqual(["claude", "codex", undefined]);
+    expect([...groups.keys()]).toEqual(["claude", "codex"]);
     expect(groups.get("claude")).toMatchObject([
       { account: "work", windows: [] },
       { account: "home", windows: [{ observed: Date.parse(at), used: 82 }] },
     ]);
-    expect(groups.get("codex")).toEqual([{ account: "dev", windows: [] }]);
-    expect(groups.get(undefined)).toMatchObject([
-      { account: "Work", windows: [{ used: 40 }] },
-      { account: "codex", windows: [] },
-    ]);
+    expect(groups.get("codex")).toMatchObject([{ account: "dev", windows: [] }]);
+  });
+
+  it("does not grant a reading or its clock to an absent or ambiguous account", () => {
+    const reading = { account: "work", known_since: at, windows: [sample] };
+    const work = activity("work");
+    for (const accounts of [[], [work, activity("work", "claude")], [work, work, work]]) {
+      const result = groupLimits({ accounts, readings: [reading], reserve: 30 }, now - 1);
+      expect(result.groups.size).toBe(0);
+      expect(result.nextChange).toBeUndefined();
+    }
+    const other = { ...reading, windows: [{ ...sample, used: 0.18 }] };
+    for (const readings of [[reading, other], [other, reading], [reading, other, reading]]) {
+      const result = groupLimits({ accounts: [work], readings, reserve: 30 }, now - 1);
+      expect(result.groups.get("codex")).toMatchObject([{ account: "work", windows: [] }]);
+      expect(result.nextChange).toBeUndefined();
+    }
+  });
+
+  it("hides conflicting windows of one kind instead of guessing a winner", () => {
+    const windows = [sample, { ...sample, used: 0.52 }, { ...sample, kind: "weekly" as const }];
+    const { groups } = groupLimits({
+      accounts: [activity("work")], readings: [{ account: "work", known_since: at, windows }], reserve: 30,
+    }, now - 1);
+    expect(groups.get("codex")?.[0]?.windows.map(row => row.kind)).toEqual(["weekly"]);
   });
 
   it("expires each window independently at the deadline, even without another snapshot", () => {
@@ -38,11 +59,11 @@ describe("subscription limits", () => {
       { kind: "weekly", as_of: "2026-11-16T08:00:00Z", resets_at: later, used: 0 },
       sample,
     ];
-    const usage = { accounts: [], readings: [{ account: "a", known_since: reset, windows }], reserve: 30 };
+    const usage = { accounts: [activity("a")], readings: [{ account: "a", known_since: reset, windows }], reserve: 30 };
     expect(groupLimits(usage, now - 1).nextChange).toBe(now);
     const { groups, nextChange } = groupLimits(usage, now);
     expect(nextChange).toBe(Date.parse(later));
-    expect(groups.get(undefined)?.[0]?.windows).toMatchObject([
+    expect(groups.get("codex")?.[0]?.windows).toMatchObject([
       { observed: Date.parse("2026-11-16T08:00:00Z"), used: 0, expired: false },
       { observed: Date.parse(at), resets: now, used: undefined, status: undefined, expired: true },
     ]);
@@ -56,7 +77,7 @@ describe("subscription limits", () => {
       { kind: "extra", as_of: "invalid" },
     ];
     const usage = {
-      accounts: [], reserve: 30,
+      accounts: [activity("first"), activity("second")], reserve: 30,
       readings: [
         { account: "first", known_since: at, windows },
         { account: "second", known_since: at, windows: [{ ...sample, resets_at: "2026-11-17T12:00:00.100Z" }] },

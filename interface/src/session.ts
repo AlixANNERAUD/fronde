@@ -316,6 +316,7 @@ export class Session {
       const action = this.connection.onClose(event.code);
       if (action.type === "sign_in") {
         // The session expired, or the server restarted and forgot it.
+        this.draw(); // Withdraw the socket’s snapshot even if navigation stalls.
         this.options.onSignedOut();
         return;
       }

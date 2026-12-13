@@ -484,6 +484,7 @@ describe("changes in a project checkout", () => {
     await waitFor(() => expect(staged()).toBeNull());
     expect(outgoing(socket)).toEqual([]);
     expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe("Relis le changement.");
+    await receive({ type: "threads", threads: [summary(2, "Projet")] });
     await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
     await userEvent.click(screen.getByRole("tab", { name: "Modifications" }));
     await userEvent.click(await screen.findByRole("button", { name: "Commenter la ligne ajoutée 8 de src/other.rs" }));

@@ -31,7 +31,9 @@ the override. If the browser blocks storage, the change lasts until you reload t
 
 Open *My profile* → *Usage limits* (*Limites d’utilisation*, `/settings?section=usage`) in
 either mode. This read-only page uses the chat connection. It shows accounts on **this node**
-only, grouped by provider. It does not combine limits across accounts or request a new reading.
+only, grouped by provider. A reading must match exactly one configured account in the same
+snapshot. Fronde hides unmatched or conflicting readings rather than guessing which to show.
+It does not combine limits across accounts or request a new reading.
 
 Each window shows when Fronde read it and, if known, when it resets, in your local time.
 **0% used** is a reading. Missing data is not zero. After a reset, usage stays unknown until a

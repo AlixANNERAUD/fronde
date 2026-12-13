@@ -1,7 +1,7 @@
 // The limits page shows each observation separately. The header's reserve levels and the
 // account's known_since (the last change to *any* of its windows) don't date a reading.
 
-import type { Window } from "../protocol/generated";
+import type { AccountActivity, Window } from "../protocol/generated";
 import { percent, type Usage } from "./usage";
 
 // Date.parse also accepts local dates, bare numbers and overflows like February 31.
@@ -35,28 +35,39 @@ export function limitAt(window: Window, now: number) {
 }
 
 export type Limit = ReturnType<typeof limitAt>;
-type Account = { account: string; windows: Limit[] };
+export type AccountLimits = AccountActivity & { windows: Limit[] };
 
-/** No provider is implied by an account name, even if the name is "codex" or "claude". */
+/** A duplicate is ambiguous, not an instruction to use the first or the last value. */
+function unique<T>(items: T[], key: (item: T) => string) {
+  const values = new Map<string, T | undefined>();
+  for (const item of items) {
+    const id = key(item);
+    values.set(id, values.has(id) ? undefined : item);
+  }
+  return values;
+}
+
+/** Only an exact match in this socket snapshot identifies a configured account. */
 export function groupLimits({ accounts, readings }: Usage, now: number) {
-  const groups = new Map<string | undefined, Account[]>();
-  const byName = new Map(readings.map(({ account, windows }) => [account, windows]));
+  const groups = new Map<string, AccountLimits[]>();
+  const byName = unique(readings, (reading) => reading.account);
   let nextChange: number | undefined;
-  function add(account: string, provider?: string) {
-    const windows = (byName.get(account) ?? []).map((window) => limitAt(window, now));
-    for (const { pendingObservation, resets } of windows) {
-      for (const at of [pendingObservation, resets]) {
+  for (const activity of unique(accounts, (item) => item.account).values()) {
+    if (!activity?.account || !activity.provider) continue;
+    const { account, provider } = activity;
+    const raw = byName.get(account)?.windows ?? [];
+    const windows: Limit[] = [];
+    for (const window of unique(raw, (row) => row.kind).values()) {
+      if (!window) continue;
+      const limit = limitAt(window, now);
+      windows.push(limit);
+      for (const at of [limit.pendingObservation, limit.resets]) {
         if (at !== undefined && at > now && (nextChange === undefined || at < nextChange)) nextChange = at;
       }
     }
     const group = groups.get(provider) ?? [];
-    group.push({ account, windows });
+    group.push({ ...activity, windows });
     groups.set(provider, group);
   }
-  for (const { account, provider } of accounts) {
-    add(account, provider);
-    byName.delete(account);
-  }
-  for (const account of byName.keys()) add(account);
   return { groups, nextChange };
 }

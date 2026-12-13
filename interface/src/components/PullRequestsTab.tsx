@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import {
   details,
   openPulls,
@@ -11,12 +11,14 @@ import {
 } from "../model/pulls";
 import type { ThreadId } from "../protocol/generated";
 import { ExternalLink } from "./icons";
-import { Alert, Badge, Button, Spinner } from "./primitives";
+import { Alert, Badge, Button, cn, Spinner } from "./primitives";
+
+const FOCUS = "focus-visible:outline-hidden focus-visible:outline-offset-0 focus-visible:ring-muted-foreground";
 
 function GitHubLink({ href, children }: { href: string; children: ReactNode }) {
   return (
     <a
-      className="inline-flex min-h-11 items-center gap-1 rounded-sm underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-7"
+      className={cn("inline-flex min-h-11 items-center gap-1 rounded-sm underline underline-offset-2 focus-visible:ring-[3px] md:min-h-7", FOCUS)}
       href={href}
       target="_blank"
       rel="noopener noreferrer"
@@ -26,44 +28,82 @@ function GitHubLink({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-export function PullRequestsTab({ thread }: { thread: ThreadId }) {
-  const [project, setProject] = useState<Result<Project>>();
+type Listing = Awaited<ReturnType<typeof openPulls>>;
+export type PullSnapshot = {
+  project: Project;
+  result: Exclude<Listing, { error: string }>;
+  selected?: { number: number; data: Details };
+};
+type Scope = { saved: RefObject<PullSnapshot | null>; ready: () => boolean };
+
+export function PullRequestsTab({ thread, ready, saved }: Scope & { thread: ThreadId }) {
+  const [read, setRead] = useState<{ scope: Scope["saved"]; result: Result<Project>; restored?: PullSnapshot }>();
+  // Two sessions may have the same thread, user and stream number. Drop the old viewer synchronously.
+  const project = read?.scope === saved ? read.result : undefined;
   useEffect(() => {
+    if (!ready()) return;
     const controller = new AbortController();
     void taskProject(thread, controller.signal).then(result => {
-      if (!controller.signal.aborted) setProject(result);
+      if (controller.signal.aborted || !ready()) return;
+      // Reopen only after this node has confirmed the same task. Never repeat a public query here.
+      const last = saved.current?.project.binding;
+      if (!last || "error" in result || result.data.binding !== last) saved.current = null;
+      setRead({ scope: saved, result, restored: saved.current ?? undefined });
     });
     return () => controller.abort();
-  }, [thread]);
+  }, [thread, ready, saved]);
+
+  const guard = (event: MouseEvent) => {
+    if (ready()) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-auto p-4 text-sm wrap-anywhere">
+    <div onClickCapture={guard} onAuxClickCapture={guard}
+      className="flex h-full flex-col gap-4 overflow-auto p-4 text-sm wrap-anywhere">
       {!project ? (
         <p role="status">Lecture du projet…</p>
       ) : "error" in project ? (
         <p role="status">{project.error}</p>
       ) : (
-        <Lookup project={project.data} />
+        <Lookup project={project.data} ready={ready} saved={saved} restored={read?.restored} />
       )}
     </div>
   );
 }
 
-function Lookup({ project }: { project: Project }) {
-  const [result, setResult] = useState<Awaited<ReturnType<typeof openPulls>>>();
+function Lookup({ project, ready, saved, restored }: Scope & { project: Project; restored?: PullSnapshot }) {
+  const [result, setResult] = useState<Listing | undefined>(restored?.result);
   const [loading, setLoading] = useState(false);
-  const [selected, setSelected] = useState<{ number: number; data?: Details }>();
+  const [selected, setSelected] = useState<{ number: number; data?: Details } | undefined>(restored?.selected);
   const pending = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => pending.current?.abort(), []);
+  const heading = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const panel = heading.current?.closest<HTMLElement>('[role="tabpanel"]');
+    return () => {
+      pending.current?.abort();
+      // The panel can survive this lookup. Return focus before removing its controls.
+      if (panel?.contains(document.activeElement)) panel.focus();
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!ready() || loading) return;
+    saved.current = project.binding && result && "data" in result ? {
+      project, result, selected: selected?.data ? { number: selected.number, data: selected.data } : undefined,
+    } : null;
+  }, [project, ready, saved, result, selected, loading]);
   const inspect = async (pull: Pull) => {
+    if (!ready()) return;
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
     setSelected({ number: pull.number });
     const data = await details(project, pull, controller.signal);
-    if (!controller.signal.aborted) setSelected({ number: pull.number, data });
+    if (!controller.signal.aborted && ready()) setSelected({ number: pull.number, data });
   };
   const search = async () => {
+    if (loading || !ready()) return;
     pending.current?.abort();
     setSelected(undefined);
     const controller = new AbortController();
@@ -71,7 +111,7 @@ function Lookup({ project }: { project: Project }) {
     setLoading(true);
     setResult(undefined);
     const found = await openPulls(project, controller.signal);
-    if (!controller.signal.aborted) {
+    if (!controller.signal.aborted && ready()) {
       setLoading(false);
       setResult(found);
       if ("data" in found && found.data.items.length === 1) void inspect(found.data.items[0]!);
@@ -80,7 +120,7 @@ function Lookup({ project }: { project: Project }) {
 
   return (
     <>
-      <div className="space-y-1">
+      <div ref={heading} className="space-y-1">
         <h2 className="font-semibold">{project.github}</h2>
         <code className="text-xs">{project.branch}</code>
       </div>
@@ -89,7 +129,7 @@ function Lookup({ project }: { project: Project }) {
         Pour un dépôt privé, ouvre directement GitHub.
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <Button size="small" disabled={loading} onClick={search}>
+        <Button size="small" aria-disabled={loading} onClick={search} className={cn("aria-disabled:opacity-50", FOCUS)}>
           {loading ? <><Spinner /> Lecture de GitHub…</> : result ? "Actualiser sur GitHub" : "Consulter GitHub"}
         </Button>
         <GitHubLink href={searchLink(project)}>
@@ -102,7 +142,7 @@ function Lookup({ project }: { project: Project }) {
             <p role="status">Aucune pull request ouverte pour cette branche. Les branches locales seules ne figurent pas sur GitHub.</p>
           )}
           {result.data.items.map(pull => (
-            <article key={pull.number} className="space-y-3 border-t pt-3">
+            <article key={pull.number} tabIndex={-1} className="space-y-3 border-t pt-3 focus-visible:outline-2">
               <Summary project={project} pull={pull} />
               {selected?.number === pull.number ? (
                 selected.data ? (
@@ -111,7 +151,11 @@ function Lookup({ project }: { project: Project }) {
                   <p role="status">Lecture des vérifications et des revues…</p>
                 )
               ) : (
-                <Button variant="outline" size="small" onClick={() => inspect(pull)}>
+                <Button variant="outline" size="small" className={FOCUS} onClick={(event) => {
+                  // The details replace their button. Keep Escape and Tab inside the viewer.
+                  event.currentTarget.closest("article")?.focus();
+                  void inspect(pull);
+                }}>
                   Détails de la PR #{pull.number}
                 </Button>
               )}

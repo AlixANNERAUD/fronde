@@ -176,6 +176,64 @@ describe("the developer's child preview tab", () => {
     expect(FakeSocket.last().sent).toHaveLength(1);
   });
 
+  it("returns from a replacement to the actual file, then follows the tab that reselected the preview", async () => {
+    await start();
+    vi.mocked(fetch).mockImplementationOnce(async () => Response.json({
+      entries: ["report.md", "notes.md"].map(name => ({ name, kind: "file", size: 10 })), truncated: false,
+    }));
+    await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
+    for (const path of ["report.md", "notes.md"]) {
+      const buttons = await screen.findAllByRole("button", { name: "Ouvrir dans un onglet" });
+      await userEvent.click(buttons.find(button => button.getAttribute("aria-description") === path)!);
+      await userEvent.click(tab("Fichiers"));
+    }
+    await userEvent.click(tab("report.md"));
+    await screen.findByRole("heading", { name: "Document" });
+    vi.mocked(fetch).mockClear();
+    await show();
+    await show("Revue");
+    await userEvent.keyboard("{Delete}");
+    expect(document.activeElement).toBe(tab("report.md"));
+    expect(screen.getByRole("tabpanel", { name: "report.md" })).toBeTruthy();
+    expect(fetch).not.toHaveBeenCalled();
+
+    await show();
+    await userEvent.keyboard("{Home}{Enter}{ArrowLeft}{Enter}");
+    expect(document.activeElement).toBe(tab("Pull requests"));
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}{Enter}");
+    expect(document.activeElement).toBe(tab());
+    await userEvent.click(screen.getByRole("button", { name: "Fermer l’aperçu" }));
+    expect(document.activeElement).toBe(tab("Pull requests"));
+    expect(screen.getByRole("tabpanel", { name: "Pull requests" })).toBeTruthy();
+  });
+
+  it("closes just the preview when opened over Pull requests without a pinned file", async () => {
+    await start();
+    await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
+    await userEvent.keyboard("{End}{Enter}");
+    await show();
+    await userEvent.keyboard("{Delete}");
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+    expect(document.activeElement).toBe(tab("Pull requests"));
+    expect(screen.queryByRole("tab", { name: "Aperçu #3" })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Fichiers" }));
+  });
+
+  it("does not restore an inactive file closed from the preview", async () => {
+    await start();
+    await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Ouvrir dans un onglet" }));
+    await screen.findByRole("heading", { name: "Document" });
+    await show();
+    vi.mocked(fetch).mockClear();
+    await userEvent.keyboard("{ArrowLeft}{Delete}");
+    expect(document.activeElement).toBe(tab());
+    await userEvent.keyboard("{Delete}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("does not start a hidden file request when a child disappears over a suspended file", async () => {
     await start();
     await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
@@ -255,6 +313,23 @@ describe("the developer's child preview tab", () => {
     expect(document.activeElement).toBe(actions());
     expect(fetch).not.toHaveBeenCalled();
     expect(FakeSocket.last().sent).toHaveLength(1);
+  });
+
+  it("does not restart Changes if the child disappears just before closing its preview", async () => {
+    await start();
+    const files = screen.getByRole("button", { name: "Fichiers" });
+    await userEvent.click(files);
+    await userEvent.click(tab("Modifications"));
+    await show();
+    vi.mocked(fetch).mockClear();
+    const close = screen.getByRole("button", { name: "Fermer l’aperçu" });
+    act(() => {
+      FakeSocket.last().receive(list(parent, other));
+      fireEvent.click(close);
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(files);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("does not restore a folder through a stale close button while the socket is closing", async () => {

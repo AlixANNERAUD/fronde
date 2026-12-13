@@ -40,7 +40,10 @@ three file tabs. Selecting **+** again goes to the existing tab.
 Each tab keeps its own preview, source search and reading position. **Actualiser** in a
 file tab reads that file again. To close one file, select the cross next to its path or
 press Delete while its tab has focus. Closing the panel, leaving the conversation or
-losing the connection discards these temporary tabs.
+losing the connection discards these temporary tabs. After a disconnect, **Fichiers**
+also forgets the file you were reading. Wait for the conversation and its listing
+to sync, then open the folder and choose a file again. A path in the chat becomes
+clickable only after the node confirms that file again.
 
 ## What you see
 
@@ -71,6 +74,12 @@ the project. Fronde uses that binding and the task branch, not a remote URL from
    can sign in. The panel does not use a GitHub account or accept a token.
 3. For one open pull request, the panel reads its checks and reviews. For several, select
    **Détails de la PR** on the one you want. **Actualiser sur GitHub** repeats the lookup.
+
+Switching tabs cancels unfinished requests. When you return, Fronde checks the task with
+the node again. If it is the same task, you see the last completed list and any finished
+review details without another GitHub request. Select **Actualiser sur GitHub** to get
+new results. Closing the panel, changing conversations or losing the connection clears
+these results.
 
 The public lookup sends the repository and branch from your browser to `api.github.com` without
 cookies or credentials. It looks for open pull requests whose source and target are in the same
@@ -104,7 +113,7 @@ its old and new line numbers. Select **+** beside a line to put its path, side, 
 the message box as a quote. Add your comment and check the message before you send it. This
 does not edit the file or send anything on its own.
 
-If you switch conversations or the connection drops, **Modifications** stays selected. Fronde
+If you switch conversations or reconnect in the same session, **Modifications** stays selected. Fronde
 hides the old comparison and waits for the current conversation to finish syncing before
 loading its changes. A reconnect to the same history reopens the turn you chose if it is still
 listed. Otherwise Fronde shows the latest turn. You can close the panel or choose another tab

@@ -2,12 +2,13 @@
 // simple mode the home thread is the one conversation. Another thread is open only to answer its
 // cards, and the tool and sub-agent lines do not show.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Aside } from "../components/Aside";
 import { FilesContext } from "../components/FilesContext";
+import { FirstTask } from "../components/FirstTask";
 import { ChangesTab } from "../components/files/ChangesTab";
 import { FilesTab } from "../components/files/FilesTab";
-import { PullRequestsTab } from "../components/PullRequestsTab";
+import { PullRequestsTab, type PullSnapshot } from "../components/PullRequestsTab";
 import { ArrowLeft, Folder as FolderIcon, Gear, KeyRound, LogOut, Menu, Plus } from "../components/icons";
 import { Composer } from "../components/Composer";
 import { ModelPicker, ThreadModelPicker } from "../components/ModelPicker";
@@ -67,6 +68,7 @@ export type Kept = {
   panel?: string;
   /** The file that each conversation's panel shows. */
   shown: Map<ThreadId, string>;
+  fileScope?: { socket?: AbortSignal; fileStream: Session["fileStream"] };
   /** What the new thread being written is to run on. */
   choice?: Choice;
 };
@@ -100,6 +102,8 @@ type Props = {
   providers: ProviderChoice[];
   /** The thread as the list has it: its title and menu; read-only if archived. */
   summary: ThreadSummary | undefined;
+  /** A list arrived on this stream, not just on a previous connection. */
+  listed: boolean;
   kept: Kept;
   /** The list sits beside the chat from `md` up: its link hides there. */
   sidebar: boolean;
@@ -143,10 +147,14 @@ export function ChatView(props: Props) {
   const currentView = () => generation === chat.generation && logId === chat.logId && lastSeq === chat.lastSeq;
   const canSendDraft = () => currentView() &&
     (quotes.items.length === 0 || (reviewReady() && quotes.items.every((quote) => quote.generation === generation)));
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const open = status === "open";
   const fresh = id === undefined;
   const archived = summary?.archived ?? false;
+  // The list can reveal a pending request or a running turn before its log entry arrives.
+  const firstTask = id === MAIN_THREAD && open && props.listed && generation === 0 && lastSeq === 0 &&
+    summary?.status === "idle" && summary.open_requests === 0 && !archived &&
+    !props.delivery && !props.refusal && trayCount(tray) === 0;
   const pending = fresh ? props.creatingText : undefined;
   const simple = props.simple === true;
   const developer = props.simple === false;
@@ -181,21 +189,35 @@ export function ChatView(props: Props) {
   const last = chat.rows.at(-1)?.item;
   const asked = last?.kind === "request" && last.outcome === null;
   const working = simple && open && chat.running && !asked;
-  const [folder] = useState(() => (id === undefined ? undefined : new Folder(id)));
+  // Session replacements can reuse the same thread, user and stream numbers. Never
+  // carry a listing, document or remembered path onto a different socket.
+  const { fileStream } = props;
+  const socket = props.socketSignal?.aborted ? undefined : props.socketSignal;
+  const stream = id !== undefined ? fileStream(id) : undefined;
+  const currentFileStream = useCallback(() => !!socket && !socket.aborted && stream !== undefined &&
+    id !== undefined && fileStream(id) === stream, [fileStream, id, stream, socket]);
+  const folder = useMemo(() => id === undefined ? undefined : new Folder(id, currentFileStream), [id, currentFileStream]);
+  const [previous, setPrevious] = useState(stream);
+  const [scope, setScope] = useState(kept.fileScope);
   const [panel, setPanel] = useState(kept.panel);
+  useLayoutEffect(() => {
+    if (kept.fileScope !== scope) {
+      kept.fileScope = scope;
+      kept.shown.clear();
+    }
+    if (!panel) kept.panel = undefined;
+  }, [kept, scope, panel]);
   // The selected tab survives navigation, but a new conversation has no folder yet.
   const panelVisible = panel !== undefined && folder !== undefined;
   const [file, setFile] = useState(() => (id === undefined ? undefined : kept.shown.get(id)));
   const [extra, setExtra] = useState<{ stream: number; paths: string[] }>();
-  const [picked, setPicked] = useState<{ id: ThreadId; key: symbol; menuButton: string; fromFiles: boolean }>();
+  const [picked, setPicked] = useState<{ id: ThreadId; key: symbol; menuButton: string; from?: string }>();
   const candidate = picked && props.getPreview(picked.id);
   const preview = candidate && candidate.key === picked?.key ? candidate : undefined;
   const previewWaiting = picked && !preview && props.previewPending(picked.id, picked.key);
   const childLabel = preview ? `${t.preview} #${preview.child.id}` : previewWaiting || panel === EXPIRED ? t.preview : undefined;
-  const { fileStream } = props;
-  const stream = developer && id !== undefined ? fileStream(id) : undefined;
-  const currentFileStream = useCallback(() => stream !== undefined && id !== undefined &&
-    fileStream(id) === stream, [fileStream, id, stream]);
+  // A reading belongs to just one open panel, socket and hello.
+  const pulls = useMemo(() => createRef<PullSnapshot>(), [panelVisible, currentFileStream]);
   const paths = extra?.paths ?? [];
   const full = paths.length >= MAX_FILE_TABS;
   const lastPath = paths.at(-1);
@@ -206,7 +228,18 @@ export function ChatView(props: Props) {
     setPicked(undefined);
     if (panel === CHILD) setPanel(neighbour ? EXPIRED : undefined);
   }
-  if (extra && extra.stream !== stream) {
+  // Only a reconnect of this Session may keep the selected Changes turn.
+  const replaced = scope?.fileStream !== fileStream;
+  const reset = replaced || scope?.socket !== socket || (previous !== undefined && previous !== stream);
+  if (previous !== stream) setPrevious(stream);
+  if (reset) {
+    setScope({ socket, fileStream });
+    setFile(undefined);
+    if (panel === "files" || (panel === "changes" && replaced)) setPanel(undefined);
+  }
+  // Do not let a vanished developer tab implicitly fall back to a folder read.
+  if (!developer && (panel === "changes" || panel === "pulls")) setPanel(undefined);
+  if (extra && (reset || extra.stream !== stream)) {
     setExtra(undefined);
     if (isFileTab(panel) || isChildTab(panel)) setPanel(undefined);
   }
@@ -220,10 +253,13 @@ export function ChatView(props: Props) {
   };
   const closeChild = () => {
     if (!currentFileStream()) return openPanel(undefined);
+    // The list can retire this child before the scheduled redraw. Let expiry
+    // remove it without reopening a suspended viewer and starting a request.
+    if (picked && props.getPreview(picked.id)?.key !== picked.key && !props.previewPending(picked.id, picked.key)) return;
     setPicked(undefined);
-    if (isChildTab(panel)) openPanel(neighbour ?? (picked?.fromFiles ? "files" : undefined));
+    if (isChildTab(panel)) openPanel(picked?.from ?? neighbour);
   };
-  const openTab = stream === undefined || !open ? undefined : (path: string) => {
+  const openTab = !developer || stream === undefined || !open ? undefined : (path: string) => {
     if (!currentFileStream()) return;
     if (!paths.includes(path)) {
       if (full) return;
@@ -234,29 +270,31 @@ export function ChatView(props: Props) {
   const closeTab = (path: string) => {
     if (!extra || !currentFileStream()) return;
     const remaining = paths.filter(other => other !== path);
+    if (picked?.from === fileId(path)) setPicked({ ...picked, from: undefined });
     setExtra({ stream: extra.stream, paths: remaining });
     if (panel !== fileId(path)) return;
     const next = remaining[paths.indexOf(path)] ?? remaining.at(-1);
     openPanel(next === undefined ? "files" : fileId(next));
   };
   const showFile = (path: string | undefined) => {
-    if (id === undefined) return;
+    if (id === undefined || !currentFileStream()) return;
     if (path === undefined) kept.shown.delete(id);
     else kept.shown.set(id, path);
     setFile(path);
   };
   const shownFiles = useMemo(
     () =>
-      folder && {
+      folder && stream !== undefined ? {
         folder,
         open: (path: string) => {
+          if (!currentFileStream()) return;
           kept.panel = "files";
           kept.shown.set(folder.thread, path);
           setPanel("files");
           setFile(path);
         },
-      },
-    [folder, kept],
+      } : undefined,
+    [folder, kept, stream, currentFileStream],
   );
   // A turn that ends may have written files that its messages name.
   const settled = useRef(chat.rows.length);
@@ -378,7 +416,7 @@ export function ChatView(props: Props) {
                           dismiss();
                           setPicked({
                             id: child.id, key, menuButton,
-                            fromFiles: panel === "files" || (panel === CHILD && !!picked?.fromFiles),
+                            from: isChildTab(panel) ? picked?.from : panel,
                           });
                           openPanel(CHILD);
                         }}
@@ -396,10 +434,12 @@ export function ChatView(props: Props) {
                     <button
                       type="button"
                       aria-label={t.files}
+                      aria-disabled={stream === undefined}
                       aria-pressed={panel === "files"}
-                      className={ICON_LINK}
+                      className={cn(ICON_LINK, "aria-disabled:cursor-default aria-disabled:opacity-50")}
                       onClick={(event) => {
                         event.currentTarget.focus();
+                        if (!currentFileStream()) return;
                         folder.forget();
                         openPanel(panel === "files" ? undefined : "files");
                       }}
@@ -481,6 +521,7 @@ export function ChatView(props: Props) {
               </li>
             )}
           </ol>
+          {firstTask && <FirstTask key={language} />}
         </div>
         <div className="chat-footer shrink-0 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           {trayCount(tray) > 0 && <RequestTray tray={tray} />}
@@ -597,10 +638,11 @@ export function ChatView(props: Props) {
               id: "files",
               label: t.files,
               retain: developer && (panel === "files" || isFileTab(panel) || isChildTab(panel)),
-              content: (
+              content: stream === undefined ? <p role="status" className="p-3 text-sm">{t.reviewPending}</p> : (
                 <FilesTab
                   folder={folder}
                   file={file}
+                  ready={currentFileStream}
                   onOpen={showFile}
                   onTab={openTab}
                   limitedTo={full ? paths : undefined}
@@ -652,10 +694,19 @@ export function ChatView(props: Props) {
                 <ChangesTab key={generation} waiting={open && !logId ? t.reviewUnavailable : t.reviewPending} />
               ),
             }] : []),
-            ...(developer ? [{ id: "pulls", label: PULLS, content: <PullRequestsTab thread={folder.thread} /> }] : []),
+            ...(developer ? [{
+              id: "pulls",
+              label: PULLS,
+              content: stream === undefined ? <p role="status" className="p-3 text-sm">{t.reviewPending}</p> : (
+                <PullRequestsTab key={stream} thread={folder.thread} ready={currentFileStream} saved={pulls} />
+              ),
+            }] : []),
           ]}
           active={panel}
-          onSelect={openPanel}
+          onSelect={(tab) => {
+            if (tab === CHILD && picked && panel !== CHILD) setPicked({ ...picked, from: panel });
+            openPanel(tab);
+          }}
           onClose={() => openPanel(undefined)}
         />
       )}
