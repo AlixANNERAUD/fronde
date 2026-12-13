@@ -79,6 +79,23 @@ const fr = {
   save: "Enregistrer",
   remove: "Retirer",
 
+  threadList: {
+    groups: { snoozed: "En pause", settled: "Réglés", archived: "Archivées" },
+    section: { active: "Active", snoozed: "En pause", settled: "Réglée", archived: "Archivée" },
+    pinned: "Épinglée",
+    unread: "Nouveau",
+    until: (at: string) => `jusqu’au ${at}`,
+    showChildren: "Afficher les sous-agents",
+    hideChildren: "Masquer les sous-agents",
+    child: "sous-agent",
+    children: (count: number) => count === 1 ? "1 sous-agent" : `${count} sous-agents`,
+    search: "Rechercher par titre",
+    searchHelp: "Les flèches parcourent les résultats. Entrée ouvre le premier. Échap efface la recherche.",
+    clear: "Effacer la recherche",
+    results: "Résultats de la recherche",
+    count: (count: number) => count === 0 ? "Aucun résultat" : count === 1 ? "1 résultat" : `${count} résultats`,
+  },
+
   // Markdown
   copyCode: (language?: string) => language ? `Copier le code ${language}` : "Copier le code",
   copyLabel: { idle: "Copier", copied: "Copié", failed: "Échec" },
@@ -380,6 +397,23 @@ const en: typeof fr = {
   cancel: "Cancel",
   save: "Save",
   remove: "Remove",
+
+  threadList: {
+    groups: { snoozed: "Snoozed", settled: "Resolved", archived: "Archived" },
+    section: { active: "Active", snoozed: "Snoozed", settled: "Resolved", archived: "Archived" },
+    pinned: "Pinned",
+    unread: "Unread",
+    until: (at: string) => `until ${at}`,
+    showChildren: "Show sub-agents",
+    hideChildren: "Hide sub-agents",
+    child: "sub-agent",
+    children: (count: number) => count === 1 ? "1 sub-agent" : `${count} sub-agents`,
+    search: "Search by title",
+    searchHelp: "Use the arrow keys to browse results. Enter opens the first result. Escape clears the search.",
+    clear: "Clear search",
+    results: "Search results",
+    count: (count: number) => count === 0 ? "No results" : count === 1 ? "1 result" : `${count} results`,
+  },
 
   // Markdown
   copyCode: (language?: string) => language ? `Copy ${language} code` : "Copy code",

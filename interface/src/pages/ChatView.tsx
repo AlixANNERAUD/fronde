@@ -28,7 +28,7 @@ import { DraftFiles } from "../model/files";
 import { DraftQuotes } from "../model/quote";
 import { Folder } from "../model/folder";
 import { nameOf } from "../model/paths";
-import { agentLabel, chosen, type Choice } from "../model/choice";
+import { agentLabel, chosen, formatAgent, type Choice } from "../model/choice";
 import { markRead } from "../model/organize";
 import { blocks } from "../model/steps";
 import { trayCount, type Elsewhere, type Tray } from "../model/tray";
@@ -290,11 +290,25 @@ export function ChatView(props: Props) {
     const top = id === undefined ? 0 : (kept.scrolls.get(id) ?? 0);
     if (view.current && top !== 0) view.current.scrollTop = top;
   }, [id, kept]);
+  // A focused decision can be clipped when the keyboard opens or when it closes.
+  useLayoutEffect(() => {
+    const viewport = view.current;
+    if (!viewport || typeof ResizeObserver === "undefined") return;
+    const mobile = matchMedia("(width < 48rem)");
+    const observer = new ResizeObserver(() => {
+      const focused = document.activeElement;
+      if (mobile.matches && viewport.contains(focused) && focused?.matches('li[id^="request-"][tabindex="-1"] button')) {
+        focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <FilesContext value={shownFiles}>
-      <div className="flex h-dvh min-w-0 flex-1 flex-col">
-        <header className="relative shrink-0 border-b pt-[env(safe-area-inset-top)]">
+      <div className={cn("chat-page flex h-dvh min-w-0 flex-1 flex-col", tray.here.length > 0 && "chat-review")}>
+        <header className="chat-header relative shrink-0 border-b pt-[env(safe-area-inset-top)]">
           <div className={cn(
             "mx-auto flex min-h-12 max-w-3xl flex-wrap items-center gap-x-1 px-2 md:flex-nowrap md:px-4",
             developer && !fresh && "relative",
@@ -330,10 +344,12 @@ export function ChatView(props: Props) {
               />
             ) : (
               <>
-                <div className="min-w-0 max-md:max-w-[calc(100%-6rem)]">
+                <div className="chat-title min-w-0 max-md:max-w-[calc(100%-6rem)]">
                   <h1 className="truncate font-semibold">{summary.title}</h1>
                   {!provider && (
-                    <p className="truncate text-xs text-muted-foreground">{agentLabel(props.providers, summary)}</p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {formatAgent(agentLabel(props.providers, summary), t.composerDefaultModel)}
+                    </p>
                   )}
                 </div>
                 <ThreadMenu
@@ -466,7 +482,7 @@ export function ChatView(props: Props) {
             )}
           </ol>
         </div>
-        <div className="shrink-0 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="chat-footer shrink-0 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           {trayCount(tray) > 0 && <RequestTray tray={tray} />}
           {aside ? (
             <p className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
@@ -691,7 +707,7 @@ function RequestTray({ tray }: { tray: Tray }) {
         </ul>
       )}
       {tray.elsewhere.length > 0 && (
-        <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+        <p className="pending-elsewhere flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
           <span className="shrink-0">{t.elsewhere}</span>
           {tray.elsewhere.map((thread) => (
             <PlaceLink

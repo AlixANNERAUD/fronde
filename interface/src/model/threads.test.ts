@@ -327,7 +327,10 @@ describe("threads", () => {
       threads: [summary(1, "a", "10:00", { model: "opus" }), summary(2, "b", "09:00")],
       providers: [{ id: "claude", name: "Claude", models: [{ id: "opus", name: "Opus" }] }],
     });
-    expect(threads.rows().map((row) => row.agent)).toEqual(["Claude · Opus", "Claude · modèle par défaut"]);
+    expect(threads.rows().map((row) => row.agent)).toEqual([
+      { provider: "Claude", model: "Opus" },
+      { provider: "Claude" },
+    ]);
   });
 
   it("keeps each thread's chat, and names the thread in its hello", () => {

@@ -3,6 +3,9 @@
 // menu, to rename, pin, snooze, settle or archive it.
 
 import { Fragment, useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
+import { useLanguage } from "../Language";
+import { formatAgent } from "../model/choice";
+import { dateTime } from "../model/language";
 import { menuActions, organize, snooze, snoozePresets, snoozeTime, type MenuChange } from "../model/organize";
 import { activity, archive, indicator, rename, wakeTime, type Indicator, type ListRow } from "../model/threads";
 import { focusSoon, type Send } from "../page";
@@ -48,18 +51,19 @@ type Props = {
 };
 
 export function ThreadList({ summaries, rows, snoozed, settled, archived, current, open, send, onFold }: Props) {
+  const { t } = useLanguage();
   const shared = { current, open, send, onFold };
   return (
     <nav aria-label="Conversations" className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
       <PlaceLink place={{ view: "new" }} id="thread-new" className={buttonClass({ variant: "outline" })}>
         <Plus />
-        Nouvelle
+        {t.newChat}
       </PlaceLink>
       <ThreadSearch summaries={summaries} current={current}>
         <Rows rows={rows} {...shared} />
-        <Folded title="En pause" rows={snoozed} {...shared} />
-        <Folded title="Réglés" rows={settled} {...shared} />
-        <Folded title="Archivées" rows={archived} {...shared} />
+        <Folded title={t.threadList.groups.snoozed} rows={snoozed} {...shared} />
+        <Folded title={t.threadList.groups.settled} rows={settled} {...shared} />
+        <Folded title={t.threadList.groups.archived} rows={archived} {...shared} />
       </ThreadSearch>
     </nav>
   );
@@ -111,26 +115,27 @@ type RowProps = {
 
 /** The state follows the title and wraps below it on deeply nested rows. */
 function State({ state }: { state: Indicator }) {
+  const { t } = useLanguage();
   const plain = "flex shrink-0 items-center gap-1 text-xs";
   switch (state) {
     case "waiting":
-      return <Badge className="max-w-full">Attend ta réponse</Badge>;
+      return <Badge className="max-w-full">{t.childStatus[state]}</Badge>;
     case "running":
       return (
         <span className={`${plain} text-muted-foreground`}>
           <Spinner className="size-3" />
-          En cours
+          {t.childStatus[state]}
         </span>
       );
     case "queued":
-      return <span className={`${plain} text-muted-foreground`}>En file</span>;
+      return <span className={`${plain} text-muted-foreground`}>{t.childStatus[state]}</span>;
     case "failed":
-      return <span className={`${plain} text-destructive`}>Échec</span>;
+      return <span className={`${plain} text-destructive`}>{t.childStatus[state]}</span>;
     case "new":
       return (
         <span className={plain}>
           <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
-          <span className="sr-only">Nouveau</span>
+          <span className="sr-only">{t.threadList.unread}</span>
         </span>
       );
   }
@@ -138,6 +143,8 @@ function State({ state }: { state: Indicator }) {
 
 /** One thread: title, state, last activity, agent; arrow keys move to the next or previous. */
 function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProps) {
+  const { language, t } = useLanguage();
+  const labels = t.threadList;
   const [renaming, setRenaming] = useState(false);
   const { summary, depth, see } = row;
   const { id } = summary;
@@ -187,7 +194,7 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
             variant="ghost"
             size="small"
             className="w-6 px-0 md:h-11"
-            aria-label={row.folded ? "Afficher les sous-agents" : "Masquer les sous-agents"}
+            aria-label={row.folded ? labels.showChildren : labels.hideChildren}
             aria-expanded={!row.folded}
             disabled={row.holdsCurrent}
             onClick={() => onFold(id, !row.folded)}
@@ -208,14 +215,14 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
             {summary.pinned && (
               <span className="flex shrink-0 text-muted-foreground">
                 <Pin className="size-3" />
-                <span className="sr-only">Épinglée</span>
+                <span className="sr-only">{labels.pinned}</span>
               </span>
             )}
             <span className="truncate text-sm font-medium">{summary.title}</span>
             {row.folded && (
               <Badge variant="muted">
                 <span aria-hidden="true">{row.descendants}</span>
-                <span className="sr-only">{`${row.descendants} sous-agent${row.descendants > 1 ? "s" : ""}`}</span>
+                <span className="sr-only">{labels.children(row.descendants)}</span>
               </Badge>
             )}
           </span>
@@ -224,20 +231,24 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
         <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-foreground/70">
           <span className="flex items-center gap-1.5">
             <time dateTime={summary.updated_at}>{activity(new Date(summary.updated_at), new Date())}</time>
-            {summary.snoozed_until && (
+            {summary.snoozed_until && Number.isFinite(Date.parse(summary.snoozed_until)) && (
               <>
                 <span aria-hidden="true">·</span>
-                <time dateTime={summary.snoozed_until}>{wakeTime(new Date(summary.snoozed_until), new Date())}</time>
+                <time dateTime={summary.snoozed_until}>
+                  {language === "fr"
+                    ? wakeTime(new Date(summary.snoozed_until), new Date())
+                    : labels.until(dateTime(summary.snoozed_until, language))}
+                </time>
               </>
             )}
             {depth > 0 && (
               <>
                 <span aria-hidden="true">·</span>
-                <span>sous-agent</span>
+                <span>{labels.child}</span>
               </>
             )}
           </span>
-          <span className="truncate">{row.agent}</span>
+          <span className="truncate">{formatAgent(row.agent, t.composerDefaultModel)}</span>
         </span>
       </PlaceLink>
       <ThreadMenu

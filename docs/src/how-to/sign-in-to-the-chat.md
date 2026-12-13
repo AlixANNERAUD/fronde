@@ -79,6 +79,10 @@ loopback address such as `localhost`, `127.0.0.1` or `[::1]`. See
 installs only when the central
 [gives each node its own origin](set-up-a-central.md#give-each-node-its-own-origin).
 
+If the keyboard shrinks the page, you can scroll inside a long draft. The number of pending
+requests stays beside their shortcuts. Scroll through the shortcuts and select one to review
+a request without answering it.
+
 The service worker caches the page files. The chat needs a connection to the node. After an
 update, the browser can show the previous page once before it loads the new version. A signed-out
 browser can show an empty chat while it connects and opens the sign-in page.

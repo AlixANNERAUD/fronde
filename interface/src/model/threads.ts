@@ -75,7 +75,7 @@ export type ListRow = {
   /** The shown thread is one of these sub-agents, so they cannot be folded. */
   holdsCurrent: boolean;
   /** The provider and model, as the conversation's header names them. */
-  agent: string;
+  agent: ReturnType<typeof agentLabel>;
 };
 
 /** What a row says of its thread's state; a quiet thread says nothing. */

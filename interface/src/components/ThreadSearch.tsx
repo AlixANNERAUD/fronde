@@ -1,16 +1,10 @@
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { activity, findThreads, type Section } from "../model/threads";
+import { useLanguage } from "../Language";
+import { activity, findThreads } from "../model/threads";
 import type { ThreadId, ThreadSummary } from "../protocol/generated";
 import { PlaceLink } from "./PlaceLink";
 import { Button, Input } from "./primitives";
 import { X } from "./icons";
-
-const sectionName: Record<Section, string> = {
-  active: "Active",
-  snoozed: "En pause",
-  settled: "Réglée",
-  archived: "Archivée",
-};
 
 type Props = {
   summaries: ThreadSummary[];
@@ -20,6 +14,7 @@ type Props = {
 
 /** Search stays on this page. Only following a link asks the node for a conversation. */
 export function ThreadSearch({ summaries, current, children }: Props) {
+  const { t: { threadList: labels } } = useLanguage();
   const [query, setQuery] = useState("");
   const field = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLUListElement>(null);
@@ -66,9 +61,9 @@ export function ThreadSearch({ summaries, current, children }: Props) {
           type="search"
           autoComplete="off"
           spellCheck={false}
-          aria-label="Rechercher par titre"
+          aria-label={labels.search}
           aria-describedby="thread-search-help"
-          placeholder="Rechercher par titre"
+          placeholder={labels.search}
           className="pr-11 [&::-webkit-search-cancel-button]:hidden"
           value={query}
           onChange={(event) => {
@@ -78,14 +73,14 @@ export function ThreadSearch({ summaries, current, children }: Props) {
           onKeyDown={(event) => keys(event, -1)}
         />
         <span id="thread-search-help" className="sr-only">
-          Les flèches parcourent les résultats. Entrée ouvre le premier. Échap efface la recherche.
+          {labels.searchHelp}
         </span>
         {query && (
           <Button
             variant="ghost"
             size="icon"
             className="absolute top-0 right-0"
-            aria-label="Effacer la recherche"
+            aria-label={labels.clear}
             onClick={clear}
             onKeyDown={(event) => keys(event)}
           >
@@ -94,10 +89,10 @@ export function ThreadSearch({ summaries, current, children }: Props) {
         )}
       </div>
       <p aria-live="polite" aria-atomic="true" className="px-1 text-xs text-muted-foreground empty:sr-only">
-        {matches && (matches.length ? `${matches.length} résultat${matches.length > 1 ? "s" : ""}` : "Aucun résultat")}
+        {matches && labels.count(matches.length)}
       </p>
       {matches && (
-        <ul ref={results} aria-label="Résultats de la recherche" className={scroll}>
+        <ul ref={results} aria-label={labels.results} className={scroll}>
           {matches.map(({ summary, section }, index) => (
             <li key={summary.id}>
               <PlaceLink
@@ -109,7 +104,7 @@ export function ThreadSearch({ summaries, current, children }: Props) {
               >
                 <span className="text-sm font-medium wrap-anywhere">{summary.title}</span>
                 <span className="text-xs text-muted-foreground">
-                  {sectionName[section]} · {summary.parent !== undefined && "sous-agent · "}
+                  {labels.section[section]} · {summary.parent !== undefined && `${labels.child} · `}
                   <time dateTime={summary.updated_at}>{activity(new Date(summary.updated_at), new Date())}</time>
                 </span>
               </PlaceLink>

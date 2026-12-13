@@ -249,6 +249,38 @@ describe("the interface", () => {
     expect(sent().at(-1)).toEqual({ type: "send", text: "Brouillon", thread: 9 });
   });
 
+  it("translates only an omitted model in the list and the conversation header", async () => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+    await open();
+    await receive(hello(1, "main", 0), {
+      type: "threads",
+      providers: [{
+        id: "claude",
+        name: "Claude",
+        models: [{ id: "first", name: "First" }, { id: "literal", name: "modèle par défaut" }],
+      }],
+      threads: [
+        summary(1, "Home"),
+        summary(2, "Literal", "11:00", { model: "literal" }),
+        summary(3, "Other", "09:00", { provider: "unknown", model: "first" }),
+      ],
+    });
+    const header = within(screen.getByRole("banner"));
+    const list = within(screen.getByRole("navigation", { name: "Conversations" }));
+    expect(header.getByText("Claude · modèle par défaut")).toBeTruthy();
+    expect(list.getAllByText("Claude · modèle par défaut")).toHaveLength(2);
+    const draft = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    await userEvent.type(draft, "Brouillon");
+    languages.mockReturnValue(["en"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(header.getByText("Claude · default model")).toBeTruthy();
+    expect(list.getByRole("link", { name: /Home.*Claude · default model/ })).toBeTruthy();
+    expect(list.getByRole("link", { name: /Literal.*Claude · modèle par défaut/ })).toBeTruthy();
+    expect(list.getByText("unknown · first")).toBeTruthy();
+    expect(draft.value).toBe("Brouillon");
+    expect(sent()).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+  });
+
   it("makes a thread on the provider and model picked, and names them in its header", async () => {
     const providers = [
       { id: "claude", name: "Claude", models: [] },
