@@ -67,6 +67,7 @@ export function FilesTab({ folder, file, onOpen, onTab, onClose, limitedTo, read
         >
           {file === undefined ? t.folder : onClose ? file : nameOf(file)}
         </h2>
+        {file !== undefined && <OpenFileTab path={file} onTab={onTab} limitedTo={limitedTo} />}
         {file !== undefined && (
           <a
             href={fileUrl(folder.thread, file, true)}
@@ -81,10 +82,12 @@ export function FilesTab({ folder, file, onOpen, onTab, onClose, limitedTo, read
           <RefreshCw />
         </button>
       </div>
+      {onTab && limitedTo && (file === undefined || !limitedTo.includes(file)) && (
+        <p role="status" className="shrink-0 px-4 py-1 text-xs text-muted-foreground">{t.fileTabsFull}</p>
+      )}
       {/* Kept while a file shows, so that the list comes back as it was. */}
       {onOpen && (
-        <div className={cn("min-h-0 flex-1 overflow-auto p-2", file !== undefined && "hidden")}>
-          {limitedTo && <p role="status" className="px-2 py-1 text-xs text-muted-foreground">{t.fileTabsFull}</p>}
+        <div hidden={file !== undefined} className="min-h-0 flex-1 overflow-auto p-2">
           <Branch folder={folder} path="" refreshed={refreshed} expanded={expanded} toggle={toggle}
             onOpen={onOpen} onTab={onTab} limitedTo={limitedTo} />
         </div>
@@ -158,8 +161,25 @@ function Branch(props: BranchProps) {
   );
 }
 
-function Row({ entry, ...props }: BranchProps & { entry: FileEntry }) {
+function OpenFileTab({ path, onTab, limitedTo }: Pick<BranchProps, "path" | "onTab" | "limitedTo">) {
   const { t } = useLanguage();
+  if (!onTab) return null;
+  return (
+    <button
+      type="button"
+      className={cn(TAB_BUTTON, "text-muted-foreground disabled:opacity-40")}
+      disabled={limitedTo !== undefined && !limitedTo.includes(path)}
+      title={t.openFileTab}
+      aria-label={t.openFileTab}
+      aria-description={path}
+      onClick={() => onTab(path)}
+    >
+      <Plus />
+    </button>
+  );
+}
+
+function Row({ entry, ...props }: BranchProps & { entry: FileEntry }) {
   const path = props.path ? `${props.path}/${entry.name}` : entry.name;
   const name = <span className="min-w-0 flex-1 truncate">{entry.name}</span>;
   if (entry.kind === "folder") {
@@ -200,19 +220,7 @@ function Row({ entry, ...props }: BranchProps & { entry: FileEntry }) {
           </time>
         )}
       </button>
-      {props.onTab && (
-        <button
-          type="button"
-          className={cn(TAB_BUTTON, "text-muted-foreground disabled:opacity-40")}
-          disabled={props.limitedTo !== undefined && !props.limitedTo.includes(path)}
-          title={t.openFileTab}
-          aria-label={t.openFileTab}
-          aria-description={path}
-          onClick={() => props.onTab?.(path)}
-        >
-          <Plus />
-        </button>
-      )}
+      <OpenFileTab path={path} onTab={props.onTab} limitedTo={props.limitedTo} />
     </div>
   );
 }

@@ -5,7 +5,7 @@
 
 use anyhow::{anyhow, bail};
 use chrono::{DateTime, Utc};
-use fronde_component::http::{Request, Transport};
+use fronde_component::http::{Request, Response, Transport};
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,15 +89,14 @@ impl<T: Transport> CalDav<T> {
         Self { http, collection }
     }
 
-    /// The response body of a successful request.
-    async fn send(&self, req: Request) -> anyhow::Result<String> {
+    async fn send(&self, req: Request) -> anyhow::Result<Response> {
         let resp = self
             .http
             .send(req)
             .await
             .map_err(|e| anyhow!("CalDAV server unreachable: {e:#}"))?;
         match resp.status {
-            200..=299 => Ok(resp.text()),
+            200..=299 => Ok(resp),
             401 | 403 => bail!(
                 "CalDAV refused the credentials; ask the user to check the user name and password \
                  in this component's [[sources.credentials]] entry of the Fronde configuration"
@@ -110,7 +109,7 @@ impl<T: Transport> CalDav<T> {
         }
     }
 
-    async fn report(&self, filter: &str, expand: &str) -> anyhow::Result<Vec<Resource>> {
+    async fn report(&self, filter: &str, expand: &str) -> anyhow::Result<Response> {
         let body = format!(
             r#"<?xml version="1.0" encoding="utf-8"?>
 <C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
@@ -122,7 +121,7 @@ impl<T: Transport> CalDav<T> {
             .with_header("Depth", "1")
             .with_header("Content-Type", "application/xml; charset=utf-8")
             .with_body(body);
-        parse_multistatus(&self.send(req).await?)
+        self.send(req).await
     }
 
     pub async fn query(
@@ -131,7 +130,7 @@ impl<T: Transport> CalDav<T> {
         range: Option<(DateTime<Utc>, DateTime<Utc>)>,
     ) -> anyhow::Result<Vec<Resource>> {
         let comp = kind.component();
-        match range {
+        let response = match range {
             Some((from, to)) => {
                 let (s, e) = (stamp(from), stamp(to));
                 let filter = format!(
@@ -144,7 +143,18 @@ impl<T: Transport> CalDav<T> {
                 self.report(&format!(r#"<C:comp-filter name="{comp}"/>"#), "")
                     .await
             }
-        }
+        }?;
+        parse_multistatus(&response.text())
+    }
+
+    /// Keep the HTTP status and all property results until the caller decides how to read them.
+    pub(crate) async fn uid_report(&self, kind: Kind, uid: &str) -> anyhow::Result<Response> {
+        let filter = format!(
+            r#"<C:comp-filter name="{}"><C:prop-filter name="UID"><C:text-match collation="i;octet">{}</C:text-match></C:prop-filter></C:comp-filter>"#,
+            kind.component(),
+            xml_escape(uid)
+        );
+        self.report(&filter, "").await
     }
 
     /// The resource whose UID is exactly `uid` (servers match substrings, so results are re-checked).
@@ -152,14 +162,8 @@ impl<T: Transport> CalDav<T> {
         if uid.is_empty() {
             return Ok(None);
         }
-        let filter = format!(
-            r#"<C:comp-filter name="{}"><C:prop-filter name="UID"><C:text-match collation="i;octet">{}</C:text-match></C:prop-filter></C:comp-filter>"#,
-            kind.component(),
-            xml_escape(uid)
-        );
-        let mut exact: Vec<Resource> = self
-            .report(&filter, "")
-            .await?
+        let response = self.uid_report(kind, uid).await?;
+        let mut exact: Vec<Resource> = parse_multistatus(&response.text())?
             .into_iter()
             .filter(|r| crate::ics::has_uid(&r.ics, uid))
             .collect();

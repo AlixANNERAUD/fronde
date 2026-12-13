@@ -510,6 +510,9 @@ pub fn format_local(w: &When, tz: Tz) -> String {
 }
 
 #[cfg(test)]
+mod selected_event;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use calcard::icalendar::ICalendarValue;
