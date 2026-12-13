@@ -11,6 +11,7 @@ import { FakeSocket } from "../test-socket";
 describe("the thread list", () => {
   beforeEach(() => FakeSocket.install());
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     localStorage.clear();
   });
@@ -33,6 +34,88 @@ describe("the thread list", () => {
   const row = (title: string) => screen.getByRole("link", { name: new RegExp(`^${title}`) });
 
   const search = () => screen.getByRole("searchbox", { name: "Rechercher par titre" }) as HTMLInputElement;
+
+  it("translates an open search without replacing its query, focused result or links", async () => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+    await show(
+      "/threads",
+      summary(1, "Fronde"),
+      summary(2, "Budget été", "12:00", { snoozed_until: "2026-11-18T09:00:00Z" }),
+      summary(3, "Devis été", "11:00", { parent: 1 }),
+      summary(4, "Archive été", "10:00", { archived: true }),
+      summary(5, "Automne", "09:00", { settled: true }),
+    );
+    const field = search();
+    const sent = FakeSocket.last().sent.length;
+    await userEvent.type(field, "ete{ArrowDown}");
+    const first = row("Budget été");
+    expect(document.activeElement).toBe(first);
+    expect(screen.getByText("3 résultats")).toBeTruthy();
+
+    languages.mockReturnValue(["en-GB"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(screen.getByRole("searchbox", { name: "Search by title", description: /Enter.*Escape/ })).toBe(field);
+    expect(field.placeholder).toBe("Search by title");
+    expect(field.value).toBe("ete");
+    expect(document.activeElement).toBe(first);
+    expect(screen.getByText("3 results").getAttribute("aria-live")).toBe("polite");
+    const results = screen.getByRole("list", { name: "Search results" });
+    expect(within(results).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+      "/t/2", "/t/3", "/t/4",
+    ]);
+    expect(first.textContent).toContain("Snoozed");
+    expect(row("Devis été").textContent).toContain("Active · sub-agent");
+    expect(row("Archive été").textContent).toContain("Archived");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(document.activeElement).toBe(field);
+    await userEvent.clear(field);
+    await userEvent.type(field, "automne");
+    expect(screen.getByText("1 result")).toBeTruthy();
+    expect(row("Automne").textContent).toContain("Resolved");
+    await userEvent.type(field, "x");
+    expect(screen.getByText("No results")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("");
+    expect(FakeSocket.last().sent).toHaveLength(sent);
+  });
+
+  it("uses the chosen language for list actions, groups and accessible row states", async () => {
+    localStorage.setItem("fronde.ui.language", "en");
+    await show(
+      "/threads",
+      summary(1, "Fronde", "12:00", { pinned: true }),
+      summary(2, "Projet", "11:00", { status: "running" }),
+      summary(3, "Audit", "10:00", { parent: 2, status: "queued" }),
+      summary(4, "Devis", "09:00", { status: "failed" }),
+      summary(5, "Choix", "08:00", { open_requests: 1 }),
+      summary(6, "Pause", "07:00", { snoozed_until: "2026-11-18T09:00:00Z" }),
+      summary(7, "Clos", "06:00", { settled: true }),
+      summary(8, "Archivé", "05:00", { archived: true }),
+      summary(9, "Suite", "04:00", { unread: true }),
+    );
+    expect(screen.getByRole("link", { name: "New conversation" }).getAttribute("href")).toBe("/new");
+    expect(screen.getByText("Snoozed (1)")).toBeTruthy();
+    expect(screen.getByText("Resolved (1)")).toBeTruthy();
+    expect(screen.getByText("Archived (1)")).toBeTruthy();
+    expect(row("Pause").textContent).toContain("until ");
+    expect(screen.getByRole("link", { name: /^Pinned.*Fronde/ })).toBeTruthy();
+    expect(row("Projet").textContent).toContain("Running");
+    expect(row("Devis").textContent).toContain("Failed");
+    expect(row("Choix").textContent).toContain("Waiting for your reply");
+    expect(screen.getByRole("link", { name: /^Suite.*Unread/ })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Hide sub-agents" }));
+    expect(within(row("Projet")).getByText("1 sub-agent")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Show sub-agents" }));
+    expect(screen.getByRole("link", { name: /^Audit.*Queued.*sub-agent/ })).toBeTruthy();
+  });
+
+  it("keeps the list usable if a snooze date cannot be formatted", async () => {
+    localStorage.setItem("fronde.ui.language", "en");
+    await show("/threads", summary(1, "Fronde"), summary(2, "Pause", "11:00", { snoozed_until: "invalid" }));
+    expect(row("Pause").getAttribute("href")).toBe("/t/2");
+    expect(row("Pause").textContent).not.toContain("until");
+  });
 
   it("clears the search with Escape while the clear button is focused", async () => {
     await show("/threads", summary(1, "Fronde"));

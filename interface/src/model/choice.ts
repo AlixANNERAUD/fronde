@@ -17,14 +17,19 @@ export function chosen(providers: ProviderChoice[], pick: Choice): Choice {
   return model === undefined ? { provider: provider.id } : { provider: provider.id, model };
 }
 
-export const DEFAULT_MODEL = "Modèle par défaut";
+/** Display names, not selections. An omitted model need not be the first one offered. */
+type AgentLabel = { provider: string; model?: string };
 
-/** The provider and model of a conversation, by name when the server offers them. */
-export function agentLabel(providers: ProviderChoice[], summary: ThreadSummary): string {
+export function agentLabel(providers: ProviderChoice[], summary: ThreadSummary): AgentLabel {
   const provider = providers.find((offered) => offered.id === summary.provider);
-  const model =
-    summary.model === undefined
-      ? DEFAULT_MODEL.toLowerCase()
-      : (provider?.models.find((offered) => offered.id === summary.model)?.name ?? summary.model);
-  return `${provider?.name ?? summary.provider} · ${model}`;
+  const name = provider?.name ?? summary.provider;
+  if (summary.model === undefined) return { provider: name };
+  const model = provider?.models.find((offered) => offered.id === summary.model);
+  return { provider: name, model: model?.name ?? summary.model };
+}
+
+/** Only the local default label is translated, never a provider's name or model id. */
+export function formatAgent({ provider, model }: AgentLabel, defaultModel?: string): string {
+  const shown = model ?? defaultModel?.toLowerCase();
+  return shown ? `${provider} · ${shown}` : provider;
 }

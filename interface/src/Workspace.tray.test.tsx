@@ -68,6 +68,44 @@ describe("the pending request tray", () => {
     expect(tray().queryByRole("button")).toBeNull();
   });
 
+  it("keeps a focused decision visible on mobile in both resize directions without answering it", async () => {
+    let mobile = false;
+    let compact = false;
+    let resize = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      get matches() { return mobile && (!query.includes("height") || compact); },
+    }));
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect = disconnect;
+    });
+    await start(hello(1, "home", 1), list(home), card(1, 7));
+    const choice = within(document.getElementById("request-7")!).getByRole("button");
+    choice.scrollIntoView = vi.fn();
+    choice.focus();
+    resize();
+    expect(choice.scrollIntoView).not.toHaveBeenCalled();
+    mobile = true;
+    compact = true;
+    resize();
+    expect(choice.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    compact = false;
+    resize();
+    expect(choice.scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(choice);
+    const draft = screen.getByRole("textbox", { name: "Message" });
+    draft.scrollIntoView = vi.fn();
+    draft.focus();
+    resize();
+    expect(draft.scrollIntoView).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(draft);
+    expect(FakeSocket.last().sent.map((message) => message.type)).toEqual(["hello"]);
+    await userEvent.click(screen.getByRole("link", { name: "Conversations" }));
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
   it("rechecks the socket, the card and the destination before a queued redraw", async () => {
     await start(hello(1, "home", 1), list(home, run), card(1, 7));
     const socket = FakeSocket.last();

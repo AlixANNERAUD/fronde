@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProviderChoice } from "../protocol/generated";
 import { summary } from "../test-messages";
-import { agentLabel, chosen } from "./choice";
+import { agentLabel, chosen, formatAgent } from "./choice";
 
 const PROVIDERS: ProviderChoice[] = [
   { id: "claude", name: "Claude", models: [{ id: "opus", name: "Opus" }] },
@@ -34,10 +34,13 @@ describe("the choice of a new conversation", () => {
   });
 
   it("names a conversation's provider and model", () => {
-    const thread = (provider: string, model?: string) => summary(2, "Vols", "10:00", { provider, model });
-    expect(agentLabel(PROVIDERS, thread("claude", "opus"))).toBe("Claude · Opus");
-    expect(agentLabel(PROVIDERS, thread("codex"))).toBe("Codex · modèle par défaut");
+    const names = (provider: string, model?: string) =>
+      agentLabel(PROVIDERS, summary(2, "Vols", "10:00", { provider, model }));
+    expect(formatAgent(names("claude", "opus"), "Default model")).toBe("Claude · Opus");
+    expect(formatAgent(names("codex"), "Modèle par défaut")).toBe("Codex · modèle par défaut");
+    expect(formatAgent(names("claude"))).toBe("Claude");
     // A provider or a model the node no longer offers shows by its id.
-    expect(agentLabel(PROVIDERS, thread("agy", "gemini"))).toBe("agy · gemini");
+    expect(formatAgent(names("agy", "gemini"))).toBe("agy · gemini");
+    expect(formatAgent(names("claude", "UNKNOWN"), "Default model")).toBe("Claude · UNKNOWN");
   });
 });

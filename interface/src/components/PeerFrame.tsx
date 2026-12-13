@@ -9,9 +9,9 @@ export function PeerFrame({ children }: { children: ReactNode }) {
   const machine = openedMachine(document.cookie);
   if (machine === undefined) return children;
   return (
-    <div className="flex h-dvh flex-col">
+    <div className="peer-frame flex h-dvh flex-col">
       <p className="shrink-0 border-b bg-accent px-4 pt-[env(safe-area-inset-top)] text-center text-sm text-accent-foreground">
-        {t.onMachine(machine.name)}{" "}
+        <span title={machine.name}>{t.onMachine(machine.name)}</span>{" "}
         {machine.home && (
           // Another origin: the node that shows this machine.
           <a href={`${machine.home}/connections`} className="inline-flex min-h-11 items-center underline underline-offset-2 md:min-h-9">

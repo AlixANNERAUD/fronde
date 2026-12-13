@@ -40,6 +40,23 @@ Builds are heavy: run one Cargo command at a time, through a task or `mise exec 
 
 For the native build matrix, archives and Release-plz workflow, see [Release Fronde](release.md).
 
+## Check the chat on a short screen
+
+Use a browser for this check: the interface's unit tests do not lay out the page.
+
+1. In a test node, open a long conversation with a long title and a pending request.
+2. At 320 by 640 CSS pixels, type five lines without sending. Keep the message box focused
+   and shrink the page to 340 pixels high. The conversation, pending count and full *Send*
+   button must stay visible. Scroll the draft, then restore the height. Check the text,
+   selection and focus.
+3. Repeat with a turn running (*Stop*), then on a paired machine. Use the pending shortcut
+   to focus the request. Check that the draft stays and the request is still open.
+4. With a request in the current conversation, tab to each decision without activating it.
+   Resize from 340 to 640 pixels high and back, then from 512 to 513. The whole focused
+   button must stay visible. Repeat on a paired machine with a long name, several requests,
+   the usage meter and 20-pixel insets. Open the thread menu and check that its last
+   action can scroll into view above the bottom inset.
+
 ## Work on the desktop application
 
 The crate `crates/desktop` builds in two ways. Without a feature it is only the decisions that

@@ -288,3 +288,67 @@
     background: var(--primary);
   }
 }
+
+/* Keep room for a decision when the keyboard opens *and* when it closes. Even at full
+   height, a long draft and the request tray can otherwise take the entire conversation. */
+@utility bounded-chat-controls {
+  /* Give a focused decision room. When space runs out, the header scrolls from the
+     toolbar back to the title, rather than pushing the decision or composer off screen. */
+  [data-quote-view] { min-height: 4rem; }
+  .chat-header { @apply flex min-h-11 shrink flex-col-reverse overflow-y-auto; }
+  .chat-header > div { @apply w-full shrink-0; }
+  .chat-header :is([id$="-actions"], #usage-panel) {
+    position: fixed;
+    inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+    height: fit-content;
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 1rem);
+    margin-block: auto;
+  }
+
+  .chat-footer {
+    padding-block: 0.25rem max(0.25rem, env(safe-area-inset-bottom));
+  }
+  .chat-footer:has(> nav) { padding-top: 0; }
+
+  /* Reserve at least one full shortcut. Keep the total in view when more scroll past it. */
+  .chat-footer > nav {
+    @apply mb-0 grid items-center py-0.5;
+    max-height: max(3rem, 14dvh);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+  [data-quote-view] li[id^="request-"] { scroll-margin-top: 0; }
+  .chat-footer > nav > [role="status"] { @apply sticky top-0 flex min-h-11 items-center self-start; }
+  .chat-footer > nav > ul, .pending-elsewhere, .pending-elsewhere > a { grid-column: 2; }
+  .pending-elsewhere {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  #message {
+    @apply min-h-11 overflow-y-auto py-0.5 leading-5;
+    max-height: min(12rem, 12.5dvh);
+  }
+  .composer-actions { @apply py-0.5; }
+}
+
+@media (width < 48rem) and (height > 32rem) {
+  .chat-review { @apply bounded-chat-controls; }
+}
+
+/* When the keyboard shrinks the page, keep the conversation and Send or Stop on screen.
+   The paired machine's banner already leaves room for the top inset. */
+@media (width < 48rem) and (height <= 32rem) {
+  .peer-frame:has(.chat-header) > p { @apply flex items-center justify-center gap-2 px-2; }
+  .peer-frame:has(.chat-header) > p > span { @apply truncate; }
+  .peer-frame:has(.chat-header) > p > a { @apply shrink-0; }
+  .peer-frame .chat-header { padding-top: 0; }
+
+  .chat-page { @apply bounded-chat-controls; }
+
+  /* Give the title its own line so the seven touch targets fit across 320px. */
+  .chat-header:has(.chat-title) > div { @apply justify-around gap-0 px-1; }
+  .chat-title { @apply order-first flex w-full max-w-full items-center justify-center gap-2 px-2 text-sm; }
+  .chat-header form button { @apply min-w-11; }
+  .chat-header:has(#usage-meter) .chat-title { width: calc(100% - 8rem); }
+  .chat-header:has(.chat-title) :has(> #usage-meter) { @apply order-first flex w-32 justify-end; }
+}

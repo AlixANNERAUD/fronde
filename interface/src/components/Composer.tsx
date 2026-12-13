@@ -135,7 +135,7 @@ export function Composer(props: Props) {
         <p className="px-3 pb-2 text-xs text-muted-foreground">{t.removeFailedFiles}</p>
       ) : null}
       {dictation.notice}
-      <div className={cn("flex items-center gap-1 border-t p-2", dictation.button && "max-sm:px-1")}>
+      <div className={cn("composer-actions flex items-center gap-1 border-t p-2", dictation.button && "max-sm:px-1")}>
         <Button variant="ghost" size="icon" aria-label={t.attachFiles} onClick={() => picker.current?.click()}>
           <Paperclip />
         </Button>
