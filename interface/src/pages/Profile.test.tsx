@@ -25,12 +25,14 @@ function node() {
   return fetch;
 }
 
-function reviewNode(initial: unknown, save = async () => true, delegated_models?: unknown) {
+const threshold = { state: "threshold", rejections_per_step: 2 };
+
+function reviewNode(initial: unknown, save = async () => true, delegated_models?: unknown, review_policy?: unknown) {
   let on_rejection = initial;
   const writes: unknown[] = [];
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     if (path === "/auth/settings") return Response.json({
-      accounts: [], schedules: [], password: { change: false }, restart_needed: false, on_rejection, delegated_models,
+      accounts: [], schedules: [], password: { change: false }, restart_needed: false, on_rejection, delegated_models, review_policy,
     });
     if (path !== "/auth/settings/delegated-work" || init?.method !== "POST") throw new Error("Unexpected request");
     const body = JSON.parse(String(init.body));
@@ -98,7 +100,7 @@ describe("profile preferences", () => {
   it("saves only an explicit review choice, in either language, without changing the chat connection", async () => {
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });
-    const writes = reviewNode("node", async () => { await pending; return true; });
+    const writes = reviewNode("node", async () => { await pending; return true; }, [], threshold);
     const user = userEvent.setup();
     render(<App />);
     const socket = FakeSocket.last();
@@ -107,6 +109,7 @@ describe("profile preferences", () => {
       socket.receive({ type: "hello", log_id: "main", last_seq: 0, thread: 1, simple: true });
     });
     const group = await screen.findByRole("group", { name: "Si la revue rejette les modifications" });
+    expect(screen.getByText(/2 rejets au même palier/)).toBeTruthy();
     const current = within(group).getByRole("radio", { checked: true, name: "Suivre les règles du nœud pour réessayer" });
     current.focus();
     await user.keyboard("{ArrowDown}");
@@ -115,19 +118,65 @@ describe("profile preferences", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Langue de l’interface" }), "English");
     const section = within(screen.getByRole("region", { name: "Delegated work" }));
     const stop = section.getByRole("radio", { checked: true, name: "Stop and return the findings to the parent" });
+    expect(section.getByText(/2 rejections at the same step/)).toBeTruthy();
+    const saved = () => section.getByText("Saved choice").nextElementSibling?.textContent;
+    expect(saved()).toBe("Follow the node’s policy");
     const button = section.getByRole("button", { name: "Save" });
     await user.click(button);
     expect(stop.matches(":disabled")).toBe(true);
+    expect(saved()).toBe("Follow the node’s policy");
     await user.click(button);
     expect(writes).toEqual([{ on_rejection: "stop" }]);
     await act(async () => { finish(); });
     expect(section.getByRole("radio", { checked: true })).toBe(stop);
     expect(section.getByRole("status").textContent).toContain("Saved");
+    expect(saved()).toBe("Stop at the first rejection");
+    expect(section.getByText(/2 rejections at the same step/)).toBeTruthy();
     await user.click(section.getByRole("radio", { name: "Use the node’s retry policy" }));
     await user.click(button);
     await waitFor(() => expect(writes).toEqual([{ on_rejection: "stop" }, { on_rejection: "node" }]));
     expect(FakeSocket.all).toEqual([socket]);
     expect(socket.sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+  });
+
+  it.each([
+    ["delegation_disabled", /Délégation désactivée/, /Delegation is off/],
+    ["review_disabled", /Revue automatique désactivée/, /Automatic review is off/],
+    ["no_author_choices", /Aucun modèle configuré pour modifier/, /No model configured for edits/],
+    ["no_reviewer_choices", /Aucun modèle configuré pour la revue/, /No model configured for review/],
+    ["retries_disabled", /Aucune nouvelle tentative après un rejet/, /No retry after a rejection/],
+  ] as const)("explains %s independently of the catalog and saved override", async (state, fr, en) => {
+    const writes = reviewNode("stop", undefined, [], { state });
+    render(<App />);
+    const section = within(await screen.findByRole("region", { name: "Travail délégué" }));
+    expect(section.getByText(fr)).toBeTruthy();
+    expect(section.getByText("Choix enregistré").nextElementSibling?.textContent).toMatch(/Arrêter/);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Langue de l’interface" }), "English");
+    expect(section.getByText(en)).toBeTruthy();
+    expect(section.queryByText(/rejections at the same step/)).toBeNull();
+    expect(writes).toEqual([]);
+  });
+
+  it.each([
+    [1, /1 rejet au même palier/, /1 rejection at the same step/],
+    [255, /255 rejets au même palier/, /255 rejections at the same step/],
+  ] as const)("shows %i rejections as a threshold, not a number of retries", async (n, fr, en) => {
+    reviewNode("node", undefined, undefined, { state: "threshold", rejections_per_step: n });
+    render(<App />);
+    expect(await screen.findByText(fr)).toBeTruthy();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Langue de l’interface" }), "English");
+    expect(screen.getByText(en).textContent).toContain("Neither reviews nor retries are guaranteed");
+  });
+
+  it.each([
+    null, "unsupported", { state: "unknown" }, { state: "threshold" }, { state: "threshold", rejections_per_step: 0 },
+    { state: "threshold", rejections_per_step: 256 }, { state: "threshold", rejections_per_step: 1.5 },
+    { state: "threshold", rejections_per_step: "2" }, { state: "review_disabled", rejections_per_step: 1 },
+  ])("keeps the form without making claims from a malformed policy: %j", async (policy) => {
+    reviewNode("node", undefined, undefined, policy);
+    render(<App />);
+    expect(await screen.findByRole("radio", { checked: true })).toBeTruthy();
+    expect(screen.queryByText("Règles du nœud au démarrage")).toBeNull();
   });
 
   it("shows role matches on request without picking a model or saving the preview", async () => {
@@ -180,7 +229,7 @@ describe("profile preferences", () => {
   });
 
   it("shows a failed write without claiming the choice was saved", async () => {
-    const writes = reviewNode("stop", async () => false);
+    const writes = reviewNode("stop", async () => false, undefined, threshold);
     render(<App />);
     const section = within(await screen.findByRole("region", { name: "Travail délégué" }));
     await userEvent.click(section.getByRole("radio", { name: /Suivre/ }));
@@ -188,6 +237,7 @@ describe("profile preferences", () => {
     expect((await section.findByRole("alert")).textContent).toContain("Impossible");
     expect(section.queryByRole("status")).toBeNull();
     expect(section.getByRole("radio", { name: /Arrêter/, checked: true })).toBeTruthy();
+    expect(section.getByText("Choix enregistré").nextElementSibling?.textContent).toBe("Arrêter au premier rejet");
     expect(writes).toEqual([{ on_rejection: "node" }]);
   });
 
@@ -195,7 +245,7 @@ describe("profile preferences", () => {
     reviewNode("node", async () => {
       vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
       return true;
-    }, [{ role: "review", provider: "codex", model: "outdated" }]);
+    }, [{ role: "review", provider: "codex", model: "outdated" }], threshold);
     render(<App />);
     await userEvent.click(await screen.findByText("Modèles par rôle"));
     expect(screen.getByText("outdated")).toBeTruthy();
@@ -206,14 +256,16 @@ describe("profile preferences", () => {
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByText("Choix enregistré.")).toBeNull();
     expect(screen.queryByText("outdated")).toBeNull();
+    expect(screen.queryByText(/2 rejets au même palier/)).toBeNull();
   });
 
   it.each([undefined, null, "unsupported"])("never edits a missing or unreadable review choice: %s", async (value) => {
-    const writes = reviewNode(value, undefined, [{ role: "review", provider: "codex", model: "hidden" }]);
+    const writes = reviewNode(value, undefined, [{ role: "review", provider: "codex", model: "hidden" }], threshold);
     render(<App />);
     expect(await screen.findByText("Aucune tâche planifiée.")).toBeTruthy();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByText("Modèles par rôle")).toBeNull();
+    expect(screen.queryByText(/2 rejets au même palier/)).toBeNull();
     if (value === undefined) expect(screen.queryByText("Travail délégué")).toBeNull();
     else expect(screen.getByRole("alert").textContent).toContain("indisponible");
     expect(writes).toEqual([]);

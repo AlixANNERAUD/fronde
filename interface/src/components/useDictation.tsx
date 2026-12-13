@@ -1,19 +1,40 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLanguage } from "../Language";
 import { localDictation, type DictationState } from "../model/dictation";
 import { Mic, Square, X } from "./icons";
 import { Button } from "./primitives";
 
+const failed = (state?: DictationState | "confirm") =>
+  state === "denied" || state === "silent" || state === "timeout" || state === "unavailable";
+
 /** The recognizer can amend only this editor, never submit it or touch its attachments. */
 export function useDictation(connection: AbortSignal | undefined, write: (text: string) => void) {
   const { language, t: { dictation: labels } } = useLanguage();
   const field = useRef<HTMLTextAreaElement>(null);
+  const control = useRef<HTMLButtonElement>(null);
+  const stop = useRef<HTMLButtonElement>(null);
   const speech = useRef<ReturnType<typeof localDictation>>(undefined);
   const [state, setState] = useState<DictationState | "confirm">();
 
+  function owns(input: HTMLTextAreaElement | null): input is HTMLTextAreaElement {
+    const focused = document.activeElement;
+    return !!input?.isConnected && input === field.current && connection?.aborted === false &&
+      document.visibilityState === "visible" && document.hasFocus() &&
+      !input.closest("[hidden], [inert], [aria-hidden=true]") &&
+      input.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) !== false &&
+      focused !== null && (focused === input || focused === control.current || focused === stop.current);
+  }
+
   useLayoutEffect(() => {
     if (!connection || connection.aborted) return;
-    const voice = localDictation(language, setState);
+    const input = field.current;
+    const voice = localDictation(language, (next) => {
+      // Stop disappears while final words are pending. Keep Escape reachable on Cancel.
+      if (next === "finishing" && document.activeElement === stop.current && owns(input)) {
+        control.current?.focus({ preventScroll: true });
+      } else if (failed(next) && owns(input)) input.focus({ preventScroll: true });
+      setState(next);
+    });
     if (!voice) return;
     speech.current = voice;
     void voice.check();
@@ -39,6 +60,25 @@ export function useDictation(connection: AbortSignal | undefined, write: (text: 
     speech.current?.cancel();
   }
 
+  function dismiss() {
+    const input = field.current;
+    cancel();
+    if (owns(input)) input.focus({ preventScroll: true });
+  }
+
+  function escape(event: KeyboardEvent) {
+    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing ||
+        (state !== "opening" && state !== "listening" && state !== "finishing")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dismiss();
+  }
+
+  function keys(event: KeyboardEvent) {
+    if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+    else escape(event);
+  }
+
   function dictate() {
     const input = field.current;
     if (!input || connection?.aborted) return;
@@ -46,7 +86,7 @@ export function useDictation(connection: AbortSignal | undefined, write: (text: 
     // Do not delete the selection. Place the transcript after it.
     const at = input.selectionEnd;
     speech.current?.start((text) => {
-      if (field.current !== input || input.value !== original || connection?.aborted) return;
+      if (!owns(input) || input.value !== original) return;
       const before = original.slice(0, at);
       const after = original.slice(at);
       const left = before && !/[\s'’(]$/.test(before) ? " " : "";
@@ -56,11 +96,12 @@ export function useDictation(connection: AbortSignal | undefined, write: (text: 
       write(input.value);
       const caret = at + left.length + text.length;
       input.setSelectionRange(caret, caret);
+      input.focus({ preventScroll: true });
     });
   }
 
   if (!state) return { field, cancel };
-  const error = state === "denied" || state === "silent" || state === "timeout" || state === "unavailable";
+  const error = failed(state);
   const ready = state === "ready" || state === "enabled";
   // Never reuse a pending Cancel click for Stop or for a new microphone request.
   const label = ready ? labels.ready : state === "setup" ? labels.setup
@@ -68,18 +109,21 @@ export function useDictation(connection: AbortSignal | undefined, write: (text: 
   return {
     field,
     cancel,
+    escape,
     button: (
       <Button
         key={label}
+        ref={control}
         autoFocus={state === "opening"}
         variant="ghost"
         size="icon"
         title={label}
         aria-label={label}
+        onKeyDown={keys}
         onClick={() => {
           if (state === "setup") setState("confirm");
           else if (ready) dictate();
-          else cancel();
+          else dismiss();
         }}
       >
         {ready || state === "setup" ? <Mic /> : <X />}
@@ -93,14 +137,14 @@ export function useDictation(connection: AbortSignal | undefined, write: (text: 
             size="small"
             variant="outline"
             autoFocus
-            onKeyDown={(event) => { if (event.repeat) event.preventDefault(); }}
+            onKeyDown={keys}
             onClick={() => speech.current?.check(true)}
           >
             {labels.enable}
           </Button>
         )}
         {state === "listening" && (
-          <Button size="small" variant="outline" onClick={() => speech.current?.stop()}>
+          <Button ref={stop} size="small" variant="outline" onKeyDown={keys} onClick={() => speech.current?.stop()}>
             <Square className="size-3! fill-current text-destructive" />
             {labels.stop}
           </Button>

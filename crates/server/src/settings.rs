@@ -17,7 +17,7 @@ use fronde_agent::provider::Provider;
 use fronde_agent::sign_in::{Challenge, Login, LoginBusy, LoginFailure, SignIn as _};
 use fronde_agent::threads::OnRejection;
 use fronde_db::secrets;
-use fronde_hub::config::{Account, Config, Secret};
+use fronde_hub::config::{Account, Config, Secret, ThreadsConfig};
 use fronde_hub::routines;
 use fronde_hub::schedules::{self, ScheduleChange};
 use fronde_hub::threads::{AccountWindow, ThreadControl as _};
@@ -250,6 +250,9 @@ struct View {
     /// Absent outside a personal node, null if the stored preference could not be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     on_rejection: Option<Option<OnRejection>>,
+    /// The node's rule, not the owner's override or a prediction of which models can run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review_policy: Option<ReviewPolicy>,
     /// Exact matches only, not a route or an account's current capabilities.
     #[serde(skip_serializing_if = "Option::is_none")]
     delegated_models: Option<BTreeSet<DelegatedModel>>,
@@ -445,6 +448,9 @@ async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
         schedules,
         routines: private_routines(&web).await?,
         on_rejection,
+        review_policy: on_rejection
+            .flatten()
+            .map(|_| review_policy(&settings.config.threads)),
         delegated_models: if matches!(on_rejection, Some(Some(_)))
             && settings.config.threads.max_depth > 0
             && !restart_needed
@@ -457,6 +463,41 @@ async fn show(State(web): State<Arc<Web>>) -> Result<Response, Failure> {
         password,
     };
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(view)).into_response())
+}
+
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum ReviewPolicy {
+    DelegationDisabled,
+    ReviewDisabled,
+    NoAuthorChoices,
+    NoReviewerChoices,
+    RetriesDisabled,
+    Threshold { rejections_per_step: u8 },
+}
+
+fn review_policy(threads: &ThreadsConfig) -> ReviewPolicy {
+    let team = &threads.team;
+    if threads.max_depth == 0 {
+        ReviewPolicy::DelegationDisabled
+    } else if !team.cross_review {
+        ReviewPolicy::ReviewDisabled
+    } else if team
+        .mechanical
+        .iter()
+        .chain(&team.implement)
+        .all(Vec::is_empty)
+    {
+        ReviewPolicy::NoAuthorChoices
+    } else if team.review.iter().all(Vec::is_empty) {
+        ReviewPolicy::NoReviewerChoices
+    } else if !team.escalate {
+        ReviewPolicy::RetriesDisabled
+    } else {
+        ReviewPolicy::Threshold {
+            rejections_per_step: team.review_rejections.get(),
+        }
+    }
 }
 
 #[derive(Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -1198,4 +1239,32 @@ async fn change_password(
     let mut response = StatusCode::NO_CONTENT.into_response();
     web.sign_cookie(&mut response);
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_policy_needs_a_writing_choice_and_a_reviewer_not_just_steps() {
+        let mut threads = ThreadsConfig::default();
+        let check = |threads: &ThreadsConfig, state: &str| {
+            assert_eq!(json!(review_policy(threads)), json!({ "state": state }));
+        };
+        threads.team.implement.clear();
+        threads.team.mechanical = vec![vec![], vec![]];
+        check(&threads, "no_author_choices");
+        threads.team.mechanical.push(threads.team.lookup[0].clone());
+        threads.team.review = vec![vec![]];
+        check(&threads, "no_reviewer_choices");
+        threads.team.review.push(threads.team.lookup[0].clone());
+        threads.team.escalate = false;
+        check(&threads, "retries_disabled");
+        threads.team.implement = std::mem::take(&mut threads.team.mechanical);
+        check(&threads, "retries_disabled");
+        threads.team.cross_review = false;
+        check(&threads, "review_disabled");
+        threads.max_depth = 0;
+        check(&threads, "delegation_disabled");
+    }
 }

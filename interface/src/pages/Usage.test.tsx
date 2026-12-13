@@ -66,6 +66,30 @@ describe("usage limits", () => {
     }
   });
 
+  it("keeps live counts with their account even before the first quota reading", () => {
+    vi.useFakeTimers({ now });
+    render(<App />);
+    const socket = FakeSocket.last();
+    act(() => socket.open());
+    const work = { account: "work", provider: "codex", running: 1, idle: 2, queued: 3 };
+    const home = { account: "home", provider: "codex", running: 0, idle: 0, queued: 0 };
+    const snapshot = { type: "usage", reserve: 30, usage: [], accounts: [work, home] } satisfies ServerMsg;
+    receive(snapshot);
+    const card = (name: string) => within(screen.getByRole("article", { name }));
+    expect(card("work").getByText("1 en cours, 2 au repos, 3 en attente")).toBeTruthy();
+    expect(card("work").getByText("Aucun relevé disponible.")).toBeTruthy();
+    expect(card("home").getByText("0 en cours, 0 au repos, 0 en attente")).toBeTruthy();
+    expect(screen.queryByRole("meter")).toBeNull();
+    receive({ ...snapshot, accounts: [home, { ...work, running: 4, queued: 0 }] });
+    expect(card("work").getByText("4 en cours, 2 au repos, 0 en attente")).toBeTruthy();
+    expect(screen.queryByText(/3 en attente/)).toBeNull();
+    receive({ ...snapshot, accounts: [home, { ...work, idle: -1 }] });
+    expect(card("work").queryByText(/au repos/)).toBeNull();
+    expect(card("home").getByText("0 en cours, 0 au repos, 0 en attente")).toBeTruthy();
+    expect(socket.sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("uses only the current socket, distinguishing no snapshot, empty snapshot and reconnect", () => {
     vi.useFakeTimers({ now });
     localStorage.setItem("fronde.ui.language", "en");
@@ -82,10 +106,12 @@ describe("usage limits", () => {
     expect(meter.getAttribute("value")).toBe("0");
     expect(meter.getAttribute("aria-valuetext")).toBe("0% used");
     expect(screen.getByText("0% used")).toBeTruthy();
+    expect(within(screen.getByRole("article", { name: "work" })).getByText("1 running, 0 idle, 0 queued")).toBeTruthy();
     expect(within(screen.getByRole("article", { name: "home" })).getByText(/no readings/i)).toBeTruthy();
     expect(screen.getByText(/5 h.*no reading/i)).toBeTruthy();
     act(() => a.drop(1006));
     expect(screen.getByRole("status").textContent).toBe("Reconnecting…");
+    expect(screen.queryByText(/queued/)).toBeNull();
     expect(screen.queryByText("work")).toBeNull();
     act(() => vi.advanceTimersByTime(1000));
     const b = FakeSocket.last();
@@ -226,6 +252,63 @@ describe("usage limits", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("keeps a longer background pause visible after an earlier window resets", () => {
+    vi.useFakeTimers({ now });
+    localStorage.setItem("fronde.ui.language", "en");
+    render(<App />);
+    act(() => FakeSocket.last().open());
+    const later = "2026-11-18T10:00:00.000Z";
+    const weekly: Window = { kind: "weekly", used: 0.7, as_of: at, resets_at: later };
+    const session: Window = { kind: "session", used: 1, as_of: at, resets_at: reset };
+    receive(frame(weekly, session));
+    const work = within(screen.getByRole("article", { name: "work" }));
+    const paused = () => work.getByText(/Background work paused until at least/);
+    const next = () => work.getByText("Next known reset").querySelector("time")?.dateTime;
+    const date = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
+    expect(next()).toBe(reset);
+    expect(paused().textContent).toContain(date.format(new Date(later)));
+    expect(within(screen.getByRole("article", { name: "home" })).queryByText(/reserve/i)).toBeNull();
+    act(() => vi.advanceTimersByTime(980));
+    expect(next()).toBe(later);
+    expect(paused().textContent).toContain(date.format(new Date(later)));
+    receive(frame({ ...weekly, used: 0.6 }, { ...session, used: 0.1, resets_at: later }));
+    expect(work.getByText(/Near the reserve threshold/)).toBeTruthy();
+    receive(frame({ ...weekly, resets_at: undefined }, session));
+    expect(work.queryByText("Next known reset")).toBeNull();
+    expect(work.queryByText(/reserve|paused|ready/i)).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(FakeSocket.last().sent).toHaveLength(1);
+  });
+
+  it("marks the next reset per account only once the window has been observed", () => {
+    vi.useFakeTimers({ now });
+    render(<App />);
+    act(() => FakeSocket.last().open());
+    const later = "2026-11-18T10:00:00.000Z";
+    const work: Window[] = [
+      { kind: "extra", as_of: at, resets_at: reset, reset_since_reading: true },
+      { kind: "other:beta", used: 0.1, as_of: "invalid", resets_at: reset },
+      { kind: "session", used: 0, as_of: "2026-11-17T12:00:00.250Z", resets_at: reset },
+      { kind: "weekly", status: "allowed", as_of: at, resets_at: later },
+    ];
+    receive({
+      type: "usage", reserve: 30,
+      accounts: ["home", "work"].map((account) => ({ account, provider: "codex", running: 0, idle: 0, queued: 0 })),
+      usage: [
+        { account: "work", known_since: at, windows: work },
+        { account: "home", known_since: at, windows: [{ kind: "session", used: 0.2, as_of: at, resets_at: reset }] },
+      ],
+    });
+    const next = (name: string) => within(screen.getByRole("article", { name }))
+      .getByText("Prochaine réinitialisation connue le").querySelector("time")?.dateTime;
+    expect(next("work")).toBe(later);
+    expect(next("home")).toBe(reset);
+    act(() => vi.advanceTimersByTime(230));
+    expect(next("work")).toBe(reset);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(FakeSocket.last().sent).toHaveLength(1);
+  });
+
   it("dates each window in French, removes expired values on time and cleans up its clock", () => {
     vi.useFakeTimers({ now });
     const { unmount } = render(<App />);
@@ -250,6 +333,7 @@ describe("usage limits", () => {
     expect(screen.getAllByRole("meter")).toHaveLength(2);
     expect(screen.getByText("100 % utilisés")).toBeTruthy();
     expect(screen.getByText("Limite atteinte")).toBeTruthy();
+    expect(within(article).getByText(/Tâches de fond en pause au moins/)).toBeTruthy();
     expect(screen.getByText("semaine opus")).toBeTruthy();
     expect(screen.getByText("beta")).toBeTruthy();
     expect(screen.getByText("usage payant")).toBeTruthy();
@@ -260,6 +344,7 @@ describe("usage limits", () => {
     act(() => vi.advanceTimersByTime(1));
     expect(screen.queryByText("100 % utilisés")).toBeNull();
     expect(screen.queryByText("Limite atteinte")).toBeNull();
+    expect(within(article).queryByText(/réserve|en pause/i)).toBeNull();
     expect(screen.getAllByText(/depuis le relevé/)).toHaveLength(2);
     expect(article.querySelector(`time[datetime="${reset}"]`)).toBeTruthy();
     expect(screen.getByRole("meter", { name: /work.*semaine/ }).getAttribute("value")).toBe("42");

@@ -2,12 +2,12 @@ import { useState } from "react";
 import { useLanguage } from "../Language";
 import { groupLimits, type AccountLimits } from "../model/limits";
 import { providerName } from "../model/settings";
-import { reserveState, type Usage } from "../model/usage";
+import type { Usage } from "../model/usage";
 import { focusSoon } from "../page";
 import { ChevronRight, X } from "./icons";
 import { PlaceLink } from "./PlaceLink";
 import { Badge, Button, buttonClass, cn } from "./primitives";
-import { UsageWindows, resetTime, useDisplayClock } from "./UsageWindows";
+import { UsageWindows, useDisplayClock } from "./UsageWindows";
 
 // Thread summaries identify the provider, not the subscription. No reading, even the first
 // default's, can stand in for the account of the conversation in the header.
@@ -94,28 +94,7 @@ function AccountRow({ item, reserve }: { item: AccountLimits; reserve: number })
         <ChevronRight className={cn("size-4 shrink-0", expanded && "rotate-90")} />
       </button>
       <p className="text-xs text-muted-foreground">{t.accountActivity(running, idle, queued)}</p>
-      {expanded && (
-        <>
-          {!!windows.length && <ReserveNotice item={item} reserve={reserve} />}
-          <UsageWindows account={account} windows={windows} provider={provider} />
-        </>
-      )}
+      {expanded && <UsageWindows account={account} windows={windows} provider={provider} reserve={reserve} />}
     </section>
-  );
-}
-
-function ReserveNotice({ item, reserve }: { item: AccountLimits; reserve: number }) {
-  const { t, language } = useLanguage();
-  const result = reserveState(item.windows, reserve);
-  const label = t.usageReserve;
-  const text = result.state === "paused"
-    ? label.paused(t.percentage(reserve), resetTime(result.until, language))
-    : result.state === "off" || result.state === "unknown" ? label[result.state] : label[result.state](t.percentage(reserve));
-  return (
-    <p className={cn(
-      "rounded-md bg-muted p-2 text-xs",
-      result.state === "near" && "bg-amber-100 text-amber-950 dark:bg-amber-900/50 dark:text-amber-50",
-      result.state === "paused" && "bg-orange-200 text-orange-950 dark:bg-orange-900/60 dark:text-orange-50",
-    )}>{text}</p>
   );
 }

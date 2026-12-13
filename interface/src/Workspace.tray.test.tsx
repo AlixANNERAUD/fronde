@@ -175,6 +175,94 @@ describe("the pending request tray", () => {
     }
   });
 
+  describe.each(["local", "relayed"])("same-thread permission replay in the %s UI", (mode) => {
+    const initial = { type: "hello", thread: 2, last_seq: 0 };
+    const resume = { type: "hello", thread: 2, log_id: "monthly", last_seq: 1 };
+    const frames = () => FakeSocket.all.map((socket) => socket.sent);
+    const allow = () => screen.getByRole("button", { name: "Autoriser une fois" });
+    const send = () => screen.getByRole("button", { name: "Envoyer" });
+
+    afterEach(() => {
+      document.cookie = "fronde_peer_name=; Path=/; Max-Age=0";
+    });
+
+    function expectNoPendingCount() {
+      expect(screen.queryByRole("navigation", { name: "Demandes en attente" })).toBeNull();
+      expect(document.title).toBe("Fronde");
+    }
+
+    function expectPaused(status: string) {
+      expect(screen.getByText(status).getAttribute("role")).toBe("status");
+      expect(screen.queryByText("Tu es sur portable.") !== null).toBe(mode === "relayed");
+      expect(allow().hasAttribute("disabled")).toBe(true);
+      expect(send().hasAttribute("disabled")).toBe(true);
+      expectNoPendingCount();
+    }
+
+    async function reconnect(openRequests: 0 | 1) {
+      if (mode === "relayed") document.cookie = "fronde_peer_name=portable; Path=/";
+      history.pushState(null, "", "/t/2");
+      render(<App />);
+      const first = FakeSocket.last();
+      await act(async () => first.open());
+      await receive(hello(2, "monthly", 1), list(home, run), card(1, 7));
+      expect(tray().getByRole("status").textContent).toBe("1 demande en attente");
+      expect(allow().hasAttribute("disabled")).toBe(false);
+      await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Brouillon");
+      expect(send().hasAttribute("disabled")).toBe(false);
+
+      await act(async () => first.drop(1006));
+      expectPaused("Reconnexion…");
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      const next = FakeSocket.last();
+      expect(next).not.toBe(first);
+      expect(next.url).toBe(first.url);
+      expect(new URL(next.url).host).toBe(location.host);
+      await act(async () => next.open());
+      expectPaused("Connexion…");
+      expect(frames()).toEqual([[initial], [resume]]);
+
+      await receive(
+        hello(2, "monthly", 3), list(home, { ...run, open_requests: openRequests }),
+        entry(2, { type: "notice", text: "Monthly update" }),
+      );
+      expectPaused("Synchronisation de la conversation…");
+      expect(frames()).toEqual([[initial], [resume]]);
+    }
+
+    it("keeps a permission closed during the interruption out of the tray", async () => {
+      await reconnect(0);
+      await receive(closed(3, 7));
+      expect(screen.queryByText("Synchronisation de la conversation…")).toBeNull();
+      expect(screen.getByText("Refusée")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Autoriser une fois" })).toBeNull();
+      expectNoPendingCount();
+      expect(send().hasAttribute("disabled")).toBe(false);
+      expect(screen.getByDisplayValue("Brouillon")).toBeTruthy();
+      expect(frames()).toEqual([[initial], [resume]]);
+    });
+
+    it("answers a still-open permission only on click and waits for the server to close it", async () => {
+      await reconnect(1);
+      await receive(entry(3, { type: "notice", text: "Review pending" }));
+      expect(screen.queryByText("Synchronisation de la conversation…")).toBeNull();
+      expect(allow().hasAttribute("disabled")).toBe(false);
+      expect(frames()).toEqual([[initial], [resume]]);
+      expect(tray().getByRole("button", { name: "Check changes" }).getAttribute("aria-controls")).toBe("request-7");
+      await userEvent.click(allow());
+      const answer = { type: "answer", id: 7, response: { type: "permission", choice: "yes" } };
+      expect(frames()).toEqual([[initial], [resume, answer]]);
+      expect(allow().hasAttribute("disabled")).toBe(true);
+      expect(tray().getByRole("status").textContent).toBe("1 demande en attente");
+      await receive(entry(4, { type: "request_closed", id: 7, outcome: { type: "answered", summary: "Autorisée" } }));
+      expect(screen.getByText("Autorisée")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Autoriser une fois" })).toBeNull();
+      expectNoPendingCount();
+      expect(screen.getByDisplayValue("Brouillon")).toBeTruthy();
+      expect(frames()).toEqual([[initial], [resume, answer]]);
+    });
+  });
+
   it("counts a folded run and its child once each, then focuses only the chosen live card", async () => {
     localStorage.setItem("fronde-thread-folds", JSON.stringify({ 2: true }));
     const listed = list(home, run, child, { ...child, id: 4, archived: true });

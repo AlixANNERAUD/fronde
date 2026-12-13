@@ -60,6 +60,13 @@ The node saves the choice for your profile, not just this browser. It applies to
 started. It does not change work in progress, scheduled tasks, nested delegations or the
 node's models, permissions or limits. See [Reviews and retries](../explanation/threads.md#reviews-and-retries).
 
+*Node policy at startup* (*Règles du nœud au démarrage*) shows what can prevent
+a retry: delegation, automatic review or retries are off, or no model is configured
+to make or review edits. Otherwise it shows the rejection threshold per step.
+After that many rejections at one step, a retry requires a later step. Neither a
+review nor a retry is guaranteed. *Saved choice* (*Choix enregistré*) shows your
+last saved preference, not an unsaved selection.
+
 Expand *Models by role* (*Modèles par rôle*) to see which model IDs in the running
 [node policy](../reference/configuration.md#threadsteam) exactly match the last catalog
 Fronde recorded for each provider. *Unknown* means no exact match was found, not that
