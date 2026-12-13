@@ -16,10 +16,12 @@ import {
   PROVIDERS,
   usageLine,
   validDelegatedModels,
+  validReviewPolicy,
   type Account,
   type DelegatedModel,
   type ModelProvider,
   type OnRejection,
+  type ReviewPolicy,
   type Schedule,
   type Settings as Data,
 } from "../model/settings";
@@ -108,6 +110,9 @@ function NodeSections({ section, simple, node: { data, failed, busy, act } }: Om
             <Section title={t.delegatedWork}>
               {data.on_rejection === "node" || data.on_rejection === "stop"
                 ? <>
+                    {validReviewPolicy(data.review_policy) && (
+                      <ReviewSummary policy={data.review_policy} saved={data.on_rejection} />
+                    )}
                     <DelegatedWork saved={data.on_rejection} act={act} busy={busy.has("delegated-work")} />
                     {validDelegatedModels(data.delegated_models) && <ModelsByRole models={data.delegated_models} />}
                   </>
@@ -134,6 +139,23 @@ function NodeSections({ section, simple, node: { data, failed, busy, act } }: Om
         </>
       )}
     </>
+  );
+}
+
+function ReviewSummary({ policy, saved }: { policy: ReviewPolicy; saved: OnRejection }) {
+  const { t } = useLanguage();
+  const rule = t.reviewPolicy;
+  return (
+    <dl className="grid gap-2 rounded-md bg-muted p-3 text-sm">
+      <div>
+        <dt className="font-medium">{rule.title}</dt>
+        <dd>{policy.state === "threshold" ? rule.threshold(policy.rejections_per_step) : rule[policy.state]}</dd>
+      </div>
+      <div>
+        <dt className="font-medium">{rule.saved}</dt>
+        <dd>{rule.choice[saved]}</dd>
+      </div>
+    </dl>
   );
 }
 

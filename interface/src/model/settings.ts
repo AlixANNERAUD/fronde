@@ -57,6 +57,22 @@ export type Schedule = {
 
 export type OnRejection = "node" | "stop";
 
+const REVIEW_BLOCKERS = [
+  "delegation_disabled", "review_disabled", "no_author_choices", "no_reviewer_choices", "retries_disabled",
+] as const;
+export type ReviewPolicy =
+  | { state: typeof REVIEW_BLOCKERS[number] }
+  | { state: "threshold"; rejections_per_step: number };
+
+export function validReviewPolicy(value: unknown): value is ReviewPolicy {
+  if (!value || typeof value !== "object" || !("state" in value)) return false;
+  const fields = Object.keys(value).length;
+  if (value.state !== "threshold") return fields === 1 && REVIEW_BLOCKERS.some((state) => state === value.state);
+  if (!("rejections_per_step" in value)) return false;
+  const n = value.rejections_per_step;
+  return fields === 2 && typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 255;
+}
+
 export const DELEGATED_ROLES = ["lookup", "mechanical", "implement", "hard", "review"] as const;
 export type DelegatedModel = { role: typeof DELEGATED_ROLES[number]; provider: string; model: string };
 
@@ -74,6 +90,8 @@ export type Settings = {
   delegated_models?: DelegatedModel[];
   /** Absent if not authorized; null if this node could not read the preference. */
   on_rejection?: OnRejection | null;
+  /** Startup configuration, independent of the saved choice and any edit in progress. */
+  review_policy?: ReviewPolicy;
   routines?: Routine[];
   accounts: Account[];
   accounts_error?: string;

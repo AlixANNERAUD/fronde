@@ -24,15 +24,20 @@ If copying is unavailable, select the example text and copy it yourself. Paste i
 message box, review it and send it. Copying alone does not change your draft or send anything.
 Check the reply: the books belong on Friday and the bike on Saturday.
 
-To try the same task with a file instead:
+For the same task with a file, expand *Try with a file* (*Essayer avec un fichier*).
+Opening the instructions does not select or upload anything. They disappear when you send
+the message.
 
-1. Save a text file called `note.txt` with the line `Return books Friday. Fix bike Saturday.`
-2. Use the paperclip in the chat to [attach the file](send-files.md#add-files).
-   Upload starts when you select it. If it fails, remove the file and attach it again.
-3. Send *Turn this note into a checklist by day. Do not change anything.*
+1. Save just this line in a new file called `note.txt`: `Saturday: fix the bike. Friday: return the books.`
+2. The node receives files as soon as you select them. Use the paperclip in the chat to
+   [attach only this file](send-files.md#add-files). If the upload fails, remove the file.
+3. Send *What do I need to do on Friday, then Saturday? Read only note.txt and make no changes.*
 4. If asked, check the action before you agree. Allow reading just this file once if offered.
-   Refuse anything unexpected. You can paste the example text into the chat instead.
+   Refuse anything unexpected.
 5. Check the reply: Friday should have the books and Saturday the bike.
+
+If you cannot upload the file or decline access, paste the line in a message instead
+and ask for a checklist by day.
 
 If the agent needs to sign in, open [*My connections*](use-the-settings-page.md#accounts)
 (*Mes connexions*) and check the provider and account on this node. Use the account's

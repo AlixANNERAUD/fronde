@@ -59,10 +59,12 @@ export function Composer(props: Props) {
     props.onSubmit(quoteMessage(quotes.items, trim(draft)), files.attachments());
   };
   const keys = (event: KeyboardEvent) => {
+    if (event.currentTarget === dictation.field.current) dictation.escape?.(event);
     // Enter while an input method composes confirms the text; it does not send.
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    submit();
+    // Holding Enter on a dictation control can move the repeating key to this editor.
+    if (!event.repeat) submit();
   };
   const add = (added: ArrayLike<File>) => files.add(Array.from(added), props.fileLimit);
   const paste = (event: ClipboardEvent) => {
@@ -164,6 +166,10 @@ export function Composer(props: Props) {
             className="rounded-full"
             disabled={!open || waiting || empty}
             aria-label={t.send}
+            onKeyDown={(event) => {
+              // A native button also clicks on Shift+Enter, unlike the editor.
+              if (event.key === "Enter" && event.repeat) event.preventDefault();
+            }}
             onClick={submit}
           >
             <ArrowUp />

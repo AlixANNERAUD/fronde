@@ -100,9 +100,12 @@ means the browser offers local dictation in the interface language (French or US
    not start the microphone. Closing this notice does not cancel a browser download.
 2. Click the microphone to start. Allow the site to use the microphone if you want to
    continue. Wait for **Listening**, then speak one phrase.
-3. Choose **Stop dictation** or pause to finish. The cross next to the paperclip cancels
-   instead. The final words appear at the cursor, after any selection. Review them,
-   edit the draft and send it yourself.
+3. Choose **Stop dictation** or pause to finish. Keep focus in the message box or on
+   a dictation control until the words appear. Fronde returns you to the draft and inserts
+   the words at the cursor, after any selection. Review them and send the message yourself.
+
+To discard the phrase, click the cross next to the paperclip or press **Escape** in the
+message box or on a dictation control. This also works while you wait for the final words.
 
 Typing, sending, switching conversations, hiding the page, opening the side panel or
 losing the connection cancels unfinished dictation. Each attempt times out after one minute.

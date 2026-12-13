@@ -288,6 +288,7 @@ provider = "codex"
 [accounts.second]
 provider = "opencode"
 [threads.team]
+review_rejections = 255
 lookup = [[{ provider = "codex", model = "bad\u202Eid" }]]
 mechanical = [[{ provider = "opencode", model = "build" }]]
 implement = [
@@ -327,6 +328,8 @@ review = [[{ provider = "codex", model = "critic", model_prefix = "critic-" }]]
     assert_eq!(response.headers()["cache-control"], "no-store");
     let settings = response.json::<Value>().await.unwrap();
     assert_eq!(settings["delegated_models"], expected);
+    let policy = json!({"state": "threshold", "rejections_per_step": 255});
+    assert_eq!(settings["review_policy"], policy);
     assert_eq!(node.config_text(), before);
     // A broken provider catalog must not hide another provider or break the profile.
     fronde_db::kv::set(
@@ -341,7 +344,9 @@ review = [[{ provider = "codex", model = "critic", model_prefix = "critic-" }]]
     // Editing the file alone must not change the running policy.
     std::fs::write(
         node.dir.path().join("fronde.toml"),
-        before.replace("build", "critic-2"),
+        before
+            .replace("build", "critic-2")
+            .replace("review_rejections = 255", "cross_review = false"),
     )
     .unwrap();
     assert_eq!(node.settings(&cookie).await["delegated_models"], expected);
@@ -350,6 +355,7 @@ review = [[{ provider = "codex", model = "critic", model_prefix = "critic-" }]]
         .unwrap();
     let settings = node.settings(&cookie).await;
     assert_eq!(settings["delegated_models"], json!([]));
+    assert_eq!(settings["review_policy"], policy);
     assert_eq!(settings["on_rejection"], "node");
     std::fs::write(
         node.dir.path().join("fronde.toml"),
@@ -359,6 +365,7 @@ review = [[{ provider = "codex", model = "critic", model_prefix = "critic-" }]]
     let pending = node.settings(&cookie).await;
     assert_eq!(pending["restart_needed"], true);
     assert!(pending.get("delegated_models").is_none());
+    assert_eq!(pending["review_policy"], policy);
 }
 
 #[tokio::test]
@@ -366,6 +373,10 @@ async fn delegated_models_stay_hidden_when_delegation_is_off() {
     let node = start("[threads]\nmax_depth = 0").await;
     let settings = node.settings(&node.sign_in().await).await;
     assert!(settings.get("delegated_models").is_none());
+    assert_eq!(
+        settings["review_policy"],
+        json!({"state":"delegation_disabled"})
+    );
 }
 
 #[tokio::test]
@@ -383,6 +394,7 @@ async fn review_preference_is_private_to_the_configured_owner_and_resets_to_node
         json!({"on_rejection": "stop", "owner": "other"}),
         json!({"on_rejection": "stop", "delegated_models": []}),
         json!({"on_rejection": "stop", "review_rejections": 255}),
+        json!({"on_rejection": "stop", "review_policy": {"state":"review_disabled"}}),
         json!({}),
     ] {
         assert_eq!(
@@ -399,6 +411,10 @@ async fn review_preference_is_private_to_the_configured_owner_and_resets_to_node
         assert_eq!(response.0, StatusCode::NO_CONTENT, "{}", response.1);
         let settings = node.settings(&cookie).await;
         assert_eq!(settings["on_rejection"], choice);
+        assert_eq!(
+            settings["review_policy"],
+            json!({"state": "threshold", "rejections_per_step": 2})
+        );
         assert_eq!(settings["restart_needed"], false);
         assert_eq!(node.config_text(), before);
         let scope = "delegated-review-v1";
@@ -424,6 +440,7 @@ async fn review_preference_does_not_replace_an_unreadable_value_or_hide_other_se
         .unwrap();
     let settings = node.settings(&cookie).await;
     assert_eq!(settings.get("on_rejection"), Some(&Value::Null));
+    assert!(settings.get("review_policy").is_none());
     assert!(settings.get("delegated_models").is_none());
     assert_eq!(settings["restart_needed"], false);
     let response = node
@@ -460,6 +477,7 @@ async fn review_preference_requires_both_sign_in_and_a_named_personal_owner() {
         };
         let settings = node.settings(&cookie).await;
         assert!(settings.get("on_rejection").is_none());
+        assert!(settings.get("review_policy").is_none());
         assert!(settings.get("delegated_models").is_none());
         let response = node
             .post(

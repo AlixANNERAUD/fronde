@@ -40,17 +40,22 @@ export function UsagePage({ thread, status, usage }: Props) {
             <Badge variant="secondary">{t.usageNode}</Badge> {t.usageScope}
           </p>
           {notice && <p role="status" className="text-sm">{notice}</p>}
-          {limits && [...limits.groups].map(([id, accounts]) => {
+          {limits && usage && [...limits.groups].map(([id, accounts]) => {
             const provider = providerName(id);
             return (
               <section key={id} aria-label={provider} className="flex flex-col gap-3">
                 <h2 className="text-lg font-semibold">{provider}</h2>
-                {accounts.map(({ account, windows }) => (
+                {accounts.map(({ account, running, idle, queued, windows }) => (
                   <article key={account} aria-label={account}>
                     <Card>
-                      <CardHeader><h3 className="text-base font-medium text-foreground">{account}</h3></CardHeader>
+                      <CardHeader className="justify-between gap-y-1">
+                        <h3 className="text-base font-medium text-foreground">{account}</h3>
+                        {[running, idle, queued].every((count) => Number.isSafeInteger(count) && count >= 0) && (
+                          <span className="tabular-nums">{t.accountActivity(running, idle, queued)}</span>
+                        )}
+                      </CardHeader>
                       <CardContent>
-                        <UsageWindows account={account} windows={windows} provider={provider} />
+                        <UsageWindows account={account} windows={windows} provider={provider} reserve={usage.reserve} comparison />
                       </CardContent>
                     </Card>
                   </article>

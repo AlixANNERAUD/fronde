@@ -249,11 +249,13 @@ describe("dictating an editable draft", () => {
       throw new DOMException("private diagnostic", "NotAllowedError");
     });
     await chat();
+    button(messages.fr.dictation.ready).focus();
     begin();
     expect(start).toHaveBeenCalledOnce();
     expect(screen.getByRole("alert").textContent).toMatch(/micro refusé/);
     expect(screen.queryByText(/private diagnostic/)).toBeNull();
     expect(input().value).toBe("");
+    expect(document.activeElement).toBe(input());
   });
 
   it("accepts no provisional text on a natural end", async () => {
@@ -306,6 +308,7 @@ describe("dictating an editable draft", () => {
     expect(FakeUpload.all).toHaveLength(1);
     fireEvent.change(input(), { target: { value: "Bonjour les amis." } });
     fireEvent.keyDown(input(), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(input(), { key: "Enter", repeat: true });
     expect(socket.sent).toHaveLength(1);
     fireEvent.keyDown(input(), { key: "Enter" });
     expect(socket.sent.at(-1)).toEqual({ type: "send", thread: 1, text: "Bonjour les amis.", attachments: ["a1"] });
@@ -336,7 +339,110 @@ describe("dictating an editable draft", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/micro refusé/);
     expect(screen.queryByText(/private diagnostic/)).toBeNull();
     expect(input().value).toBe("Avant");
+    expect(document.activeElement).toBe(input());
+    await userEvent.click(button(messages.fr.dictation.dismiss));
+    expect(document.activeElement).toBe(input());
     expect(socket.sent).toHaveLength(1);
+  });
+
+  it.each(["opening", "listening", "finishing"])("discards with Escape during %s", async (phase) => {
+    const { socket } = await chat();
+    const editor = input();
+    fireEvent.change(editor, { target: { value: "Avant" } });
+    const speech = begin();
+    const abort = vi.spyOn(speech, "abort");
+    if (phase !== "opening") act(() => speech.onstart?.());
+    if (phase === "listening") button(messages.fr.dictation.stop).focus();
+    if (phase === "finishing") {
+      act(() => speech.onaudioend?.());
+      editor.focus();
+    }
+    const target = document.activeElement!;
+    expect(fireEvent.keyDown(target, { key: "Escape", isComposing: true })).toBe(true);
+    expect(abort).not.toHaveBeenCalled();
+    act(() => {
+      speech.result("discard");
+      expect(fireEvent.keyDown(target, { key: "Escape" })).toBe(false);
+      speech.finish("late");
+    });
+    expect(abort).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(editor);
+    expect(editor.value).toBe("Avant");
+    expect(socket.sent).toHaveLength(1);
+  });
+
+  it.each(["stop", "pause"])("returns from %s to the draft, without sending on held Enter", async (end) => {
+    const { socket } = await chat();
+    const editor = input();
+    const { ready, cancel, stop } = messages.fr.dictation;
+    const keys = userEvent.setup();
+    button(ready).focus();
+    await keys.keyboard("{Enter}");
+    const speech = Speech.started[0]!;
+    act(() => speech.onstart?.());
+    expect(document.activeElement).toBe(button(cancel));
+    await keys.tab({ shift: true });
+    await keys.tab({ shift: true });
+    expect(document.activeElement).toBe(button(stop));
+    if (end === "stop") await keys.keyboard("{Enter}");
+    else act(() => speech.onaudioend?.());
+    expect(document.activeElement).toBe(button(cancel));
+    act(() => speech.finish("Bonjour"));
+    expect(document.activeElement).toBe(editor);
+    expect(editor.selectionStart).toBe(7);
+    expect(fireEvent.keyDown(editor, { key: "Enter", repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(editor, { key: "Enter", shiftKey: true, repeat: true })).toBe(true);
+    expect(fireEvent.keyDown(editor, { key: "Enter", isComposing: true })).toBe(true);
+    expect(socket.sent).toHaveLength(1);
+    await keys.keyboard("{Enter}");
+    expect(socket.sent.at(-1)).toMatchObject({ type: "send", text: "Bonjour" });
+  });
+
+  it("blocks repeated activations, not Tab, on speech controls and Send", async () => {
+    const { socket } = await chat();
+    await userEvent.type(input(), "Avant");
+    const { ready, cancel, stop } = messages.fr.dictation;
+    const repeat = (name: string) => {
+      expect(fireEvent.keyDown(button(name), { key: "Enter", repeat: true })).toBe(false);
+      expect(fireEvent.keyDown(button(name), { key: "Tab", repeat: true })).toBe(true);
+    };
+    repeat(messages.fr.send);
+    repeat(ready);
+    const speech = begin();
+    act(() => speech.onstart?.());
+    repeat(cancel);
+    repeat(stop);
+    await userEvent.click(button(cancel));
+    expect(document.activeElement).toBe(input());
+    expect(socket.sent).toHaveLength(1);
+  });
+
+  it.each(["Enter", "Space"])("blocks a held Shift+Enter on Send, then accepts a fresh %s", async (key) => {
+    const { socket } = await chat();
+    await userEvent.type(input(), "Avant");
+    begin();
+    const send = button(messages.fr.send);
+    send.focus();
+    expect(fireEvent.keyDown(send, { key: "Enter", shiftKey: true, repeat: true })).toBe(false);
+    expect(socket.sent).toHaveLength(1);
+    await userEvent.keyboard(key === "Enter" ? "{Enter}" : " ");
+    expect(socket.sent.at(-1)).toMatchObject({ type: "send", text: "Avant" });
+  });
+
+  it.each(["elsewhere", "hidden"])("does not claim focus or insert words when the editor is %s", async (where) => {
+    await chat();
+    const editor = input();
+    const speech = begin();
+    act(() => speech.onstart?.());
+    const other = button(messages.fr.attachFiles);
+    if (where === "elsewhere") {
+      other.focus();
+      expect(fireEvent.keyDown(other, { key: "Escape" })).toBe(true);
+    } else editor.hidden = true;
+    act(() => speech.finish("ignored"));
+    expect(editor.value).toBe("");
+    expect(document.activeElement).not.toBe(editor);
+    if (where === "elsewhere") expect(document.activeElement).toBe(other);
   });
 
   it.each(["cancel", "hide", "pagehide", "disconnect", "edit", "compose", "send", "unmount", "thread"])(

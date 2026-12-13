@@ -1,6 +1,6 @@
 // Files sent with a message, over a socket and uploads the test plays the server on.
 
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -60,6 +60,61 @@ describe("files in a message", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["fr", "Essayer avec un fichier", /dès la sélection/, "Retirer note.txt"],
+    ["en", "Try with a file", /as soon as you select/, "Remove note.txt"],
+  ] as const)("shows first-task file help without picking, uploading or sending a draft (%s)", async (
+    language, title, warning, remove,
+  ) => {
+    vi.stubGlobal("fetch", vi.fn());
+    vi.spyOn(navigator, "languages", "get").mockReturnValue([language]);
+    const person = userEvent.setup();
+    const copy = vi.spyOn(navigator.clipboard, "writeText");
+    await open();
+    await receive({ type: "threads", threads: [summary(1, "Fronde")] });
+    const picker = screen.getByTestId("files");
+    const pick = vi.spyOn(picker, "click");
+    await person.type(box(), "My draft");
+    const toggle = screen.getByText(title);
+    const help = toggle.closest("details")!;
+    expect(help.open).toBe(false);
+    await person.click(toggle);
+    expect(help.open).toBe(true);
+    expect(within(help).getByText(warning)).toBeTruthy();
+    expect(pick).not.toHaveBeenCalled();
+    expect(copy).not.toHaveBeenCalled();
+    expect(FakeUpload.all).toHaveLength(0);
+    expect(box().value).toBe("My draft");
+    await person.upload(picker, text("note.txt"));
+    expect(FakeUpload.all).toHaveLength(1);
+    await act(async () => FakeUpload.all[0]!.refuse(500));
+    await person.click(screen.getByRole("button", { name: remove }));
+    expect(screen.getByText(title).closest("details")?.open).toBe(true);
+    expect(FakeUpload.all).toHaveLength(1);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(box().value).toBe("My draft");
+    expect(sent()).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+  });
+
+  it("anchors the file instructions on toggle, not on updates to the empty conversation", async () => {
+    const person = userEvent.setup();
+    await open();
+    const list: ServerMsg = { type: "threads", threads: [summary(1, "Fronde")] };
+    await receive(list);
+    const toggle = screen.getByText("Essayer avec un fichier");
+    const scroll = vi.fn();
+    toggle.scrollIntoView = scroll;
+    await person.click(toggle);
+    await waitFor(() => expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ block: "start" })));
+    await receive(list);
+    expect(scroll).toHaveBeenCalledOnce();
+    await person.click(toggle);
+    await waitFor(() => expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ block: "nearest" })));
+    expect(document.activeElement).toBe(toggle);
+    expect(FakeUpload.all).toHaveLength(0);
+    expect(sent()).toHaveLength(1);
   });
 
   it("keeps a new paired conversation, pasted and dropped files on the displayed machine", async () => {

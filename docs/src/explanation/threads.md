@@ -11,6 +11,42 @@ for the answer when it needs it now. The tools are `threads_start`, `threads_sen
 `threads_read`, `threads_list` and `threads_cancel`, and `threads_organize` sets a thread's
 [state](#thread-states) (see [Tools](../reference/tools.md#threads)).
 
+## Where a thread lives
+
+A thread stays on the node that created it. That node keeps the conversation in
+`fronde.db` and the attachments in separate files. **You cannot move a thread to
+another node.**
+
+- **Continue from another device.** Open the original node through
+  [Fronde Central](../how-to/set-up-a-central.md#choose-a-node). Central relays the
+  chat while that node is online. It keeps no copy of the conversation for later.
+- **Start on another node.** Where supported, choose a paired machine for a
+  [new conversation](../how-to/use-threads.md#start-a-thread). The first send creates
+  a separate thread there. It takes no history, drafts or files from the original.
+  New files go to the selected machine as soon as you add them.
+- **Recover after a failure.** [Restore a backup](../reference/data-directory.md#back-up-and-restore-fronde)
+  made while the node was stopped. This recovers the same node, not one thread.
+  Never run two copies with the same node identity.
+
+### Moving a thread (proposal only)
+
+You would select one idle thread and a different node you can use. Before confirming,
+you would review the messages and attachments, their counts and their combined size.
+Even plain text and files can contain private information. Unsupported items or an
+oversized total would stop the whole move.
+
+The destination would check the contents and their order against the preview you
+confirmed for that exact thread revision and destination. A mismatch would stop the
+move without changing the original. After verification, the original would become
+read-only before the destination could accept writes.
+
+Run `python3 docs/contracts/test_thread_move.py` from the checkout with Python 3.10+.
+These offline examples compare synthetic previews only. They count UTF-8 message bytes
+and file bytes, not transfer overhead. They neither check a live thread nor read or
+move files. A real move still needs access checks on both nodes, a transfer service,
+rules for what a fresh provider session sees and a handoff that prevents two writers
+even after a crash. Provider sign-ins and sessions would stay on the original node.
+
 ## What a sub-agent is
 
 A sub-agent is a thread like any other: a row in the `threads` table with its parent, a depth one

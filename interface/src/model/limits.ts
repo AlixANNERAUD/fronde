@@ -37,6 +37,16 @@ export function limitAt(window: Window, now: number) {
 export type Limit = ReturnType<typeof limitAt>;
 export type AccountLimits = AccountActivity & { windows: Limit[] };
 
+/** For one account, not the display clock (which also wakes for future observations). */
+export function nextKnownReset(windows: Limit[]) {
+  let next: number | undefined;
+  for (const { observed, expired, resets } of windows) {
+    if (observed === undefined || expired || resets === undefined) continue;
+    if (next === undefined || resets < next) next = resets;
+  }
+  return next;
+}
+
 /** A duplicate is ambiguous, not an instruction to use the first or the last value. */
 function unique<T>(items: T[], key: (item: T) => string) {
   const values = new Map<string, T | undefined>();
