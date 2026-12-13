@@ -202,15 +202,31 @@ Save the host configuration and access files too. Do not remove the volumes.
 
 ### Lost keys
 
-If the database holds sealed secrets, Fronde refuses to start with a missing or wrong key.
-It does not generate a replacement. First try to recover the key from the same snapshot.
+Keep the original and the backup intact. While sealed secrets remain, the node cannot
+start without the master key that matches the snapshot. Check the backup date and
+[where the key was kept](../how-to/store-a-secret.md#where-the-master-key-goes).
 
-If the master key is lost, work on a stopped copy and use that copy's configuration file.
-List and remove sealed source credentials with `fronde secret list --config <file>` and
-`fronde secret remove <name> --config <file>`. Remove each service with sealed credentials
-using `fronde services remove <name> --config <file>`. This also removes the origins and
-leases for that service. It keeps the write journal. After you remove all sealed credentials,
-start the node and register them again. Fronde can seal them with a replacement key.
+**Before removing anything**, check whether this node ever used
+[`fronde link`](command-line.md#fronde-link) to pair with a central or another node.
+It seals the link token in the node's `fronde.db`, outside the `sources` and service scopes.
+Even if `fronde secret list` prints `no stored secret` and the service list is empty, a sealed
+link token may remain. Removing the link from `fronde.toml` does not delete the token.
+Pairing again still requires the matching key while the token is sealed. If you cannot rule
+out a sealed link token, **stop and find the key for this snapshot**.
+
+Discarding credentials is a last resort. Proceed only if you know every sealed secret is in
+the `sources` scope or a service scope and you can replace it. Work on a stopped copy with
+its own configuration:
+
+- List source credentials with `fronde secret list --config <file>`. Remove each one with
+  `fronde secret remove <name> --config <file>`.
+- For each service with sealed credentials, `fronde services remove <name> --config <file>`
+  deletes the service, its credentials, origins and leases. It keeps the write journal.
+
+Fronde clears the key check only when no sealed secret remains in any scope. If Fronde
+still reports a missing or wrong master key, stop and find the matching key. Otherwise,
+[store the source credentials](../how-to/store-a-secret.md) again before repeating the
+[restore checks](#restore-to-a-clean-instance). Add the services back after the switch.
 
 ## Memory and agent homes
 

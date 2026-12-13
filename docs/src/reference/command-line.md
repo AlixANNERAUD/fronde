@@ -212,13 +212,14 @@ fronde secret move-key --to <file|keychain|systemd> --config <file>
   locked or out of reach, is an error and no new key is made anywhere. Any argument besides the name and the options is refused, exit status 2,
   without being shown. It prints `stored secret <name> for <origin>`, followed by
   `, expires <time>` when the secret has an expiry.
-- `list` prints one line per secret: its name, origin, last change (UTC) and expiry
-  (`expires <time>` or `no expiry`), separated by tabs, or `no stored secret`. It never prints a
-  value. It deletes the expired secrets and does not print them.
-- `remove` removes one secret, and exits with 1 if there is none by that name (an expired secret
-  counts as none). Removing the last
-  one also removes the key check, so a lost key then no longer blocks a new one; the backend
-  recorded for it stays.
+- `list` deletes expired secrets across all scopes, then prints one line per secret in
+  `sources`: its name, origin, last change (UTC) and expiry (`expires <time>` or `no expiry`),
+  separated by tabs. It never prints values. `no stored secret` means only that `sources`
+  is empty. Service credentials and link tokens have separate scopes.
+- `remove` deletes expired secrets as `list` does, then removes the named secret from
+  `sources`. It exits with 1 if no such secret remains. Fronde clears the key check only
+  when no sealed secret remains in **any** scope. It keeps the recorded backend.
+  See [Lost keys](data-directory.md#lost-keys).
 - `rotate-key` makes a new master key, seals every stored secret (of every scope) and the key
   check again with it in one transaction, and puts it in place of the old one, in the same
   backend. It prints `rotated the master key <place>: <n> stored secret(s) sealed again with the
