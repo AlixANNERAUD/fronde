@@ -289,6 +289,7 @@ const MENU_ICONS: Record<MenuChange, typeof Pin> = {
 export function ThreadMenu({ prefix, thread, open, send, onRename, overview }: MenuProps) {
   const [shown, setShown] = useState(false);
   const [snoozing, setSnoozing] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
   const { id, title } = thread;
   const archived = thread.archived ?? false;
   const toggle = `${prefix}-menu`;
@@ -297,6 +298,16 @@ export function ThreadMenu({ prefix, thread, open, send, onRename, overview }: M
     setShown(false);
     setSnoozing(false);
   };
+  // Blur has no destination on a click in the menu's padding or a Tab past the page's
+  // last control. Wait for focus to land outside the trigger and its actions.
+  useEffect(() => {
+    if (!shown) return;
+    const leave = (event: FocusEvent) => {
+      if (event.target instanceof Node && !menu.current?.contains(event.target)) hide();
+    };
+    document.addEventListener("focusin", leave);
+    return () => document.removeEventListener("focusin", leave);
+  }, [shown]);
   const choose = (chosen: ClientMsg) => {
     hide();
     send(chosen);
@@ -308,7 +319,7 @@ export function ThreadMenu({ prefix, thread, open, send, onRename, overview }: M
     focusSoon(toggle);
   };
   return (
-    <div className={cn("shrink-0", !overview && "relative")} onKeyDown={close}>
+    <div ref={menu} className={cn("shrink-0", !overview && "relative")} onKeyDown={close}>
       <Button
         id={toggle}
         variant="ghost"

@@ -668,6 +668,19 @@ describe("the interface", () => {
     expect(location.pathname).toBe("/t/4");
   });
 
+  it("translates the focused link back to the current conversation when the list language changes", async () => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+    await open("/t/4");
+    await receive(hello(4, "quatre", 0), SEVERAL);
+    await userEvent.click(screen.getByRole("link", { name: "Conversations" }));
+    screen.getByRole("link", { name: "Retour à la conversation" }).focus();
+    languages.mockReturnValue(["en"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(screen.getByRole("link", { name: "Back to conversation" })).toBe(document.activeElement);
+    await userEvent.keyboard("{Enter}");
+    expect(location.pathname).toBe("/t/4");
+  });
+
   it("keeps every action a link or a button with a name, and arrow keys move along the list", async () => {
     await open("/t/2");
     await receive(hello(2, "deux", 0), SEVERAL);
