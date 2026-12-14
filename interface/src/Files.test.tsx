@@ -551,6 +551,40 @@ describe("files in a message", () => {
     expect(sendButton().disabled).toBe(false);
   });
 
+  it("keeps a failed fourth file removable while a decision is open", async () => {
+    const person = userEvent.setup();
+    const discard = vi.fn();
+    vi.stubGlobal("fetch", discard);
+    await open();
+    await receive({ type: "threads", threads: [summary(1, "Fronde")] });
+    await person.type(box(), "Brouillon");
+    paste([text("a"), text("b"), text("c")]);
+    await keep(0, "first");
+    await keep(1, "second");
+    await keep(2, "third");
+    await receive(entry(1, { type: "user", text: "Question" }), entry(2, {
+      type: "request",
+      id: 8,
+      card: { kind: "permission", title: "Changes?", options: [{ id: "yes", kind: "allow_once" }] },
+    }));
+    paste([text("failed.txt")]);
+    await act(async () => FakeUpload.all[3]!.refuse(413));
+    const hint = screen.getByText("Retire les fichiers en échec pour envoyer.");
+    expect(hint.classList).toContain("draft-failure-hint");
+    expect(within(chips()!).getByRole("alert").textContent).toBe("« failed.txt » est trop volumineux.");
+    box().focus();
+    await person.tab({ shift: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retirer failed.txt" }));
+    await person.keyboard("{Enter}");
+    expect(hint.isConnected).toBe(false);
+    expect(within(chips()!).getAllByRole("button")).toHaveLength(3);
+    expect(box().value).toBe("Brouillon");
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Demandes en attente" })).toBeTruthy();
+    expect(discard).not.toHaveBeenCalled();
+    expect(sent().map(message => message.type)).toEqual(["hello"]);
+  });
+
   it("updates upload failures in place without retrying, discarding or sending", async () => {
     const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
     await open();
@@ -649,6 +683,39 @@ describe("files in a message", () => {
     await userEvent.click(sendButton());
     expect(sent().at(-1)).toMatchObject({ type: "create", text: "", attachments: ["a1"] });
     expect(screen.getByRole("link", { name: /devis.txt/ })).toBeTruthy();
+  });
+
+  it("keeps the new chat layout and draft when every provider disappears", async () => {
+    await open();
+    const threads = [summary(1, "Autre", "10:00", { open_requests: 1 })];
+    const providers = [{ id: "agent", name: "Bureau", models: [{ id: "sol", name: "Sol" }] }];
+    await receive({ type: "threads", threads, providers });
+    expect(box().closest(".chat-new")).toBeNull();
+    await act(async () => {
+      history.pushState(null, "", "/new");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Modèle" }), "sol");
+    await userEvent.type(box(), "Brouillon");
+    paste([text("a.txt"), text("b.txt"), text("c.txt")]);
+    for (let i = 0; i < 3; i++) await keep(i, "file" + i);
+
+    await receive({ type: "threads", threads });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    const reset = within(screen.getByRole("alert")).getByRole("button", { name: "Réinitialiser" });
+    expect(sendButton().disabled).toBe(true);
+    await userEvent.type(box(), "{Enter}");
+    expect(box().closest(".chat-new")).not.toBeNull();
+    await userEvent.click(reset);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(box().closest(".chat-new")).not.toBeNull();
+    expect(box().value).toBe("Brouillon");
+    expect(FakeUpload.all).toHaveLength(3);
+    expect(sent()).toHaveLength(1);
+    await userEvent.click(sendButton());
+    expect(sent().at(-1)).toEqual({
+      type: "create", client_id: expect.any(String), text: "Brouillon", attachments: ["file0", "file1", "file2"],
+    });
   });
 
   it("keeps a refused new thread’s text, files and model until a retry is accepted", async () => {

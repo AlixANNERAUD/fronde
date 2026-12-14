@@ -8,6 +8,7 @@ import { quoteMessage } from "./model/quote";
 import type { ServerMsg } from "./protocol/generated";
 import { assistant, ended, entry, hello, summary, user } from "./test-messages";
 import { FakeSocket } from "./test-socket";
+import { FakeUpload } from "./test-upload";
 
 async function receive(...messages: ServerMsg[]) {
   await act(async () => {
@@ -128,6 +129,66 @@ describe("quoting a reply", () => {
     await receive({ type: "sent", thread: 1, client_id: retry.client_id, log_id: "main", seq: 4 });
     expect(chips()).toBeNull();
     expect(box().value).toBe("");
+  });
+
+  it("keeps quotes and files together above the editor without losing focus or submitting", async () => {
+    FakeUpload.install();
+    const person = userEvent.setup();
+    await open();
+    await person.type(box(), "Brouillon");
+    await quote("Le garage");
+    const field = screen.getByRole("textbox", { name: "Commentaire sur la citation 1" });
+    await person.keyboard("Détail");
+    const names = ["a.txt", "b.txt", "c.txt"];
+    const files = names.map(name => new File(["x"], name, { type: "text/plain" }));
+    fireEvent.change(screen.getByTestId("files"), { target: { files } });
+    await act(async () => { FakeUpload.all.forEach((upload, i) => upload.keep(`file${i}`)); });
+
+    // Both lists share the scroll area, but the editor and its actions stay outside it.
+    const context = chips()!.parentElement!;
+    expect(context.contains(screen.getByRole("list", { name: "Fichiers à envoyer" }))).toBe(true);
+    expect(context.contains(box())).toBe(false);
+    expect(context.contains(screen.getByRole("button", { name: "Envoyer" }))).toBe(false);
+    expect(document.activeElement).toBe(field);
+    for (const name of ["la citation 1", ...names]) {
+      await person.tab();
+      expect(document.activeElement).toBe(within(context).getByRole("button", { name: `Retirer ${name}` }));
+    }
+    await person.tab();
+    expect(document.activeElement).toBe(box());
+    expect(box().value).toBe("Brouillon");
+    expect(sent().map(message => message.type)).toEqual(["hello"]);
+    await person.keyboard("{Enter}");
+    expect(sent().at(-1)).toMatchObject({
+      type: "send_with_receipt", attachments: ["file0", "file1", "file2"],
+      text: expect.stringContaining('"text":"Le garage","comment":"Détail"'),
+    });
+  });
+
+  it("keeps a history warning with the files when a decision and a failed upload remain", async () => {
+    FakeUpload.install();
+    await open();
+    await quote("Le garage");
+    await userEvent.type(box(), "Brouillon");
+    const files = ["a.txt", "b.txt", "c.txt", "failed.txt"].map(name => new File(["x"], name));
+    fireEvent.change(screen.getByTestId("files"), { target: { files } });
+    await act(async () => {
+      FakeUpload.all.slice(0, 3).forEach((upload, i) => upload.keep(`file${i}`));
+      FakeUpload.all[3]!.refuse(413);
+    });
+    await receive(hello(1, "new", 0), hello(1, "new", 0), list(), user(1, "Autre"), entry(2, {
+      type: "request",
+      id: 8,
+      card: { kind: "permission", title: "Changes?", options: [{ id: "yes", kind: "allow_once" }] },
+    }));
+
+    expect(chips()).toBeNull();
+    expect(box().value).toBe("Brouillon");
+    expect(sent().every(({ type }) => type === "hello")).toBe(true);
+    const warning = screen.getByText(/L’historique a changé/);
+    const failed = screen.getByRole("button", { name: "Retirer failed.txt" });
+    expect(failed.closest(".chat-review")).not.toBeNull();
+    expect(warning.closest(".draft-context")?.contains(failed)).toBe(true);
   });
 
   it("removes quoted replies from a reset history, even when the next reply reuses the event number", async () => {

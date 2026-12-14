@@ -120,8 +120,19 @@ type Props = {
 export function ChatView(props: Props) {
   const { id, chat, status, send, summary, kept, tray, acceptsReview } = props;
   const [renaming, setRenaming] = useState(false);
+  const restoreActions = useRef<ThreadId | undefined>(undefined);
+  // The title editor replaces the trigger. Restore it on cancellation, not on a later navigation.
+  useLayoutEffect(() => {
+    const thread = restoreActions.current;
+    restoreActions.current = undefined;
+    if (thread === undefined || thread !== id || document.activeElement !== document.body) return;
+    const button = document.getElementById(`th-${thread}-menu`);
+    if (!button || button.closest(":disabled, [hidden], [inert], [aria-hidden=true], [aria-disabled=true]")) return;
+    if (button.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) !== false) button.focus();
+  }, [renaming, id]);
   const [excerpt, setExcerpt] = useState<string>();
   const [choice, setChoice] = useState(kept.choice);
+  const pressedChoice = useRef<HTMLButtonElement | null>(null);
   const pick = (next: Choice) => {
     kept.choice = next;
     setChoice(next);
@@ -168,6 +179,9 @@ export function ChatView(props: Props) {
         props.draftModel.provider !== provider?.id ||
         !provider.models.some((item) => item.id === props.draftModel?.model)
       );
+  const replacement = fresh && unavailable && destination.provider
+    ? agentLabel(props.providers, { provider: destination.provider, model: destination.model })
+    : undefined;
   const controls = fresh && props.providers.length > 0 ? (
     <ModelPicker providers={props.providers} choice={choice ?? {}} disabled={false} onChange={pick} />
   ) : provider ? (
@@ -351,7 +365,11 @@ export function ChatView(props: Props) {
 
   return (
     <FilesContext value={shownFiles}>
-      <div className={cn("chat-page flex h-dvh min-w-0 flex-1 flex-col", tray.here.length > 0 && "chat-review")}>
+      <div className={cn(
+        "chat-page flex h-dvh min-w-0 flex-1 flex-col",
+        fresh && "chat-new",
+        tray.here.length > 0 && "chat-review",
+      )}>
         <header className="chat-header relative shrink-0 bg-background pt-[env(safe-area-inset-top)]">
           <div className={cn(
             "chat-toolbar mx-auto flex min-h-12 max-w-3xl flex-wrap items-center gap-x-1 border-b border-border/70 px-2 md:flex-nowrap md:px-4",
@@ -385,6 +403,10 @@ export function ChatView(props: Props) {
                 open={open}
                 send={send}
                 onDone={() => setRenaming(false)}
+                onCancel={() => {
+                  restoreActions.current = summary.id;
+                  setRenaming(false);
+                }}
               />
             ) : (
               <>
@@ -579,10 +601,31 @@ export function ChatView(props: Props) {
                 }
               />
               {unavailable && (
-                <p role="alert" className="mx-auto mb-1 max-w-3xl text-sm">
+                <p role="alert" className={cn("mx-auto mb-1 max-w-3xl", replacement ? "text-xs/3.5" : "text-sm")}>
                   {t.choiceUnavailable}{" "}
-                  <Button size="small" variant="outline" onClick={() => fresh ? pick(destination) : props.pickModel()}>
-                    {!fresh ? t.keepCurrentModel : destination.provider ? t.confirmChoice : t.resetChoice}
+                  {replacement && (
+                    <strong id="replacement-choice" className="wrap-anywhere">
+                      {replacement.provider.trim() || destination.provider} ·{" "}
+                      {replacement.model?.trim() || destination.model || t.composerDefaultModel}
+                    </strong>
+                  )}{" "}
+                  {/* A touch can deliver its click to a different button after the catalogue changes.
+                      Keep the gesture on the same named offer; keyboard and assistive clicks have no press. */}
+                  <Button
+                    key={replacement && JSON.stringify([destination, replacement])}
+                    size="small"
+                    variant="outline"
+                    aria-describedby={replacement && "replacement-choice"}
+                    onPointerDown={(event) => { pressedChoice.current = event.currentTarget; }}
+                    onPointerCancel={() => { pressedChoice.current = null; }}
+                    onClick={(event) => {
+                      const pressedHere = pressedChoice.current === event.currentTarget;
+                      pressedChoice.current = null;
+                      if (!fresh) props.pickModel();
+                      else if (event.detail === 0 || pressedHere) pick(destination);
+                    }}
+                  >
+                    {!fresh ? t.keepCurrentModel : replacement ? t.confirmChoice : t.resetChoice}
                   </Button>
                 </p>
               )}

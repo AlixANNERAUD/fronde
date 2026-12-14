@@ -460,13 +460,14 @@ type RenamerProps = {
   open: boolean;
   send: Send;
   onDone: () => void;
+  onCancel?: () => void;
 };
 
 /**
  * A thread's title being renamed: Enter saves (if the protocol takes it as a title), Escape
  * cancels. It takes the focus when it shows.
  */
-export function Renamer({ fieldId, id, title, open, send, onDone }: RenamerProps) {
+export function Renamer({ fieldId, id, title, open, send, onDone, onCancel = onDone }: RenamerProps) {
   const { t } = useLanguage();
   const [text, setText] = useState(title);
   const [error, setError] = useState<string>();
@@ -483,7 +484,7 @@ export function Renamer({ fieldId, id, title, open, send, onDone }: RenamerProps
   const keys = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter") save();
-    else if (event.key === "Escape") onDone();
+    else if (event.key === "Escape") onCancel();
     else return;
     event.preventDefault();
   };
@@ -501,7 +502,7 @@ export function Renamer({ fieldId, id, title, open, send, onDone }: RenamerProps
         <Button variant="ghost" size="icon" aria-label={t.threadMenu.saveTitle} disabled={!open} onClick={save}>
           <Check />
         </Button>
-        <Button variant="ghost" size="icon" aria-label={t.cancel} onClick={onDone}>
+        <Button variant="ghost" size="icon" aria-label={t.cancel} onClick={onCancel}>
           <X />
         </Button>
       </div>
