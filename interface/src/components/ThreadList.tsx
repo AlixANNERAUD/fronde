@@ -288,6 +288,8 @@ const MENU_ICONS: Record<MenuChange, typeof Pin> = {
  * button.
  */
 export function ThreadMenu({ prefix, thread, open, send, onRename, overview }: MenuProps) {
+  const { language, t } = useLanguage();
+  const labels = t.threadMenu;
   const [shown, setShown] = useState(false);
   const [snoozing, setSnoozing] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
@@ -325,7 +327,7 @@ export function ThreadMenu({ prefix, thread, open, send, onRename, overview }: M
         id={toggle}
         variant="ghost"
         size="icon"
-        aria-label={`Actions : ${title}`}
+        aria-label={labels.actions(title)}
         aria-expanded={shown}
         aria-controls={`${prefix}-actions`}
         onClick={() => (shown ? hide() : setShown(true))}
@@ -339,7 +341,7 @@ export function ThreadMenu({ prefix, thread, open, send, onRename, overview }: M
           <div
             id={`${prefix}-actions`}
             role="group"
-            aria-label={`Actions : ${title}`}
+            aria-label={labels.actions(title)}
             className={cn(
               "absolute top-full z-20 mt-1 flex max-h-[60vh] min-w-56 flex-col overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md",
               // Anchor to the trigger, but fit the list even when the date field opens.
@@ -360,9 +362,9 @@ export function ThreadMenu({ prefix, thread, open, send, onRename, overview }: M
               }}
             >
               <Pencil />
-              Renommer
+              {labels.rename}
             </MenuItem>
-            {menuActions(thread).map((action) => {
+            {menuActions(thread, language).map((action) => {
               if (action.type === "snooze") {
                 return (
                   <Fragment key="snooze">
@@ -391,7 +393,7 @@ export function ThreadMenu({ prefix, thread, open, send, onRename, overview }: M
             {message && (
               <MenuItem disabled={!open} onClick={() => choose(message)}>
                 {archived ? <ArchiveRestore /> : <Archive />}
-                {archived ? "Désarchiver" : "Archiver"}
+                {archived ? labels.unarchive : labels.archive}
               </MenuItem>
             )}
           </div>
@@ -409,21 +411,22 @@ type SnoozeTimesProps = { fieldId: string; open: boolean; onChoose: (until: Date
 
 /** The times a thread may be snoozed until: the usual ones, or any other. */
 function SnoozeTimes({ fieldId, open, onChoose }: SnoozeTimesProps) {
+  const { language, t } = useLanguage();
   const [value, setValue] = useState("");
   const [error, setError] = useState<string>();
   const save = () => {
-    const chosen = snoozeTime(value, new Date());
+    const chosen = snoozeTime(value, new Date(), language);
     if ("error" in chosen) setError(chosen.error);
     else onChoose(chosen.until);
   };
   return (
     <div
       role="group"
-      aria-label="Mettre en pause jusqu’à"
+      aria-label={t.threadMenu.snoozeUntil}
       className="flex shrink-0 flex-col border-y py-1 pl-4 @max-[16rem]/threads:pl-0"
     >
-      {snoozePresets(new Date()).map((preset) => (
-        <MenuItem key={preset.label} disabled={!open} onClick={() => onChoose(preset.until)}>
+      {snoozePresets(new Date(), language).map((preset) => (
+        <MenuItem key={preset.key} disabled={!open} onClick={() => onChoose(preset.until)}>
           {preset.label}
         </MenuItem>
       ))}
@@ -433,11 +436,11 @@ function SnoozeTimes({ fieldId, open, onChoose }: SnoozeTimesProps) {
           type="datetime-local"
           className="@max-[16rem]/threads:px-0.5"
           value={value}
-          aria-label="Autre date"
+          aria-label={t.threadMenu.customDate}
           onChange={(event) => setValue(event.target.value)}
           onKeyDown={(event) => event.key === "Enter" && save()}
         />
-        <Button variant="ghost" size="icon" aria-label="Mettre en pause à cette date" disabled={!open} onClick={save}>
+        <Button variant="ghost" size="icon" aria-label={t.threadMenu.confirmDate} disabled={!open} onClick={save}>
           <Check />
         </Button>
       </div>
@@ -464,6 +467,7 @@ type RenamerProps = {
  * cancels. It takes the focus when it shows.
  */
 export function Renamer({ fieldId, id, title, open, send, onDone }: RenamerProps) {
+  const { t } = useLanguage();
   const [text, setText] = useState(title);
   const [error, setError] = useState<string>();
   const box = useRef<HTMLInputElement>(null);
@@ -474,7 +478,7 @@ export function Renamer({ fieldId, id, title, open, send, onDone }: RenamerProps
     const renamed = rename(id, text);
     if ("error" in renamed) setError(renamed.error);
     else if (send(renamed.message)) onDone();
-    else setError("Connexion perdue, réessaie.");
+    else setError(t.threadMenu.disconnected);
   };
   const keys = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return;
@@ -490,14 +494,14 @@ export function Renamer({ fieldId, id, title, open, send, onDone }: RenamerProps
           ref={box}
           id={fieldId}
           value={text}
-          aria-label="Nouveau titre"
+          aria-label={t.threadMenu.newTitle}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={keys}
         />
-        <Button variant="ghost" size="icon" aria-label="Enregistrer le titre" disabled={!open} onClick={save}>
+        <Button variant="ghost" size="icon" aria-label={t.threadMenu.saveTitle} disabled={!open} onClick={save}>
           <Check />
         </Button>
-        <Button variant="ghost" size="icon" aria-label="Annuler" onClick={onDone}>
+        <Button variant="ghost" size="icon" aria-label={t.cancel} onClick={onDone}>
           <X />
         </Button>
       </div>

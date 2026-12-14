@@ -13,7 +13,7 @@ const project = summary(2, "Projet");
 const child = summary(3, "Tests", "10:00", { parent: 2, status: "running" });
 const list = (...threads: ThreadSummary[]): ServerMsg => ({ type: "threads", threads });
 const title = () => within(screen.getByRole("banner"));
-const actions = () => title().getByRole("button", { name: /^Actions :/ });
+const actions = (name: string | RegExp = /^Actions :/) => title().getByRole("button", { name });
 const overview = "Aperçu de la conversation";
 const toggle = () => title().getByRole("button", { name: overview });
 const region = () => title().queryByRole("region", { name: overview });
@@ -94,7 +94,7 @@ describe("the developer conversation overview", () => {
   it("opens only the existing Changes panel for the confirmed log, then returns focus", async () => {
     localStorage.setItem("fronde.ui.language", "en");
     await start({ ...hello, last_seq: 1 }, list(project));
-    await userEvent.click(actions());
+    await userEvent.click(actions("Actions: Projet"));
     expect(title().queryByRole("button", { name: "Conversation overview" })).toBeNull();
     await receive(user(1, "Go"));
     await userEvent.click(title().getByRole("button", { name: "Conversation overview" }));
@@ -110,7 +110,7 @@ describe("the developer conversation overview", () => {
     expect(fetch).toHaveBeenCalledExactlyOnceWith("/ws/files/2/changes?log_id=" + log, expect.anything());
     expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Changes", selected: true }));
     await userEvent.click(screen.getByRole("button", { name: "Close panel" }));
-    expect(document.activeElement).toBe(actions());
+    expect(document.activeElement).toBe(actions("Actions: Projet"));
   });
 
   it("offers no shortcut without a log or during a pending model receipt", async () => {

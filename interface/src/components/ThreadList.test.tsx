@@ -333,14 +333,88 @@ describe("the thread list", () => {
     localStorage.setItem("fronde.ui.language", "en");
     await show("/threads", summary(1, "Fronde", "12:00"), summary(2, "Garage", "11:00"));
     const user = userEvent.setup();
-    const trigger = screen.getByRole("button", { name: "Actions : Garage" });
+    const trigger = screen.getByRole("button", { name: "Actions: Garage" });
     await user.click(trigger);
-    const menu = screen.getByRole("group", { name: "Actions : Garage" });
+    const menu = screen.getByRole("group", { name: "Actions: Garage" });
     within(menu).getAllByRole("button").at(-1)!.focus();
     await user.tab();
     await user.tab();
     expect(document.activeElement).toBe(screen.getAllByRole("link")[0]);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("translates an open snooze menu without losing focus, a custom date or its confirmation", async () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 11, 10), toFake: ["Date"] });
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+    await show("/threads", summary(1, "Fronde"), summary(2, "Été"));
+    const user = userEvent.setup();
+    const sent = FakeSocket.last().sent;
+    const before = sent.length;
+    const trigger = screen.getByRole("button", { name: "Actions : Été" });
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "Mettre en pause" }));
+    const date = screen.getByLabelText<HTMLInputElement>("Autre date");
+    fireEvent.change(date, { target: { value: "2026-12-12T11:30" } });
+    const tomorrow = screen.getByRole("button", { name: "Demain (09:00)" });
+    tomorrow.focus();
+
+    languages.mockReturnValue(["en-GB"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(screen.getByRole("button", { name: "Actions: Été", expanded: true })).toBe(trigger);
+    const menu = within(screen.getByRole("group", { name: "Actions: Été" }));
+    const times = within(menu.getByRole("group", { name: "Snooze until" }));
+    expect(times.getByRole("button", { name: "Tomorrow (09:00)" })).toBe(tomorrow);
+    expect(document.activeElement).toBe(tomorrow);
+    expect(times.getByLabelText("Custom date")).toBe(date);
+    expect(date.value).toBe("2026-12-12T11:30");
+    expect(sent).toHaveLength(before);
+    await user.click(times.getByRole("button", { name: "Snooze until this date" }));
+    expect(sent.slice(before)).toEqual([{
+      type: "organize", thread: 2, change: { type: "snooze", until: new Date(2026, 11, 12, 11, 30).toISOString() },
+    }]);
+  });
+
+  it("keeps the English header actions, date validation and title controls local until a choice", async () => {
+    localStorage.setItem("fronde.ui.language", "en");
+    await show("/t/1", summary(1, "Fronde"));
+    const header = within(screen.getByRole("banner"));
+    const trigger = header.getByRole("button", { name: "Actions: Fronde" });
+    const user = userEvent.setup();
+    const sent = FakeSocket.last().sent.length;
+    await user.click(trigger);
+    const menu = within(header.getByRole("group", { name: "Actions: Fronde" }));
+    expect(menu.queryByRole("button", { name: "Archive" })).toBeNull();
+    await user.click(menu.getByRole("button", { name: "Snooze" }));
+    await user.click(menu.getByRole("button", { name: "Snooze until this date" }));
+    expect(menu.getByRole("alert").textContent).toBe("Choose a date and time.");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    await user.click(trigger);
+    await user.click(header.getByRole("button", { name: "Rename" }));
+    expect(document.activeElement).toBe(header.getByRole("textbox", { name: "New title" }));
+    expect(header.getByRole("button", { name: "Save title" })).toBeTruthy();
+    await user.click(header.getByRole("button", { name: "Cancel" }));
+    expect(FakeSocket.last().sent).toHaveLength(sent);
+  });
+
+  it("offers only applicable English actions and sends the original changes", async () => {
+    localStorage.setItem("fronde.ui.language", "en");
+    await show("/threads", summary(1, "Fronde"), summary(2, "Été", "10:00", { pinned: true }),
+      summary(3, "Clos", "09:00", { archived: true }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Actions: Été" }));
+    const menu = within(screen.getByRole("group", { name: "Actions: Été" }));
+    expect(menu.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Rename", "Unpin", "Snooze", "Resolve", "Mark unread", "Archive",
+    ]);
+    await user.click(menu.getByRole("button", { name: "Mark unread" }));
+    expect(FakeSocket.last().sent.at(-1)).toEqual({ type: "organize", thread: 2, change: { type: "mark_unread" } });
+    await user.click(screen.getByText("Archived (1)"));
+    await user.click(screen.getByRole("button", { name: "Actions: Clos" }));
+    const archived = within(screen.getByRole("group", { name: "Actions: Clos" }));
+    expect(archived.getAllByRole("button").map((b) => b.textContent)).toEqual(["Rename", "Unarchive"]);
+    await user.click(archived.getByRole("button", { name: "Unarchive" }));
+    expect(FakeSocket.last().sent.at(-1)).toEqual({ type: "archive", thread: 3, archived: false });
   });
 
   it("keeps the snooze choices open on internal focus moves and returns to the trigger on Escape", async () => {

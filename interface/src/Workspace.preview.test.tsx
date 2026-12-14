@@ -14,8 +14,8 @@ const list = (...threads: ThreadSummary[]): ServerMsg => ({ type: "threads", thr
 const report = (seq: number, outcome: TurnOutcome) => entry(seq, {
   type: "child_ended", thread: 3, title: child.title, outcome, summary: "",
 });
-const actions = () => within(screen.getByRole("heading", { name: "Projet" }).closest("header")!)
-  .getByRole("button", { name: "Actions : Projet" });
+const actions = (name = "Actions : Projet") => within(screen.getByRole("heading", { name: "Projet" }).closest("header")!)
+  .getByRole("button", { name });
 const draft = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 const tab = (name = "Aperçu #3") => screen.getByRole("tab", { name });
 const open = () => screen.getByRole("link", { name: "Ouvrir la conversation" });
@@ -38,8 +38,8 @@ function start(...messages: ServerMsg[]) {
   return startReplay(0, ...messages);
 }
 
-async function overview() {
-  await userEvent.click(actions());
+async function overview(name?: string) {
+  await userEvent.click(actions(name));
   await userEvent.click(screen.getByRole("button", { name: /^(Aperçu de la conversation|Conversation overview)$/ }));
 }
 
@@ -402,7 +402,7 @@ describe("the developer's child preview tab", () => {
       type: "entry", seq: 1, at: AT,
       event: { type: "child_ended", thread: 3, title: "Tests", outcome: "refused", summary: "", truncated: true },
     });
-    await overview();
+    await overview("Actions: Projet");
     await userEvent.click(screen.getByRole("button", { name: "Show in panel: Tests" }));
     expect(document.activeElement).toBe(tab("Preview #3"));
     expect(screen.getByText("Last reported turn")).toBeTruthy();

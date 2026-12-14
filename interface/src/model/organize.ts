@@ -2,6 +2,8 @@
 // snoozed until.
 
 import { MAX_SNOOZE_DAYS, type ClientMsg, type Organization, type ThreadId, type ThreadSummary } from "../protocol/generated";
+import type { Language } from "./language";
+import { messages } from "./messages";
 
 /** The message that applies `change` to thread `thread`. */
 export function organize(thread: ThreadId, change: Organization): ClientMsg {
@@ -22,19 +24,20 @@ export type MenuAction =
   | { type: "snooze"; label: string };
 
 /** The choices for `thread`: none for an archived one, which only comes back. */
-export function menuActions(thread: ThreadSummary): MenuAction[] {
+export function menuActions(thread: ThreadSummary, language: Language = "fr"): MenuAction[] {
   if (thread.archived) return [];
-  const change = (type: MenuChange, label: string): MenuAction => ({ type: "change", change: { type }, label });
+  const labels = messages[language].threadMenu;
+  const change = (type: MenuChange): MenuAction => ({ type: "change", change: { type }, label: labels[type] });
   return [
-    thread.pinned ? change("unpin", "Désépingler") : change("pin", "Épingler"),
-    ...(thread.snoozed_until ? [change("unsnooze", "Reprendre")] : []),
-    { type: "snooze", label: "Mettre en pause" },
-    thread.settled ? change("unsettle", "Rouvrir") : change("settle", "Régler"),
-    ...(thread.unread ? [] : [change("mark_unread", "Marquer non lue")]),
+    thread.pinned ? change("unpin") : change("pin"),
+    ...(thread.snoozed_until ? [change("unsnooze")] : []),
+    { type: "snooze", label: labels.snooze },
+    thread.settled ? change("unsettle") : change("settle"),
+    ...(thread.unread ? [] : [change("mark_unread")]),
   ];
 }
 
-export type SnoozePreset = { label: string; until: Date };
+export type SnoozePreset = { key: keyof typeof messages.fr.threadMenu.presets; label: string; until: Date };
 
 /** `days` after the day of `now`, at `hour`, in the page's time. */
 function at(now: Date, days: number, hour: number): Date {
@@ -42,15 +45,18 @@ function at(now: Date, days: number, hour: number): Date {
 }
 
 /** The times offered at `now`; this evening only before it. */
-export function snoozePresets(now: Date): SnoozePreset[] {
+export function snoozePresets(now: Date, language: Language = "fr"): SnoozePreset[] {
+  const labels = messages[language].threadMenu.presets;
+  // The key stays the same when the language changes with a focused button.
+  const preset = (key: SnoozePreset["key"], until: Date) => ({ key, label: labels[key], until });
   const evening = at(now, 0, 18);
   // The next Monday after today: getDay() counts from Sunday.
   const monday = ((8 - now.getDay()) % 7) || 7;
   return [
-    { label: "Dans 1 heure", until: new Date(now.getTime() + 60 * 60 * 1000) },
-    ...(now < evening ? [{ label: "Ce soir (18:00)", until: evening }] : []),
-    { label: "Demain (09:00)", until: at(now, 1, 9) },
-    { label: "Lundi prochain (09:00)", until: at(now, monday, 9) },
+    preset("hour", new Date(now.getTime() + 60 * 60 * 1000)),
+    ...(now < evening ? [preset("evening", evening)] : []),
+    preset("tomorrow", at(now, 1, 9)),
+    preset("monday", at(now, monday, 9)),
   ];
 }
 
@@ -60,12 +66,13 @@ export function snooze(thread: ThreadId, until: Date): ClientMsg {
 }
 
 /** The time a `datetime-local` field holds, or why it is not one to snooze until. */
-export function snoozeTime(value: string, now: Date): { until: Date } | { error: string } {
+export function snoozeTime(value: string, now: Date, language: Language = "fr"): { until: Date } | { error: string } {
+  const labels = messages[language].threadMenu;
   const until = new Date(value);
-  if (value === "" || Number.isNaN(until.getTime())) return { error: "Choisis une date et une heure." };
-  if (until <= now) return { error: "Choisis une heure à venir." };
+  if (value === "" || Number.isNaN(until.getTime())) return { error: labels.missingDate };
+  if (until <= now) return { error: labels.pastDate };
   if (until.getTime() - now.getTime() > MAX_SNOOZE_DAYS * 24 * 60 * 60 * 1000) {
-    return { error: "Choisis une date dans l’année qui vient." };
+    return { error: labels.distantDate };
   }
   return { until };
 }

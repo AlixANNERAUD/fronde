@@ -422,6 +422,41 @@ describe("files in a message", () => {
     expect(sent().at(-1)).toEqual({ type: "send", text: "", thread: 1, attachments: ["a1", "b2"] });
   });
 
+  it("keeps all staged files reachable by keyboard without sending or answering a request", async () => {
+    const person = userEvent.setup();
+    const discard = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", discard);
+    await open();
+    await receive({ type: "threads", threads: [summary(1, "Fronde")] });
+    await person.type(box(), "My draft");
+    paste([text("hot.txt"), text("warm.txt"), text("hot3.txt")]);
+    await keep(0, "first");
+    await keep(1, "second");
+    await keep(2, "third");
+    await receive(entry(1, { type: "user", text: "Earlier message" }), entry(2, {
+      type: "request",
+      id: 7,
+      card: { kind: "permission", title: "Check changes", options: [{ id: "yes", kind: "allow_once" }] },
+    }));
+
+    const files = chips()!;
+    expect(files.classList).toContain("draft-files");
+    box().focus();
+    for (const name of ["hot3.txt", "warm.txt", "hot.txt"]) {
+      await person.tab({ shift: true });
+      expect(document.activeElement).toBe(within(files).getByRole("button", { name: `Retirer ${name}` }));
+    }
+    await person.tab();
+    await person.keyboard("{Enter}");
+    expect(discard).toHaveBeenCalledExactlyOnceWith("/ws/attachments/second", { method: "DELETE" });
+    expect(within(files).getAllByRole("button").map(button => button.getAttribute("aria-label")))
+      .toEqual(["Retirer hot.txt", "Retirer hot3.txt"]);
+    expect(box().value).toBe("My draft");
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Demandes en attente" })).toBeTruthy();
+    expect(sent().map(message => message.type)).toEqual(["hello"]);
+  });
+
   it("removes a file, stopping its upload", async () => {
     await open();
     paste([text("a.txt"), text("b.txt")]);
