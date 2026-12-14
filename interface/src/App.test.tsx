@@ -357,10 +357,89 @@ describe("the interface", () => {
     expect(within(model).getByRole("option", { selected: true }).textContent).toBe("Default model");
     await userEvent.selectOptions(model, "large");
     await receive({ type: "threads", threads: [], providers: [{ id: "codex", name: "Codex", models: [] }] });
-    expect(screen.getByRole("alert").textContent).toContain("Your previous choice is no longer available.");
-    expect(screen.getByRole("button", { name: "Use this selection" })).toBeTruthy();
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Your previous choice is no longer available.");
+    expect(alert.textContent).toContain("Codex · Default model");
+    expect(within(alert).getByRole("button", {
+      name: "Use this selection", description: "Codex · Default model",
+    })).toBeTruthy();
     await receive({ type: "threads", threads: [] });
+    expect(screen.queryByRole("button", { name: "Use this selection" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).not.toContain("Codex");
     expect(screen.getByRole("button", { name: "Reset" })).toBeTruthy();
+  });
+
+  it("names the exact replacement beside confirmation, even when the new provider offers the same model id", async () => {
+    await open("/new");
+    await receive(hello(1, "main", 0), withModels);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Modèle" }), "large");
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await userEvent.type(box, "Brouillon");
+    const offer = (id: string, name: string, model: string) => receive({
+      type: "threads", threads: [],
+      providers: [{ id, name, models: [{ id: "first", name: "Autre" }, { id: "large", name: model }] }],
+    });
+    const confirm = (description: string) => {
+      const alert = screen.getByRole("alert");
+      expect(alert.textContent).toContain(description);
+      return within(alert).getByRole("button", { name: "Confirmer le choix affiché", description });
+    };
+    await offer("unnamed", " ", "");
+    confirm("unnamed · large");
+    await offer("first", "Portable", "Sol");
+    const previous = confirm("Portable · Sol");
+    const longName = "Modèle " + "x".repeat(120) + " Paris";
+    await offer("second", "Bureau", longName);
+    const current = confirm("Bureau · " + longName);
+    fireEvent.click(previous);
+    await userEvent.type(box, "{Enter}");
+    expect(sent()).toHaveLength(1);
+    await userEvent.click(current);
+    expect(sent()).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Envoyer" }));
+    expect(sent().at(-1)).toMatchObject({ type: "create", provider: "second", model: "large", text: "Brouillon" });
+  });
+
+  it.each(["touch", "mouse", "keyboard"])("does not confirm a changed offer on %s release", async (input) => {
+    await open("/new");
+    await receive(hello(1, "main", 0), withModels);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Modèle" }), "large");
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await userEvent.type(box, "Brouillon");
+    const offer = (id: string, name: string, model: string) => receive({
+      type: "threads", threads: [], providers: [{ id, name, models: [{ id: "large", name: model }] }],
+    });
+    const button = (description: string) =>
+      screen.getByRole("button", { name: "Confirmer le choix affiché", description });
+    await offer("first", "Bureau", "Sol");
+    const before = button("Bureau · Sol");
+    const keys = userEvent.setup();
+    before.focus();
+    if (input === "keyboard") await keys.keyboard("[Space>]");
+    else fireEvent.pointerDown(before, { pointerType: input, pointerId: 7 });
+
+    // A rename can change what the owner saw without changing either id.
+    const provider = input === "touch" ? "second" : "first";
+    await offer(provider, "Atelier", "Lune");
+    const after = button("Atelier · Lune");
+    if (input === "keyboard") await keys.keyboard("[/Space]");
+    else {
+      // A touch release can land on the newly rendered button, including the click.
+      fireEvent.pointerUp(after, { pointerType: input, pointerId: 7 });
+      fireEvent.click(after, { detail: 1 });
+    }
+    await userEvent.type(box, "{Enter}");
+    expect(sent()).toHaveLength(1);
+    expect(button("Atelier · Lune")).toBe(after);
+
+    if (input === "keyboard") {
+      after.focus();
+      await keys.keyboard("[Space]");
+    } else if (input === "mouse") await userEvent.click(after);
+    else fireEvent.click(after, { detail: 0 }); // A fresh assistive activation without pointer events.
+    expect(sent()).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Envoyer" }));
+    expect(sent().at(-1)).toMatchObject({ type: "create", provider, model: "large", text: "Brouillon" });
   });
 
   it("localizes the current, unavailable and default models without changing the draft", async () => {
@@ -498,6 +577,7 @@ describe("the interface", () => {
     await receive({ type: "threads", threads: [], providers: [{ id: "codex", name: "Codex", models: [] }] });
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Encore{Enter}");
     expect(sent()).toHaveLength(1);
+    expect(screen.getByRole("alert").textContent).toContain("Codex · Modèle par défaut");
     await userEvent.click(screen.getByRole("button", { name: "Confirmer le choix affiché" }));
     await userEvent.click(screen.getByRole("button", { name: "Envoyer" }));
     expect(sent().at(-1)).toMatchObject({ type: "create", provider: "codex", text: "Encore" });

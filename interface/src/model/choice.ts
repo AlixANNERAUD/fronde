@@ -20,7 +20,7 @@ export function chosen(providers: ProviderChoice[], pick: Choice): Choice {
 /** Display names, not selections. An omitted model need not be the first one offered. */
 type AgentLabel = { provider: string; model?: string };
 
-export function agentLabel(providers: ProviderChoice[], summary: ThreadSummary): AgentLabel {
+export function agentLabel(providers: ProviderChoice[], summary: Pick<ThreadSummary, "provider" | "model">): AgentLabel {
   const provider = providers.find((offered) => offered.id === summary.provider);
   const name = provider?.name ?? summary.provider;
   if (summary.model === undefined) return { provider: name };

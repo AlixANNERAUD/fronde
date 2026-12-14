@@ -47,6 +47,8 @@ export function Composer(props: Props) {
   useSyncExternalStore(quotes.subscribe, quotes.snapshot);
   const open = status === "open";
   const empty = trim(draft) === "" && files.items.length === 0 && quotes.items.length === 0;
+  // A history reset replaces the last quote with a warning that still shares the file list's space.
+  const sharedContext = quotes.items.length > 0 || (quotes.notice !== undefined && files.items.length > 0);
   // The message waits for its uploads, and a failed one has to be removed first.
   const waiting = files.uploading || files.failed || props.blocked;
   const write = (text: string) => {
@@ -103,13 +105,15 @@ export function Composer(props: Props) {
         dragging && "border-ring ring-[3px] ring-ring/50",
       )}
     >
-      {quotes.items.length > 0 && <QuoteChips quotes={quotes} onKeyDown={keys} />}
-      {quotes.notice !== undefined && (
-        <p role="alert" className="px-3 pt-2 text-xs text-destructive">
-          {quotes.notice === "limit" ? t.quoteLimit(MAX_QUOTES) : t.quotesRemoved}
-        </p>
-      )}
-      {files.items.length > 0 && <DraftChips files={files.items} onRemove={(key) => files.remove(key)} />}
+      <div className={sharedContext ? "draft-context" : "contents"}>
+        {quotes.items.length > 0 && <QuoteChips quotes={quotes} onKeyDown={keys} />}
+        {quotes.notice !== undefined && (
+          <p role="alert" className="px-3 pt-2 text-xs text-destructive">
+            {quotes.notice === "limit" ? t.quoteLimit(MAX_QUOTES) : t.quotesRemoved}
+          </p>
+        )}
+        {files.items.length > 0 && <DraftChips files={files.items} onRemove={(key) => files.remove(key)} />}
+      </div>
       {files.notices.length > 0 && <FileNotices notices={files.notices} />}
       <textarea
         id="message"
@@ -138,7 +142,7 @@ export function Composer(props: Props) {
           {t.uploadingFiles}
         </p>
       ) : files.failed ? (
-        <p className="px-3 pb-2 text-xs text-muted-foreground">{t.removeFailedFiles}</p>
+        <p className="draft-failure-hint px-3 pb-2 text-xs text-muted-foreground">{t.removeFailedFiles}</p>
       ) : null}
       {dictation.notice}
       <div className={cn("composer-actions flex items-center gap-1 border-t p-2", dictation.button && "max-sm:px-1")}>

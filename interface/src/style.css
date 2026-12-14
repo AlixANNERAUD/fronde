@@ -307,6 +307,38 @@
 
 .chat-tools #usage-meter { color: inherit; }
 
+@media (width >= 48rem) {
+  /* The sidebar can leave less than 14rem for the menu. Keep both gutters
+     and use the thread list's compact date controls when space runs out. */
+  .chat-header [id$="-actions"] {
+    @apply @container/threads min-w-0;
+    max-width: calc(100% - 2rem);
+  }
+  @container threads (width < 16rem) {
+    .chat-header [id$="-actions"] :is(button, a) {
+      @apply h-auto min-h-9 text-start whitespace-normal wrap-anywhere;
+    }
+  }
+
+  /* Move the tools down rather than letting them cover the title editor. */
+  .chat-toolbar:has(input[id$="-title"]) { @apply flex-wrap; }
+  .chat-toolbar > :has(input[id$="-title"]) { min-width: min(10rem, 100%); }
+}
+
+@media (width < 48rem) {
+  /* The 14rem menu minimum can exceed the viewport. Let the date controls use
+     the same narrow layout as in the thread list, and let long actions wrap. */
+  .chat-header [id$="-actions"] { @apply @container/threads min-w-0; }
+  .chat-header [id$="-actions"] :is(button, a) {
+    @apply h-auto min-h-11 text-start whitespace-normal wrap-anywhere;
+  }
+
+  /* Leave 2.75rem for Conversations and 0.25rem for the gap. Otherwise the
+     zero-basis editor collapses and Files covers Save and Cancel. */
+  .chat-toolbar > :has(input[id$="-title"]) { flex-basis: calc(100% - 3rem); }
+  .chat-toolbar input[id$="-title"] { @apply px-1; }
+}
+
 /* The composer has a border of its own. Keep the divider for the request tray
    and for states that replace the editor. */
 .chat-footer:has(> div > #message):not(:has(> nav)) {
@@ -316,6 +348,18 @@
 
 .chat-footer > div:has(> #message) {
   @apply rounded-xl bg-card text-card-foreground shadow-sm;
+}
+
+/* With a pending decision, the upload hint can push Stop below the screen.
+   Share the editor row instead of hiding the hint or shrinking the buttons. */
+@media (width < 48rem) and (height <= 768px) {
+  .chat-review .chat-footer > div:has(> .draft-failure-hint) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(60%, 8rem);
+    > :not(#message, .draft-failure-hint), .draft-files { grid-column: 1 / -1; }
+    #message { @apply min-w-0 px-1; }
+    .draft-failure-hint { @apply self-center px-1 pb-0; line-height: 1.2; }
+  }
 }
 
 /* The ring is a shadow, which disappears in forced colours. */
@@ -331,6 +375,57 @@
   outline-offset: 1px;
 }
 
+/* Only /new puts two selects in the action bar. A long provider name must not
+   squeeze the model under Send, even with room for a single row. */
+.composer-actions select + select { @apply min-w-20; }
+
+/* Measure the actual column and its font. Keep the new chat layout even when
+   the last provider disappears and the picker gives way to Reset. */
+.chat-page.chat-new:has(.composer-actions) {
+  container: new-conversation / inline-size;
+
+  /* Outside the short-screen layout, let a long draft give space back to the
+     action bar. Keep at least one request and one file control in view. */
+  @media (height > 32rem) or (width >= 48rem) {
+    .chat-footer { @apply flex min-h-0 shrink flex-col; }
+    .chat-footer > :is(nav, div) { @apply w-full; }
+    .chat-footer > nav, .draft-files { @apply min-h-11 overflow-y-auto; }
+  }
+
+  @container new-conversation (width < 24em) {
+    /* Keep navigation together when the empty conversation gives up its space. */
+    .chat-toolbar > h1 { @apply order-first w-full text-center; }
+    [data-quote-view] { min-height: 0; }
+
+    /* Keep keyboard order: Attach, optional dictation and provider on the
+       first row, then the model and Send. Only flatten the picker wrappers. */
+    .composer-actions:has(select + select) {
+      @apply grid px-1;
+      grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
+      > div, > div > div { display: contents; }
+      select { @apply w-full min-w-0; grid-column: 3 / -1; }
+      select + select { grid-column: 1 / -2; }
+    }
+
+    /* Leave room for a paired node's banner and a request or a changed choice. */
+    .chat-footer:has(> nav, > [role="alert"]) {
+      --target: max(44px, 2rem);
+      .composer-actions { padding-block: 0; }
+      .composer-actions :is(button, select), > [role="alert"] button { height: var(--target); }
+      .composer-actions button { width: var(--target); }
+    }
+
+    /* A replacement model must be visible before confirming. Scroll the footer
+       rather than clipping the choices if there are also files or requests. */
+    .chat-footer:has(> [role="alert"]) {
+      @apply min-h-0 shrink overflow-y-auto scroll-py-1;
+      > [role="alert"] button { @apply px-1; }
+      > div { @apply shrink-0; }
+      #message { @apply min-h-11 max-h-11 py-0.5; }
+    }
+  }
+}
+
 /* Keep room for a decision when the keyboard opens *and* when it closes. Even at full
    height, a long draft and the request tray can otherwise take the entire conversation. */
 @utility bounded-chat-controls {
@@ -339,6 +434,10 @@
   [data-quote-view] { min-height: 4rem; }
   .chat-header { @apply flex min-h-11 shrink flex-col-reverse overflow-y-auto; }
   .chat-header > div { @apply w-full shrink-0; }
+  /* The editor is on the first row. Keep that row visible when an error appears
+     below it or a keyboard leaves only one touch target's height. */
+  .chat-header:has(input[id$="-title"]) { @apply flex-col; }
+  .chat-toolbar > :has(input[id$="-title"]) { @apply pt-0; }
   .chat-header :is([id$="-actions"], #usage-panel) {
     position: fixed;
     inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
@@ -399,6 +498,17 @@
   .chat-header:has(.chat-title) :has(> #usage-meter) { @apply order-first flex w-32 justify-end; }
 }
 
+/* Quotes and files share one scroll area. Two independently capped lists can
+   still push Stop off screen, especially with a pending request. */
+.draft-context {
+  max-height: min(12rem, 25dvh);
+  overflow-y: auto;
+  scroll-snap-type: y proximity;
+}
+.draft-context > ul { max-height: none; overflow-y: visible; }
+.draft-context :is(input, button):focus-visible { scroll-snap-align: center; }
+.draft-context ~ #message { max-height: min(12rem, 25dvh); }
+
 /* Keep the focused remove button in view when the keyboard opens. Proximity
    leaves the other files reachable by touch, even with keyboard focus. */
 @media (width < 48rem) {
@@ -410,9 +520,10 @@
    Trim the chip padding, not the remove targets, on the shortest screens. */
 @media (width < 48rem) and (height <= 768px) {
   .chat-page:has(.draft-files) { @apply bounded-chat-controls; }
-  .draft-files {
-    @apply py-0.5;
+  .draft-context ~ #message { max-height: min(12rem, 12.5dvh); }
+  .draft-context, .draft-files {
     max-height: clamp(3rem + 2px, 100dvh - 16.5rem, 7rem);
   }
+  .draft-files { @apply py-0.5; }
   .draft-files > li { @apply py-0; }
 }
