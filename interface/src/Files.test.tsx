@@ -62,6 +62,74 @@ describe("files in a message", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps the paperclip and file input disabled until the first server hello", async () => {
+    history.pushState(null, "", "/");
+    render(<App />);
+    const attach = screen.getByRole("button", { name: "Joindre des fichiers" }) as HTMLButtonElement;
+    const input = screen.getByTestId("files") as HTMLInputElement;
+    expect(attach.disabled).toBe(true);
+    expect(input.disabled).toBe(true);
+    act(() => FakeSocket.last().open());
+    expect(attach.disabled).toBe(true);
+    expect(input.disabled).toBe(true);
+    // Both simple mode and the upload limit are optional on the wire.
+    await receive(hello(1, "main", 0));
+    expect(attach.disabled).toBe(false);
+    expect(input.disabled).toBe(false);
+    await userEvent.upload(input, text("note.txt"));
+    expect(FakeUpload.all.map(upload => upload.body?.name)).toEqual(["note.txt"]);
+  });
+
+  it("never queues a cold file selection, paste or drop, but keeps ordinary text", async () => {
+    const person = userEvent.setup();
+    history.pushState(null, "", "/");
+    render(<App />);
+    act(() => FakeSocket.last().open());
+    await person.click(box());
+    await person.paste("My draft");
+    await person.keyboard("{Enter}");
+    expect(paste([png()], { "text/plain": "Keep this text" })).toBe(true);
+    expect(paste([png()])).toBe(false);
+    const drop = { dataTransfer: { types: ["Files"], files: [text("drop.txt")] } };
+    expect(fireEvent.dragOver(box(), drop)).toBe(false);
+    expect(fireEvent.drop(box(), drop)).toBe(false);
+    expect(fireEvent.drop(box(), { dataTransfer: { types: ["text/plain"] } })).toBe(true);
+    fireEvent.change(screen.getByTestId("files"), { target: { files: [text("pick.txt")] } });
+    expect(FakeUpload.all.map(upload => upload.body?.name)).toEqual([]);
+    expect(chips()).toBeNull();
+    await receive({ type: "hello", thread: 1, log_id: "main", last_seq: 0, simple: true });
+    expect(box().value).toBe("My draft");
+    expect(chips()).toBeNull();
+    expect(FakeUpload.all).toHaveLength(0);
+    expect(sent()).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+    expect(paste([png()])).toBe(false);
+    expect(FakeUpload.all.map(upload => upload.body?.name)).toEqual(["image.png"]);
+  });
+
+  it("keeps uploads and the last size limit while the same node reconnects, without sending", async () => {
+    await open(1, true);
+    fireEvent.change(box(), { target: { value: "  My draft  " } });
+    paste([text("first.txt")]);
+    await keep(0, "a1");
+    const first = FakeSocket.last();
+    act(() => first.drop(1006));
+    expect(sendButton().disabled).toBe(true);
+    await userEvent.upload(screen.getByTestId("files"), [text("next.txt"), text("big.txt", "xx")]);
+    expect(FakeUpload.all.map(upload => upload.body?.name)).toEqual(["first.txt", "next.txt"]);
+    await keep(1, "a2");
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(FakeSocket.last()).not.toBe(first);
+    act(() => FakeSocket.last().open());
+    expect(sendButton().disabled).toBe(true);
+    await receive({ type: "hello", thread: 1, log_id: "main", last_seq: 0, send_receipts: true });
+    expect(box().value).toBe("  My draft  ");
+    expect(FakeUpload.all).toHaveLength(2);
+    expect(sent().map(message => message.type)).toEqual(["hello"]);
+    await userEvent.click(sendButton());
+    expect(sent().at(-1)).toMatchObject({ type: "send_with_receipt", text: "My draft", attachments: ["a1", "a2"] });
+  });
+
   it.each([
     ["fr", "Essayer avec un fichier", /dès la sélection/, "Retirer note.txt"],
     ["en", "Try with a file", /as soon as you select/, "Remove note.txt"],

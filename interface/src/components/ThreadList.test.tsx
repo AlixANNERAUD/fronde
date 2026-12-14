@@ -11,6 +11,7 @@ import { FakeSocket } from "../test-socket";
 describe("the thread list", () => {
   beforeEach(() => FakeSocket.install());
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     localStorage.clear();
@@ -359,6 +360,107 @@ describe("the thread list", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(document.activeElement).toBe(trigger));
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(FakeSocket.last().sent).toHaveLength(sent);
+  });
+
+  it("reserves a full mobile touch target for nested folds without opening the thread", async () => {
+    const title = "Examen " + "x".repeat(120);
+    await show(
+      "/threads",
+      summary(1, "Fronde"),
+      summary(2, "Projet", "11:00", { parent: 1 }),
+      summary(3, title, "10:00", { parent: 2 }),
+      summary(4, "Détail", "09:00", { parent: 3, status: "running" }),
+    );
+    const link = row(title);
+    const fold = within(link.closest("li")!).getByRole("button", { name: "Masquer les sous-agents", expanded: true });
+    // jsdom has no layout: check the responsive column and that the button fills it.
+    expect([...fold.parentElement!.classList]).toEqual(expect.arrayContaining(["w-11", "shrink-0", "md:w-6"]));
+    expect([...fold.classList]).toEqual(expect.arrayContaining(["w-full", "h-11", "md:h-11"]));
+
+    fold.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Afficher les sous-agents", expanded: false })).toBe(fold);
+    expect(screen.queryByRole("link", { name: /^Détail/ })).toBeNull();
+    expect(document.activeElement).toBe(fold);
+    await userEvent.keyboard(" ");
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    expect(row("Détail")).toBeTruthy();
+    expect(location.pathname).toBe("/threads");
+
+    await userEvent.click(link);
+    expect(location.pathname).toBe("/t/3");
+  });
+
+  it.each([
+    { language: "fr", depth: 3, path: "/threads" },
+    { language: "fr", depth: 3, path: "/t/1" },
+    { language: "en", depth: 3, path: "/threads" },
+    { language: "en", depth: 3, path: "/t/1" },
+    { language: "fr", depth: 4, path: "/threads" },
+    { language: "en", depth: 4, path: "/threads" },
+  ])("lets long $language snooze details and status wrap at depth $depth on $path", async ({ language, depth, path }) => {
+    vi.useFakeTimers({ now: new Date(2026, 8, 24, 16), toFake: ["Date"] });
+    localStorage.setItem("fronde.ui.language", language);
+    const fr = language === "fr";
+    const until = new Date(2028, 10, 29, 23, 59);
+    const snoozed_until = until.toISOString();
+    const title = "Examen " + "x".repeat(100);
+    // Depth three is the node limit; exercise one extra level of indentation as a stress case.
+    const parents = Array.from({ length: depth }, (_, i) =>
+      summary(i + 2, `Parent ${i}`, "10:00", { snoozed_until, parent: i ? i + 1 : undefined }),
+    );
+    const updated = depth === 3 ? new Date(2026, 8, 24, 14, 37) : new Date(2025, 8, 27, 9);
+    await show(
+      path,
+      summary(1, "Fronde"),
+      ...parents,
+      summary(depth + 2, title, "10:00", {
+        parent: depth + 1, snoozed_until, updated_at: updated.toISOString(), open_requests: 1,
+      }),
+    );
+    await userEvent.click(screen.getByText(`${fr ? "En pause" : "Snoozed"} (${depth + 1})`));
+    const list = screen.getByRole("navigation", { name: "Conversations" });
+    const link = within(list).getByRole("link", { name: new RegExp(`^${title}`) });
+    const wake = within(link).getByText(fr ? /^jusqu’au / : /^until /);
+    const when = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(until);
+    expect(wake.textContent).toBe(fr ? "jusqu’au 29/11/2028 à 23:59" : `until ${when}`);
+    expect(wake.getAttribute("datetime")).toBe(snoozed_until);
+    const details = wake.parentElement!;
+    // Chrome joins adjacent inline labels if the hidden dots also own both spaces.
+    const spoken = details.cloneNode(true) as HTMLElement;
+    spoken.querySelectorAll('[aria-hidden="true"]').forEach((dot) => dot.remove());
+    expect(spoken.textContent).toBe(
+      [depth === 3 ? "14:37" : "27/09/2025", wake.textContent, fr ? "sous-agent" : "sub-agent"].join(" "),
+    );
+    const status = within(link).getByText(fr ? "Attend ta réponse" : "Waiting for your reply");
+    // The desktop sidebar can be narrower than the phone page. Neither depends on a viewport breakpoint.
+    expect([...details.classList]).toEqual(expect.arrayContaining(["min-w-0", "wrap-anywhere"]));
+    expect([...status.classList]).toEqual(expect.arrayContaining(["max-w-full", "wrap-anywhere"]));
+    expect(details.closest(".truncate")).toBeNull();
+    expect(link.getAttribute("href")).toBe(`/t/${depth + 2}`);
+  });
+
+  it("bounds the row actions to the list without constraining the title menu", async () => {
+    await show("/t/1", summary(1, "Fronde"), summary(2, "Garage"));
+    const user = userEvent.setup();
+    const sent = FakeSocket.last().sent.length;
+    const list = within(screen.getByRole("navigation", { name: "Conversations" }));
+    const heading = within(screen.getByRole("banner"));
+    const name = "Actions : Fronde";
+    const trigger = list.getByRole("button", { name });
+    await user.click(trigger);
+    const menu = list.getByRole("group", { name });
+    await user.click(within(menu).getByRole("button", { name: "Mettre en pause" }));
+    const date = within(menu).getByLabelText("Autre date");
+    // In jsdom, verify the sizing context and cap. The trigger alone is only one icon wide.
+    expect([...menu.closest("ul")!.classList]).toContain("@container/threads");
+    expect([...date.parentElement!.classList]).toContain("@max-[16rem]/threads:flex-wrap");
+    expect([...menu.classList]).toContain("max-w-[100cqi]");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    await user.click(heading.getByRole("button", { name }));
+    expect([...heading.getByRole("group", { name }).classList]).not.toContain("max-w-[100cqi]");
     expect(FakeSocket.last().sent).toHaveLength(sent);
   });
 

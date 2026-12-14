@@ -132,6 +132,23 @@ describe("the simple mode", () => {
     expect(chat.textContent).not.toContain("sous-agent");
   });
 
+  it("uses the current language for the working status during a turn", async () => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-GB"]);
+    try {
+      await open();
+      await receive(hello(1), user(1, "Hello"));
+      const chat = within(screen.getByRole("list", { name: "Conversation" }));
+      expect(chat.getByRole("status").textContent).toBe("Fronde is working…");
+      languages.mockReturnValue(["fr"]);
+      act(() => { window.dispatchEvent(new Event("languagechange")); });
+      expect(chat.getByRole("status").textContent).toBe("Fronde travaille…");
+      await receive(ended(2));
+      expect(chat.queryByRole("status")).toBeNull();
+    } finally {
+      languages.mockRestore();
+    }
+  });
+
   it("does not turn a new chat on a paired machine into a message to its existing thread", async () => {
     await open("/new?from=machines");
     expect(screen.queryByRole("textbox")).toBeNull();
