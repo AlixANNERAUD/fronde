@@ -144,8 +144,12 @@ export class DraftFiles {
     uploading.done.then(
       (sent) => {
         this.aborts.delete(key);
-        if (this.items.some((item) => item.key === key)) this.update(key, { sent, progress: 1 });
-        else this.discard(sent.id);
+        const item = this.items.find((item) => item.key === key);
+        if (!item) return this.discard(sent.id);
+        // The browser guessed from the file type. The node checked its bytes.
+        const image = INLINE_IMAGE_TYPES.includes(sent.media_type);
+        if (!image) this.release(item);
+        this.update(key, { sent, progress: 1, preview: image ? item.preview : undefined });
       },
       (error: unknown) => {
         this.aborts.delete(key);

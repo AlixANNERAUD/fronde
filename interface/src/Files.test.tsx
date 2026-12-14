@@ -52,6 +52,15 @@ async function keep(index: number, id: string, media_type?: string) {
   });
 }
 
+function trackPreviews() {
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = (file: Blob) => `blob:${(file as File).name}`;
+    static revokeObjectURL = revoke;
+  });
+  return revoke;
+}
+
 describe("files in a message", () => {
   beforeEach(() => {
     FakeSocket.install();
@@ -407,6 +416,70 @@ describe("files in a message", () => {
     expect(FakeUpload.all).toHaveLength(0);
     expect(paste([text("a.txt")], { "text/plain": "/home/user/a.txt" })).toBe(false);
     expect(FakeUpload.all).toHaveLength(1);
+  });
+
+  it("uses the confirmed type, not the name, preview or reply order, for the draft hint", async () => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+    const revoke = trackPreviews();
+    await open(undefined, true);
+    const jpeg = new File(["binary"], "photo.jpg", { type: "image/jpeg" });
+    const heic = new File(["jpeg"], "photo.HEIC", { type: "image/heic" });
+    await userEvent.upload(screen.getByTestId("files"), [jpeg, heic]);
+    const draft = within(chips()!);
+    const [first, second] = draft.getAllByRole("listitem");
+    const hint = "Fichier joint, pas une image intégrée";
+    expect(first!.querySelector("img")?.getAttribute("src")).toBe("blob:photo.jpg");
+    expect(draft.queryByText(hint)).toBeNull();
+    await keep(1, "second", "image/jpeg");
+    expect(draft.queryByText(hint)).toBeNull();
+    expect(revoke).not.toHaveBeenCalled();
+    await keep(0, "first", "application/octet-stream");
+    expect(within(first!).getByText(hint)).toBeTruthy();
+    expect(within(second!).queryByText(hint)).toBeNull();
+    expect(first!.querySelector("img")).toBeNull();
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:photo.jpg");
+    const remove = draft.getByRole("button", { name: "Retirer photo.jpg" });
+    remove.focus();
+    languages.mockReturnValue(["en"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(within(first!).getByText("Attached as a file, not an inline image")).toBeTruthy();
+    expect(document.activeElement).toBe(remove);
+    expect(FakeUpload.all.map(upload => upload.body)).toEqual([jpeg, heic]);
+    expect(sent().map(message => message.type)).toEqual(["hello"]);
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    const message = sent().at(-1);
+    if (message?.type !== "send_with_receipt") throw new Error("no receipt requested");
+    expect(message.attachments).toEqual(["first", "second"]);
+    await receive({ type: "sent", client_id: message.client_id, thread: 1, log_id: "main", seq: 1 });
+    expect(screen.queryByText("Attached as a file, not an inline image")).toBeNull();
+    expect(revoke).toHaveBeenCalledOnce();
+  });
+
+  it("retires only contradicted previews and removes the selected upload once", async () => {
+    const revoke = trackPreviews();
+    const discard = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", discard);
+    await open();
+    paste([png("keep.png"), png("document.png"), text("unknown")]);
+    await keep(1, "pdf", "application/pdf");
+    await keep(0, "image", "image/webp");
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:document.png");
+    expect(chips()!.querySelector("img")?.getAttribute("src")).toBe("blob:keep.png");
+    expect(screen.queryByText("Fichier joint, pas une image intégrée")).toBeNull();
+    await keep(2, "binary", "application/octet-stream");
+    expect(screen.getByText("Fichier joint, pas une image intégrée")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Retirer document.png" }));
+    expect(discard).toHaveBeenCalledExactlyOnceWith("/ws/attachments/pdf", { method: "DELETE" });
+    expect(revoke).toHaveBeenCalledOnce();
+    expect(sent().map(message => message.type)).toEqual(["hello"]);
+    await userEvent.click(screen.getByRole("button", { name: "Retirer keep.png" }));
+    expect(revoke.mock.calls).toEqual([["blob:document.png"], ["blob:keep.png"]]);
+    await userEvent.click(screen.getByRole("button", { name: "Retirer unknown" }));
+    expect(discard.mock.calls.map(([url]) => url)).toEqual([
+      "/ws/attachments/pdf", "/ws/attachments/image", "/ws/attachments/binary",
+    ]);
+    expect(chips()).toBeNull();
+    expect(sent()).toHaveLength(1);
   });
 
   it("takes dropped files and files from the dialog, and sends files alone", async () => {
