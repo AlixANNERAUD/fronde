@@ -86,7 +86,7 @@ function Folded({ title, ...props }: RowsProps & { title: string }) {
 
 function Rows({ rows, current, open, send, onFold }: RowsProps) {
   return (
-    <ul className="flex flex-col gap-0.5">
+    <ul className="@container/threads flex flex-col gap-0.5">
       {rows.map((row, index) => (
         <ThreadRow
           key={row.summary.id}
@@ -116,10 +116,10 @@ type RowProps = {
 /** The state follows the title and wraps below it on deeply nested rows. */
 function State({ state }: { state: Indicator }) {
   const { t } = useLanguage();
-  const plain = "flex shrink-0 items-center gap-1 text-xs";
+  const plain = "flex max-w-full shrink-0 items-center gap-1 text-xs wrap-anywhere";
   switch (state) {
     case "waiting":
-      return <Badge className="max-w-full">{t.childStatus[state]}</Badge>;
+      return <Badge className="max-w-full rounded-xl wrap-anywhere">{t.childStatus[state]}</Badge>;
     case "running":
       return (
         <span className={`${plain} text-muted-foreground`}>
@@ -159,8 +159,9 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
     document.addEventListener("visibilitychange", look);
     return () => document.removeEventListener("visibilitychange", look);
   });
-  // Each level of sub-agents one step further in, before the column of the fold buttons.
-  const indent = { marginInlineStart: `${1.25 * depth}rem` };
+  // Below 15rem the two targets, gaps and padding take 7rem. Keep a visible step
+  // between levels without spending another 3.75rem of the remaining text column.
+  const indent = { marginInlineStart: `${1.25 * depth}rem`, "--compact-indent": `${2 * Math.min(depth, 3)}%` };
   const move = (event: KeyboardEvent) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
@@ -170,7 +171,7 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
   if (renaming) {
     return (
       <li className="flex items-center gap-1">
-        <div className="min-w-0 flex-1 pl-7" style={indent}>
+        <div className="min-w-0 flex-1 pl-7 @max-[15rem]:ms-(--compact-indent)!" style={indent}>
           <Renamer
             fieldId={`tl-${id}-title`}
             id={id}
@@ -188,12 +189,12 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
   }
   return (
     <li className="flex items-center gap-1">
-      <span className="flex w-6 shrink-0" style={indent}>
+      <span className="flex w-11 shrink-0 md:w-6 @max-[15rem]:ms-(--compact-indent)!" style={indent}>
         {row.descendants > 0 && (
           <Button
             variant="ghost"
             size="small"
-            className="w-6 px-0 md:h-11"
+            className="w-full px-0 md:h-11"
             aria-label={row.folded ? labels.showChildren : labels.hideChildren}
             aria-expanded={!row.folded}
             disabled={row.holdsCurrent}
@@ -229,11 +230,11 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
           {state && <State state={state} />}
         </span>
         <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-foreground/70">
-          <span className="flex items-center gap-1.5">
+          <span className="min-w-0 wrap-anywhere">
             <time dateTime={summary.updated_at}>{activity(new Date(summary.updated_at), new Date())}</time>
             {summary.snoozed_until && Number.isFinite(Date.parse(summary.snoozed_until)) && (
               <>
-                <span aria-hidden="true">·</span>
+                {" "}<span aria-hidden="true">·&nbsp;</span>
                 <time dateTime={summary.snoozed_until}>
                   {language === "fr"
                     ? wakeTime(new Date(summary.snoozed_until), new Date())
@@ -243,7 +244,7 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
             )}
             {depth > 0 && (
               <>
-                <span aria-hidden="true">·</span>
+                {" "}<span aria-hidden="true">·&nbsp;</span>
                 <span>{labels.child}</span>
               </>
             )}
@@ -341,7 +342,10 @@ export function ThreadMenu({ prefix, thread, open, send, onRename, overview }: M
             aria-label={`Actions : ${title}`}
             className={cn(
               "absolute top-full z-20 mt-1 flex max-h-[60vh] min-w-56 flex-col overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md",
-              overview ? "left-2 w-80 max-w-[calc(100%-1rem)] md:left-4" : "right-0",
+              // Anchor to the trigger, but fit the list even when the date field opens.
+              overview
+                ? "left-2 w-80 max-w-[calc(100%-1rem)] md:left-4"
+                : "right-0 w-max min-w-[min(14rem,100cqi)] max-w-[100cqi] [&_button]:whitespace-normal",
             )}
           >
             {overview?.(toggle, () => {
@@ -413,16 +417,21 @@ function SnoozeTimes({ fieldId, open, onChoose }: SnoozeTimesProps) {
     else onChoose(chosen.until);
   };
   return (
-    <div role="group" aria-label="Mettre en pause jusqu’à" className="flex shrink-0 flex-col border-y py-1 pl-4">
+    <div
+      role="group"
+      aria-label="Mettre en pause jusqu’à"
+      className="flex shrink-0 flex-col border-y py-1 pl-4 @max-[16rem]/threads:pl-0"
+    >
       {snoozePresets(new Date()).map((preset) => (
         <MenuItem key={preset.label} disabled={!open} onClick={() => onChoose(preset.until)}>
           {preset.label}
         </MenuItem>
       ))}
-      <div className="flex items-center gap-1 pt-1">
+      <div className="flex items-center gap-1 pt-1 @max-[16rem]/threads:flex-wrap @max-[16rem]/threads:justify-end">
         <Input
           id={fieldId}
           type="datetime-local"
+          className="@max-[16rem]/threads:px-0.5"
           value={value}
           aria-label="Autre date"
           onChange={(event) => setValue(event.target.value)}

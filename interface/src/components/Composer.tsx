@@ -27,6 +27,8 @@ type Props = {
   draft: string;
   onDraft: (text: string) => void;
   files: DraftFiles;
+  /** Uploads use HTTP and can continue through a socket reconnect after the first hello. */
+  canAttach: boolean;
   quotes: DraftQuotes;
   /** The most bytes one file may have, once the server said it. */
   fileLimit: number | undefined;
@@ -66,7 +68,9 @@ export function Composer(props: Props) {
     // Holding Enter on a dictation control can move the repeating key to this editor.
     if (!event.repeat) submit();
   };
-  const add = (added: ArrayLike<File>) => files.add(Array.from(added), props.fileLimit);
+  const add = (added: ArrayLike<File>) => {
+    if (props.canAttach) files.add(Array.from(added), props.fileLimit);
+  };
   const paste = (event: ClipboardEvent) => {
     const data = event.clipboardData;
     const pasted = Array.from(data.files);
@@ -78,7 +82,7 @@ export function Composer(props: Props) {
   const over = (event: DragEvent) => {
     if (!carriesFiles(event)) return;
     event.preventDefault();
-    setDragging(true);
+    setDragging(props.canAttach);
   };
   const drop = (event: DragEvent) => {
     if (!carriesFiles(event)) return;
@@ -138,13 +142,14 @@ export function Composer(props: Props) {
       ) : null}
       {dictation.notice}
       <div className={cn("composer-actions flex items-center gap-1 border-t p-2", dictation.button && "max-sm:px-1")}>
-        <Button variant="ghost" size="icon" aria-label={t.attachFiles} onClick={() => picker.current?.click()}>
+        <Button variant="ghost" size="icon" aria-label={t.attachFiles} disabled={!props.canAttach} onClick={() => picker.current?.click()}>
           <Paperclip />
         </Button>
         {dictation.button}
         <input
           ref={picker}
           type="file"
+          disabled={!props.canAttach}
           multiple
           hidden
           data-testid="files"

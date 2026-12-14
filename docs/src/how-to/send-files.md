@@ -5,6 +5,9 @@ one. Your agent reads them.
 
 ## Add files
 
+When you first open the chat, wait for the paperclip to become available. If you paste or drop
+a file before then, the page does not keep it. Add it again once the node responds.
+
 Use one of these three ways:
 
 - **Paste** into the message box: a screenshot, a copied image or copied files. If the clipboard

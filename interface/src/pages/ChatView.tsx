@@ -513,7 +513,7 @@ export function ChatView(props: Props) {
               <li key="working">
                 <p role="status" className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
                   <Spinner />
-                  Fronde travaille…
+                  {t.working}
                 </p>
               </li>
             )}
@@ -612,6 +612,7 @@ export function ChatView(props: Props) {
                 draft={kept.drafts.get(id) ?? ""}
                 onDraft={(text) => kept.drafts.set(id, text)}
                 files={files}
+                canAttach={props.simple !== undefined}
                 fileLimit={props.fileLimit}
                 onSubmit={(text, attached) => {
                   if (!canSendDraft()) return;
