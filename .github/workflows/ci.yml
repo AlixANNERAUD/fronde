@@ -174,9 +174,6 @@ jobs:
           test -s interface/dist/index.html
           test -s python/python.wasm
           cargo build --locked --release --bins -p fronde -p fronde-central
-      - name: Restore a stopped node and central in temporary directories
-        if: runner.os == 'Linux'
-        run: python .github/scripts/test_recovery.py
       - name: Bundle the desktop application
         working-directory: crates/desktop
         env:
@@ -199,6 +196,9 @@ jobs:
           done
           git diff --exit-code -- Cargo.lock
           python .github/scripts/package.py "$TARGET"
+      - name: Restore a stopped node and central with the verified Linux archives
+        if: runner.os == 'Linux'
+        run: python .github/scripts/recover_packages.py
       - name: Inspect the desktop RPM without installing it
         if: runner.os == 'Linux'
         run: |

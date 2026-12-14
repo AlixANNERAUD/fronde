@@ -22,6 +22,11 @@ targets and the outputs expected when every build passes:
 | macOS 15, Intel | `x86_64-apple-darwin` | `.tar.gz` | `.dmg` |
 | Windows 2025 | `x86_64-pc-windows-msvc` | `.zip` | NSIS `-setup.exe` |
 
+Before upload, the Linux job checks the SHA-256 sums of both CLI archives and compares the
+executables inside with the native build. It runs the
+[cold restore tests](../reference/data-directory.md#back-up-and-restore-fronde)
+with just those executables in a temporary directory, not the web or desktop app.
+
 **The desktop RPM is experimental.** Before upload, the Linux job checks the package name,
 version, release, architecture, key file paths and declared GTK and WebKitGTK dependencies.
 It does not install the package or test a Fedora desktop.

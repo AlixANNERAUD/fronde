@@ -1,6 +1,7 @@
 """Exercise the same archive entry point as the native runners, without a Rust build."""
 
 import hashlib
+import io
 from pathlib import Path
 import subprocess
 import sys
@@ -8,6 +9,8 @@ import tarfile
 import tempfile
 import unittest
 import zipfile
+
+from recover_packages import linux_binaries
 
 SCRIPT = Path(__file__).with_name("package.py").resolve()
 LINUX = "x86_64-unknown-linux-gnu"
@@ -51,7 +54,7 @@ class Packages(unittest.TestCase):
     def build(self, target, bundles):
         ext = ".exe" if target == WINDOWS else ""
         for program in ["fronde", "fronde-central"]:
-            self.write(f"target/release/{program}{ext}").chmod(0o755)
+            self.write(f"target/release/{program}{ext}", program).chmod(0o755)
         for bundle in bundles:
             self.write("target/release/bundle/" + bundle, bundle)
         return subprocess.run(
@@ -104,6 +107,93 @@ class Packages(unittest.TestCase):
     def test_linux(self):
         self.write("target/release/bundle/rpm/Fronde-1.2.2-1.x86_64.rpm", "stale")
         self.check_packages(LINUX, [DEB, APPIMAGE, RPM], [".deb", ".AppImage", ".rpm"])
+
+    def linux_packages(self):
+        result = self.build(LINUX, [DEB, APPIMAGE, RPM])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.root / "target/packages"
+
+    def test_recovery_stages_only_the_two_packaged_executables(self):
+        self.linux_packages()
+        with linux_binaries(self.root / "target", "1.2.3") as directory:
+            self.assertEqual(
+                {p.name: p.read_bytes() for p in directory.iterdir()},
+                {"fronde": b"fronde", "fronde-central": b"fronde-central"},
+            )
+            for program in directory.iterdir():
+                self.assertEqual(program.stat().st_mode & 0o7777, 0o700)
+        self.assertFalse(directory.exists())
+
+    def reject_recovery(self, reason):
+        with self.assertRaisesRegex(SystemExit, reason):
+            with linux_binaries(self.root / "target", "1.2.3"):
+                self.fail("unverified binaries reached recovery")
+
+    def test_recovery_requires_one_matching_checksum_per_archive(self):
+        out = self.linux_packages()
+        sums = out / f"SHA256SUMS-{LINUX}"
+        original = sums.read_text()
+        for program in ["fronde", "fronde-central"]:
+            name = f"{program}-v1.2.3-{LINUX}.tar.gz"
+            line = next(row for row in original.splitlines(True) if row.endswith(f"  {name}\n"))
+            for case, replacement in [
+                ("missing", ""),
+                ("duplicate", line * 2),
+                ("incorrect", f"{'0' * 64}  {name}\n"),
+            ]:
+                with self.subTest(program=program, case=case):
+                    sums.write_text(original.replace(line, replacement))
+                    self.reject_recovery("checksum")
+
+    def test_recovery_compares_bytes_with_the_native_build(self):
+        self.linux_packages()
+        binary = self.root / "target/release/fronde-central"
+        binary.write_bytes(b"x" * binary.stat().st_size)
+        self.reject_recovery("fronde-central")
+
+    @unittest.skipIf(sys.platform == "win32", "creating symlinks may need privileges")
+    def test_recovery_rejects_linked_inputs(self):
+        out = self.linux_packages()
+        for path in [
+            out / f"SHA256SUMS-{LINUX}",
+            out / f"fronde-v1.2.3-{LINUX}.tar.gz",
+            self.root / "target/release/fronde-central",
+            out,
+            self.root / "target/release",
+            self.root / "target",
+        ]:
+            with self.subTest(path=path):
+                other = path.rename(self.root / "alternate")
+                path.symlink_to(other, target_is_directory=other.is_dir())
+                try:
+                    self.reject_recovery("regular file")
+                finally:
+                    path.unlink()
+                    other.rename(path)
+
+    def test_recovery_rejects_ambiguous_or_unsafe_members_even_with_valid_hashes(self):
+        out = self.linux_packages()
+        folder = f"fronde-central-v1.2.3-{LINUX}"
+        archive = out / f"{folder}.tar.gz"
+        sums = out / f"SHA256SUMS-{LINUX}"
+        others = [line for line in sums.read_text().splitlines(True) if archive.name not in line]
+        for case in ["duplicate", "wrong path", "symlink", "hard link", "not executable", "empty"]:
+            with self.subTest(case=case):
+                member = tarfile.TarInfo(f"{folder}/fronde-central")
+                member.mode = 0o644 if case == "not executable" else 0o755
+                if case == "wrong path":
+                    member.name = f"{folder}/../fronde-central"
+                if case in ["symlink", "hard link"]:
+                    member.type = tarfile.SYMTYPE if case == "symlink" else tarfile.LNKTYPE
+                    member.linkname = "fronde"
+                if member.isfile() and case != "empty":
+                    member.size = len(b"fronde-central")
+                with tarfile.open(archive, "w:gz") as package:
+                    for _ in range(2 if case == "duplicate" else 1):
+                        package.addfile(member, io.BytesIO(b"fronde-central"))
+                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                sums.write_text("".join(others) + f"{digest}  {archive.name}\n")
+                self.reject_recovery("fronde-central")
 
     def check_rejected_rpm(self):
         result = self.build(LINUX, [DEB, APPIMAGE])
