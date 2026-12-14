@@ -369,6 +369,45 @@ describe("the interface", () => {
     expect(screen.getByRole("button", { name: "Reset" })).toBeTruthy();
   });
 
+  it.each(["Fournisseur", "Modèle", "Message"])("keeps a focused new chat picker in view without moving focus from %s", async (label) => {
+    await open("/new");
+    const other = { id: "local", name: "Local", models: [{ id: "xl", name: "XL" }] };
+    await receive(hello(1, "main", 0), { ...withModels, providers: [...withModels.providers, other] });
+    const editor = screen.getByRole("textbox", { name: "Message" });
+    const model = screen.getByRole("combobox", { name: "Modèle" });
+    await userEvent.type(editor, "Brouillon");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Fournisseur" }), "local");
+    await userEvent.selectOptions(model, "xl");
+    const focused = screen.getByLabelText(label);
+    focused.focus();
+    // jsdom has no layout. The alert makes this short footer scrollable.
+    const footer = model.closest(".chat-footer")!;
+    const actions = model.closest(".composer-actions")!;
+    Object.defineProperties(footer, { scrollHeight: { value: 440 }, clientHeight: { value: 319 } });
+    actions.scrollIntoView = vi.fn();
+    let resize = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize = callback; }
+      observe(target: Element) { if (target === footer) resize(); }
+      disconnect = disconnect;
+    });
+
+    await receive(withModels);
+    expect(document.activeElement).toBe(focused);
+    if (focused !== editor) expect(actions.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    // A routine refresh must not undo the owner's own scrolling.
+    await receive(withModels);
+    expect(actions.scrollIntoView).toHaveBeenCalledTimes(focused === editor ? 0 : 1);
+    resize();
+    expect(actions.scrollIntoView).toHaveBeenCalledTimes(focused === editor ? 0 : 2);
+    expect(document.activeElement).toBe(focused);
+    expect(screen.getByRole("button", { name: "Envoyer" }).matches(":disabled")).toBe(true);
+    await receive({ ...withModels, providers: [...withModels.providers, other] });
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(sent()).toHaveLength(1);
+  });
+
   it("names the exact replacement beside confirmation, even when the new provider offers the same model id", async () => {
     await open("/new");
     await receive(hello(1, "main", 0), withModels);

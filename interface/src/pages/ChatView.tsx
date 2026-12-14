@@ -182,6 +182,24 @@ export function ChatView(props: Props) {
   const replacement = fresh && unavailable && destination.provider
     ? agentLabel(props.providers, { provider: destination.provider, model: destination.model })
     : undefined;
+  const replacementKey = replacement && JSON.stringify([destination, replacement]);
+  const footer = useRef<HTMLDivElement>(null);
+  // A new offer or a smaller footer can move a focused picker off screen.
+  // Leave manual scrolling alone when the catalogue refreshes unchanged.
+  useLayoutEffect(() => {
+    const area = footer.current;
+    if (!replacementKey || !area) return;
+    const reveal = () => {
+      if (area.scrollHeight <= area.clientHeight) return;
+      area.querySelector(".composer-actions:has(select:focus)")?.scrollIntoView({
+        block: "nearest", inline: "nearest",
+      });
+    };
+    if (typeof ResizeObserver === "undefined") return reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [replacementKey]);
   const controls = fresh && props.providers.length > 0 ? (
     <ModelPicker providers={props.providers} choice={choice ?? {}} disabled={false} onChange={pick} />
   ) : provider ? (
@@ -551,7 +569,7 @@ export function ChatView(props: Props) {
           </ol>
           {firstTask && <FirstTask key={language} />}
         </div>
-        <div className="chat-footer shrink-0 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div ref={footer} className="chat-footer shrink-0 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           {trayCount(tray) > 0 && <RequestTray tray={tray} />}
           {aside ? (
             <p className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
@@ -612,7 +630,7 @@ export function ChatView(props: Props) {
                   {/* A touch can deliver its click to a different button after the catalogue changes.
                       Keep the gesture on the same named offer; keyboard and assistive clicks have no press. */}
                   <Button
-                    key={replacement && JSON.stringify([destination, replacement])}
+                    key={replacementKey}
                     size="small"
                     variant="outline"
                     aria-describedby={replacement && "replacement-choice"}

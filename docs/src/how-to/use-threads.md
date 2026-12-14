@@ -77,6 +77,10 @@ In the message bar of a new conversation, choose the provider (*Fournisseur*) an
 (*Modèle*) next to Send. The default provider is first. A provider with an account shows
 *Modèle par défaut* until its agent has listed its models.
 
+If Fronde proposes a replacement, check the provider and model. On a short screen,
+scroll the notice to read a long name. Choose *Confirmer le choix affiché* to accept
+the pair, or change the selection. Confirming does not send the message.
+
 In your own conversations in developer mode, use *Modèle* to change the model for your
 **next message**. You can pick it while the agent replies. Wait for the reply to finish,
 then send. The node, provider, account and conversation stay the same. Once the agent

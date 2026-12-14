@@ -423,6 +423,28 @@
       > div { @apply shrink-0; }
       #message { @apply min-h-11 max-h-11 py-0.5; }
     }
+
+    /* Keep the proposed pair, confirmation and both selects together. A long
+       name can scroll to its confirmation without pushing the picker away. */
+    @media (width < 48rem) and (height <= 768px) {
+      .chat-footer:has(#replacement-choice) {
+        > [role="alert"] {
+          @apply shrink-0 overflow-y-auto py-px;
+          max-height: calc(3lh + var(--target) + 2px);
+        }
+        > div:has(.draft-files) {
+          display: grid;
+          grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+          > :not(.contents, #message) { grid-column: 1 / -1; }
+          #message { @apply min-w-0 self-center px-1; }
+        }
+        .draft-files { @apply px-1; max-height: calc(3rem + 2px); }
+        .draft-files > li { @apply gap-1; }
+        .draft-files > li > svg { display: none; }
+        .draft-files > li > img { @apply size-5; }
+        .draft-files button { width: var(--target); }
+      }
+    }
   }
 }
 
