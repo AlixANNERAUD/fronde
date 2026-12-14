@@ -33,6 +33,10 @@ count until they expire.
 Fronde decides the type of a file from its bytes, not from its name. PNG, JPEG, GIF and WebP are
 images. Every other file, SVG included, is a file.
 
+The preview you see during upload comes from your browser. If the node reports an unknown binary
+type, the draft shows **Attached as a file, not an inline image**. A preview alone does not mean
+the agent gets the image in the message.
+
 - An image goes in the message itself when the agent says it accepts images. The image must have
   at most 3.75 MB, and the images of one message at most 15 MB together.
 - Every other file, and every other image, goes by its path. Fronde puts it in a directory that

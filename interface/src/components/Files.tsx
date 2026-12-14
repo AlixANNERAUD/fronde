@@ -25,35 +25,42 @@ export function DraftChips({ files, onRemove }: { files: readonly DraftFile[]; o
   const { language, t } = useLanguage();
   return (
     <ul aria-label={t.filesToSend} className="draft-files flex flex-wrap gap-2 px-2 pt-2">
-      {files.map((file) => (
-        <li key={file.key} className={cn(CHIP, "max-w-64", file.error !== undefined && "border-destructive")}>
-          {file.preview ? (
-            <img src={file.preview} alt="" className="size-10 shrink-0 rounded-sm object-cover" />
-          ) : (
-            <FileText className="ml-1 size-4 shrink-0" />
-          )}
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate">{file.name}</span>
-            {file.error !== undefined ? (
-              <span role="alert" className="wrap-anywhere text-destructive">
-                {t.uploadError[file.error](file.name)}
-              </span>
-            ) : file.sent ? (
-              <span className="text-muted-foreground">{formatSize(file.size, language)}</span>
-            ) : (
-              <progress aria-label={t.uploadingFile(file.name)} value={file.progress} max={1} className="h-1.5 w-24" />
+      {files.map((file) => {
+        const binary = file.sent?.media_type === "application/octet-stream";
+        return (
+          <li key={file.key} className={cn(CHIP, "max-w-64", binary && "gap-0 pr-0", file.error !== undefined && "border-destructive")}>
+            {file.preview ? (
+              <img src={file.preview} alt="" className="size-10 shrink-0 rounded-sm object-cover" />
+            ) : !binary && (
+              <FileText className="ml-1 size-4 shrink-0" />
             )}
-          </span>
-          <button
-            type="button"
-            aria-label={t.removeFile(file.name)}
-            onClick={() => onRemove(file.key)}
-            className="flex size-11 shrink-0 items-center justify-center rounded-sm outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 md:size-7"
-          >
-            <X className="size-4" />
-          </button>
-        </li>
-      ))}
+            <span className={cn(
+              "flex min-w-0 flex-col",
+              binary && "grid grid-cols-[minmax(0,1fr)_auto] gap-x-1 leading-[1.2]",
+            )}>
+              <span className="truncate">{file.name}</span>
+              {file.error !== undefined ? (
+                <span role="alert" className="wrap-anywhere text-destructive">
+                  {t.uploadError[file.error](file.name)}
+                </span>
+              ) : file.sent ? (
+                <span className="text-muted-foreground">{formatSize(file.size, language)}</span>
+              ) : (
+                <progress aria-label={t.uploadingFile(file.name)} value={file.progress} max={1} className="h-1.5 w-24" />
+              )}
+              {binary && <span className="col-span-2 wrap-anywhere text-muted-foreground">{t.attachedAsFile}</span>}
+            </span>
+            <button
+              type="button"
+              aria-label={t.removeFile(file.name)}
+              onClick={() => onRemove(file.key)}
+              className="flex size-11 shrink-0 items-center justify-center rounded-sm outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 md:size-7"
+            >
+              <X className="size-4" />
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

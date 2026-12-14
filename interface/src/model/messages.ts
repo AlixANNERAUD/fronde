@@ -148,6 +148,7 @@ const fr = {
 
   // Attachments
   filesToSend: "Fichiers à envoyer",
+  attachedAsFile: "Fichier joint, pas une image intégrée",
   uploadingFile: (name: string) => `Envoi de ${name}`,
   removeFile: (name: string) => `Retirer ${name}`,
   attachments: "Pièces jointes",
@@ -536,6 +537,7 @@ const en: typeof fr = {
 
   // Attachments
   filesToSend: "Files to send",
+  attachedAsFile: "Attached as a file, not an inline image",
   uploadingFile: (name: string) => `Uploading ${name}`,
   removeFile: (name: string) => `Remove ${name}`,
   attachments: "Attachments",
