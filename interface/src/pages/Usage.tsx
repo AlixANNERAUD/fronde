@@ -42,9 +42,14 @@ export function UsagePage({ thread, status, usage }: Props) {
           {notice && <p role="status" className="text-sm">{notice}</p>}
           {limits && usage && [...limits.groups].map(([id, accounts]) => {
             const provider = providerName(id);
+            const source = id === "claude" || id === "codex" ? t.usageSource[id]
+              : id === "agy" || id === "opencode" ? t.usageSource.unsupported : undefined;
             return (
               <section key={id} aria-label={provider} className="flex flex-col gap-3">
-                <h2 className="text-lg font-semibold">{provider}</h2>
+                <div>
+                  <h2 className="text-lg font-semibold">{provider}</h2>
+                  {source && <p className="text-sm text-muted-foreground">{source}</p>}
+                </div>
                 {accounts.map(({ account, running, idle, queued, windows }) => (
                   <article key={account} aria-label={account}>
                     <Card>

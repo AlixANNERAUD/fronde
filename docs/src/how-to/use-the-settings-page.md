@@ -36,13 +36,20 @@ snapshot. Fronde hides unmatched or conflicting readings rather than guessing wh
 It does not combine limits across accounts or request a new reading.
 
 Each window shows when Fronde read it and, if known, when it resets, in your local time.
-**0% used** is a reading. Missing data is not zero. After a reset, usage stays unknown until a
-new reading arrives. Without a reset time, a dated percentage describes only the last observation.
+**0% used** means the node reported zero. A positive reading that would round down to zero
+appears as **<1% used**. A partial reading gives a percentage for only one of the two current
+windows (5 hours and one week). A status alone does not count. After a reset, usage stays
+unknown until a new reading arrives. Without a reset time, a dated percentage describes only
+the last observation.
 If the connection drops, the page waits for a new snapshot. A node without configured accounts
 may not send one.
 
-Claude readings come from turns that report limits. Codex readings require Linux and agent
-confinement. OpenCode and Antigravity do not report usage. See
+The page shows neither costs nor token counts. A *Paid usage* warning can mean that usage
+crossed a threshold or that paid usage was active when observed. It does not confirm a charge.
+
+Claude reports limit changes during turns and readings can lag. Fronde can check Codex limits
+after a prompt only on Linux with agent confinement. Fronde does not collect quota readings
+for OpenCode or Antigravity. See
 [Usage and quotas](../explanation/subscriptions.md#usage-and-quotas).
 
 ## Delegated work

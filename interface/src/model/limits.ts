@@ -22,6 +22,7 @@ export function limitAt(window: Window, now: number) {
   const expired = window.reset_since_reading === true || (reset !== undefined && reset <= now);
   const valid = !expired && observed !== undefined && (window.resets_at === undefined || reset !== undefined);
   const { kind, used } = window;
+  const whole = valid && typeof used === "number" && used >= 0 && used <= 1 ? percent(used) : undefined;
   return {
     kind, observed, expired,
     // A small server clock lead must not hide a reading until the next socket frame.
@@ -29,13 +30,24 @@ export function limitAt(window: Window, now: number) {
     // If the server's clock is ahead of ours, its reset flag still wins.
     resets: expired && reset !== undefined && reset > now ? undefined : reset,
     historical: valid && reset === undefined,
-    used: valid && typeof used === "number" && used >= 0 && used <= 1 ? percent(used) : undefined,
+    used: whole,
+    // Keep whole percentages for the reserve, but never display a positive fraction as zero.
+    belowOne: whole === 0 && used !== undefined && used > 0 ? used * 100 : undefined,
     status: valid ? window.status : undefined,
   };
 }
 
 export type Limit = ReturnType<typeof limitAt>;
 export type AccountLimits = AccountActivity & { windows: Limit[] };
+
+/** A status or a model-specific window cannot fill in either subscription percentage. */
+export function coverageGap(windows: Limit[]) {
+  const reported = (kind: "session" | "weekly") =>
+    windows.some((row) => row.kind === kind && row.used !== undefined && row.resets !== undefined);
+  const session = reported("session");
+  const weekly = reported("weekly");
+  return session && weekly ? undefined : session || weekly ? "partial" : "none";
+}
 
 /** For one account, not the display clock (which also wakes for future observations). */
 export function nextKnownReset(windows: Limit[]) {

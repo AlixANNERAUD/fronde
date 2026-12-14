@@ -1,7 +1,7 @@
 import { useEffect, useReducer } from "react";
 import { useLanguage } from "../Language";
 import { dateTime, type Language } from "../model/language";
-import { nextKnownReset, type Limit } from "../model/limits";
+import { coverageGap, nextKnownReset, type Limit } from "../model/limits";
 import { reserveState, windowLabel } from "../model/usage";
 import { Badge, cn } from "./primitives";
 
@@ -45,8 +45,10 @@ export function UsageWindows({ windows, reserve, comparison, ...details }: Accou
   const { t, language } = useLanguage();
   if (!windows.length) return <p className="text-sm text-muted-foreground">{t.noReadings}</p>;
   const next = nextKnownReset(windows);
+  const gap = comparison ? coverageGap(windows) : undefined;
   return (
     <>
+      {gap && <p className="text-sm text-muted-foreground">{t.usageGap[gap]}</p>}
       <ReserveNotice windows={windows} reserve={reserve} warningsOnly={comparison} />
       <ul className="divide-y">
         {windows.map((row) => <WindowRow key={row.kind} row={row} next={next} {...details} />)}
@@ -62,7 +64,7 @@ function WindowRow({ row, account, provider, next }: AccountProps & { row: Limit
   const { t, language } = useLanguage();
   const { kind, observed, resets, expired, used, status } = row;
   const name = windowLabel(kind, language);
-  const value = used === undefined ? t.unknownUsage : t.usageUsed(used);
+  const value = used === undefined ? t.unknownUsage : row.belowOne !== undefined ? t.usageBelowOne : t.usageUsed(used);
   function time(at: number) {
     const iso = new Date(at).toISOString();
     return <time dateTime={iso}>{dateTime(iso, language)}</time>;
@@ -77,14 +79,14 @@ function WindowRow({ row, account, provider, next }: AccountProps & { row: Limit
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{name}</span>
         {status && (
-          <Badge variant={status === "rejected" ? "destructive" : "secondary"}>
-            {kind === "extra" && status === "warning" ? t.extraInUse : t.usageStatus[status]}
+          <Badge className="max-w-full" variant={status === "rejected" ? "destructive" : "secondary"}>
+            {kind === "extra" && status === "warning" ? t.extraWarning : t.usageStatus[status]}
           </Badge>
         )}
         <span className="ml-auto font-medium tabular-nums">{value}</span>
       </div>
       {used !== undefined && (
-        <meter className="limit-meter h-2 w-full" min={0} max={100} value={used}
+        <meter className="limit-meter h-2 w-full" min={0} max={100} value={row.belowOne ?? used}
           aria-label={`${provider} · ${account} · ${name}`} aria-valuetext={value} />
       )}
       <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">

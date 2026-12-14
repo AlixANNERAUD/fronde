@@ -39,6 +39,106 @@ describe("usage limits", () => {
     localStorage.clear();
   });
 
+  it.each([
+    ["fr", /changement.*retard/i, /après.*Linux.*confinement/i, /ne relève pas les quotas/i, /coûts.*jetons/i],
+    ["en", /limit changes.*lag/i, /after.*Linux.*confinement/i, /does not collect quotas/i, /costs.*token counts/i],
+  ] as const)("reports the source once per configured provider, not per account or conversation (%s)",
+    (language, claude, codex, unsupported, scope) => {
+      vi.useFakeTimers({ now });
+      localStorage.setItem("fronde.ui.language", language);
+      render(<App />);
+      act(() => FakeSocket.last().open());
+      const accounts = ["claude", "codex", "codex", "agy", "opencode", "codex-alt"].map((provider, i) =>
+        ({ account: `work${i}`, provider, running: 0, idle: 0, queued: 0 }));
+      receive({ type: "usage", reserve: 30, accounts, usage: [] });
+      const group = (name: string) => within(screen.getByRole("region", { name }));
+      expect(group("Claude").getByText(claude)).toBeTruthy();
+      expect(group("Codex").getByText(codex)).toBeTruthy();
+      expect(group("Antigravity").getByText(unsupported)).toBeTruthy();
+      expect(group("OpenCode").getByText(unsupported)).toBeTruthy();
+      expect(group("codex-alt").queryByText(codex)).toBeNull();
+      expect(screen.getByText(scope)).toBeTruthy();
+      expect(screen.queryByRole("meter")).toBeNull();
+      act(() => FakeSocket.last().drop(1006));
+      expect(screen.queryByText(claude)).toBeNull();
+      expect(screen.queryByText(codex)).toBeNull();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(FakeSocket.last().sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+    },
+  );
+
+  it.each([
+    ["fr", "Abonnements", "Limites d’utilisation", /alerte.*montant non communiqué/i, /en cours d’utilisation/i],
+    ["en", "Subscriptions", "Usage limits", /warning.*amount not reported/i, /in use/i],
+  ] as const)("never turns an extra warning into a confirmed charge in either detail view (%s)",
+    (language, subscriptions, limits, warning, active) => {
+      vi.useFakeTimers({ now });
+      localStorage.setItem("fronde.ui.language", language);
+      history.pushState(null, "", "/");
+      render(<App />);
+      act(() => FakeSocket.last().open());
+      const report = (extra: Window) => ({
+        type: "usage", reserve: 30,
+        accounts: [{ account: "work", provider: "claude", running: 0, idle: 0, queued: 0 }],
+        usage: [{ account: "work", known_since: at, windows: [extra] }],
+      } satisfies ServerMsg);
+      const extra: Window = { kind: "extra", status: "warning", as_of: at };
+      receive({ type: "hello", thread: 1, log_id: "main", last_seq: 0, simple: false }, report(extra));
+      fireEvent.click(screen.getByRole("button", { name: subscriptions }));
+      fireEvent.click(screen.getByRole("button", { name: "Claude · work" }));
+      expect(screen.getByRole("listitem").textContent).toMatch(warning);
+      expect(screen.getByRole("listitem").textContent).not.toMatch(active);
+      expect(screen.queryByRole("meter")).toBeNull();
+      fireEvent.click(screen.getByRole("link", { name: limits }));
+      receive(report({ ...extra, used: 0.42, resets_at: reset }));
+      expect(screen.getByRole("listitem").textContent).toMatch(warning);
+      expect(screen.getByRole("listitem").textContent).not.toMatch(active);
+      expect(screen.getByRole("meter").getAttribute("value")).toBe("42");
+      expect(screen.getByText(/en pause|paused/)).toBeTruthy();
+      act(() => vi.advanceTimersByTime(960));
+      expect(screen.getByRole("listitem").textContent).not.toMatch(warning);
+      expect(screen.queryByRole("meter")).toBeNull();
+      expect(screen.queryByText(/en pause|paused/)).toBeNull();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(FakeSocket.last().sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+    },
+  );
+
+  it.each([
+    ["fr", /relevé partiel/i, /aucun pourcentage.*périodes en cours/i, "0 % utilisé", "< 1 % utilisé"],
+    ["en", /partial reading/i, /no percentage.*current windows/i, "0% used", "<1% used"],
+  ] as const)("counts only dated 5 h and weekly percentages and separates an explicit zero from a fraction (%s)",
+    (language, partial, missing, zero, fraction) => {
+      vi.useFakeTimers({ now });
+      localStorage.setItem("fronde.ui.language", language);
+      render(<App />);
+      act(() => FakeSocket.last().open());
+      const session: Window = { kind: "session", used: 0, as_of: at, resets_at: reset };
+      const weekly: Window = { kind: "weekly", used: 0.004, as_of: at, resets_at: reset };
+      receive(frame(session, weekly));
+      const work = within(screen.getByRole("article", { name: "work" }));
+      expect(work.getByRole("meter", { name: /5 h/ }).getAttribute("aria-valuetext")).toBe(zero);
+      const week = work.getByRole("meter", { name: /week|semaine/i });
+      expect(week.getAttribute("aria-valuetext")).toBe(fraction);
+      expect(week.getAttribute("value")).toBe("0.4");
+      expect(work.getByText(fraction)).toBeTruthy();
+      expect(work.queryByText(partial)).toBeNull();
+      expect(work.queryByText(missing)).toBeNull();
+      receive(frame(session, { ...weekly, resets_at: undefined }, { ...weekly, kind: "weekly_model:opus" }));
+      expect(work.getByText(partial)).toBeTruthy();
+      expect(work.getByText(/historique|historical/i)).toBeTruthy();
+      receive(frame(session, { ...weekly, used: undefined, status: "allowed" }));
+      expect(work.getByText(partial)).toBeTruthy();
+      expect(work.getByText(zero)).toBeTruthy();
+      act(() => vi.advanceTimersByTime(940));
+      expect(work.getByText(missing)).toBeTruthy();
+      expect(work.queryByText(partial)).toBeNull();
+      expect(work.queryByRole("meter")).toBeNull();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(FakeSocket.last().sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+    },
+  );
+
   it("withdraws the last reading even if the sign-in redirect stalls", () => {
     vi.useFakeTimers({ now });
     const onSignedOut = vi.fn();
