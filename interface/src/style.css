@@ -398,3 +398,21 @@
   .chat-header:has(#usage-meter) .chat-title { width: calc(100% - 8rem); }
   .chat-header:has(.chat-title) :has(> #usage-meter) { @apply order-first flex w-32 justify-end; }
 }
+
+/* Keep the focused remove button in view when the keyboard opens. Proximity
+   leaves the other files reachable by touch, even with keyboard focus. */
+@media (width < 48rem) {
+  .draft-files { overflow-y: auto; scroll-snap-type: y proximity; }
+  .draft-files button:focus-visible { scroll-snap-align: center; }
+}
+
+/* Leave room for the header, conversation, pending request, editor and actions.
+   Trim the chip padding, not the remove targets, on the shortest screens. */
+@media (width < 48rem) and (height <= 768px) {
+  .chat-page:has(.draft-files) { @apply bounded-chat-controls; }
+  .draft-files {
+    @apply py-0.5;
+    max-height: clamp(3rem + 2px, 100dvh - 16.5rem, 7rem);
+  }
+  .draft-files > li { @apply py-0; }
+}

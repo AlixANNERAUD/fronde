@@ -24,7 +24,7 @@ export function FileNotices({ notices }: { notices: readonly FileNotice[] }) {
 export function DraftChips({ files, onRemove }: { files: readonly DraftFile[]; onRemove: (key: number) => void }) {
   const { language, t } = useLanguage();
   return (
-    <ul aria-label={t.filesToSend} className="flex flex-wrap gap-2 px-2 pt-2">
+    <ul aria-label={t.filesToSend} className="draft-files flex flex-wrap gap-2 px-2 pt-2">
       {files.map((file) => (
         <li key={file.key} className={cn(CHIP, "max-w-64", file.error !== undefined && "border-destructive")}>
           {file.preview ? (
