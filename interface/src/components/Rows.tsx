@@ -105,9 +105,9 @@ function OwnerText({ text }: { text: string }) {
 }
 
 function AssistantBubble({ text }: { text: string }) {
-  // Wider than the owner's bubble: a table or a code block needs the room on a phone.
+  // Align the reply with the reading column. Tables and code get its full width on a phone.
   return (
-    <Bubble quotable className="max-w-full self-start bg-muted sm:max-w-[85%]">
+    <Bubble quotable className="max-w-full self-start px-0 sm:max-w-[85%] sm:py-3">
       <Markdown text={text} />
     </Bubble>
   );

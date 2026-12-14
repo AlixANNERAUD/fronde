@@ -139,7 +139,7 @@ export function Workspace({ place, session }: { place: Place; session: Session }
           <div className="mx-auto flex h-12 w-full max-w-3xl items-center gap-1 px-4">
             <PlaceLink
               place={{ view: "thread", id: threads.current }}
-              aria-label="Retour à la conversation"
+              aria-label={t.back}
               className={ICON_LINK}
             >
               <ArrowLeft />

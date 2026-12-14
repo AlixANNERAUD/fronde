@@ -289,6 +289,48 @@
   }
 }
 
+/* Use the spare gutter for the 2.25rem navigation link and its gap. The column
+   is the space left by the two panels, not the width of the window. */
+@media (width >= 48rem) {
+  .chat-toolbar:has(> .chat-nav) {
+    --gutter: calc((100% - var(--container-3xl)) / 2);
+    max-width: none;
+    margin-inline: max(0px, var(--gutter) - 2.5rem) max(0px, var(--gutter));
+  }
+}
+
+/* Let Files fit next to a long title so subscriptions do not force a third row.
+   The short-height layout below already gives the title its own row. */
+@media (width < 24rem) and (height > 32rem) {
+  .chat-header:has(#usage-meter) .chat-title { max-width: calc(100% - 9rem); }
+}
+
+.chat-tools #usage-meter { color: inherit; }
+
+/* The composer has a border of its own. Keep the divider for the request tray
+   and for states that replace the editor. */
+.chat-footer:has(> div > #message):not(:has(> nav)) {
+  border-top: 0;
+  padding-top: 0.25rem;
+}
+
+.chat-footer > div:has(> #message) {
+  @apply rounded-xl bg-card text-card-foreground shadow-sm;
+}
+
+/* The ring is a shadow, which disappears in forced colours. */
+.chat-toolbar :focus-visible,
+.chat-review [data-quote-view] li[id^="request-"] button:focus-visible,
+.chat-footer :is(a, button, select):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.chat-footer > div:has(> #message:focus-visible) {
+  outline: 2px solid var(--muted-foreground);
+  outline-offset: 1px;
+}
+
 /* Keep room for a decision when the keyboard opens *and* when it closes. Even at full
    height, a long draft and the request tray can otherwise take the entire conversation. */
 @utility bounded-chat-controls {

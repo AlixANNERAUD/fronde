@@ -1,14 +1,34 @@
 # Introduction
 
-Fronde is a small self-hosted personal assistant that runs on **your own Claude subscription**.
-It gives you a web chat with Claude from any browser, and it keeps one set of tools for every
-agent you use: a memory in Markdown files, your CalDAV calendar and reminders, and the tools of
-other MCP servers.
+Fronde is a personal assistant you host yourself. A **node** runs the agent and keeps the
+conversations for one person.
 
-Fronde does not call a model API with a paid key. It drives Claude Code through its
-[ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp), signed in to your
-subscription, and serves its tools to it over MCP. Other agents, such as Claude Code in your
-terminal, reach the same tools at `/mcp`.
+## Start here
+
+**Already have a Fronde address?**
+[Sign in and try a first task](how-to/sign-in-to-the-chat.md#open-an-existing-node).
+On a phone, open the HTTPS address in your browser. You don't need an app or a pairing code.
+On your phone, `localhost` points to the phone itself, not the computer running your node.
+Keep that computer online.
+
+If you're setting up Fronde:
+
+- **On one computer**, [install the Linux desktop app](how-to/install-the-desktop-application.md).
+  Its node listens only on that computer.
+- **On a phone**, use Fronde Central's HTTPS address if your node is already linked to it.
+  For direct access without Central, run a server node, for example
+  [with Docker Compose](how-to/run-in-docker.md#docker-compose), behind
+  [an HTTPS reverse proxy](how-to/reverse-proxy.md).
+- **To open your laptop's node from your desktop**, [pair your two nodes](how-to/pair-two-machines.md)
+  without a central. Sign in on the desktop itself at its `localhost` address. Pair only if
+  you trust the desktop to act as you on the laptop.
+- **For a household**, give each person their own node. For one shared sign-in page,
+  [set up Fronde Central](how-to/set-up-a-central.md) with a separate account for each person.
+  [Give each node its own address](how-to/set-up-a-central.md#give-each-node-its-own-origin).
+  Central connects people to their nodes. It does not run agents or store conversations.
+
+Prefer one conversation without the thread list? Ask whoever runs your node to
+[turn on simple mode](how-to/use-simple-mode.md).
 
 ## What it does
 
@@ -22,7 +42,12 @@ terminal, reach the same tools at `/mcp`.
 - **Runs as one binary or one container**, configured with one TOML file. Secrets live in files
   or environment variables, never in the configuration.
 
-The chat's interface is in French for now.
+For example, Fronde drives Claude Code through its
+[ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp) with your Claude
+subscription. See [how other providers work](explanation/subscriptions.md#other-providers).
+
+You can [choose French or English](how-to/use-the-settings-page.md#interface-language).
+Some messages are still in French.
 
 ## How this guide is organised
 

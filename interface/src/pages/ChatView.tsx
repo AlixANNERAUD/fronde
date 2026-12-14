@@ -352,22 +352,22 @@ export function ChatView(props: Props) {
   return (
     <FilesContext value={shownFiles}>
       <div className={cn("chat-page flex h-dvh min-w-0 flex-1 flex-col", tray.here.length > 0 && "chat-review")}>
-        <header className="chat-header relative shrink-0 border-b pt-[env(safe-area-inset-top)]">
+        <header className="chat-header relative shrink-0 bg-background pt-[env(safe-area-inset-top)]">
           <div className={cn(
-            "mx-auto flex min-h-12 max-w-3xl flex-wrap items-center gap-x-1 px-2 md:flex-nowrap md:px-4",
+            "chat-toolbar mx-auto flex min-h-12 max-w-3xl flex-wrap items-center gap-x-1 border-b border-border/70 px-2 md:flex-nowrap md:px-4",
             developer && !fresh && "relative",
           )}>
             {developer && (
               <PlaceLink
                 place={{ view: "list" }}
                 aria-label="Conversations"
-                className={cn(ICON_LINK, props.sidebar && "md:hidden")}
+                className={cn(ICON_LINK, props.sidebar ? "md:hidden" : "chat-nav")}
               >
                 <Menu />
               </PlaceLink>
             )}
             {aside && (
-              <PlaceLink place={HOME} aria-label={t.back} className={ICON_LINK}>
+              <PlaceLink place={HOME} aria-label={t.back} className={cn(ICON_LINK, "chat-nav")}>
                 <ArrowLeft />
               </PlaceLink>
             )}
@@ -388,7 +388,7 @@ export function ChatView(props: Props) {
               />
             ) : (
               <>
-                <div className="chat-title min-w-0 max-md:max-w-[calc(100%-6rem)]">
+                <div className="chat-title min-w-0 max-md:max-w-[calc(100%-6rem)] md:text-sm">
                   <h1 className="truncate font-semibold">{summary.title}</h1>
                   {!provider && (
                     <p className="truncate text-xs text-muted-foreground">
@@ -433,7 +433,7 @@ export function ChatView(props: Props) {
                 />
               </>
             )}
-            <div className="contents md:ml-auto md:flex md:flex-wrap md:items-center md:justify-end md:gap-1">
+            <div className="chat-tools contents text-foreground/70 md:ml-auto md:flex md:flex-wrap md:items-center md:justify-end md:gap-1">
               {(developer || (simple && !aside)) && (
                 <>
                   {folder && (
@@ -442,7 +442,7 @@ export function ChatView(props: Props) {
                       aria-label={t.files}
                       aria-disabled={stream === undefined}
                       aria-pressed={panel === "files"}
-                      className={cn(ICON_LINK, "aria-disabled:cursor-default aria-disabled:opacity-50")}
+                      className={cn(ICON_LINK, "aria-disabled:cursor-default aria-disabled:opacity-50 aria-pressed:bg-secondary aria-pressed:text-foreground")}
                       onClick={(event) => {
                         event.currentTarget.focus();
                         if (!currentFileStream()) return;
@@ -469,7 +469,7 @@ export function ChatView(props: Props) {
               )}
               {!props.noSignIn && (
                 <form method="post" action="/auth/sign-out">
-                  <Button variant="ghost" size="small" type="submit" aria-label={t.signOut}>
+                  <Button variant="ghost" size="small" type="submit" aria-label={t.signOut} className="max-sm:min-w-11">
                     <LogOut />
                     <span className="max-sm:hidden">{t.signOut}</span>
                   </Button>

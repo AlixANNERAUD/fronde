@@ -1,6 +1,6 @@
 // The thread list: the sub-agents of a thread fold behind a button, and each row shows its state.
 
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -297,6 +297,69 @@ describe("the thread list", () => {
     expect(fold.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("link", { name: /Devis/ })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /2 sous-agents/ })).toBeNull();
+  });
+
+  it("dismisses actions on Tab to the next row without opening a thread or stealing focus", async () => {
+    await show("/threads", summary(1, "Fronde", "12:00"), summary(2, "Garage", "11:00", { unread: true }));
+    const user = userEvent.setup();
+    const sent = FakeSocket.last().sent.length;
+    const first = screen.getByRole("button", { name: "Actions : Fronde" });
+    first.focus();
+    await user.keyboard("{Enter}");
+    const menu = screen.getByRole("group", { name: "Actions : Fronde" });
+    for (const action of within(menu).getAllByRole("button")) {
+      await user.tab();
+      expect(document.activeElement).toBe(action);
+    }
+    await user.tab();
+    expect(document.activeElement).toBe(row("Garage"));
+    expect(first.getAttribute("aria-expanded")).toBe("false");
+    expect(menu.isConnected).toBe(false);
+
+    await user.keyboard("{Escape}{Tab}{Enter}");
+    const second = screen.getByRole("button", { name: "Actions : Garage" });
+    expect(document.activeElement).toBe(second);
+    expect(second.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByRole("group", { name: /^Actions :/ })).toHaveLength(1);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(row("Garage"));
+    expect(second.getAttribute("aria-expanded")).toBe("false");
+    expect(location.pathname).toBe("/threads");
+    expect(FakeSocket.last().sent).toHaveLength(sent);
+  });
+
+  it("dismisses the last menu when focus returns to the start of the page", async () => {
+    localStorage.setItem("fronde.ui.language", "en");
+    await show("/threads", summary(1, "Fronde", "12:00"), summary(2, "Garage", "11:00"));
+    const user = userEvent.setup();
+    const trigger = screen.getByRole("button", { name: "Actions : Garage" });
+    await user.click(trigger);
+    const menu = screen.getByRole("group", { name: "Actions : Garage" });
+    within(menu).getAllByRole("button").at(-1)!.focus();
+    await user.tab();
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getAllByRole("link")[0]);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps the snooze choices open on internal focus moves and returns to the trigger on Escape", async () => {
+    await show("/threads", summary(1, "Fronde"));
+    const user = userEvent.setup();
+    const sent = FakeSocket.last().sent.length;
+    const trigger = screen.getByRole("button", { name: "Actions : Fronde" });
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "Mettre en pause" }));
+    const date = screen.getByLabelText("Autre date");
+    await user.click(date);
+    await user.click(screen.getByRole("group", { name: "Mettre en pause jusqu’à" }));
+    expect(date.isConnected).toBe(true);
+    await user.click(date);
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Mettre en pause à cette date" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(FakeSocket.last().sent).toHaveLength(sent);
   });
 
   it("organises a thread from its menu, and shows each section apart", async () => {
