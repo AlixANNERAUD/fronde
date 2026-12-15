@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/containers.yml
+      - .github/scripts/check_sign_in.py
       - Dockerfile
       - .dockerignore
       - deploy/**
@@ -38,8 +39,12 @@ jobs:
           trap 'docker compose down --volumes' EXIT
           docker compose up --build --detach --wait --wait-timeout 120
           original=$(docker compose ps -q node)
-          test "$(docker compose port node 8484)" = 127.0.0.1:8484
-          test "$(curl -fsS http://127.0.0.1:8484/health)" = ok
+          test -n "$original" || { echo "::error::Missing initial node container ID"; exit 1; }
+          port=$(docker compose port node 8484)
+          test "$port" = 127.0.0.1:8484
+          health=$(curl -fsS http://127.0.0.1:8484/health)
+          test "$health" = ok
+          python3 .github/scripts/check_sign_in.py node
           docker compose exec -T node sh -ec '
             test "$(id -u)" = 65532
             test ! -w /config
@@ -49,8 +54,12 @@ jobs:
           openssl rand -hex 32 | docker compose exec -T node /app/fronde secret set smoke \
             --origin https://smoke.invalid --config /config/fronde.toml
           docker compose up --no-build --force-recreate --detach --wait --wait-timeout 120
-          test "$original" != "$(docker compose ps -q node)"
-          test "$(curl -fsS http://127.0.0.1:8484/health)" = ok
+          replacement=$(docker compose ps -q node)
+          test -n "$replacement" || { echo "::error::Missing replacement node container ID"; exit 1; }
+          test "$original" != "$replacement" || { echo "::error::Node container ID did not change"; exit 1; }
+          health=$(curl -fsS http://127.0.0.1:8484/health)
+          test "$health" = ok
+          python3 .github/scripts/check_sign_in.py node
           docker compose exec -T node test -s /keys/master.key
           docker compose exec -T node /app/fronde secret list --config /config/fronde.toml \
             | grep '^smoke[[:space:]]'
@@ -74,8 +83,10 @@ jobs:
           trap 'docker compose down --volumes' EXIT
           docker compose up --build --detach --wait --wait-timeout 120
           original=$(docker compose ps -q central)
-          test "$(docker compose port central 8485)" = 127.0.0.1:8485
-          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8485/central/sign-in)" = 200
+          test -n "$original" || { echo "::error::Missing initial central container ID"; exit 1; }
+          port=$(docker compose port central 8485)
+          test "$port" = 127.0.0.1:8485
+          python3 .github/scripts/check_sign_in.py central
           docker compose exec -T central sh -ec '
             test "$(id -u)" = 65532
             test ! -w /config/central.toml
@@ -87,7 +98,9 @@ jobs:
           docker compose exec -T central /app/fronde-central person add smoke \
             --config /config/central.toml >/dev/null
           docker compose up --no-build --force-recreate --detach --wait --wait-timeout 120
-          test "$original" != "$(docker compose ps -q central)"
-          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8485/central/sign-in)" = 200
+          replacement=$(docker compose ps -q central)
+          test -n "$replacement" || { echo "::error::Missing replacement central container ID"; exit 1; }
+          test "$original" != "$replacement" || { echo "::error::Central container ID did not change"; exit 1; }
+          python3 .github/scripts/check_sign_in.py central
           docker compose exec -T central /app/fronde-central person list \
             --config /config/central.toml | grep -Fx smoke
