@@ -34,3 +34,26 @@ sequenceDiagram
   stays available.
 - The browser loads the renderer from your node on first use. It does not send the diagram to
   a drawing service. If the renderer is not available offline, reconnect and select **Retry**.
+
+## Simple D2 branches
+
+In chat or a Markdown file, choose **Preview** on a `d2` block to see which destinations
+one node points to. **Source** restores the text. **Copy** copies the source in either view.
+
+````markdown
+```d2
+Central -> Rouen
+Central -> Paris
+Central -> Atelier_3
+```
+````
+
+- Write one `->` per line with the same starting name and 2 to 16 different destinations.
+  Follow the same spelling and case for the start. Names that differ only by case do not
+  count as distinct destinations.
+- Start each name with a letter. Use simple English or French letters, digits and underscores,
+  up to 32 characters per name. Keep the block within 32 lines and 4,096 UTF-16 units.
+- Tab past **Copy** to reach the destinations. Use the up and down arrows to move and
+  Home or End to reach the first or last destination.
+- This is a local text preview, not a D2 renderer. More complex input, including labels,
+  reserved names, comments, links and chains, stays as source.

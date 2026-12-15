@@ -9,6 +9,7 @@ import { fileUrl, type Folder } from "../model/folder";
 import { imageHost, linkTarget, mayHaveMath } from "../model/markdown";
 import { hrefPath, looksLikeFile, withoutLine, workPath } from "../model/paths";
 import { CodeBlock } from "./CodeBlock";
+import { D2Diagram } from "./D2Diagram";
 import { Diagram } from "./Diagram";
 import { FilesContext } from "./FilesContext";
 import { cn } from "./primitives";
@@ -86,6 +87,7 @@ function Fence({ node }: { node?: Element }) {
     : undefined;
   const source = textOf(code).replace(/\n$/, "");
   // A new chunk inside a diagram invalidates the requested preview, not just its image.
+  if (language?.toLowerCase() === "language-d2") return <D2Diagram key={source} code={source} />;
   if (language?.toLowerCase() === "language-mermaid") return <Diagram key={source} code={source} />;
   return <CodeBlock code={source} language={language?.slice("language-".length)} />;
 }
