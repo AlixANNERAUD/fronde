@@ -212,6 +212,31 @@
 .markdown-code .hljs-emphasis { font-style: italic; }
 .markdown-code .hljs-strong { font-weight: 600; }
 
+/* Each branch meets its label halfway down, even if a long name wraps. */
+.d2-branch::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-left: 1px solid var(--muted-foreground);
+}
+.d2-branch:last-child::before { bottom: calc(50% - 0.25rem); }
+.d2-branch::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: calc(50% + 0.25rem);
+  width: 1.25rem;
+  height: 0.625rem;
+  transform: translateY(-50%);
+  background: var(--muted-foreground);
+  clip-path: polygon(0 43%, 70% 43%, 70% 0, 100% 50%, 70% 100%, 70% 57%, 0 57%);
+}
+@media (forced-colors: active) {
+  .d2-branch::after { forced-color-adjust: none; background: CanvasText; }
+}
+.d2-branch:focus-visible { outline: none; }
+.d2-branch:focus-visible > span { outline: 2px solid currentColor; outline-offset: 1px; }
+
 /* A path of the thread's working folder that opens it. */
 .markdown-file {
   cursor: pointer;
