@@ -42,13 +42,6 @@ async function load(url: string, signal: AbortSignal): Promise<Loaded> {
   return { kind: type.startsWith("image/") ? "image" : "binary" };
 }
 
-const FAILURES: Record<number, string> = {
-  401: "Reconnecte-toi pour voir le fichier.",
-  403: "Ce fichier ne peut pas être ouvert (lien vers l’extérieur ou fichier spécial).",
-  404: "Fichier introuvable.",
-  413: "Fichier trop volumineux pour l’aperçu : télécharge-le.",
-};
-
 type Props = { folder: Folder; path: string; focusFrom: RefObject<HTMLElement | null>; ready?: () => boolean };
 
 export function FileViewer({ folder, path, focusFrom, ready }: Props) {
@@ -76,16 +69,15 @@ export function FileViewer({ folder, path, focusFrom, ready }: Props) {
   );
   if (!loaded) return waiting;
   if (loaded.kind === "failed" || loaded.kind === "binary") {
+    const failures: Partial<Record<number, string>> = t.fileError;
     return (
       <div className="flex flex-col items-start gap-3 p-4 text-sm">
         <p role="status">
-          {loaded.kind === "binary"
-            ? "Pas d’aperçu pour ce type de fichier."
-            : (FAILURES[loaded.status] ?? "Impossible de lire le fichier.")}
+          {loaded.kind === "binary" ? t.noFilePreview : (failures[loaded.status] ?? t.fileUnreadable)}
         </p>
         {(loaded.kind === "binary" || loaded.status === 413) && (
           <a href={fileUrl(folder.thread, path, true)} download={name} className="underline underline-offset-2">
-            Télécharger {name}
+            {t.download} {name}
           </a>
         )}
       </div>
@@ -117,7 +109,7 @@ export function FileViewer({ folder, path, focusFrom, ready }: Props) {
                 setSource(raw);
               }}
             >
-              {raw ? "Source" : t.preview}
+              {raw ? t.source : t.preview}
             </Button>
           ))}
         </div>

@@ -279,7 +279,12 @@ function Accounts({ data, act, busy }: { data: Data; act: Act; busy: ReadonlySet
       <ul className="divide-y">
         {data.accounts.map((account) => (
           <li key={account.name} className="py-3 wrap-anywhere" aria-label={account.name}>
-            <AccountRow account={account} act={act} busy={busy.has(`accounts/${account.name}`)} />
+            <AccountRow
+              account={account}
+              showUsage={!data.restart_needed}
+              act={act}
+              busy={busy.has(`accounts/${account.name}`)}
+            />
           </li>
         ))}
       </ul>
@@ -288,14 +293,15 @@ function Accounts({ data, act, busy }: { data: Data; act: Act; busy: ReadonlySet
   );
 }
 
-function AccountRow({ account, act, busy }: { account: Account; act: Act; busy: boolean }) {
+function AccountRow({ account, showUsage, act, busy }: { account: Account; showUsage: boolean; act: Act; busy: boolean }) {
   const { t, language } = useLanguage();
   const [problem, setProblem] = useState<string>();
   const [tokenForm, setTokenForm] = useState(false);
   const { name, method, sign_in } = account;
   const path = `accounts/${name}`;
   const running = sign_in?.state === "starting" || sign_in?.state === "waiting";
-  const usage = usageLine(account.windows, Date.now(), language);
+  // The running node matches usage by name, which a changed account can reuse.
+  const usage = showUsage && usageLine(account.windows, Date.now(), language);
   const run = async (method: "POST" | "DELETE", target: string, body?: unknown) => {
     setProblem(await act(method, target, body));
   };

@@ -126,6 +126,34 @@ describe("the settings page", () => {
     );
   });
 
+  it.each([false, true])("shows usage only when no account restart is pending (restart_needed: %s)", async (restart_needed) => {
+    const sent = node(() => view({
+      restart_needed,
+      accounts: [
+        account("home", {
+          provider: "claude", method: "token", signed_in: true,
+          windows: [{ kind: "session", used: 42, resets_at: null }, { kind: "extra", used: null, resets_at: null }],
+        }),
+        account("work", { signed_in: true, windows: [{ kind: "weekly", used: 73, resets_at: null }] }),
+      ],
+    }));
+    await open();
+    const accounts = within(screen.getByRole("region", { name: "Comptes des abonnements" }));
+    if (restart_needed) {
+      expect(accounts.getByRole("status").textContent).toMatch(/^Redémarre Fronde/);
+      expect(accounts.queryAllByText(/%|5 h|semaine|usage payant/)).toHaveLength(0);
+    } else {
+      expect(row("home").getByText("5 h 42 % · usage payant ?")).toBeTruthy();
+      expect(row("work").getByText("semaine 73 %")).toBeTruthy();
+    }
+    for (const name of ["home", "work"]) {
+      expect(row(name).getByRole("button", { name: "Se connecter" })).toBeTruthy();
+      expect(row(name).getByRole("button", { name: "Retirer" })).toBeTruthy();
+    }
+    expect(accounts.getByRole("button", { name: "Ajouter un compte" })).toBeTruthy();
+    expect(sent).toEqual([]);
+  });
+
   it("shows a successful sign-in even when the answer takes longer than the polling interval", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let state: "waiting" | "done" = "waiting";

@@ -86,8 +86,9 @@ or account changes await a restart.
 ## Accounts
 
 In *Mes connexions*, *Comptes des abonnements* lists each account of `fronde.toml`: its provider,
-whether it is the default, whether it is signed in, and the last usage reading of its subscription
-windows.
+whether it is the default, whether it is signed in, and the last available usage reading.
+When the page asks you to restart Fronde after account changes, it hides usage for all accounts.
+The running node may still report a previous account's usage under the same name.
 
 ### Add an account
 

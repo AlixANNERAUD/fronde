@@ -64,6 +64,23 @@ mod tests {
     }
 
     #[test]
+    fn a_replacement_with_the_same_label_is_new_once() {
+        let mut seen = HashSet::new();
+        for id in [7, 8] {
+            let pending = [secret(id, "Jeton du compte privé")];
+            let new = fresh(&mut seen, &pending);
+            assert_eq!(new.iter().map(|card| card.id).collect::<Vec<_>>(), [id]);
+            assert_eq!(
+                body(&new).as_deref(),
+                Some("Ouvre Fronde pour voir la demande.")
+            );
+            let repeated = fresh(&mut seen, &pending);
+            assert!(repeated.is_empty());
+            assert_eq!(body(&repeated), None);
+        }
+    }
+
+    #[test]
     fn system_notifications_keep_card_details_in_the_app() {
         let permission = card(
             1,
