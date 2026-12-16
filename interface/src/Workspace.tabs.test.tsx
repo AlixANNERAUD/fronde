@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -60,7 +60,55 @@ describe("temporary file tabs", () => {
   afterEach(() => {
     while (stops.length) stops.pop()!();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     localStorage.removeItem("fronde.ui.language");
+  });
+
+  it.each([
+    [401, "Reconnecte-toi pour voir le fichier.", "Sign in again to view the file."],
+    [403, "Ce fichier ne peut pas être ouvert (lien vers l’extérieur ou fichier spécial).",
+      "This file can’t be opened (link outside the folder or special file)."],
+    [404, "Fichier introuvable.", "File not found."],
+    [413, "Fichier trop volumineux pour l’aperçu : télécharge-le.", "This file is too large to preview. Download it instead."],
+    [500, "Impossible de lire le fichier.", "Couldn’t read the file."],
+    [0, "Impossible de lire le fichier.", "Couldn’t read the file."],
+    [200, "Pas d’aperçu pour ce type de fichier.", "No preview available for this file type."],
+  ] as const)("switches language during and after a file request without reading it again (%s)", async (status, fr, en) => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+    await open();
+    let finish!: () => void;
+    load.mockClear().mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      if (!status) throw new TypeError("Private details");
+      return new Response("Private details", { status, headers: { "content-type": "application/octet-stream" } });
+    });
+    if (status === 413) await pin("report.md");
+    else await userEvent.click(screen.getByText("report.md"));
+    const preview = within(screen.getByRole("group", { name: "report.md" }));
+    expect(preview.getByRole("status").textContent).toBe("Chargement…");
+    languages.mockReturnValue(["en-GB"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(preview.getByRole("status").textContent).toBe("Loading…");
+    expect(load.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+    await act(async () => finish());
+    expect(preview.getByRole("status").textContent).toBe(en);
+    expect(document.body.textContent).not.toContain("Private details");
+    const link = preview.queryByRole("link");
+    if (status === 200 || status === 413) {
+      expect(link?.textContent).toBe("Download report.md");
+      expect(link?.getAttribute("href")).toBe("/ws/files/1/raw?path=report.md&download=1");
+      expect(link?.getAttribute("download")).toBe("report.md");
+      link?.focus();
+    } else expect(link).toBeNull();
+    languages.mockReturnValue(["fr"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(preview.getByRole("status").textContent).toBe(fr);
+    expect(preview.queryByRole("link")).toBe(link);
+    if (link) {
+      expect(link.textContent).toBe("Télécharger report.md");
+      expect(document.activeElement).toBe(link);
+    }
+    expect(load.mock.calls.map(([url]) => url)).toEqual(["/ws/files/1/raw?path=report.md"]);
   });
 
   it("keeps independent views for duplicate names, focuses an existing tab, and closes to a neighbour", async () => {

@@ -531,8 +531,10 @@
    The paired machine's banner already leaves room for the top inset. */
 @media (width < 48rem) and (height <= 32rem) {
   .peer-frame:has(.chat-header) > p { @apply flex items-center justify-center gap-2 px-2; }
-  .peer-frame:has(.chat-header) > p > span { @apply truncate; }
-  .peer-frame:has(.chat-header) > p > a { @apply shrink-0; }
+  .peer-frame:has(.chat-header) > p > span:only-child { @apply truncate; }
+  /* Two lines fit inside the return target. Leave the machine at least half the width after the gap. */
+  .peer-frame:has(.chat-header) > p > span:has(+ a) { @apply line-clamp-2 text-balance wrap-anywhere; }
+  .peer-frame:has(.chat-header) > p > a { @apply max-w-[calc(50%-var(--spacing))] shrink-0 text-balance; }
   .peer-frame .chat-header { padding-top: 0; }
 
   .chat-page { @apply bounded-chat-controls; }

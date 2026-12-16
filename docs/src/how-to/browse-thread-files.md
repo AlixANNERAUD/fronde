@@ -59,6 +59,9 @@ clickable only after the node confirms that file again.
 The type comes from the bytes of the file, not from its name. A file of more than 10 MiB is a
 download only. The viewer is read only. The download button in the header gives any file as it is.
 
+Preview errors and download links follow your [interface language](use-the-settings-page.md#interface-language).
+Changing the language does not translate the file name or its contents.
+
 A rendered Markdown file loads images only from the working folder. An image with a web address
 shows as a link, as in the chat. It draws [math](../reference/math.md), as the chat does.
 

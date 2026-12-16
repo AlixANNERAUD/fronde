@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -351,6 +351,32 @@ describe("the pending request tray", () => {
     expect(FakeSocket.last().sent.map((message) => message.type)).toEqual(["hello"]);
     await userEvent.click(screen.getByRole("link", { name: "Conversations" }));
     expect(disconnect).toHaveBeenCalledOnce();
+  });
+
+  it("retargets a replacement even when the title and pending count stay the same", async () => {
+    await start(hello(1, "home", 1), list(home), card(1, 7));
+    const socket = FakeSocket.last();
+    const jump = () => tray().getByRole("button", { name: "Check changes" });
+    const previous = jump();
+    expect(tray().getByRole("status").textContent).toBe("1 demande en attente");
+    expect(previous.getAttribute("aria-controls")).toBe("request-7");
+    const old = document.getElementById("request-7")!;
+    old.scrollIntoView = vi.fn();
+    socket.receive(closed(2, 7));
+    socket.receive(card(3, 8));
+    expect(previous.isConnected).toBe(true);
+    fireEvent.click(previous);
+    expect(document.activeElement).not.toBe(old);
+    expect(old.scrollIntoView).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(jump().getAttribute("aria-controls")).toBe("request-8"));
+    expect(tray().getByRole("status").textContent).toBe("1 demande en attente");
+    const current = document.getElementById("request-8")!;
+    current.scrollIntoView = vi.fn();
+    await userEvent.click(jump());
+    expect(current.scrollIntoView).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(current);
+    expect(socket.sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
   });
 
   it("rechecks the socket, the card and the destination before a queued redraw", async () => {
