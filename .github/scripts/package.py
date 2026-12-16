@@ -86,11 +86,17 @@ def assemble(target):
     windows = target.endswith("-msvc")
     resources = runtime()
     bundles = installers(release, target, number)
-    out.mkdir()
+    binaries = {}
     for program in ["fronde", "fronde-central"]:
+        binary = release / (program + (".exe" if windows else ""))
+        if not binary.is_file() or binary.stat().st_size == 0:
+            raise SystemExit(f"expected non-empty regular binary at {binary}")
+        binaries[program] = binary
+
+    out.mkdir()
+    for program, binary in binaries.items():
         folder = f"{program}-{suffix}"
-        binary = program + (".exe" if windows else "")
-        files = {release / binary: binary}
+        files = {binary: binary.name}
         if program == "fronde":
             files.update(resources)
         if windows:

@@ -51,12 +51,18 @@ class Packages(unittest.TestCase):
         path.write_text(data, encoding="utf-8")
         return path
 
-    def build(self, target, bundles):
+    def prepare_build(self, target, bundles):
         ext = ".exe" if target == WINDOWS else ""
         for program in ["fronde", "fronde-central"]:
             self.write(f"target/release/{program}{ext}", program).chmod(0o755)
         for bundle in bundles:
             self.write("target/release/bundle/" + bundle, bundle)
+
+    def build(self, target, bundles):
+        self.prepare_build(target, bundles)
+        return self.package(target)
+
+    def package(self, target):
         return subprocess.run(
             [sys.executable, SCRIPT, target], cwd=self.root, capture_output=True, text=True
         )
@@ -194,6 +200,44 @@ class Packages(unittest.TestCase):
                 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
                 sums.write_text("".join(others) + f"{digest}  {archive.name}\n")
                 self.reject_recovery("fronde-central")
+
+    def test_invalid_binary_fails_before_creating_packages(self):
+        for target, ext, bundles in [
+            (LINUX, "", [DEB, APPIMAGE, RPM]),
+            (WINDOWS, ".exe", ["nsis/Fronde_1.2.3_x64-setup.exe"]),
+        ]:
+            for program in ["fronde", "fronde-central"]:
+                binary = Path("target/release") / (program + ext)
+                for case in ["missing", "empty", "directory"]:
+                    with self.subTest(target=target, binary=binary, case=case):
+                        self.new_fixture()
+                        self.prepare_build(target, bundles)
+                        path = self.root / binary
+                        path.unlink()
+                        if case == "empty":
+                            path.touch()
+                        elif case == "directory":
+                            path.mkdir()
+
+                        result = self.package(target)
+                        self.assertEqual(result.returncode, 1)
+                        self.assertEqual(result.stdout, "")
+                        self.assertEqual(
+                            result.stderr, f"expected non-empty regular binary at {binary}\n"
+                        )
+                        self.assertFalse((self.root / "target/packages").exists())
+
+    @unittest.skipIf(sys.platform == "win32", "creating symlinks may need privileges")
+    def test_binary_link_to_nonempty_file_is_still_accepted(self):
+        self.prepare_build(LINUX, [DEB, APPIMAGE, RPM])
+        binary = self.root / "target/release/fronde-central"
+        other = binary.rename(self.root / "alternate")
+        binary.symlink_to(other)
+        result = self.package(LINUX)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        folder = f"fronde-central-v1.2.3-{LINUX}"
+        with tarfile.open(self.root / "target/packages" / f"{folder}.tar.gz") as package:
+            self.assertIn(f"{folder}/fronde-central", package.getnames())
 
     def check_rejected_rpm(self):
         result = self.build(LINUX, [DEB, APPIMAGE])
