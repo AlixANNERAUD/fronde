@@ -296,9 +296,9 @@ describe("the pending request tray", () => {
     let compact = false;
     let resize = () => {};
     const disconnect = vi.fn();
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      get matches() { return mobile && (!query.includes("height") || compact); },
-    }));
+    vi.stubGlobal("matchMedia", (query: string) => new class extends EventTarget {
+      get matches() { return mobile && (!query.includes("height") || compact); }
+    });
     vi.stubGlobal("ResizeObserver", class {
       constructor(callback: () => void) { resize = callback; }
       observe() {}

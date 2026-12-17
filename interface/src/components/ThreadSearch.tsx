@@ -113,7 +113,7 @@ export function ThreadSearch({ summaries, current, children }: Props) {
           ))}
         </ul>
       )}
-      {/* Keep the open sections, scroll position and current thread's read tracking while searching. */}
+      {/* Keep the open sections and scroll position while searching. */}
       <div hidden={!!matches} className={scroll}>{children}</div>
     </>
   );

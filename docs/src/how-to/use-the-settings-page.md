@@ -1,8 +1,16 @@
 # Change settings in the chat
 
-The gear (*Réglages* or *Settings*) in the chat opens `/settings`. The three sections need
-the same sign-in as the chat. Each node serves one owner. These sections group controls by
-purpose, not by permission.
+The gear (*Réglages* or *Settings*) opens `/settings`. On a wide screen, look below the
+conversation list for the gear, key and subscription controls. On a phone or in simple mode,
+look in the chat header for the gear and key.
+
+The heading names the open section. On a wide screen in full mode, the sections sit on the
+left, including when you check usage limits. With less space, the links move above the page.
+If the labels do not fit, use the person for your profile, the key for connections and the gear
+for administration. The back arrow returns to your conversation.
+
+The three sections need the same sign-in as the chat. Each node serves one
+owner. These sections group controls by purpose, not by permission.
 
 - **My profile** (*Mon profil*, `/settings`): choose the interface language,
   [check usage limits](#usage-limits), [set a review rule](#delegated-work) or manage your

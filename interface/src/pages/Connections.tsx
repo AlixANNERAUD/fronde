@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { ChevronRight } from "../components/icons";
+import { SettingsSection } from "../components/SettingsSection";
 import { useLanguage } from "../Language";
 import { dateTime, type Language } from "../model/language";
 import { messages } from "../model/messages";
@@ -49,14 +51,15 @@ export function Connections() {
 
   return (
     <>
-      <section aria-label={t.services}>
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">{t.services}</h2>
-          {/* This page belongs to the node, not to the app. */}
-          <a href="/auth/browser" className="inline-flex min-h-11 items-center rounded-sm px-2 text-sm underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-9">
-            {t.browsers}
+      <SettingsSection
+        title={t.services}
+        action={
+          // This page belongs to the node, not to the app.
+          <a href="/auth/browser" className="inline-flex min-h-11 items-center gap-1 rounded-md text-sm hover:underline md:min-h-7">
+            {t.browsers} <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
           </a>
-        </div>
+        }
+      >
         {failed && <p role="alert">{t.servicesFailed}</p>}
         {!failed && !services && <p role="status">{t.loading}</p>}
         {services?.length === 0 && <p>{t.noServices}</p>}
@@ -79,7 +82,7 @@ export function Connections() {
             ))}
           </ul>
         )}
-      </section>
+      </SettingsSection>
       <Machines />
     </>
   );

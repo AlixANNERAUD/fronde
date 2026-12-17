@@ -201,9 +201,9 @@ describe("files in a message", () => {
     let mobile = false;
     let resize = () => {};
     vi.spyOn(navigator, "languages", "get").mockReturnValue([language]);
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      get matches() { return mobile && query === "(width < 48rem)"; },
-    }));
+    vi.stubGlobal("matchMedia", (query: string) => new class extends EventTarget {
+      get matches() { return mobile && query === "(width < 48rem)"; }
+    });
     vi.stubGlobal("ResizeObserver", class {
       constructor(private readonly callback: () => void) {}
       observe(viewport: Element) {

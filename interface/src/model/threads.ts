@@ -565,7 +565,7 @@ class Seen {
       this.since = Math.max(...threads.map((thread) => Date.parse(thread.updated_at)));
       this.save();
     }
-    // A lone thread has no list beside it: it is the conversation the person has open.
+    // A lone thread is the only conversation, including in simple mode.
     if (threads.length === 1) this.mark(threads[0]!);
     // A rename or an archive moves `updated_at`, but brings nothing to read.
     for (const thread of threads) {

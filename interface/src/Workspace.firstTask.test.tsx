@@ -38,6 +38,24 @@ describe("a first task on the empty home thread", () => {
     document.cookie = "fronde_peer_name=; Path=/; Max-Age=0";
   });
 
+  it("keeps the conversation list beside the first thread in full mode", async () => {
+    await open();
+    const list = () => screen.queryByRole("navigation", { name: "Conversations" });
+    expect(list()).toBeNull();
+    await receive(hello(1, "main", 0), clear);
+    const sidebar = screen.getByRole("navigation", { name: "Conversations" });
+    expect(within(sidebar).getByRole("link", { current: "page" }).getAttribute("href")).toBe("/");
+    const create = screen.getByRole("link", { name: "Nouvelle conversation" });
+    expect(sidebar.contains(create)).toBe(true);
+    expect(create.getAttribute("href")).toBe("/new");
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await userEvent.type(box, "Brouillon");
+    await receive(pending);
+    expect(list()).toBe(sidebar);
+    expect(screen.getByDisplayValue("Brouillon")).toBe(box);
+    expect(document.activeElement).toBe(box);
+  });
+
   it.each([
     ["fr", true, "Copier l’exemple", /vélo.*samedi.*livres.*vendredi/i, /colle-le/i, "Vérifier mes connexions"],
     ["en", false, "Copy example", /bike.*Saturday.*books.*Friday/i, /paste it/i, "Check my connections"],

@@ -300,7 +300,7 @@ describe("the interface", () => {
       hello(9, "neuf", 0),
       { ...threads, threads: [summary(9, "Range le garage", "10:00", { provider: "codex", model: "sol" })] },
     );
-    expect(screen.getByText("Codex · Sol")).toBeTruthy();
+    expect(within(screen.getByRole("banner")).getByText("Codex · Sol")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Fournisseur" })).toBeNull();
   });
 

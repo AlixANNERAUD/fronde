@@ -146,19 +146,9 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
   const { language, t } = useLanguage();
   const labels = t.threadList;
   const [renaming, setRenaming] = useState(false);
-  const { summary, depth, see } = row;
+  const { summary, depth } = row;
   const { id } = summary;
   const state = indicator(row, current);
-  // The open thread is seen, and so is what it gets while open, but only in a tab in view.
-  useEffect(() => {
-    if (!current) return;
-    const look = () => {
-      if (document.visibilityState === "visible") see();
-    };
-    look();
-    document.addEventListener("visibilitychange", look);
-    return () => document.removeEventListener("visibilitychange", look);
-  });
   // Below 15rem the two targets, gaps and padding take 7rem. Keep a visible step
   // between levels without spending another 3.75rem of the remaining text column.
   const indent = { marginInlineStart: `${1.25 * depth}rem`, "--compact-indent": `${2 * Math.min(depth, 3)}%` };

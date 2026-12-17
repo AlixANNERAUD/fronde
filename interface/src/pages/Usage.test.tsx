@@ -39,6 +39,39 @@ describe("usage limits", () => {
     localStorage.clear();
   });
 
+  it.each(["heading", "profile"])("preserves %s focus through hello and resize without loading settings", (target) => {
+    vi.useFakeTimers({ now });
+    const compact = Object.assign(new EventTarget(), { matches: false });
+    vi.stubGlobal("matchMedia", (query: string) => query === "(width < 48rem)" ? compact : new EventTarget());
+    render(<App />);
+    act(() => FakeSocket.last().open());
+    const heading = screen.getByRole("heading", { name: "Limites d’utilisation" });
+    const profile = screen.getByRole("link", { name: "Mon profil" });
+    const focused = target === "profile" ? profile : heading;
+    expect(document.activeElement).toBe(heading);
+    focused.focus();
+    const nav = () => screen.queryByRole("navigation", { name: "Réglages" });
+    expect(nav()).toBeNull();
+    receive({ type: "hello", thread: 1, log_id: "main", last_seq: 0, simple: false });
+    expect(nav()?.contains(profile)).toBe(true);
+    expect(document.activeElement).toBe(focused);
+    expect(screen.getByRole("link", { name: "Mes connexions" }).getAttribute("href")).toBe("/connections");
+    const resize = (matches: boolean) => act(() => {
+      compact.matches = matches;
+      compact.dispatchEvent(new Event("change"));
+    });
+    resize(true);
+    expect(nav()).toBeNull();
+    expect(screen.getByRole("link", { name: "Mon profil" })).toBe(profile);
+    expect(profile.getAttribute("href")).toBe("/settings");
+    expect(document.activeElement).toBe(focused);
+    resize(false);
+    expect(nav()?.contains(profile)).toBe(true);
+    expect(document.activeElement).toBe(focused);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(FakeSocket.last().sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+  });
+
   it.each([
     ["fr", /changement.*retard/i, /après.*Linux.*confinement/i, /ne relève pas les quotas/i, /coûts.*jetons/i],
     ["en", /limit changes.*lag/i, /after.*Linux.*confinement/i, /does not collect quotas/i, /costs.*token counts/i],
@@ -589,6 +622,7 @@ describe("usage limits", () => {
       await user.keyboard("{Enter}");
       expect(location.pathname + location.search).toBe(path);
       expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Limites d’utilisation" }));
+      expect(!!screen.queryByRole("navigation", { name: "Réglages" })).toBe(!simple);
       expect(screen.getByRole("meter", { name: /work.*5 h/ })).toBeTruthy();
       expect(screen.queryByRole("alert")).toBeNull();
       expect(fetch).toHaveBeenCalledTimes(1); // The profile alone loaded settings.
