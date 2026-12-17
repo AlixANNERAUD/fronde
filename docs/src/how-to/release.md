@@ -22,6 +22,9 @@ targets and the outputs expected when every build passes:
 | macOS 15, Intel | `x86_64-apple-darwin` | `.tar.gz` | `.dmg` |
 | Windows 2025 | `x86_64-pc-windows-msvc` | `.zip` | NSIS `-setup.exe` |
 
+Before creating `target/packages`, the packaging script checks that the node and central
+binaries in `target/release` resolve to non-empty regular files.
+
 Before upload, the Linux job checks the SHA-256 sums of both CLI archives and compares the
 executables inside with the native build. It runs the
 [cold restore tests](../reference/data-directory.md#back-up-and-restore-fronde)
