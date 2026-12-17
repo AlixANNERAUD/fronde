@@ -2,6 +2,7 @@
 // centrals and nodes that this node links to.
 
 import { useCallback, useEffect, useState } from "react";
+import { SettingsSection } from "../components/SettingsSection";
 import { useLanguage } from "../Language";
 import { linkState, machineEntry, peerState, readMachines, type Machines as State, type Peer } from "../model/machines";
 
@@ -98,8 +99,7 @@ export function Machines({ go = leave }: { go?: (url: string) => void }) {
   }, [opening, available, go]);
 
   return (
-    <section aria-labelledby="machines">
-      <h2 id="machines" className="mb-3 text-lg font-semibold">{t.machines}</h2>
+    <SettingsSection id="machines" title={t.machines}>
       {failed && <p role="alert">{t[failed]}</p>}
       {!failed && !state && <p role="status">{t.loading}</p>}
       {state && (
@@ -143,7 +143,7 @@ export function Machines({ go = leave }: { go?: (url: string) => void }) {
               ))}
             </ul>
           )}
-          <button type="button" className={`${BUTTON} mt-2`} onClick={() => void addMachine().catch(fail)}>
+          <button type="button" className={`${BUTTON} self-start`} onClick={() => void addMachine().catch(fail)}>
             {t.addMachine}
           </button>
           {code && (
@@ -177,6 +177,6 @@ export function Machines({ go = leave }: { go?: (url: string) => void }) {
           )}
         </>
       )}
-    </section>
+    </SettingsSection>
   );
 }

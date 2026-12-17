@@ -2,14 +2,14 @@
 // simple mode the home thread is the one conversation. Another thread is open only to answer its
 // cards, and the tool and sub-agent lines do not show.
 
-import { createRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Aside } from "../components/Aside";
 import { FilesContext } from "../components/FilesContext";
 import { FirstTask } from "../components/FirstTask";
 import { ChangesTab } from "../components/files/ChangesTab";
 import { FilesTab } from "../components/files/FilesTab";
 import { PullRequestsTab, type PullSnapshot } from "../components/PullRequestsTab";
-import { ArrowLeft, Folder as FolderIcon, Gear, KeyRound, LogOut, Menu, Plus } from "../components/icons";
+import { ArrowLeft, Folder as FolderIcon, Menu } from "../components/icons";
 import { Composer } from "../components/Composer";
 import { ModelPicker, ThreadModelPicker } from "../components/ModelPicker";
 import { QuoteButton } from "../components/Quotes";
@@ -21,7 +21,6 @@ import { SidePanel } from "../components/SidePanel";
 import { Work } from "../components/Steps";
 import { Renamer, ThreadMenu } from "../components/ThreadList";
 import { ChildTab, ThreadOverview } from "../components/ThreadOverview";
-import { UsageMeter } from "../components/UsageMeter";
 import { useLanguage } from "../Language";
 import type { Chat, Row } from "../model/chat";
 import type { ChildPreview } from "../model/childPreview";
@@ -34,7 +33,6 @@ import { markRead } from "../model/organize";
 import { blocks } from "../model/steps";
 import { trayCount, type Elsewhere, type Tray } from "../model/tray";
 import type { Overview } from "../model/threads";
-import type { Usage } from "../model/usage";
 import { focusSoon, type Send } from "../page";
 import {
   MAIN_THREAD,
@@ -110,7 +108,7 @@ type Props = {
   refusal: string | undefined;
   onDismiss: () => void;
   tray: Tray;
-  usage: Usage | undefined;
+  workspaceActions: ReactNode;
   /** The server asks for no password: no sign-out button. */
   noSignIn: boolean;
   /** `undefined` before the server said: neither mode's controls show yet. */
@@ -393,11 +391,11 @@ export function ChatView(props: Props) {
             "chat-toolbar mx-auto flex min-h-12 max-w-3xl flex-wrap items-center gap-x-1 border-b border-border/70 px-2 md:flex-nowrap md:px-4",
             developer && !fresh && "relative",
           )}>
-            {developer && (
+            {developer && !props.sidebar && (
               <PlaceLink
                 place={{ view: "list" }}
                 aria-label="Conversations"
-                className={cn(ICON_LINK, props.sidebar ? "md:hidden" : "chat-nav")}
+                className={cn(ICON_LINK, "chat-nav")}
               >
                 <Menu />
               </PlaceLink>
@@ -474,47 +472,24 @@ export function ChatView(props: Props) {
               </>
             )}
             <div className="chat-tools contents text-foreground/70 md:ml-auto md:flex md:flex-wrap md:items-center md:justify-end md:gap-1">
-              {(developer || (simple && !aside)) && (
-                <>
-                  {folder && (
-                    <button
-                      type="button"
-                      aria-label={t.files}
-                      aria-disabled={stream === undefined}
-                      aria-pressed={panel === "files"}
-                      className={cn(ICON_LINK, "aria-disabled:cursor-default aria-disabled:opacity-50 aria-pressed:bg-secondary aria-pressed:text-foreground")}
-                      onClick={(event) => {
-                        event.currentTarget.focus();
-                        if (!currentFileStream()) return;
-                        folder.forget();
-                        openPanel(panel === "files" ? undefined : "files");
-                      }}
-                    >
-                      <FolderIcon />
-                    </button>
-                  )}
-                  <PlaceLink place={{ view: "connections" }} aria-label={t.connections} className={ICON_LINK}>
-                    <KeyRound />
-                  </PlaceLink>
-                  <PlaceLink place={{ view: "settings" }} aria-label={t.settings} className={ICON_LINK}>
-                    <Gear />
-                  </PlaceLink>
-                </>
+              {(developer || (simple && !aside)) && folder && (
+                <button
+                  type="button"
+                  aria-label={t.files}
+                  aria-disabled={stream === undefined}
+                  aria-pressed={panel === "files"}
+                  className={cn(ICON_LINK, "aria-disabled:cursor-default aria-disabled:opacity-50 aria-pressed:bg-secondary aria-pressed:text-foreground")}
+                  onClick={(event) => {
+                    event.currentTarget.focus();
+                    if (!currentFileStream()) return;
+                    folder.forget();
+                    openPanel(panel === "files" ? undefined : "files");
+                  }}
+                >
+                  <FolderIcon />
+                </button>
               )}
-              {developer && props.usage && <UsageMeter usage={props.usage} />}
-              {developer && !fresh && (
-                <PlaceLink place={{ view: "new" }} aria-label={t.newChat} className={ICON_LINK}>
-                  <Plus />
-                </PlaceLink>
-              )}
-              {!props.noSignIn && (
-                <form method="post" action="/auth/sign-out">
-                  <Button variant="ghost" size="small" type="submit" aria-label={t.signOut} className="max-sm:min-w-11">
-                    <LogOut />
-                    <span className="max-sm:hidden">{t.signOut}</span>
-                  </Button>
-                </form>
-              )}
+              {props.workspaceActions}
             </div>
           </div>
         </header>

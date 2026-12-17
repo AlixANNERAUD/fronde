@@ -66,8 +66,8 @@ desktop again. The laptop does not ask for its password: the desktop signed you 
 must have a web password configured to open a machine. With `[web] auth = "none"`, its own chat
 still works, but it does not open a paired machine.
 
-To [start a separate conversation](use-threads.md#start-a-thread), press the plus button in a
-chat and choose the connected laptop. You can also choose *Nouvelle conversation* beside the
+To [start a separate conversation](use-threads.md#start-a-thread), press *Nouvelle conversation*
+and choose the connected laptop. You can also choose *Nouvelle conversation* beside the
 laptop in *Mes connexions*. Check the laptop's name in the banner before adding files. The laptop
 receives the files as soon as you add them and creates the thread on the first send. This does
 not move an existing thread, a draft or files from the desktop. If the laptop disconnects,

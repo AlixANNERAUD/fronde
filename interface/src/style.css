@@ -324,13 +324,141 @@
   }
 }
 
+/* Keep the editor usable at large text sizes, including beside Files. On
+   short screens let the whole rail scroll before the list loses its last row. */
+.workspace-sidebar {
+  max-width: max(320px, 33vw);
+  overflow-y: auto;
+  nav { min-height: 11rem; }
+  #thread-new { @apply h-auto min-h-9 whitespace-normal; }
+
+  @container threads (width < 15rem) {
+    li > div:has(input[id$="-title"]) { padding-inline-start: 0; }
+    input[id$="-title"] { @apply px-1; }
+  }
+}
+
+/* The desktop title belongs to the whole pane. Align the editor with the
+   text inside the timeline's two 1rem gutters, even with Files open. */
+.workspace-sidebar + .chat-page {
+  .chat-toolbar { max-width: none; }
+  .chat-footer > .max-w-3xl { max-width: calc(var(--container-3xl) - 2rem); }
+
+  /* Take up only spare space below a short exchange. A long history still
+     follows the end of the reversed scroller. Leave the empty guide centered. */
+  [data-quote-view] > ol:not(:empty) { margin-block-end: auto; }
+}
+
 /* Let Files fit next to a long title so subscriptions do not force a third row.
    The short-height layout below already gives the title its own row. */
 @media (width < 24rem) and (height > 32rem) {
   .chat-header:has(#usage-meter) .chat-title { max-width: calc(100% - 9rem); }
 }
 
-.chat-tools #usage-meter { color: inherit; }
+.chat-tools #usage-meter, .workspace-sidebar #usage-meter { color: inherit; }
+
+/* The desktop meter opens above its controls, clear of the scrolling list. */
+.workspace-sidebar #usage-panel {
+  position: fixed;
+  inset: auto auto 3.75rem 0.5rem;
+  max-height: min(70dvh, 100dvh - 4.5rem);
+}
+.workspace-sidebar :focus-visible,
+.settings-shell header :focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+
+.settings-shell {
+  container: settings-shell / inline-size;
+  padding-top: env(safe-area-inset-top);
+  header { @apply mx-auto grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center px-2; }
+  header a {
+    @apply flex min-h-11 items-center justify-center gap-2 rounded-md text-sm font-medium hover:bg-muted;
+  }
+  .settings-back { @apply w-11; }
+  .settings-heading { @apply flex min-h-12 items-center gap-3 px-2 font-semibold wrap-anywhere; }
+  .settings-return a { @apply px-2; }
+  .settings-links {
+    @apply col-span-full grid grid-cols-3 gap-1 pb-2;
+    a { @apply px-1 text-center text-xs text-muted-foreground sm:text-sm; }
+    a[aria-current] { @apply bg-muted text-foreground; }
+  }
+
+  /* Keep the same links and their names when larger text no longer fits. */
+  @container settings-shell (width < 20em) {
+    header { @apply px-1; }
+    header a { @apply min-h-[44px]; }
+    .settings-back, .settings-return a { @apply w-[44px] px-0; }
+    header a svg { @apply block; }
+    header a span { @apply sr-only; }
+    .settings-heading { @apply min-h-[56px] px-1 py-1 text-sm; }
+    .settings-body { @apply px-2; }
+
+    /* Fit the full language choice and keep it above the long scope note. */
+    .settings-row:has(> #interface-language) {
+      > div { @apply contents; }
+      select { @apply px-1; }
+      p { @apply order-1; }
+    }
+  }
+
+  @container settings-shell (width >= 48em) {
+    .settings-frame {
+      @apply grid grid-cols-[18rem_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)];
+      header { display: contents; }
+      .settings-back, .settings-links { @apply border-r bg-muted/40; }
+      .settings-back {
+        @apply w-auto justify-start rounded-none border-b px-5 text-muted-foreground hover:bg-muted hover:text-foreground;
+        span { @apply block; }
+      }
+      .settings-heading {
+        @apply border-b px-5 text-sm font-medium;
+        > span { @apply flex; }
+      }
+      .settings-links {
+        @apply col-span-1 flex flex-col overflow-y-auto p-2;
+        a { @apply min-h-9 shrink-0 justify-start gap-3 px-3 text-left hover:text-foreground; }
+        a[aria-current] { @apply bg-background font-semibold shadow-xs; }
+        svg { @apply block; }
+      }
+    }
+  }
+}
+
+.settings-body {
+  container: settings / inline-size;
+  @apply mx-auto flex max-w-4xl flex-col gap-6 px-3 py-4 wrap-anywhere sm:gap-8 sm:px-6 sm:pt-6;
+  padding-bottom: max(2rem, env(safe-area-inset-bottom));
+
+  :is(a, button, input, select, textarea, summary):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 1px;
+  }
+  .settings-group > ul:empty { display: none; }
+  .settings-group > ul > li:first-child { padding-top: 0; }
+  .settings-group > ul > li:last-child { padding-bottom: 0; }
+  .settings-row { @apply flex min-w-0 flex-col gap-2; }
+
+  /* The rail changes the usable width without changing the viewport. */
+  @container settings (width >= 36em) {
+    .settings-row:not(:has([role=group])), .settings-account:not(:has([role=group])) {
+      @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6;
+    }
+    .settings-row > input { @apply w-80; }
+    .settings-row > select { @apply w-48; }
+    .settings-row > [role=alert] { @apply col-span-full; }
+    .settings-account {
+      > :not(:first-child, .settings-actions) { @apply col-span-full; }
+      .settings-actions { @apply col-start-2 row-start-1; }
+    }
+  }
+  @container settings (width < 24em) {
+    button, a.whitespace-nowrap, .settings-group .rounded-full {
+      @apply max-w-full whitespace-normal;
+    }
+    button, a.whitespace-nowrap {
+      @apply h-auto min-h-11 px-2 py-1;
+    }
+  }
+}
 
 @media (width >= 48rem) {
   /* The sidebar can leave less than 14rem for the menu. Keep both gutters
@@ -545,6 +673,42 @@
   .chat-header form button { @apply min-w-11; }
   .chat-header:has(#usage-meter) .chat-title { width: calc(100% - 8rem); }
   .chat-header:has(.chat-title) :has(> #usage-meter) { @apply order-first flex w-32 justify-end; }
+}
+
+/* At large text sizes, keep the thread header to two rows on a phone. Keep
+   the same controls and keyboard order, and leave the editor room to rename. */
+@media (width < 48rem) {
+  .chat-new .chat-header,
+  .chat-header:has(.chat-title, input[id$="-title"]) { container: thread-header / inline-size; }
+  @container thread-header (width < 18em) {
+    .chat-header:has(#usage-meter, .chat-nav) .chat-toolbar {
+      --touch: max(44px, 1.5rem);
+      @apply gap-0 px-1;
+      > .chat-nav, > div > button, > div:has(input[id$="-title"]) button,
+      .workspace-actions > a, .workspace-actions > form > button {
+        width: var(--touch);
+        min-width: var(--touch);
+        height: var(--touch);
+        padding: 0;
+      }
+      > :has(input[id$="-title"]) { flex-basis: calc(100% - 2 * var(--touch)); }
+      input[id$="-title"] { height: var(--touch); }
+      .chat-title { @apply order-none max-w-none p-0; width: calc(100% - 3 * var(--touch)); }
+      .workspace-actions > :has(> #usage-meter) { @apply order-none flex flex-1 justify-center; min-width: var(--touch); }
+      #usage-meter { @apply px-1; min-width: var(--touch); height: var(--touch); }
+    }
+
+    .chat-toolbar #usage-panel {
+      @apply fixed my-auto h-fit;
+      inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+      max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 1rem);
+      > div:first-child {
+        @apply pt-1;
+        a { @apply h-auto max-w-full px-1 whitespace-normal; min-height: var(--touch); }
+        button { width: var(--touch); height: var(--touch); }
+      }
+    }
+  }
 }
 
 /* Quotes and files share one scroll area. Two independently capped lists can

@@ -1,7 +1,8 @@
-import { useState, type FormEvent, type ReactNode } from "react";
-import { ArrowLeft, ChevronRight } from "../components/icons";
+import { useState, type FormEvent } from "react";
+import { ChevronRight } from "../components/icons";
 import { Routines } from "../components/Routines";
-import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
+import { PlaceLink } from "../components/PlaceLink";
+import { SettingsSection as Section } from "../components/SettingsSection";
 import { Badge, Button, buttonClass, Input, Select, Spinner } from "../components/primitives";
 import { useLanguage } from "../Language";
 import { dateTime, preference } from "../model/language";
@@ -25,54 +26,24 @@ import {
   type Schedule,
   type Settings as Data,
 } from "../model/settings";
-import type { ThreadId } from "../protocol/generated";
 import { Connections } from "./Connections";
 import type { Act, NodeSettings, SectionName } from "./useNodeSettings";
 
 type Props = {
-  thread: ThreadId;
   section: SectionName;
   simple: boolean | undefined;
   node: NodeSettings;
 };
 
-export function Settings({ thread, section, simple, node }: Props) {
-  const { t } = useLanguage();
-  const links = [
-    { view: "settings", label: t.profile },
-    { view: "connections", label: t.connections },
-    { view: "administration", label: t.administration },
-  ] as const;
+export function Settings({ section, simple, node }: Props) {
   return (
-    <div className="flex h-dvh flex-col">
-      <header className="shrink-0 border-b pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex h-12 max-w-3xl items-center gap-1 px-4">
-          <PlaceLink place={{ view: "thread", id: thread }} className={ICON_LINK} aria-label={t.back}>
-            <ArrowLeft />
-          </PlaceLink>
-          <h1 className="font-semibold">{t.settings}</h1>
-        </div>
-        <nav aria-label={t.settings} className="mx-auto flex max-w-3xl gap-1 px-2 pb-2 md:px-4">
-          {links.map(({ view, label }) => (
-            <PlaceLink
-              key={view}
-              place={{ view }}
-              aria-current={section === view ? "page" : undefined}
-              className="inline-flex min-h-11 flex-1 items-center justify-center rounded-md px-1 text-center text-xs font-medium wrap-anywhere outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground sm:text-sm md:min-h-9"
-            >
-              {label}
-            </PlaceLink>
-          ))}
-        </nav>
-      </header>
-      <main key={section} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          {section === "settings" && <Preferences />}
-          {section === "connections" && <Connections />}
-          <NodeSections section={section} simple={simple} node={node} />
-        </div>
-      </main>
-    </div>
+    <main key={section} className="min-h-0 flex-1 overflow-y-auto">
+      <div className="settings-body">
+        {section === "settings" && <Preferences />}
+        {section === "connections" && <Connections />}
+        <NodeSections section={section} simple={simple} node={node} />
+      </div>
+    </main>
   );
 }
 
@@ -80,25 +51,27 @@ function Preferences() {
   const { t, choice, choose, temporary } = useLanguage();
   return (
     <Section title={t.preferences}>
-      <label className="flex flex-col gap-1 text-sm">
-        {t.language}
-        <Select value={choice} onChange={(event) => choose(preference(event.target.value))} aria-describedby="language-scope">
+      <div className="settings-row">
+        <div className="space-y-1">
+          <label htmlFor="interface-language" className="font-medium">{t.language}</label>
+          <p id="language-scope" className="text-muted-foreground">{t.languageScope}</p>
+          {temporary && <p role="status">{t.temporary}</p>}
+        </div>
+        <Select id="interface-language" value={choice} onChange={(event) => choose(preference(event.target.value))} aria-describedby="language-scope">
           <option value="auto">{t.automatic}</option>
           <option value="fr" lang="fr">Français</option>
           <option value="en" lang="en">English</option>
         </Select>
-      </label>
-      <p id="language-scope" className="text-sm text-muted-foreground">{t.languageScope}</p>
-      {temporary && <p role="status" className="text-sm">{t.temporary}</p>}
-      <PlaceLink place={{ view: "usage" }} className={buttonClass({ variant: "outline", className: "w-fit" })}>
-        {t.usageLimits} <ChevronRight />
+      </div>
+      <PlaceLink place={{ view: "usage" }} className="-mx-3 -mb-3 flex min-h-11 items-center justify-between gap-2 rounded-b-xl border-t px-3 py-3 font-medium hover:bg-muted sm:-mx-4 sm:px-4">
+        {t.usageLimits} <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
       </PlaceLink>
     </Section>
   );
 }
 
 // The node authorizes these operations. The display mode is not a permission.
-function NodeSections({ section, simple, node: { data, failed, busy, act } }: Omit<Props, "thread">) {
+function NodeSections({ section, simple, node: { data, failed, busy, act } }: Props) {
   const { t, language } = useLanguage();
   if (!data) return failed ? <p role="alert">{t.loadFailed}</p> : <p role="status">{t.loading}</p>;
   return (
@@ -128,7 +101,7 @@ function NodeSections({ section, simple, node: { data, failed, busy, act } }: Om
         <>
           <Section title={t.system}>
             {simple !== undefined && (
-              <div className="flex items-center gap-2 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
                 {t.nodeMode}
                 <Badge variant="secondary">{simple ? t.simple : t.developer}</Badge>
               </div>
@@ -146,14 +119,14 @@ function ReviewSummary({ policy, saved }: { policy: ReviewPolicy; saved: OnRejec
   const { t } = useLanguage();
   const rule = t.reviewPolicy;
   return (
-    <dl className="grid gap-2 rounded-md bg-muted p-3 text-sm">
+    <dl className="grid gap-3 border-b pb-3 @xl/settings:grid-cols-[2fr_1fr] @xl/settings:gap-6">
       <div>
         <dt className="font-medium">{rule.title}</dt>
-        <dd>{policy.state === "threshold" ? rule.threshold(policy.rejections_per_step) : rule[policy.state]}</dd>
+        <dd className="mt-1 text-muted-foreground">{policy.state === "threshold" ? rule.threshold(policy.rejections_per_step) : rule[policy.state]}</dd>
       </div>
       <div>
         <dt className="font-medium">{rule.saved}</dt>
-        <dd>{rule.choice[saved]}</dd>
+        <dd className="mt-1 text-muted-foreground">{rule.choice[saved]}</dd>
       </div>
     </dl>
   );
@@ -188,11 +161,13 @@ function DelegatedWork({ saved, act, busy }: { saved: OnRejection; act: Act; bus
           </label>
         ))}
       </fieldset>
-      <p id="delegation-scope" className="text-sm text-muted-foreground">{t.delegationScope}</p>
-      <div className="flex items-center gap-3">
-        <Button type="submit" variant="outline" size="small" disabled={busy || choice === saved}>{t.save}</Button>
-        {busy && <Spinner />}
-        {!busy && result === saved && <p role="status" className="text-sm">{t.preferenceSaved}</p>}
+      <div className="settings-row">
+        <p id="delegation-scope" className="text-muted-foreground">{t.delegationScope}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" variant="outline" size="small" disabled={busy || choice === saved}>{t.save}</Button>
+          {busy && <Spinner />}
+          {!busy && result === saved && <p role="status">{t.preferenceSaved}</p>}
+        </div>
       </div>
       {!busy && result && result !== saved && <Problem text={t.changeFailed} />}
     </form>
@@ -202,7 +177,7 @@ function DelegatedWork({ saved, act, busy }: { saved: OnRejection; act: Act; bus
 function ModelsByRole({ models }: { models: DelegatedModel[] }) {
   const { t } = useLanguage();
   return (
-    <details className="text-sm">
+    <details className="-mb-3 border-t open:pb-3">
       <summary className="min-h-11 cursor-pointer rounded-md py-3 font-medium focus-visible:outline-hidden focus-visible:outline-offset-0 focus-visible:ring-[3px] focus-visible:ring-muted-foreground">
         {t.modelsByRole}
       </summary>
@@ -225,15 +200,6 @@ function ModelsByRole({ models }: { models: DelegatedModel[] }) {
         </dl>
       )}
     </details>
-  );
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section aria-label={title} className="flex flex-col gap-3">
-      <h2 className="text-lg font-semibold">{title}</h2>
-      {children}
-    </section>
   );
 }
 
@@ -306,9 +272,9 @@ function AccountRow({ account, showUsage, act, busy }: { account: Account; showU
     setProblem(await act(method, target, body));
   };
   return (
-    <fieldset disabled={busy} className="flex min-w-0 flex-col gap-2">
+    <fieldset disabled={busy} className="settings-account flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="wrap-break-word font-medium">{name}</h3>
+        <h3 className="wrap-anywhere font-medium">{name}</h3>
         <Badge variant="secondary">{providerName(account.provider)}</Badge>
         {account.default && <Badge variant="outline">{t.defaultAccount}</Badge>}
         <Badge variant={account.signed_in ? "default" : "destructive"}>
@@ -318,7 +284,7 @@ function AccountRow({ account, showUsage, act, busy }: { account: Account; showU
       {usage && <p className="text-sm text-muted-foreground">{usage}</p>}
       {method === "file" && <p className="text-sm text-muted-foreground">{t.tokenFile}</p>}
       {method === "env" && <p className="text-sm text-muted-foreground">{t.tokenEnv}</p>}
-      <div className="flex flex-wrap gap-2">
+      <div className="settings-actions flex flex-wrap gap-2">
         {(method === "device" || method === "paste") && !running && (
           <Button size="small" onClick={() => void run("POST", `${path}/sign-in`)}>
             {t.signIn}
@@ -403,7 +369,7 @@ function ModelProviderRow({ path, provider, running, act }: { path: string; prov
   return (
     <li className="flex flex-col gap-2" aria-label={name}>
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="wrap-break-word">{name}</span>
+        <span className="wrap-anywhere">{name}</span>
         <Badge variant={provider.connected ? "default" : "destructive"}>
           {provider.connected ? t.signedIn : t.signedOut}
         </Badge>
@@ -650,10 +616,7 @@ function AddAccount({ act, busy }: { act: Act; busy: boolean }) {
 function Schedules({ schedules, act, busy }: { schedules: Schedule[]; act: Act; busy: ReadonlySet<string> }) {
   const { t } = useLanguage();
   return (
-    <Section title={t.schedules}>
-      <p className="text-sm text-muted-foreground">
-        {t.scheduleHint}
-      </p>
+    <Section title={t.schedules} description={t.scheduleHint}>
       {schedules.length === 0 && <p>{t.noSchedules}</p>}
       {schedules.length > 0 && (
         <ul className="divide-y">
@@ -675,19 +638,21 @@ function ScheduleRow({ schedule, act, busy }: { schedule: Schedule; act: Act; bu
     setProblem(await act(method, `schedules/${schedule.id}`, body));
   };
   return (
-    <li aria-label={title} className="flex flex-col gap-2 py-3 wrap-anywhere">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-medium">{title}</h3>
-        {!enabled && <Badge variant="secondary">{t.paused}</Badge>}
+    <li aria-label={title} className="settings-row py-3">
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="font-medium">{title}</h3>
+          {!enabled && <Badge variant="secondary">{t.paused}</Badge>}
+        </div>
+        <p className="text-muted-foreground">
+          {schedule.rule} · {providerName(schedule.provider)}
+          {schedule.account !== null && ` (${schedule.account})`}
+        </p>
+        <p className="text-muted-foreground">
+          {schedule.next_run !== null && `${t.nextRun(dateTime(schedule.next_run, language))} · `}
+          {t.lastRun(schedule.last_run === null ? t.never : dateTime(schedule.last_run, language))}
+        </p>
       </div>
-      <p className="text-sm text-muted-foreground">
-        {schedule.rule} · {providerName(schedule.provider)}
-        {schedule.account !== null && ` (${schedule.account})`}
-      </p>
-      <p className="text-sm text-muted-foreground">
-        {schedule.next_run !== null && `${t.nextRun(dateTime(schedule.next_run, language))} · `}
-        {t.lastRun(schedule.last_run === null ? t.never : dateTime(schedule.last_run, language))}
-      </p>
       <fieldset disabled={busy} className="flex min-w-0 flex-wrap gap-2">
         <Confirmed
           key={enabled ? "pause" : "resume"}
@@ -731,20 +696,20 @@ function Password({ password, act, busy }: { password: Data["password"]; act: Ac
       {!password.change && <p className="text-sm">{password.reason}</p>}
       {password.change && (
         <form onSubmit={(event) => void submit(event)}>
-          <fieldset disabled={busy} className="flex min-w-0 flex-col gap-2">
-            <label className="flex flex-col gap-1 text-sm">
+          <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
+            <label className="settings-row">
               {t.currentPassword}
               <Input type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} />
             </label>
-            <label className="flex flex-col gap-1 text-sm">
+            <label className="settings-row">
               {t.newPassword}
               <Input type="password" autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} />
             </label>
-            <label className="flex flex-col gap-1 text-sm">
+            <label className="settings-row">
               {t.repeatPassword}
               <Input type="password" autoComplete="new-password" value={again} onChange={(event) => setAgain(event.target.value)} />
             </label>
-            <Button type="submit" size="small" className="w-fit">{t.changePassword}</Button>
+            <Button type="submit" size="small" className="w-fit self-end">{t.changePassword}</Button>
             <Problem text={problem} />
             {changed && <p role="status" className="text-sm">{t.passwordChanged}</p>}
           </fieldset>

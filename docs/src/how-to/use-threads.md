@@ -8,7 +8,10 @@ archived.
 
 On a phone, tap the list button (three lines) at the top left of the chat: the list,
 *Conversations*, fills the screen. On a wider screen the same list sits to the left of the chat
-as soon as there is more than one thread.
+from the first conversation in full mode.
+
+If the window narrows while you search or rename a conversation, open *Conversations* to
+continue, or widen the window again. Resizing does not save a new title.
 
 Each row shows the thread's title and its last activity: the time today, else the day. The most
 recently active threads come first. At the end of the title line, a row shows one state, the
@@ -42,7 +45,8 @@ recherche* to return to the list.
 
 ## Start a thread
 
-Press *Nouvelle conversation* in the list or the plus button at the top right of a chat.
+Press *Nouvelle conversation* in the list. On a phone you can also press the plus button
+at the top right of a chat.
 If you can start a conversation on a [paired machine](pair-two-machines.md), choose that
 machine or *Ce nœud* before you write. Otherwise the message box opens on the current node.
 Check the banner after choosing: files go to that machine as soon as you add them.
@@ -268,7 +272,8 @@ refusal carried (see [Usage and quotas](../explanation/subscriptions.md#usage-an
 In either mode, see [Usage limits](use-the-settings-page.md#usage-limits) under *My profile*
 for readings by account and provider.
 
-In developer mode, open *Subscriptions* (*Abonnements*) in the chat header. The button
+In developer mode, open *Subscriptions* (*Abonnements*) below the conversation list
+on a wide screen, or in the chat header on a phone. The button
 does not show a percentage: the conversation names a provider, not the account it spends.
 The panel lists the configured accounts on this node and their running agents, idle agents
 and queued turns. Each collapsed account shows its next known window reset, if any.

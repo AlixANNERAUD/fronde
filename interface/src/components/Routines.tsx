@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { previewRoutine, type PreviewResult, type Routine } from "../model/routines";
 import { Badge, Button, Select, Textarea } from "./primitives";
+import { SettingsSection } from "./SettingsSection";
 
 const labels = {
   fr: {
@@ -33,8 +34,7 @@ export function Routines({ versions, language = "fr" }: { versions: Routine[]; l
   const t = labels[language];
   if (!routine) return null;
   return (
-    <section aria-label={t.title} className="flex flex-col gap-3">
-      <h2 className="text-lg font-semibold">{t.title}</h2>
+    <SettingsSection title={t.title}>
       <Select aria-label={t.version} value={routine.revision} onChange={event => select(event.target.value)}>
         {versions.map(v => (
           <option key={v.revision} value={v.revision}>{v.title} · v{v.version}</option>
@@ -42,7 +42,7 @@ export function Routines({ versions, language = "fr" }: { versions: Routine[]; l
       </Select>
       {/* A new revision always starts with an empty form, including after a slow preview. */}
       <Preview key={routine.revision} routine={routine} t={t} />
-    </section>
+    </SettingsSection>
   );
 }
 

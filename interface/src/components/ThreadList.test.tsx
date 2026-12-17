@@ -263,11 +263,46 @@ describe("the thread list", () => {
 
     await userEvent.click(row("Garage"));
     expect(location.pathname).toBe("/t/2");
+    await act(async () => FakeSocket.last().receive(hello(2, "garage", 0)));
     // Something more while it is open is seen too.
     await receive(done(1, "Fronde", "09:00"), done(2, "Garage", "11:00"));
     expect(screen.queryByText("Nouveau")).toBeNull();
     await userEvent.click(row("Fronde"));
     expect(screen.queryByText("Nouveau")).toBeNull();
+  });
+
+  it.each(["visible", "hidden"] as const)("tracks only the open mobile conversation in a %s tab", async visibility => {
+    vi.stubGlobal("matchMedia", (query: string) => Object.assign(new EventTarget(), {
+      matches: query === "(width < 48rem)",
+    }));
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(visibility);
+    await show("/", done(1, "Studio", "09:00"), done(2, "Garage", "08:00"));
+    await receive(done(1, "Studio", "10:00"), done(2, "Garage", "11:00"));
+    expect(screen.queryByRole("navigation", { name: "Conversations" })).toBeNull();
+    await userEvent.click(screen.getByRole("link", { name: "Conversations" }));
+    expect(location.pathname).toBe("/threads");
+    expect(row("Studio").textContent?.includes("Nouveau")).toBe(visibility === "hidden");
+    expect(row("Garage").textContent).toContain("Nouveau");
+    expect(FakeSocket.last().sent.map(({ type }) => type)).toEqual(["hello"]);
+  });
+
+  it.each(["desktop", "phone"])("does not mark an earlier session's list seen on %s", async layout => {
+    vi.stubGlobal("matchMedia", (query: string) => Object.assign(new EventTarget(), {
+      matches: layout === "phone" && query === "(width < 48rem)",
+    }));
+    const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await show("/", done(1, "Studio", "09:00"), done(2, "Garage", "08:00"));
+    await receive(done(1, "Studio", "10:00"), done(2, "Garage", "11:00"));
+    // The visibility callback can run before React draws the replacement hello.
+    act(() => {
+      FakeSocket.last().receive({ type: "hello", thread: 1, user: "other", log_id: "other", last_seq: 0 });
+      visible.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await userEvent.click(screen.getByRole("link", { name: "Conversations" }));
+    expect(row("Studio").textContent).toContain("Nouveau");
+    expect(row("Garage").textContent).toContain("Nouveau");
+    expect(FakeSocket.last().sent.every(({ type }) => type === "hello")).toBe(true);
   });
 
   it("folds the sub-agents behind a button, with their count", async () => {

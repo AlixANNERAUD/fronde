@@ -57,7 +57,8 @@ The browser stays signed in until 30 days pass without a visit.
 
 ## Sign out
 
-*Se déconnecter*, in the chat's header, signs the browser out.
+*Se déconnecter* signs the browser out. Look below the conversation list on a wide screen,
+or in the chat header on a phone or in simple mode.
 
 To sign every other browser out, change the password on the
 [settings page](use-the-settings-page.md#password). To sign every browser out, write a new

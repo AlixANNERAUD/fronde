@@ -63,6 +63,7 @@ describe("profile preferences", () => {
       socket.open();
       socket.receive({ type: "hello", log_id: "main", last_seq: 0, thread: 1, simple: true });
     });
+    expect(screen.getByRole("heading", { level: 1, name: "Mon profil" })).toBeTruthy();
     const picker = screen.getByRole("combobox", { name: "Langue de l’interface" });
     expect(within(picker).getAllByRole("option").map((item) => item.textContent)).toEqual([
       "Automatique", "Français", "English",
@@ -72,6 +73,7 @@ describe("profile preferences", () => {
     const before = fetch.mock.calls.length;
     await userEvent.selectOptions(picker, "English");
     expect(document.documentElement.lang).toBe("en");
+    expect(screen.getByRole("heading", { level: 1, name: "My profile" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "My profile", current: "page" })).toBeTruthy();
     expect(screen.getByText("No scheduled tasks.")).toBeTruthy();
     expect(fetch).toHaveBeenCalledTimes(before);
@@ -79,6 +81,7 @@ describe("profile preferences", () => {
     expect(socket.sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
     await userEvent.click(screen.getByRole("link", { name: "My connections" }));
     expect(location.pathname).toBe("/connections");
+    expect(screen.getByRole("heading", { level: 1, name: "My connections" })).toBeTruthy();
     expect(await screen.findByText("calendar")).toBeTruthy();
     expect(screen.getByText("No machines linked to this node.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add an account" })).toBeTruthy();
@@ -86,6 +89,7 @@ describe("profile preferences", () => {
     expect(screen.queryByText("Managed externally.")).toBeNull();
     await userEvent.click(screen.getByRole("link", { name: "Administration" }));
     expect(location.search).toBe("?section=administration");
+    expect(screen.getByRole("heading", { level: 1, name: "Administration" })).toBeTruthy();
     expect(await screen.findByText("Managed externally.")).toBeTruthy();
     expect(screen.getByText("System and storage")).toBeTruthy();
     expect(screen.getByText("Simple")).toBeTruthy();
