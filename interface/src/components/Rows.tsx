@@ -78,7 +78,7 @@ export function UserBubble({
       {files.length > 0 && <SentFiles files={files} />}
       {/* A message of files alone has no bubble. */}
       {(text !== "" || files.length === 0) && (
-        <Bubble className="bg-primary text-primary-foreground">
+        <Bubble className="chat-owner-bubble bg-primary text-primary-foreground">
           {/* The owner's words show as typed; an agent wrote the others. */}
           {by === undefined ? <OwnerText text={text} /> : <Markdown text={text} />}
         </Bubble>
@@ -107,7 +107,7 @@ function OwnerText({ text }: { text: string }) {
 function AssistantBubble({ text }: { text: string }) {
   // Align the reply with the reading column. Tables and code get its full width on a phone.
   return (
-    <Bubble quotable className="max-w-full self-start px-0 sm:max-w-[85%] sm:py-3">
+    <Bubble quotable className="chat-reply max-w-full self-start px-0 sm:max-w-[85%] sm:py-3">
       <Markdown text={text} />
     </Bubble>
   );

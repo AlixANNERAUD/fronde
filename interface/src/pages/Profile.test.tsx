@@ -101,6 +101,38 @@ describe("profile preferences", () => {
     expect(FakeSocket.all).toEqual([socket]);
   });
 
+  it.each([false, true])("handles a delayed settings search target without intercepting Tab (%s)", async (move) => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    vi.stubGlobal("fetch", async (path: string) => {
+      if (path === "/auth/services") return Response.json([]);
+      if (path === "/auth/machines") return Response.json({ peers: [], links: [], can_open: false });
+      if (path !== "/auth/settings") throw new Error("Unexpected request");
+      await pending;
+      return Response.json({ accounts: [], schedules: [], restart_needed: false, password: { change: false } });
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await act(async () => {
+      const socket = FakeSocket.last();
+      socket.open();
+      socket.receive({ type: "hello", log_id: "main", last_seq: 0, thread: 1, simple: true });
+    });
+    const search = screen.getByRole("combobox", { name: "Rechercher dans les réglages" });
+    await user.type(search, "abonnements");
+    await user.keyboard("{Enter}");
+    expect(location.pathname).toBe("/connections");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Mes connexions" }));
+    const close = screen.getByRole("link", { name: "Retour à la conversation" });
+    if (move) {
+      await user.tab();
+      expect(document.activeElement).toBe(close);
+    }
+    await act(async () => finish());
+    const group = await screen.findByRole("heading", { name: "Comptes des abonnements" });
+    expect(document.activeElement).toBe(move ? close : group);
+  });
+
   it("saves only an explicit review choice, in either language, without changing the chat connection", async () => {
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });

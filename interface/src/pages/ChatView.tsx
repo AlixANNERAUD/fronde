@@ -21,6 +21,7 @@ import { SidePanel } from "../components/SidePanel";
 import { Work } from "../components/Steps";
 import { Renamer, ThreadMenu } from "../components/ThreadList";
 import { ChildTab, ThreadOverview } from "../components/ThreadOverview";
+import "./chat-canvas.css";
 import { useLanguage } from "../Language";
 import type { Chat, Row } from "../model/chat";
 import type { ChildPreview } from "../model/childPreview";
@@ -109,6 +110,9 @@ type Props = {
   onDismiss: () => void;
   tray: Tray;
   workspaceActions: ReactNode;
+  workspaceNavigation?: ReactNode;
+  /** A modal is showing. The retained conversation may not start new work. */
+  covered?: boolean;
   /** The server asks for no password: no sign-out button. */
   noSignIn: boolean;
   /** `undefined` before the server said: neither mode's controls show yet. */
@@ -177,6 +181,7 @@ export function ChatView(props: Props) {
         props.draftModel.provider !== provider?.id ||
         !provider.models.some((item) => item.id === props.draftModel?.model)
       );
+  const draftHero = fresh && open && pending === undefined && !unavailable && !props.refusal && trayCount(tray) === 0;
   const replacement = fresh && unavailable && destination.provider
     ? agentLabel(props.providers, { provider: destination.provider, model: destination.model })
     : undefined;
@@ -224,8 +229,10 @@ export function ChatView(props: Props) {
   const { fileStream } = props;
   const socket = props.socketSignal?.aborted ? undefined : props.socketSignal;
   const stream = id !== undefined ? fileStream(id) : undefined;
+  const workspacePage = useRef<HTMLDivElement>(null);
   const currentFileStream = useCallback(() => !!socket && !socket.aborted && stream !== undefined &&
-    id !== undefined && fileStream(id) === stream, [fileStream, id, stream, socket]);
+    !workspacePage.current?.closest("[inert]") && id !== undefined && fileStream(id) === stream,
+    [fileStream, id, stream, socket]);
   const folder = useMemo(() => id === undefined ? undefined : new Folder(id, currentFileStream), [id, currentFileStream]);
   const [previous, setPrevious] = useState(stream);
   const [scope, setScope] = useState(kept.fileScope);
@@ -349,10 +356,10 @@ export function ChatView(props: Props) {
   // Showing a thread takes its unread mark back; a mark set while it shows stays.
   const looked = useRef(false);
   useEffect(() => {
-    if (looked.current || !summary) return;
+    if (props.covered || looked.current || !summary) return;
     const message = markRead(summary);
     looked.current = !message || send(message);
-  }, [summary, send]);
+  }, [summary, send, props.covered]);
   // A thread opens where it was left.
   useLayoutEffect(() => {
     const top = id === undefined ? 0 : (kept.scrolls.get(id) ?? 0);
@@ -381,8 +388,10 @@ export function ChatView(props: Props) {
 
   return (
     <FilesContext value={shownFiles}>
-      <div className={cn(
+      <div ref={workspacePage} className={cn(
         "chat-page flex h-dvh min-w-0 flex-1 flex-col",
+        developer && "chat-canvas-v2",
+        draftHero && "chat-draft-hero",
         fresh && "chat-new",
         tray.here.length > 0 && "chat-review",
       )}>
@@ -391,7 +400,7 @@ export function ChatView(props: Props) {
             "chat-toolbar mx-auto flex min-h-12 max-w-3xl flex-wrap items-center gap-x-1 border-b border-border/70 px-2 md:flex-nowrap md:px-4",
             developer && !fresh && "relative",
           )}>
-            {developer && !props.sidebar && (
+            {developer && !props.sidebar && (props.workspaceNavigation ?? (
               <PlaceLink
                 place={{ view: "list" }}
                 aria-label="Conversations"
@@ -399,7 +408,7 @@ export function ChatView(props: Props) {
               >
                 <Menu />
               </PlaceLink>
-            )}
+            ))}
             {aside && (
               <PlaceLink place={HOME} aria-label={t.back} className={cn(ICON_LINK, "chat-nav")}>
                 <ArrowLeft />
@@ -545,6 +554,7 @@ export function ChatView(props: Props) {
           {firstTask && <FirstTask key={language} />}
         </div>
         <div ref={footer} className="chat-footer shrink-0 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          {draftHero && <h2 className="chat-draft-heading">{t.draftHero}</h2>}
           {trayCount(tray) > 0 && <RequestTray tray={tray} />}
           {aside ? (
             <p className="mx-auto max-w-3xl py-2 text-center text-sm text-muted-foreground">
@@ -638,12 +648,13 @@ export function ChatView(props: Props) {
                 </div>
               )}
               <Composer
+                collapseOnMobile={developer && !fresh && trayCount(tray) === 0}
                 controls={controls}
                 blocked={unavailable || props.delivery === "unconfirmed"}
                 quotes={quotes}
                 running={chat.running}
                 status={status === "open" && !canSendDraft() ? "reconnecting" : status}
-                socketSignal={panelVisible ? undefined : props.socketSignal}
+                socketSignal={panelVisible || props.covered ? undefined : props.socketSignal}
                 placeholder={fresh ? t.firstMessage : t.messageFronde}
                 draft={kept.drafts.get(id) ?? ""}
                 onDraft={(text) => kept.drafts.set(id, text)}
@@ -675,6 +686,7 @@ export function ChatView(props: Props) {
       </div>
       {panelVisible && (
         <SidePanel
+          covered={props.covered}
           focusFrom={panel === CHILD ? picked : undefined}
           tabs={[
             {

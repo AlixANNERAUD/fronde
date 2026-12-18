@@ -807,7 +807,9 @@ describe("the interface", () => {
       const name = control.getAttribute("aria-label") ?? control.textContent;
       expect(name?.trim(), control.outerHTML).toBeTruthy();
     }
-    expect(document.querySelector("[tabindex]")).toBeNull();
+    const resize = screen.getByRole("separator", { name: "Largeur des conversations" });
+    expect(resize.tabIndex).toBe(0);
+    expect(document.querySelectorAll("[tabindex]")).toHaveLength(1);
     for (const icon of document.querySelectorAll("svg")) expect(icon.getAttribute("aria-hidden")).toBe("true");
     const list = screen.getByRole("navigation", { name: "Conversations" });
     const garage = within(list).getByRole("link", { name: /^Garage/ });

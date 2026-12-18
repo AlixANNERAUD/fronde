@@ -18,12 +18,12 @@ import {
   CircleCheck,
   Clock,
   EllipsisVertical,
+  FileText,
   Mail,
   Pencil,
   Pin,
   PinOff,
   Play,
-  Plus,
   Undo,
   X,
 } from "./icons";
@@ -44,22 +44,31 @@ type Props = {
   archived: ListRow[];
   /** The thread the page shows, if any. */
   current: ThreadId | undefined;
+  /** The selected conversation is covered by the list, not read on screen. */
+  coversCurrent?: boolean;
+  onFollow?: (() => void) | undefined;
   /** The socket is open, so actions can be sent. */
   open: boolean;
   send: Send;
   onFold: (id: ThreadId, folded: boolean) => void;
 };
 
-export function ThreadList({ summaries, rows, snoozed, settled, archived, current, open, send, onFold }: Props) {
+export function ThreadList({ summaries, rows, snoozed, settled, archived, current, coversCurrent, onFollow, open, send, onFold }: Props) {
   const { t } = useLanguage();
-  const shared = { current, open, send, onFold };
+  const shared = { current, coversCurrent, open, send, onFold };
   return (
-    <nav aria-label="Conversations" className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-      <PlaceLink place={{ view: "new" }} id="thread-new" className={buttonClass({ variant: "outline" })}>
-        <Plus />
-        {t.newChat}
-      </PlaceLink>
-      <ThreadSearch summaries={summaries} current={current}>
+    <nav aria-label="Conversations" className="thread-list flex min-h-0 flex-1 flex-col gap-2 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+      onClick={(event) => {
+        if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey &&
+          event.target instanceof Element && event.target.closest("a[href]")) onFollow?.();
+      }}>
+      <ThreadSearch summaries={summaries} current={current} create={
+        <PlaceLink place={{ view: "new" }} id="thread-new" aria-label={t.newChat} title={t.newChat}
+          className={buttonClass({ variant: "ghost", className: "thread-list-new" })}>
+          <Pencil />
+          <span>{t.newChat}</span>
+        </PlaceLink>
+      }>
         <Rows rows={rows} {...shared} />
         <Folded title={t.threadList.groups.snoozed} rows={snoozed} {...shared} />
         <Folded title={t.threadList.groups.settled} rows={settled} {...shared} />
@@ -69,13 +78,13 @@ export function ThreadList({ summaries, rows, snoozed, settled, archived, curren
   );
 }
 
-type RowsProps = Pick<Props, "rows" | "current" | "open" | "send" | "onFold">;
+type RowsProps = Pick<Props, "rows" | "current" | "coversCurrent" | "open" | "send" | "onFold">;
 
 /** The threads of a section apart, closed until opened; nothing when it has none. */
 function Folded({ title, ...props }: RowsProps & { title: string }) {
   if (props.rows.length === 0) return null;
   return (
-    <details className="mt-2">
+    <details className="thread-list-fold mt-2">
       <summary className="flex min-h-11 cursor-pointer items-center rounded-md px-3 text-sm font-medium text-muted-foreground hover:bg-accent">
         {title} ({props.rows.length})
       </summary>
@@ -84,7 +93,7 @@ function Folded({ title, ...props }: RowsProps & { title: string }) {
   );
 }
 
-function Rows({ rows, current, open, send, onFold }: RowsProps) {
+function Rows({ rows, current, coversCurrent, open, send, onFold }: RowsProps) {
   return (
     <ul className="@container/threads flex flex-col gap-0.5">
       {rows.map((row, index) => (
@@ -92,6 +101,7 @@ function Rows({ rows, current, open, send, onFold }: RowsProps) {
           key={row.summary.id}
           row={row}
           current={current === row.summary.id}
+          covered={coversCurrent === true}
           previous={rows[index - 1]?.summary.id}
           next={rows[index + 1]?.summary.id}
           open={open}
@@ -106,6 +116,7 @@ function Rows({ rows, current, open, send, onFold }: RowsProps) {
 type RowProps = {
   row: ListRow;
   current: boolean;
+  covered: boolean;
   previous: ThreadId | undefined;
   next: ThreadId | undefined;
   open: boolean;
@@ -142,13 +153,13 @@ function State({ state }: { state: Indicator }) {
 }
 
 /** One thread: title, state, last activity, agent; arrow keys move to the next or previous. */
-function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProps) {
+function ThreadRow({ row, current, covered, previous, next, open, send, onFold }: RowProps) {
   const { language, t } = useLanguage();
   const labels = t.threadList;
   const [renaming, setRenaming] = useState(false);
   const { summary, depth } = row;
   const { id } = summary;
-  const state = indicator(row, current);
+  const state = indicator(row, current && !covered);
   // Below 15rem the two targets, gaps and padding take 7rem. Keep a visible step
   // between levels without spending another 3.75rem of the remaining text column.
   const indent = { marginInlineStart: `${1.25 * depth}rem`, "--compact-indent": `${2 * Math.min(depth, 3)}%` };
@@ -160,7 +171,7 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
   };
   if (renaming) {
     return (
-      <li className="flex items-center gap-1">
+      <li className="thread-list-row flex items-center gap-1">
         <div className="min-w-0 flex-1 pl-7 @max-[15rem]:ms-(--compact-indent)!" style={indent}>
           <Renamer
             fieldId={`tl-${id}-title`}
@@ -178,9 +189,9 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
     );
   }
   return (
-    <li className="flex items-center gap-1">
-      <span className="flex w-11 shrink-0 md:w-6 @max-[15rem]:ms-(--compact-indent)!" style={indent}>
-        {row.descendants > 0 && (
+    <li className="thread-list-row flex items-center gap-1">
+      <span className="thread-list-leading flex w-11 shrink-0 md:w-6 @max-[15rem]:ms-(--compact-indent)!" style={indent}>
+        {row.descendants > 0 ? (
           <Button
             variant="ghost"
             size="small"
@@ -192,14 +203,14 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
           >
             <ChevronRight className={row.folded ? undefined : "rotate-90"} />
           </Button>
-        )}
+        ) : <FileText className="thread-list-glyph" />}
       </span>
       <PlaceLink
         place={{ view: "thread", id }}
         id={linkId(id)}
         aria-current={current ? "page" : undefined}
         onKeyDown={move}
-        className="flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md p-2 focus-visible:outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-muted-foreground aria-[current=page]:border-l-2 aria-[current=page]:border-foreground aria-[current=page]:pl-1.5 aria-[current=page]:bg-muted"
+        className="thread-list-entry flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md p-2 focus-visible:outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-muted-foreground aria-[current=page]:border-l-2 aria-[current=page]:border-foreground aria-[current=page]:pl-1.5 aria-[current=page]:bg-muted"
       >
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="flex min-w-0 grow basis-16 items-center gap-2">
@@ -219,7 +230,7 @@ function ThreadRow({ row, current, previous, next, open, send, onFold }: RowProp
           </span>
           {state && <State state={state} />}
         </span>
-        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-foreground/70">
+        <span className="thread-list-meta flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-foreground/70">
           <span className="min-w-0 wrap-anywhere">
             <time dateTime={summary.updated_at}>{activity(new Date(summary.updated_at), new Date())}</time>
             {summary.snoozed_until && Number.isFinite(Date.parse(summary.snoozed_until)) && (
@@ -312,7 +323,7 @@ export function ThreadMenu({ prefix, thread, open, send, onRename, overview }: M
     focusSoon(toggle);
   };
   return (
-    <div ref={menu} className={cn("shrink-0", !overview && "relative")} onKeyDown={close}>
+    <div ref={menu} className={cn("shrink-0", !overview && "relative", prefix.startsWith("tl-") && "thread-list-actions")} onKeyDown={close}>
       <Button
         id={toggle}
         variant="ghost"

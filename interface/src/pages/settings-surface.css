@@ -1,0 +1,200 @@
+@reference "../style.css";
+
+.settings-surface {
+  --settings-gutter: 0px;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(80rem, calc(100% - 2 * var(--settings-gutter)));
+  height: min(60rem, calc(100% - 2 * var(--settings-gutter)));
+  height: min(60rem, calc(100dvh - 2 * var(--settings-gutter)));
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  color: var(--foreground);
+  background: var(--background);
+  container: settings-surface / inline-size;
+}
+.settings-surface::backdrop {
+  background: color-mix(in srgb, var(--background) 60%, transparent);
+  backdrop-filter: blur(4px);
+}
+@media (prefers-color-scheme: dark) {
+  .settings-surface::backdrop { background: color-mix(in srgb, var(--background) 64%, transparent); }
+}
+@media (width >= 40rem) {
+  .settings-surface {
+    --settings-gutter: 1.5rem;
+    @apply rounded-2xl border shadow-2xl;
+  }
+}
+@media (width >= 64rem) { .settings-surface { --settings-gutter: 2.5rem; } }
+
+.settings-surface-grid { @apply relative flex h-full min-h-0; }
+.settings-surface-pane { @apply flex min-h-0 min-w-0 flex-1 flex-col; }
+.settings-surface-header {
+  @apply flex min-h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2;
+  h1 {
+    @apply flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 py-1 text-sm font-medium wrap-anywhere outline-none;
+    > span { @apply inline-flex items-center gap-3 text-muted-foreground; }
+  }
+}
+.settings-surface-close, .settings-surface-profile {
+  @apply inline-flex min-h-8 shrink-0 items-center justify-center rounded-md px-2 text-sm hover:bg-muted;
+}
+.settings-surface :is(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.settings-surface-nav {
+  @apply flex w-60 shrink-0 flex-col overflow-y-auto border-e bg-muted/40 p-2;
+  .settings-surface-links { @apply flex flex-col gap-1 pt-2; }
+  a {
+    @apply flex min-h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground;
+    &:is([aria-current], [aria-selected=true]) { @apply bg-background font-medium text-foreground; }
+  }
+}
+.settings-surface-search {
+  @apply flex min-h-8 min-w-0 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground;
+  input { @apply min-w-0 flex-1 rounded bg-transparent px-1 py-1; }
+  .settings-surface-search-toggle { @apply hidden; }
+}
+.settings-surface-pane > main { @apply min-w-0; scrollbar-gutter: stable both-edges; }
+.settings-surface .settings-body {
+  @apply w-full gap-8 px-5 pt-6 pb-12 sm:px-6;
+}
+[data-usage] .settings-body { @apply max-w-5xl gap-6; }
+.settings-surface :is(.settings-profile-row, .settings-row) {
+  @apply flex min-w-0 flex-col gap-3;
+}
+@container settings (width >= 32rem) {
+  .settings-surface :is(.settings-profile-row, .settings-row):not(:has([role=group])) {
+    @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-8;
+  }
+  .settings-surface .settings-profile-row > select { @apply w-40; }
+}
+@media (width < 48rem) {
+  .settings-surface-nav {
+    @apply w-14 p-1;
+    a { @apply min-h-11 justify-center px-0; }
+    a span { @apply sr-only; }
+  }
+  .settings-surface-search {
+    @apply px-0;
+    input { @apply sr-only; }
+    .settings-surface-search-toggle { @apply flex min-h-11 w-full items-center justify-center rounded-md hover:bg-muted; }
+  }
+  .settings-surface-nav[data-search-open] {
+    @apply absolute inset-y-0 start-0 z-10 w-full bg-background;
+    .settings-surface-search input { @apply not-sr-only min-h-11 px-2; }
+    .settings-surface-search-toggle { @apply w-11; }
+    a { @apply justify-start px-2; }
+    a span { @apply not-sr-only; }
+  }
+  .settings-surface-header { @apply gap-1 ps-3 pe-1; }
+  .settings-surface-close, .settings-surface-profile { @apply min-h-11; }
+}
+@container settings-surface (width < 20em) {
+  .settings-surface-nav { @apply w-[44px] p-0; }
+  .settings-surface-nav[data-search-open] { @apply w-full p-1; }
+  .settings-surface-header h1 > span { @apply hidden; }
+  .settings-surface-header { @apply ps-2; }
+  .settings-surface-close, .settings-surface-profile { @apply px-1; }
+  .settings-surface .settings-body { @apply px-2; }
+  .settings-surface .settings-profile-row:has(> #interface-language) {
+    > div { @apply contents; }
+    select { @apply px-1; }
+    p { @apply order-1; }
+  }
+}
+
+/* Only the row, not the group, owns gutters. Dividers reach the group edges. */
+.settings-surface .settings-group {
+  > * { @apply px-3 py-3 sm:px-4; }
+  > *:not(:first-child) { @apply border-t border-border/50; }
+  > ul { @apply px-0 py-0; }
+  > ul > li { @apply px-3 py-3 sm:px-4; }
+  > .settings-provider-panel { padding: 0; }
+  > a[href*="section=usage"] { @apply mx-0 mb-0; }
+  > details { @apply mb-0 py-0 open:pb-3; }
+}
+.settings-provider-group { container: settings-provider-group / inline-size; }
+.settings-provider-panel {
+  @apply min-w-0 overflow-hidden rounded-xl;
+}
+.settings-provider-list {
+  @apply min-w-0 border-b border-border/60 bg-muted/10;
+  > button {
+    @apply flex min-h-12 w-full items-center gap-3 px-3 py-3 text-start hover:bg-muted/50 sm:px-4;
+    &[aria-pressed=true] { @apply bg-muted/60; }
+    + button { @apply border-t border-border/50; }
+  }
+}
+.settings-provider-add { @apply border-t border-border/50 px-3 py-3 sm:px-4; }
+.settings-provider-status {
+  @apply size-2 shrink-0 rounded-full bg-muted-foreground/50;
+  &[data-connected] { @apply bg-emerald-500; }
+}
+.settings-provider-details {
+  @apply min-w-0;
+  > li { @apply min-w-0 px-3 py-4 wrap-anywhere sm:px-4; }
+  > li:not([data-selected]) { display: none; }
+}
+@container settings-provider-group (width >= 48rem) {
+  .settings-provider-panel {
+    @apply grid grid-cols-[17rem_minmax(0,1fr)];
+    height: min(44rem, calc(100dvh - 11rem));
+    min-height: 32rem;
+  }
+  .settings-provider-list, .settings-provider-details { @apply min-h-0 overflow-y-auto; }
+  .settings-provider-list { @apply border-e border-b-0; }
+}
+@media (width < 48rem) {
+  .settings-surface-search input { display: none; }
+  .settings-surface-nav[data-search-open] .settings-surface-search input { display: block; }
+}
+@container settings-surface (width < 20em) {
+  .settings-surface-pane > main { scrollbar-gutter: auto; }
+  .settings-surface .settings-group > :not(.settings-provider-panel, ul),
+  .settings-surface .settings-group > ul > li,
+  .settings-provider-list > button, .settings-provider-add, .settings-provider-details > li { @apply px-1; }
+  .settings-surface .settings-profile-row > select { font-size: inherit; }
+}
+@container settings-surface (width < 20em) {
+  .settings-surface-profile {
+    @apply min-w-11 justify-center;
+    > svg { @apply block; }
+    > span { @apply sr-only; }
+  }
+}
+.settings-surface-search-shortcut { @apply rounded bg-muted px-1 text-xs; }
+@media (width < 48rem) {
+  .settings-surface-search :is(.settings-surface-search-glyph,.settings-surface-search-shortcut) { display: none; }
+}
+.settings-surface .settings-group > ul > li:is(:first-child,:last-child) { @apply py-3; }
+.settings-surface .settings-group > .settings-machine-add {
+  @apply mx-3 my-3 sm:mx-4;
+}
+@container settings-surface (width < 20em) {
+  .settings-surface-nav a, .settings-surface-search .settings-surface-search-toggle { @apply min-h-[44px]; }
+  .settings-surface .settings-group > .settings-machine-add { @apply mx-1; }
+}
+
+.settings-provider-add:has(> .settings-provider-add-trigger) { padding: 0; }
+.settings-provider-add .settings-provider-add-trigger {
+  @apply min-h-12 w-full justify-start gap-3 rounded-none px-3 py-3 text-start font-normal text-muted-foreground whitespace-normal sm:px-4;
+}
+@container settings-surface (width < 20em) {
+  .settings-provider-add .settings-provider-add-trigger { @apply px-1; }
+}
+@media (width < 40rem) {
+  .settings-surface-grid {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  }
+  .settings-surface-nav[data-search-open] {
+    top: env(safe-area-inset-top);
+    bottom: env(safe-area-inset-bottom);
+  }
+}

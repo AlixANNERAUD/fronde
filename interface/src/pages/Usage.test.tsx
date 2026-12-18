@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -51,11 +51,11 @@ describe("usage limits", () => {
     expect(document.activeElement).toBe(heading);
     focused.focus();
     const nav = () => screen.queryByRole("navigation", { name: "Réglages" });
+    expect(screen.getByRole("dialog", { name: "Limites d’utilisation" }).contains(heading)).toBe(true);
     expect(nav()).toBeNull();
     receive({ type: "hello", thread: 1, log_id: "main", last_seq: 0, simple: false });
-    expect(nav()?.contains(profile)).toBe(true);
+    expect(nav()).toBeNull();
     expect(document.activeElement).toBe(focused);
-    expect(screen.getByRole("link", { name: "Mes connexions" }).getAttribute("href")).toBe("/connections");
     const resize = (matches: boolean) => act(() => {
       compact.matches = matches;
       compact.dispatchEvent(new Event("change"));
@@ -66,7 +66,7 @@ describe("usage limits", () => {
     expect(profile.getAttribute("href")).toBe("/settings");
     expect(document.activeElement).toBe(focused);
     resize(false);
-    expect(nav()?.contains(profile)).toBe(true);
+    expect(nav()).toBeNull();
     expect(document.activeElement).toBe(focused);
     expect(fetch).not.toHaveBeenCalled();
     expect(FakeSocket.last().sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
@@ -124,14 +124,16 @@ describe("usage limits", () => {
       expect(screen.queryByRole("meter")).toBeNull();
       fireEvent.click(screen.getByRole("link", { name: limits }));
       receive(report({ ...extra, used: 0.42, resets_at: reset }));
-      expect(screen.getByRole("listitem").textContent).toMatch(warning);
-      expect(screen.getByRole("listitem").textContent).not.toMatch(active);
-      expect(screen.getByRole("meter").getAttribute("value")).toBe("42");
-      expect(screen.getByText(/en pause|paused/)).toBeTruthy();
+      const limitsDialog = within(screen.getByRole("dialog", { name: limits }));
+      expect(document.querySelector(".workspace-frame")?.hasAttribute("inert")).toBe(true);
+      expect(limitsDialog.getByRole("listitem").textContent).toMatch(warning);
+      expect(limitsDialog.getByRole("listitem").textContent).not.toMatch(active);
+      expect(limitsDialog.getByRole("meter").getAttribute("value")).toBe("42");
+      expect(limitsDialog.getByText(/en pause|paused/)).toBeTruthy();
       act(() => vi.advanceTimersByTime(960));
-      expect(screen.getByRole("listitem").textContent).not.toMatch(warning);
-      expect(screen.queryByRole("meter")).toBeNull();
-      expect(screen.queryByText(/en pause|paused/)).toBeNull();
+      expect(limitsDialog.getByRole("listitem").textContent).not.toMatch(warning);
+      expect(limitsDialog.queryByRole("meter")).toBeNull();
+      expect(limitsDialog.queryByText(/en pause|paused/)).toBeNull();
       expect(fetch).not.toHaveBeenCalled();
       expect(FakeSocket.last().sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
     },
@@ -406,7 +408,7 @@ describe("usage limits", () => {
     expect(screen.queryByRole("group", { name: "Utilisation des abonnements" })).toBeNull();
   });
 
-  it("expires the open panel, labels history, and opens the comparison without fetching or sending", () => {
+  it("expires the open panel, labels history, and opens the comparison without fetching or sending", async () => {
     vi.useFakeTimers({ now });
     localStorage.setItem("fronde.ui.language", "en");
     history.pushState(null, "", "/");
@@ -440,7 +442,9 @@ describe("usage limits", () => {
     fireEvent.click(within(panel).getByRole("link", { name: "Usage limits" }));
     expect(location.pathname + location.search).toBe(path);
     expect(screen.getAllByRole("meter")).toHaveLength(1);
+    vi.useRealTimers();
     fireEvent.click(screen.getByRole("link", { name: "Back to conversation" }));
+    await waitFor(() => expect(location.pathname + location.search).toBe("/"));
     expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe("private draft");
     expect(socket.sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
     expect(fetch).not.toHaveBeenCalled();
@@ -622,7 +626,7 @@ describe("usage limits", () => {
       await user.keyboard("{Enter}");
       expect(location.pathname + location.search).toBe(path);
       expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Limites d’utilisation" }));
-      expect(!!screen.queryByRole("navigation", { name: "Réglages" })).toBe(!simple);
+      expect(screen.queryByRole("navigation", { name: "Réglages" })).toBeNull();
       expect(screen.getByRole("meter", { name: /work.*5 h/ })).toBeTruthy();
       expect(screen.queryByRole("alert")).toBeNull();
       expect(fetch).toHaveBeenCalledTimes(1); // The profile alone loaded settings.

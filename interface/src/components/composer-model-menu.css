@@ -1,0 +1,75 @@
+.composer-model-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.2);
+  overflow: auto;
+  font-size: 0.875rem;
+}
+.composer-model-menu > input {
+  display: block;
+  width: 100%;
+  min-height: 2rem;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  font-size: max(1rem, 16px);
+}
+.composer-model-menu-body { display: grid; min-width: 0; }
+.composer-model-menu-body[data-has-providers] { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr); }
+.composer-model-providers { border-inline-end: 1px solid var(--border); }
+.composer-model-menu :is(.composer-model-providers, .composer-model-options) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.25rem;
+}
+.composer-model-menu button, .composer-model-options > span {
+  min-height: 2rem;
+  padding: 0.375rem 0.5rem;
+  border-radius: 0.375rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.composer-model-menu button:is(:hover, [aria-selected=true], [aria-pressed=true]) { background: var(--accent); color: var(--accent-foreground); }
+.composer-model-menu :is(button,input):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media (pointer: coarse) {
+  .composer-model-menu button { min-height: 44px; }
+}
+
+/* On a narrow, enlarged composer, let the model label keep a readable lane. */
+.chat-composer { container: composer-model-lane / inline-size; }
+@container composer-model-lane (width < 12em) {
+  .composer-actions:has(.composer-model-trigger) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .composer-actions:has(.composer-model-trigger) > button:first-child { justify-self: start; }
+  .composer-actions:has(.composer-model-trigger) > div:has(.composer-model-trigger) {
+    grid-column: 1 / 3;
+    grid-row: 2;
+    margin-inline-start: 0;
+  }
+  .composer-actions:has(.composer-model-trigger) > button:last-child {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  .composer-actions .composer-model-trigger {
+    width: 100%;
+    height: auto;
+    min-height: 44px;
+    justify-content: space-between;
+    padding-inline: 0.25rem;
+  }
+  .composer-actions .composer-model-trigger > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+}

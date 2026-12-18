@@ -9,11 +9,12 @@ import { X } from "./icons";
 type Props = {
   summaries: ThreadSummary[];
   current: ThreadId | undefined;
+  create: ReactNode;
   children: ReactNode;
 };
 
 /** Search stays on this page. Only following a link asks the node for a conversation. */
-export function ThreadSearch({ summaries, current, children }: Props) {
+export function ThreadSearch({ summaries, current, create, children }: Props) {
   const { t: { threadList: labels } } = useLanguage();
   const [query, setQuery] = useState("");
   const field = useRef<HTMLInputElement>(null);
@@ -56,38 +57,45 @@ export function ThreadSearch({ summaries, current, children }: Props) {
   const scroll = "relative -mx-1 min-h-0 flex-1 overflow-y-auto p-1";
   return (
     <>
-      <div className="relative shrink-0">
-        <Input
-          ref={field}
-          type="search"
-          autoComplete="off"
-          spellCheck={false}
-          aria-label={labels.search}
-          aria-describedby="thread-search-help"
-          placeholder={labels.search}
-          className="pr-11 [&::-webkit-search-cancel-button]:hidden"
-          value={query}
-          onChange={(event) => {
-            if (results.current) results.current.scrollTop = 0;
-            setQuery(event.target.value);
-          }}
-          onKeyDown={(event) => keys(event, -1)}
-        />
-        <span id="thread-search-help" className="sr-only">
-          {labels.searchHelp}
-        </span>
-        {query && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="absolute top-0 right-0"
-            aria-label={labels.clear}
-            onClick={clear}
-            onKeyDown={(event) => keys(event)}
-          >
-            <X />
-          </Button>
-        )}
+      <div className="thread-list-controls">
+        <div className="thread-list-search relative min-w-0">
+          <svg aria-hidden="true" className="thread-search-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <circle cx="10.5" cy="10.5" r="5.5" />
+            <path d="m15 15 5 5" />
+          </svg>
+          <Input
+            ref={field}
+            type="search"
+            autoComplete="off"
+            spellCheck={false}
+            aria-label={labels.search}
+            aria-describedby="thread-search-help"
+            placeholder={labels.search}
+            className="pr-11 [&::-webkit-search-cancel-button]:hidden"
+            value={query}
+            onChange={(event) => {
+              if (results.current) results.current.scrollTop = 0;
+              setQuery(event.target.value);
+            }}
+            onKeyDown={(event) => keys(event, -1)}
+          />
+          <span id="thread-search-help" className="sr-only">
+            {labels.searchHelp}
+          </span>
+          {query && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="absolute top-0 right-0"
+              aria-label={labels.clear}
+              onClick={clear}
+              onKeyDown={(event) => keys(event)}
+            >
+              <X />
+            </Button>
+          )}
+        </div>
+        {create}
       </div>
       <p aria-live="polite" aria-atomic="true" className="px-1 text-xs text-muted-foreground empty:sr-only">
         {matches && labels.count(matches.length)}
