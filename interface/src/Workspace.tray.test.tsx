@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { Workspace } from "./pages/Workspace";
+import { navigate } from "./router";
 import type { ServerMsg, ThreadSummary } from "./protocol/generated";
 import { Session } from "./session";
 import { entry, hello, summary } from "./test-messages";
@@ -300,9 +301,15 @@ describe("the pending request tray", () => {
       get matches() { return mobile && (!query.includes("height") || compact); }
     });
     vi.stubGlobal("ResizeObserver", class {
-      constructor(callback: () => void) { resize = callback; }
-      observe() {}
-      disconnect = disconnect;
+      private timeline = false;
+      constructor(private readonly callback: () => void) {}
+      observe(target: Element) {
+        if (target.hasAttribute("data-quote-view")) {
+          this.timeline = true;
+          resize = this.callback;
+        }
+      }
+      disconnect() { if (this.timeline) disconnect(); }
     });
     const form = entry(2, {
       type: "request",
@@ -349,7 +356,7 @@ describe("the pending request tray", () => {
     expect(draft.scrollIntoView).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(draft);
     expect(FakeSocket.last().sent.map((message) => message.type)).toEqual(["hello"]);
-    await userEvent.click(screen.getByRole("link", { name: "Conversations" }));
+    act(() => navigate({ view: "list" }));
     expect(disconnect).toHaveBeenCalledOnce();
   });
 

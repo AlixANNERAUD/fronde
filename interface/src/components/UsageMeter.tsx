@@ -11,11 +11,11 @@ import { UpcomingReset, UsageWindows, useDisplayClock } from "./UsageWindows";
 
 // Thread summaries identify the provider, not the subscription. No reading, even the first
 // default's, can stand in for the account of the conversation in the header.
-export function UsageMeter({ usage }: { usage: Usage }) {
-  return usage.accounts.length ? <Subscriptions usage={usage} /> : null;
+export function UsageMeter({ usage, iconOnly = false }: { usage: Usage; iconOnly?: boolean }) {
+  return usage.accounts.length ? <Subscriptions usage={usage} iconOnly={iconOnly} /> : null;
 }
 
-function Subscriptions({ usage }: { usage: Usage }) {
+function Subscriptions({ usage, iconOnly }: { usage: Usage; iconOnly: boolean }) {
   const { t } = useLanguage();
   const [shown, setShown] = useState(false);
   const close = () => {
@@ -31,13 +31,22 @@ function Subscriptions({ usage }: { usage: Usage }) {
       <Button
         id="usage-meter"
         variant="ghost"
-        size="small"
+        size={iconOnly ? "icon" : "small"}
+        aria-label={t.subscriptions}
+        title={iconOnly ? t.subscriptions : undefined}
         aria-expanded={shown}
         aria-controls={shown ? "usage-panel" : undefined}
         onClick={() => setShown(!shown)}
         className="min-w-11 max-w-full rounded-full bg-muted text-xs text-muted-foreground"
       >
-        <span className="truncate">{t.subscriptions}</span>
+        {iconOnly ? (
+          <>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M5 18V11m7 7V5m7 13v-4" />
+            </svg>
+            <span className="sr-only">{t.subscriptions}</span>
+          </>
+        ) : <span className="truncate">{t.subscriptions}</span>}
       </Button>
       {shown && (
         <>

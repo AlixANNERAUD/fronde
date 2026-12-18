@@ -4,10 +4,10 @@ The gear (*Réglages* or *Settings*) opens `/settings`. On a wide screen, look b
 conversation list for the gear, key and subscription controls. On a phone or in simple mode,
 look in the chat header for the gear and key.
 
-The heading names the open section. On a wide screen in full mode, the sections sit on the
-left, including when you check usage limits. With less space, the links move above the page.
-If the labels do not fit, use the person for your profile, the key for connections and the gear
-for administration. The back arrow returns to your conversation.
+Settings opens above the conversation. The left rail shows the sections and the heading
+names the open section. On a narrow screen, the rail uses icons with accessible names.
+Use search to find a page or a group of settings. Close with the top-right button or Escape
+to return to the conversation. Usage limits opens separately, with a link back to your profile.
 
 The three sections need the same sign-in as the chat. Each node serves one
 owner. These sections group controls by purpose, not by permission.
@@ -93,8 +93,9 @@ or account changes await a restart.
 
 ## Accounts
 
-In *Mes connexions*, *Comptes des abonnements* lists each account of `fronde.toml`: its provider,
-whether it is the default, whether it is signed in, and the last available usage reading.
+In *Mes connexions*, *Comptes des abonnements* lists the accounts in `fronde.toml`.
+Select an account to see its provider, default and sign-in status, and the most recent usage.
+On narrower screens, the account details are below the list.
 When the page asks you to restart Fronde after account changes, it hides usage for all accounts.
 The running node may still report a previous account's usage under the same name.
 

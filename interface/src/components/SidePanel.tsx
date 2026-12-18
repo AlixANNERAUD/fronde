@@ -3,13 +3,14 @@
 // width that the reader gave it.
 
 import {
-  Activity, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  Activity, useId, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode,
 } from "react";
 import { useLanguage } from "../Language";
-import { X } from "./icons";
+import { FileText, Folder, X } from "./icons";
 import { ICON_LINK } from "./PlaceLink";
 import { Button, cn, Input } from "./primitives";
+import "./workspace-side-panel.css";
 
 // Viewers must not take focus on mount or after a request: the reader may already be typing.
 export type Tab = {
@@ -25,6 +26,7 @@ export type Tab = {
 type Props = {
   tabs: Tab[];
   active: string;
+  covered?: boolean | undefined;
   /** A title-menu action can target an already open panel or even the same tab again. */
   focusFrom?: { menuButton: string };
   onSelect: (id: string) => void;
@@ -32,11 +34,11 @@ type Props = {
 };
 
 const WIDTH = "fronde.panel.width";
-const WIDTH_LABEL = "Largeur du panneau";
-const NARROWEST = 320;
+const NARROWEST = 360;
+const CENTER_MIN = 360;
+const DEFAULT_WIDTH = 540;
 const STEP = 32;
-// Keep this at Tailwind's lg breakpoint; above it the panel sits beside the chat.
-const NARROW = "(width < 64rem)";
+const NARROW = "(width <= 980px)";
 
 function subscribeToViewport(update: () => void): () => void {
   const media = matchMedia(NARROW);
@@ -53,7 +55,7 @@ const desktopWidth = () => matchMedia(NARROW).matches ? 0 : window.innerWidth;
 function storedWidth(): number | undefined {
   try {
     const width = Number(localStorage.getItem(WIDTH));
-    return Number.isFinite(width) && width >= NARROWEST ? width : undefined;
+    return Number.isFinite(width) && width > 0 ? Math.max(NARROWEST, width) : undefined;
   } catch {
     return undefined;
   }
@@ -67,28 +69,45 @@ function store(width: number): void {
   }
 }
 
-export function SidePanel({ tabs, active, focusFrom, onSelect, onClose }: Props) {
-  const { t } = useLanguage();
+export function SidePanel({ tabs, active, covered, focusFrom, onSelect, onClose }: Props) {
+  const { t, language } = useLanguage();
+  const label = language === "fr" ? "Largeur du panneau" : "Panel width";
+  const resizeHelp = language === "fr" ? "Faire glisser ou cliquer pour saisir la largeur" : "Drag or click to enter the width";
   const [preferred, setPreferred] = useState(storedWidth);
   const [editor, setEditor] = useState<{ draft?: string }>();
   const [focusedTab, setFocusedTab] = useState<string>();
   const panel = useRef<HTMLDialogElement>(null);
   const handle = useRef<HTMLDivElement>(null);
   const dragStart = useRef<number | null>(null);
+  const pressedBackdrop = useRef(false);
   const closeButton = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLElement>(null);
   const modality = useRef<boolean>(undefined);
   const id = useId();
   const viewport = useSyncExternalStore(subscribeToViewport, desktopWidth);
-  const narrow = viewport === 0;
-  const widest = useMemo(() => {
-    // Reserve 18rem for the thread list and at least 22rem for the conversation.
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    return Math.max(NARROWEST, Math.floor(viewport - 40 * rem));
+  const [rowWidth, setRowWidth] = useState<number>();
+  useLayoutEffect(() => {
+    const row = panel.current?.closest(".workspace-frame");
+    const center = row?.querySelector(".chat-page");
+    if (!row || !center) return;
+    const measure = () => {
+      const rail = row.querySelector(".workspace-sidebar");
+      const width = row.getBoundingClientRect().width - (rail?.getBoundingClientRect().width ?? 0);
+      if (width > 0) setRowWidth(width);
+    };
+    measure();
+    // The width can change when someone resizes or collapses the left rail without resizing the window.
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    observer?.observe(center);
+    return () => observer?.disconnect();
   }, [viewport]);
+  const room = rowWidth ?? viewport;
+  // At large text or a user's wide rail, don't leave less room than two usable columns.
+  const narrow = viewport === 0 || room < CENTER_MIN + NARROWEST;
+  const widest = Math.max(NARROWEST, Math.min(Math.floor(viewport * 0.7), Math.floor(room) - CENTER_MIN));
   const clamp = (wanted: number) => Math.round(Math.max(NARROWEST, Math.min(wanted, widest)));
   // A smaller window constrains the visible width, not the reader's preference.
-  const width = clamp(preferred ?? Math.min(440, Math.max(360, viewport * 0.3)));
+  const width = clamp(preferred ?? DEFAULT_WIDTH);
   useLayoutEffect(() => {
     // When the window changes, follow the visible edge unless the reader has a valid edit.
     setEditor((edit) => {
@@ -99,7 +118,7 @@ export function SidePanel({ tabs, active, focusFrom, onSelect, onClose }: Props)
   }, [widest]);
   useLayoutEffect(() => {
     const dialog = panel.current;
-    if (!dialog || modality.current === narrow) return;
+    if (!dialog || covered || modality.current === narrow) return;
     const before = document.activeElement;
     const wasInside = dialog.contains(before);
     // At the mobile breakpoint the hidden resize handle can lose focus to the body.
@@ -114,7 +133,7 @@ export function SidePanel({ tabs, active, focusFrom, onSelect, onClose }: Props)
     if (!wasInside || document.activeElement !== before) {
       (dialog.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]') ?? closeButton.current)?.focus();
     }
-  }, [narrow]);
+  }, [narrow, covered]);
   const dismiss = () => {
     const restore = panel.current?.contains(document.activeElement);
     panel.current?.close();
@@ -217,21 +236,31 @@ export function SidePanel({ tabs, active, focusFrom, onSelect, onClose }: Props)
         event.preventDefault();
         dismiss();
       }}
+      onPointerDown={(event) => {
+        const bounds = event.currentTarget.getBoundingClientRect();
+        pressedBackdrop.current = narrow && event.target === event.currentTarget &&
+          (event.clientX < bounds.left || event.clientX >= bounds.right ||
+           event.clientY < bounds.top || event.clientY >= bounds.bottom);
+      }}
+      onClick={(event) => {
+        if (pressedBackdrop.current && event.target === event.currentTarget) dismiss();
+        pressedBackdrop.current = false;
+      }}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+        if (event.key === "Escape" && !event.repeat && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           event.preventDefault();
           dismiss();
         }
       }}
       style={narrow ? undefined : ({ "--panel-width": `${width}px` } as CSSProperties)}
-      className="fixed inset-0 z-20 m-0 flex h-dvh max-h-none w-dvw min-w-0 max-w-none flex-col bg-background text-foreground not-open:hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] lg:relative lg:inset-auto lg:z-auto lg:w-(--panel-width) lg:shrink-0 lg:border-l"
+      className="workspace-side-panel m-0 flex h-dvh max-h-none min-w-0 max-w-none flex-col bg-background text-foreground not-open:hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
     >
       <div
         ref={handle}
         role="separator"
         aria-orientation="vertical"
-        aria-label={WIDTH_LABEL}
-        title="Faire glisser ou cliquer pour saisir la largeur"
+        aria-label={label}
+        title={resizeHelp}
         aria-controls={id}
         aria-keyshortcuts="ArrowLeft ArrowRight Home End Enter"
         aria-valuemin={NARROWEST}
@@ -239,6 +268,7 @@ export function SidePanel({ tabs, active, focusFrom, onSelect, onClose }: Props)
         aria-valuenow={width}
         aria-valuetext={`${width} px`}
         tabIndex={0}
+        hidden={narrow}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
           event.preventDefault();
@@ -250,7 +280,7 @@ export function SidePanel({ tabs, active, focusFrom, onSelect, onClose }: Props)
           if (dragStart.current !== null || event.detail === 0) setEditor({});
         }}
         onKeyDown={resizeKey}
-        className="absolute top-1/2 -left-3 z-10 flex h-11 w-6 -translate-y-1/2 cursor-col-resize touch-none items-center justify-center rounded-sm focus-visible:outline-hidden focus-visible:outline-offset-0 before:absolute before:h-dvh before:w-2 after:h-8 after:rounded-full after:border-l-4 after:border-muted-foreground hover:bg-muted hover:after:border-foreground focus-visible:bg-background focus-visible:ring-2 focus-visible:ring-foreground focus-visible:after:border-foreground max-lg:hidden"
+        className="workspace-panel-grip"
       />
       {editor && !narrow && (
         <form
@@ -272,7 +302,7 @@ export function SidePanel({ tabs, active, focusFrom, onSelect, onClose }: Props)
           <Input
             type="number"
             name="width"
-            aria-label={`${WIDTH_LABEL} (px)`}
+            aria-label={`${label} (px)`}
             min={NARROWEST}
             max={widest}
             value={editor.draft ?? width}
@@ -294,11 +324,11 @@ export function SidePanel({ tabs, active, focusFrom, onSelect, onClose }: Props)
           </Button>
         </form>
       )}
-      <header className="flex h-13 shrink-0 items-center gap-1 border-b px-2 md:h-12">
+      <header className="workspace-panel-header">
         <div
           role="tablist"
           aria-label={t.panelViews}
-          className="flex min-w-0 flex-1 gap-1 overflow-x-auto p-1"
+          className="workspace-panel-tabs flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1"
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(undefined);
           }}
@@ -323,12 +353,10 @@ export function SidePanel({ tabs, active, focusFrom, onSelect, onClose }: Props)
                 event.currentTarget.focus();
                 onSelect(tab.id);
               }}
-              className={cn(
-                "min-h-11 max-w-full shrink-0 cursor-pointer truncate rounded-t-sm px-3 text-sm focus-visible:outline-hidden focus-visible:outline-offset-0 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-muted-foreground md:min-h-8",
-                tab === shown ? "border-b-2 border-foreground font-semibold" : "pb-0.5 text-muted-foreground",
-              )}
+              className="workspace-panel-tab"
             >
-              {tab.label}
+              {tab.id === "files" ? <Folder /> : <FileText />}
+              <span>{tab.label}</span>
             </button>
           ))}
         </div>
@@ -336,7 +364,7 @@ export function SidePanel({ tabs, active, focusFrom, onSelect, onClose }: Props)
           ref={closeButton}
           type="button"
           aria-label={t.closePanel}
-          className={cn(ICON_LINK, "focus-visible:outline-hidden focus-visible:outline-offset-0 focus-visible:ring-2 focus-visible:ring-muted-foreground")}
+          className={cn(ICON_LINK, "workspace-panel-close")}
           onClick={dismiss}
         >
           <X />

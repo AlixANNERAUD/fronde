@@ -81,13 +81,13 @@ describe("side panel", () => {
     expect(close).not.toHaveBeenCalled();
   });
 
-  it("keeps the default compact and reports the rendered width without saving a preference", () => {
+  it("uses the reference width and caps it to leave room for the center", () => {
     viewport(1440);
     render(<Viewers />);
     const handle = screen.getByRole("separator", { name: "Largeur du panneau" });
     const dialog = screen.getByRole("dialog");
     expect(handle.getAttribute("aria-controls")).toBe(dialog.id);
-    for (const [screenWidth, width] of [[1440, 432], [1920, 440], [1024, 360]] as const) {
+    for (const [screenWidth, width] of [[1440, 540], [1920, 540], [1024, 540], [981, 540]] as const) {
       viewport(screenWidth);
       expect(handle.getAttribute("aria-valuenow")).toBe(String(width));
       expect(handle.getAttribute("aria-valuetext")).toBe(`${width} px`);
@@ -103,16 +103,16 @@ describe("side panel", () => {
     const handle = screen.getByRole("separator");
     handle.focus();
     viewport(1024);
-    expect(handle.getAttribute("aria-valuemax")).toBe("384");
-    expect(handle.getAttribute("aria-valuenow")).toBe("384");
+    expect(handle.getAttribute("aria-valuemax")).toBe("664");
+    expect(handle.getAttribute("aria-valuenow")).toBe("664");
     await userEvent.keyboard("{ArrowLeft}");
     expect(localStorage.getItem("fronde.panel.width")).toBe("700");
     viewport(1440);
     expect(handle.getAttribute("aria-valuenow")).toBe("700");
     viewport(1024);
     await userEvent.keyboard("{ArrowRight}");
-    expect(handle.getAttribute("aria-valuenow")).toBe("352");
-    expect(localStorage.getItem("fronde.panel.width")).toBe("352");
+    expect(handle.getAttribute("aria-valuenow")).toBe("632");
+    expect(localStorage.getItem("fronde.panel.width")).toBe("632");
     expect(document.activeElement).toBe(handle);
   });
 
@@ -122,15 +122,26 @@ describe("side panel", () => {
     render(<Viewers />);
     const handle = screen.getByRole("separator");
     handle.focus();
-    expect(handle.getAttribute("aria-valuenow")).toBe("432");
-    expect(handle.getAttribute("aria-valuemin")).toBe("320");
-    expect(handle.getAttribute("aria-valuemax")).toBe("800");
+    expect(handle.getAttribute("aria-valuenow")).toBe("540");
+    expect(handle.getAttribute("aria-valuemin")).toBe("360");
+    expect(handle.getAttribute("aria-valuemax")).toBe("1007");
     await userEvent.keyboard("{Home}{ArrowRight}");
-    expect(handle.getAttribute("aria-valuenow")).toBe("320");
+    expect(handle.getAttribute("aria-valuenow")).toBe("360");
     await userEvent.keyboard("{End}{ArrowLeft}");
-    expect(handle.getAttribute("aria-valuenow")).toBe("800");
+    expect(handle.getAttribute("aria-valuenow")).toBe("1007");
     await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}{Control>}{Home}{/Control}");
-    expect(handle.getAttribute("aria-valuenow")).toBe("800");
+    expect(handle.getAttribute("aria-valuenow")).toBe("1007");
+  });
+
+  it("reads the row next to the conversation rail, not the whole viewport", () => {
+    viewport(1024);
+    render(<div className="workspace-frame"><aside className="workspace-sidebar" /><div className="chat-page" /><Viewers /></div>);
+    const box = (width: number) => ({ width }) as DOMRect;
+    vi.spyOn(document.querySelector(".workspace-frame")!, "getBoundingClientRect").mockImplementation(() => box(1024));
+    vi.spyOn(document.querySelector(".workspace-sidebar")!, "getBoundingClientRect").mockImplementation(() => box(256));
+    viewport(1025);
+    expect(screen.getByRole("separator").getAttribute("aria-valuemax")).toBe("408");
+    expect(screen.getByRole("separator").getAttribute("aria-valuenow")).toBe("408");
   });
 
   it("returns to the opener when the mobile layout hides the focused handle", async () => {
@@ -161,7 +172,7 @@ describe("side panel", () => {
     const field = screen.getByRole("spinbutton", { name: /Largeur du panneau/ });
     expect(document.activeElement).toBe(field);
     await keyboard.clear(field);
-    await keyboard.keyboard("801{Enter}");
+    await keyboard.keyboard("1009{Enter}");
     expect(localStorage.getItem("fronde.panel.width")).toBeNull();
     await keyboard.clear(field);
     await keyboard.keyboard("485");
@@ -181,19 +192,19 @@ describe("side panel", () => {
     render(<Viewers />);
     fireEvent.click(screen.getByRole("separator"));
     const field = screen.getByRole<HTMLInputElement>("spinbutton");
-    expect(field.value).toBe("432");
+    expect(field.value).toBe("540");
     viewport(1024);
-    expect(field.max).toBe("384");
-    expect(field.value).toBe("360");
+    expect(field.max).toBe("664");
+    expect(field.value).toBe("540");
     viewport(1440);
-    expect(field.value).toBe("432");
+    expect(field.value).toBe("540");
     fireEvent.change(field, { target: { value: "371" } });
     viewport(1024);
     expect(field.value).toBe("371");
     viewport(1440);
-    fireEvent.change(field, { target: { value: "620" } });
+    fireEvent.change(field, { target: { value: "690" } });
     viewport(1024);
-    expect(field.value).toBe("360");
+    expect(field.value).toBe("540");
     expect(document.activeElement).toBe(field);
     expect(localStorage.getItem("fronde.panel.width")).toBeNull();
   });
@@ -203,7 +214,7 @@ describe("side panel", () => {
     screen.getByRole("separator", { name: "Largeur du panneau" }).focus();
     await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
     const width = screen.getByRole("separator").getAttribute("aria-valuenow");
-    expect(Number(width)).toBeGreaterThanOrEqual(320);
+    expect(Number(width)).toBeGreaterThanOrEqual(360);
     first.unmount();
     render(<Viewers />);
     expect(screen.getByRole("separator").getAttribute("aria-valuenow")).toBe(width);

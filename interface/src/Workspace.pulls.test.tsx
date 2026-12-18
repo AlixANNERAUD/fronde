@@ -174,7 +174,8 @@ describe("the task's public pull requests", () => {
     expect(screen.getByText("Approuvée")).toBeTruthy();
     expect(screen.getByRole("link", { name: "#12" }).getAttribute("href")).toBe("https://github.com/acme/widget/issues/12");
     expect(screen.queryByRole("link", { name: "#13" })).toBeNull();
-    expect(document.body.innerHTML).not.toMatch(/other\.example|private reviewer text|<img/);
+    expect(document.body.innerHTML).not.toMatch(/other\.example|private reviewer text/);
+    expect(document.querySelectorAll("img:not(.workspace-brand img)")).toHaveLength(0);
     expect(calls.map(({ url }) => url).sort()).toEqual([list, checks, status, reviews].sort());
     for (const { options } of calls) {
       expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });

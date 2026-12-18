@@ -43,9 +43,17 @@ export function hrefOf(place: Place): string {
   return place.id === MAIN_THREAD ? "/" : `/t/${place.id}`;
 }
 
+/** Only app navigations in this document can be counted back to an opener. */
+const historyRun = String(Date.now()) + ":" + String(Math.random());
+export function navigationIndex(): number {
+  const state = history.state;
+  return state?.frondeRun === historyRun && Number.isSafeInteger(state.frondeIndex) ? state.frondeIndex : 0;
+}
+
 /** `replace`: the current address leaves the history, as after a redirect. */
 export function navigate(place: Place, replace = false): void {
-  history[replace ? "replaceState" : "pushState"](null, "", hrefOf(place));
+  const index = navigationIndex() + (replace ? 0 : 1);
+  history[replace ? "replaceState" : "pushState"]({ frondeRun: historyRun, frondeIndex: index }, "", hrefOf(place));
   dispatchEvent(new PopStateEvent("popstate"));
 }
 

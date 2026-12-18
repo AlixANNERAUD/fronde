@@ -7,7 +7,7 @@ the chat.
 
 - Select the folder button, **Fichiers**, in the conversation header. A panel opens on its
   **Fichiers** tab, with a tree of the working folder. On a wide screen the panel sits on the right
-  of the conversation. On a phone or a narrow window it takes the whole screen.
+  of the conversation. On a phone or a narrow window it slides in from the right.
 - Or select a path in a message of the agent. A Markdown link to a file of the working folder, and
   inline code that is exactly the path of a file, open that file. The path can be relative to the
   working folder or absolute. Any other path stays text.

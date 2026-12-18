@@ -1,5 +1,5 @@
 // Pick a machine before mounting the composer: adding a file starts the upload immediately.
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { ArrowLeft } from "../components/icons";
 import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Button, Spinner } from "../components/primitives";
@@ -23,6 +23,26 @@ const REFRESH = 5_000;
 type Offer = { socket: AbortSignal; peers: Peer[] };
 type Opening = { peer: Peer; cancel: AbortController };
 const includes = (peers: Peer[], target: Peer) => peers.some(peer => peer.id === target.id && peer.name === target.name);
+
+function restoreNewTrigger(event: MouseEvent<HTMLAnchorElement>) {
+  const link = event.currentTarget;
+  if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      document.activeElement !== link) return;
+  const destination = link.href;
+  // The keyboard target disappears when the chooser closes. Restore its
+  // launcher, unless the browser or a newer interaction already gave focus.
+  requestAnimationFrame(() => {
+    if (location.href !== destination || document.activeElement !== document.body) return;
+    const available = (element: HTMLElement) =>
+      !element.closest(":disabled, [hidden], [inert], [aria-hidden=true], [aria-disabled=true]") &&
+      element.checkVisibility?.({ visibilityProperty: true }) !== false;
+    const launchers = document.querySelectorAll<HTMLElement>('#thread-new, .workspace-actions a[href="/new"]');
+    const target = Array.from(launchers).find(available) ??
+      Array.from(document.querySelectorAll<HTMLElement>('[data-workspace-conversations], .chat-nav[href="/threads"]')).find(available);
+    target?.focus();
+  });
+}
+
 
 export function NewConversation({ thread, session, socket, resume, unsaved, onHere, onRemote, children }: Props) {
   const { t } = useLanguage();
@@ -138,38 +158,40 @@ export function NewConversation({ thread, session, socket, resume, unsaved, onHe
   }
 
   return (
-    <main className="flex h-dvh flex-col overflow-y-auto px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+    <main className="chat-machine-entry flex h-dvh flex-col overflow-y-auto px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
       onDragOver={event => event.preventDefault()} onDrop={event => event.preventDefault()}>
+      <div className="chat-machine-heading flex min-h-13 shrink-0 items-center gap-2">
+        <PlaceLink place={{ view: "thread", id: thread }} className={ICON_LINK} aria-label={t.back} onClick={restoreNewTrigger}>
+          <ArrowLeft />
+        </PlaceLink>
+        <h1 className="text-sm font-semibold">{t.newChat}</h1>
+      </div>
       <div className="m-auto flex w-full max-w-md flex-col gap-3 py-4">
-        <div className="flex items-center gap-1">
-          <PlaceLink place={{ view: "thread", id: thread }} className={ICON_LINK} aria-label={t.back}>
-            <ArrowLeft />
-          </PlaceLink>
-          <h1 className="font-semibold">{t.newChat}</h1>
-        </div>
         {!live ? failed ? <p role="alert">{t.machineUnavailable}</p> : <p role="status">{t.connecting}</p> : (
           <>
-            <h2 className="text-xl font-medium">{t.chooseMachine}</h2>
-            <p className="text-sm text-muted-foreground">{t.machineReceivesFiles}</p>
-            {(failed || !offer.peers.length) && <p role="alert" className="text-sm">{t.machineUnavailable}</p>}
-            <Button className="min-h-11" disabled={busy} onClick={() => {
-              if (opening.current || socket.aborted || hidden.current || session.machineSignal !== socket) return;
-              onHere();
-              setHere(true);
-            }}>{t.usageNode}</Button>
-            {unsaved && offer.peers.length > 0 ? (
-              <p className="text-sm text-muted-foreground">{t.keepDrafts}</p>
-            ) : offer.peers.map(peer => {
-              const duplicate = peer.name === t.usageNode || offer.peers.some(other => other !== peer && other.name === peer.name);
-              const label = duplicate ? `${peer.name} · ${peer.id}` : peer.name;
-              return (
-                <Button key={peer.id + ":" + label} variant="outline" aria-label={t.newChatOn(label)} disabled={busy}
-                  className="h-auto min-h-11 py-2 whitespace-normal md:h-auto" onClick={() => void open(peer)}>
-                  <bdi className="min-w-0 wrap-anywhere">{label}</bdi>
-                </Button>
-              );
-            })}
-            {busy && <p role="status" className="flex items-center gap-2 text-sm"><Spinner />{t.connecting}</p>}
+            <h2 className="text-center text-2xl tracking-tight sm:text-3xl">{t.chooseMachine}</h2>
+            <div className="chat-machine-card flex min-w-0 flex-col gap-3 p-3">
+              <p className="text-sm text-muted-foreground">{t.machineReceivesFiles}</p>
+              {(failed || !offer.peers.length) && <p role="alert" className="text-sm">{t.machineUnavailable}</p>}
+              <Button className="min-h-11" disabled={busy} onClick={() => {
+                if (opening.current || socket.aborted || hidden.current || session.machineSignal !== socket) return;
+                onHere();
+                setHere(true);
+              }}>{t.usageNode}</Button>
+              {unsaved && offer.peers.length > 0 ? (
+                <p className="text-sm text-muted-foreground">{t.keepDrafts}</p>
+              ) : offer.peers.map(peer => {
+                const duplicate = peer.name === t.usageNode || offer.peers.some(other => other !== peer && other.name === peer.name);
+                const label = duplicate ? `${peer.name} · ${peer.id}` : peer.name;
+                return (
+                  <Button key={peer.id + ":" + label} variant="outline" aria-label={t.newChatOn(label)} disabled={busy}
+                    className="h-auto min-h-11 py-2 whitespace-normal md:h-auto" onClick={() => void open(peer)}>
+                    <bdi className="min-w-0 wrap-anywhere">{label}</bdi>
+                  </Button>
+                );
+              })}
+              {busy && <p role="status" className="flex items-center gap-2 text-sm"><Spinner />{t.connecting}</p>}
+            </div>
           </>
         )}
       </div>

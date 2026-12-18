@@ -4,6 +4,7 @@ import { useLanguage } from "../Language";
 import { chosen, type Choice } from "../model/choice";
 import type { ProviderChoice } from "../protocol/generated";
 import { cn, Select } from "./primitives";
+import { ComposerModelMenu, supportsModelMenu } from "./ComposerModelMenu";
 
 // Forced colors suppress the ring's box shadow. Keep an outline for keyboard focus there.
 const CONTROL =
@@ -21,6 +22,8 @@ type Props = {
 export function ModelPicker({ providers, choice, disabled, onChange }: Props) {
   const { t } = useLanguage();
   const shown = chosen(providers, choice);
+  if (supportsModelMenu()) return <ComposerModelMenu providers={providers} value={shown}
+    defaultLabel={t.composerDefaultModel} disabled={disabled} onChange={onChange} />;
   const models = providers.find((provider) => provider.id === shown.provider)?.models ?? [];
   return (
     <div className="flex min-w-0 items-center gap-1">
@@ -70,6 +73,9 @@ export function ThreadModelPicker({ provider, current, draft, onChange }: Thread
   const name = provider.models.find((model) => model.id === current)?.name;
   const follow = current === undefined ? t.composerDefaultModel : name ? t.currentModel(name) : t.unavailableModel(current);
   const hint = t.nextModelHint(provider.name);
+  if (supportsModelMenu()) return <ComposerModelMenu providers={[provider]}
+    value={{ provider: provider.id, model: draft }} defaultLabel={follow} hint={hint}
+    onChange={({ model }) => onChange(model)} />;
   return (
     <Select
       aria-label={t.model}

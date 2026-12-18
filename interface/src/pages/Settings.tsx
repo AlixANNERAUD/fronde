@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { ChevronRight } from "../components/icons";
+import { ChevronRight, Plus } from "../components/icons";
 import { Routines } from "../components/Routines";
 import { PlaceLink } from "../components/PlaceLink";
 import { SettingsSection as Section } from "../components/SettingsSection";
@@ -40,8 +40,8 @@ export function Settings({ section, simple, node }: Props) {
     <main key={section} className="min-h-0 flex-1 overflow-y-auto">
       <div className="settings-body">
         {section === "settings" && <Preferences />}
-        {section === "connections" && <Connections />}
         <NodeSections section={section} simple={simple} node={node} />
+        {section === "connections" && <Connections />}
       </div>
     </main>
   );
@@ -50,11 +50,11 @@ export function Settings({ section, simple, node }: Props) {
 function Preferences() {
   const { t, choice, choose, temporary } = useLanguage();
   return (
-    <Section title={t.preferences}>
-      <div className="settings-row">
+    <Section title={t.preferences} id="preferences">
+      <div className="settings-profile-row">
         <div className="space-y-1">
           <label htmlFor="interface-language" className="font-medium">{t.language}</label>
-          <p id="language-scope" className="text-muted-foreground">{t.languageScope}</p>
+          <p id="language-scope" className="text-xs text-muted-foreground">{t.languageScope}</p>
           {temporary && <p role="status">{t.temporary}</p>}
         </div>
         <Select id="interface-language" value={choice} onChange={(event) => choose(preference(event.target.value))} aria-describedby="language-scope">
@@ -119,7 +119,7 @@ function ReviewSummary({ policy, saved }: { policy: ReviewPolicy; saved: OnRejec
   const { t } = useLanguage();
   const rule = t.reviewPolicy;
   return (
-    <dl className="grid gap-3 border-b pb-3 @xl/settings:grid-cols-[2fr_1fr] @xl/settings:gap-6">
+    <dl className="grid gap-3 @xl/settings:grid-cols-[2fr_1fr] @xl/settings:gap-6">
       <div>
         <dt className="font-medium">{rule.title}</dt>
         <dd className="mt-1 text-muted-foreground">{policy.state === "threshold" ? rule.threshold(policy.rejections_per_step) : rule[policy.state]}</dd>
@@ -177,7 +177,7 @@ function DelegatedWork({ saved, act, busy }: { saved: OnRejection; act: Act; bus
 function ModelsByRole({ models }: { models: DelegatedModel[] }) {
   const { t } = useLanguage();
   return (
-    <details className="-mb-3 border-t open:pb-3">
+    <details className="open:pb-3">
       <summary className="min-h-11 cursor-pointer rounded-md py-3 font-medium focus-visible:outline-hidden focus-visible:outline-offset-0 focus-visible:ring-[3px] focus-visible:ring-muted-foreground">
         {t.modelsByRole}
       </summary>
@@ -234,27 +234,44 @@ function Confirmed({ label, question, confirm, run }: { label: string; question:
 
 function Accounts({ data, act, busy }: { data: Data; act: Act; busy: ReadonlySet<string> }) {
   const { t } = useLanguage();
+  const [picked, setPicked] = useState<string>();
+  const selected = data.accounts.find(({ name }) => name === picked) ?? data.accounts[0];
   return (
-    <Section title={t.accounts}>
+    <Section title={t.accounts} id="subscription-accounts" groupClassName="settings-provider-group">
       {data.accounts_error && <p role="alert">{data.accounts_error}</p>}
       {data.restart_needed && (
-        <p role="status" className="text-sm">
-          {t.restartAccounts}
-        </p>
+        <p role="status" className="text-sm">{t.restartAccounts}</p>
       )}
-      <ul className="divide-y">
-        {data.accounts.map((account) => (
-          <li key={account.name} className="py-3 wrap-anywhere" aria-label={account.name}>
-            <AccountRow
-              account={account}
-              showUsage={!data.restart_needed}
-              act={act}
-              busy={busy.has(`accounts/${account.name}`)}
-            />
-          </li>
-        ))}
-      </ul>
-      <AddAccount act={act} busy={busy.has("accounts")} />
+      <div className="settings-provider-panel">
+        <div className="settings-provider-list" role="group" aria-label={t.accounts}>
+          {data.accounts.map(({ name, provider, signed_in }) => (
+            <button type="button" key={name} aria-label={name} aria-pressed={name === selected?.name}
+              onClick={() => setPicked(name)}>
+              <span className="min-w-0 flex-1 wrap-anywhere">
+                <span className="block font-medium">{name}</span>
+                <span className="text-xs text-muted-foreground">{providerName(provider)}</span>
+              </span>
+              <span className="settings-provider-status" data-connected={signed_in || undefined}
+                title={signed_in ? t.signedIn : t.signedOut} />
+            </button>
+          ))}
+          <div className="settings-provider-add">
+            <AddAccount act={act} busy={busy.has("accounts")} />
+          </div>
+        </div>
+        <ul className="settings-provider-details">
+          {data.accounts.map((account) => (
+            <li key={account.name} data-selected={account.name === selected?.name || undefined} aria-label={account.name}>
+              <AccountRow
+                account={account}
+                showUsage={!data.restart_needed}
+                act={act}
+                busy={busy.has(`accounts/${account.name}`)}
+              />
+            </li>
+          ))}
+        </ul>
+      </div>
     </Section>
   );
 }
@@ -562,8 +579,8 @@ function AddAccount({ act, busy }: { act: Act; busy: boolean }) {
   const [problem, setProblem] = useState<"name" | { message: string }>();
   if (!open) {
     return (
-      <Button variant="outline" size="small" className="w-fit" disabled={busy} onClick={() => setOpen(true)}>
-        {t.addAccount}
+      <Button variant="ghost" size="small" className="settings-provider-add-trigger" disabled={busy} onClick={() => setOpen(true)}>
+        <Plus className="size-4 shrink-0" /> {t.addAccount}
       </Button>
     );
   }
@@ -616,7 +633,7 @@ function AddAccount({ act, busy }: { act: Act; busy: boolean }) {
 function Schedules({ schedules, act, busy }: { schedules: Schedule[]; act: Act; busy: ReadonlySet<string> }) {
   const { t } = useLanguage();
   return (
-    <Section title={t.schedules} description={t.scheduleHint}>
+    <Section title={t.schedules} id="schedules" description={t.scheduleHint}>
       {schedules.length === 0 && <p>{t.noSchedules}</p>}
       {schedules.length > 0 && (
         <ul className="divide-y">

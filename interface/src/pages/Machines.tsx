@@ -143,7 +143,7 @@ export function Machines({ go = leave }: { go?: (url: string) => void }) {
               ))}
             </ul>
           )}
-          <button type="button" className={`${BUTTON} self-start`} onClick={() => void addMachine().catch(fail)}>
+          <button type="button" className={`${BUTTON} settings-machine-add self-start`} onClick={() => void addMachine().catch(fail)}>
             {t.addMachine}
           </button>
           {code && (

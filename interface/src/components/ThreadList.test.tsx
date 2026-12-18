@@ -279,8 +279,9 @@ describe("the thread list", () => {
     await show("/", done(1, "Studio", "09:00"), done(2, "Garage", "08:00"));
     await receive(done(1, "Studio", "10:00"), done(2, "Garage", "11:00"));
     expect(screen.queryByRole("navigation", { name: "Conversations" })).toBeNull();
-    await userEvent.click(screen.getByRole("link", { name: "Conversations" }));
-    expect(location.pathname).toBe("/threads");
+    await userEvent.click(screen.getByRole("button", { name: "Conversations" }));
+    expect(screen.getByRole("dialog", { name: "Conversations" })).toBeTruthy();
+    expect(location.pathname).toBe("/");
     expect(row("Studio").textContent?.includes("Nouveau")).toBe(visibility === "hidden");
     expect(row("Garage").textContent).toContain("Nouveau");
     expect(FakeSocket.last().sent.map(({ type }) => type)).toEqual(["hello"]);
@@ -299,7 +300,7 @@ describe("the thread list", () => {
       visible.mockReturnValue("visible");
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await userEvent.click(screen.getByRole("link", { name: "Conversations" }));
+    await userEvent.click(screen.getByRole(layout === "phone" ? "button" : "link", { name: "Conversations" }));
     expect(row("Studio").textContent).toContain("Nouveau");
     expect(row("Garage").textContent).toContain("Nouveau");
     expect(FakeSocket.last().sent.every(({ type }) => type === "hello")).toBe(true);

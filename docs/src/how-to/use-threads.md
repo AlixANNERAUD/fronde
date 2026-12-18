@@ -6,9 +6,13 @@ archived.
 
 ## Open the list
 
-On a phone, tap the list button (three lines) at the top left of the chat: the list,
-*Conversations*, fills the screen. On a wider screen the same list sits to the left of the chat
-from the first conversation in full mode.
+On a phone, tap the sidebar button at the top left of the chat. *Conversations* opens as a
+drawer without changing the displayed conversation. Select a row to close the drawer and show
+that thread. Select *Fronde* at the top of the drawer or rail to open the full list at `/threads`.
+
+On a wider screen the list sits to the left of the chat from the first conversation in full mode.
+Use the sidebar button to collapse or restore it. Drag the divider to adjust its width, or focus
+it and press the arrow keys, Home or End. Double-click the divider to reset the width.
 
 If the window narrows while you search or rename a conversation, open *Conversations* to
 continue, or widen the window again. Resizing does not save a new title.
@@ -45,8 +49,7 @@ recherche* to return to the list.
 
 ## Start a thread
 
-Press *Nouvelle conversation* in the list. On a phone you can also press the plus button
-at the top right of a chat.
+Press *Nouvelle conversation* next to the search field in the conversation list.
 If you can start a conversation on a [paired machine](pair-two-machines.md), choose that
 machine or *Ce nœud* before you write. Otherwise the message box opens on the current node.
 Check the banner after choosing: files go to that machine as soon as you add them.
@@ -272,8 +275,8 @@ refusal carried (see [Usage and quotas](../explanation/subscriptions.md#usage-an
 In either mode, see [Usage limits](use-the-settings-page.md#usage-limits) under *My profile*
 for readings by account and provider.
 
-In developer mode, open *Subscriptions* (*Abonnements*) below the conversation list
-on a wide screen, or in the chat header on a phone. The button
+In developer mode, open *Subscriptions* (*Abonnements*) below the conversation list,
+either in the desktop sidebar or in the phone drawer. The button
 does not show a percentage: the conversation names a provider, not the account it spends.
 The panel lists the configured accounts on this node and their running agents, idle agents
 and queued turns. Each collapsed account shows its next known window reset, if any.

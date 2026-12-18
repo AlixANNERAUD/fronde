@@ -52,6 +52,7 @@ export function Connections() {
   return (
     <>
       <SettingsSection
+        id="services"
         title={t.services}
         action={
           // This page belongs to the node, not to the app.
