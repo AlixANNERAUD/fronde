@@ -28,10 +28,10 @@ export function percent(used: number): number {
   return Math.min(100, Math.max(0, Math.floor(used * 100 + 1e-6)));
 }
 
-type Reserve = { state: "off" | "unknown" | "below" | "near" } | { state: "paused"; until: number };
+type Reserve = { state: "off" | "unknown" | "below" | "near" } | { state: "paused"; until?: number };
 
-/** Mirror AccountUsage::background on dated windows. An undated reset cannot establish
- * a current limit here, even if the node still holds the last reading. */
+/** Compare dated quota windows. The node also pauses on an observed extra warning
+ * without a reset time; that decision is not a current percentage or a charge. */
 export function reserveState(windows: Limit[], reserve: number): Reserve {
   if (!Number.isInteger(reserve) || reserve < 0 || reserve > 100) return { state: "unknown" };
   if (reserve === 0) return { state: "off" };
@@ -43,6 +43,10 @@ export function reserveState(windows: Limit[], reserve: number): Reserve {
   for (const { kind, observed, resets, expired, used, status } of windows) {
     if (kind !== "session" && kind !== "weekly" && kind !== "extra") continue;
     if (expired) continue;
+    if (observed !== undefined && resets === undefined && kind === "extra" && status === "warning") {
+      // This pause has no known end, even if another window has a dated pause.
+      return { state: "paused" };
+    }
     if (observed === undefined || resets === undefined) {
       incomplete = true;
       continue;

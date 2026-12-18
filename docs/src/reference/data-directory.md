@@ -10,7 +10,7 @@ projects can live elsewhere. See [Back up and restore Fronde](#back-up-and-resto
 | `memory/journal/YYYY-MM-DD.md` | One file a day, one timed line per entry, append-only. |
 | `memory/.git` | The memory's history, when `[memory] git = true`. |
 | `fronde.db` | The database: one SQLite file, created at the first start and updated to the running version's schema at each start, all of an update or none of it. It holds the conversations, one thread each (see below), the component approvals you gave (see [Configuration](configuration.md#kind--component)), the folders where you always let an agent run commands (see [Let the agent work in another folder](../how-to/let-the-agent-work-in-another-folder.md)), the secrets you stored, encrypted (see [Store a secret](../how-to/store-a-secret.md)), the requests agents made to you, with who answered what and when (see [Requests and cards](../explanation/requests.md)), the memory's search index, rebuilt from the memory files at each start, and small values in a key-value table: each provider's model list (`provider/<id>`, `models`), the node's identifier for its links (`central`, `node_id`: a UUID made by the first `fronde link` or pairing), and each account's latest usage reading (`account/<name>`, `usage`: the subscription's windows, see [Usage and quotas](../explanation/subscriptions.md#usage-and-quotas); a reading an earlier version kept under `provider/<name>` is moved there at start, the later of the two kept when both exist, and removed when no account has that name), kept across restarts. Expired entries are deleted at start and every hour. |
-| `fronde.db-wal`, `fronde.db-shm` | SQLite's write-ahead log and its index, beside the database while Fronde runs (`fronde check` does not create them when Fronde is not running). The log holds the latest changes: never delete `fronde.db` without it, and see below for backups. |
+| `fronde.db-wal`, `fronde.db-shm` | SQLite's write-ahead log and its index, beside the database while Fronde runs (`fronde check` does not create them when Fronde is not running). The log can hold changes not yet in `fronde.db`. Keep the files together when you [back up the node](#back-up-and-restore-fronde). |
 | `master.key` | Only from an earlier version, which kept the master key here. Fronde moves it to its place beside the configuration (or to `[secrets] master_key`) at the next start or `fronde secret` command, and logs it. If both places hold a key and they differ, Fronde refuses to start: keep the one that opens the stored secrets (`fronde check` says) and move the other away. |
 | `fronde.lock` | Locked by `fronde serve` while it runs, and by `fronde project`, `fronde secret rotate-key` and `move-key`, so that none of them runs beside another on this data directory; it holds the process id and command of the last one. The system releases the lock when the process ends, crash included; deleting the file while nothing runs is harmless. |
 | `master-key.lock` | An empty file that two `fronde secret set` commands storing a first secret at once lock in turn, so that they make one master key. It holds nothing; deleting it while no command runs is harmless. |
@@ -82,16 +82,12 @@ empty until the scheduler starts a run. Skips advance the next run time. A run's
 `threads.started_by` value is `schedule:<id>`. Removing a schedule deletes its row.
 Its previous threads and their logs remain.
 
-To start a new conversation, stop Fronde, delete `fronde.db`, `fronde.db-wal` and `fronde.db-shm`,
-and start it again. This also drops the memory's search index, rebuilt at the start, signs every
-browser out, forgets the component and folder approvals stored there (hashes in the configuration
-stay),
-drops the private routines, schedules and
-the stored secrets: set them again afterwards (the master key can stay). A `reports/`
-directory that an earlier version made stays on disk. To remove it, delete it while Fronde is
-stopped (`rm -rf reports`). Fronde deletes the files of `attachments/` that the new database does not
-name once they are 24 hours old. To remove the main thread's linked files, also delete
-`agent-attachments/`. A command that starts a new conversation without touching the rest is planned.
+In developer mode, [start a new thread](../how-to/use-threads.md#start-a-thread) by choosing
+*New conversation* and sending the first message. Your existing conversations stay on the node.
+[Simple mode](../how-to/use-simple-mode.md) shows the main conversation and hides this button.
+
+Do not delete `fronde.db` or its companion files to start a conversation. The database holds
+every thread's history, saved approvals, schedules and sealed secrets.
 
 An earlier version kept web sign-ins in the table `tower_sessions`. Fronde no longer reads it,
 and you can drop it.

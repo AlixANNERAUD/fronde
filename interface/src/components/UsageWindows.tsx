@@ -97,6 +97,11 @@ function WindowRow({ row, account, provider, next }: AccountProps & { row: Limit
   );
 }
 
+const pauseWithoutReset: Record<Language, string> = {
+  fr: "Tâches de fond en pause sur ce compte. Date de réinitialisation non communiquée pour cette alerte.",
+  en: "Background work paused on this account. Reset time not reported for this warning.",
+};
+
 function ReserveNotice({ windows, reserve, warningsOnly }: {
   windows: Limit[]; reserve: number; warningsOnly?: boolean;
 }) {
@@ -105,7 +110,7 @@ function ReserveNotice({ windows, reserve, warningsOnly }: {
   if (warningsOnly && result.state !== "near" && result.state !== "paused") return null;
   const label = t.usageReserve;
   const text = result.state === "paused"
-    ? label.paused(t.percentage(reserve), resetTime(result.until, language))
+    ? (result.until === undefined ? pauseWithoutReset[language] : label.paused(t.percentage(reserve), resetTime(result.until, language)))
     : result.state === "off" || result.state === "unknown" ? label[result.state] : label[result.state](t.percentage(reserve));
   return (
     <p className={cn(

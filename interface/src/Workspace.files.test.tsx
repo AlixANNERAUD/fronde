@@ -294,3 +294,96 @@ describe("files of the working folder", () => {
     expect(screen.queryByRole("link", { name: /Budget/ })).toBeNull();
   });
 });
+
+// Switch the automatic preference without closing the live panel or recreating a folder.
+function browserLanguage() {
+  const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr-FR"]);
+  return (language: "fr" | "en") => {
+    languages.mockReturnValue([language]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+  };
+}
+
+describe("working folder language", () => {
+  beforeEach(() => FakeSocket.install());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { error: false, fr: "Dossier vide.", en: "Empty folder." },
+    { error: true, fr: "Impossible de lire le dossier.", en: "Couldn’t read the folder." },
+  ])("localizes loading and the result without retrying ($en)", async ({ error, fr, en }) => {
+    const choose = browserLanguage();
+    let finish!: (response: Response) => void;
+    const read = vi.fn((_url: string) => new Promise<Response>(resolve => { finish = resolve; }));
+    vi.stubGlobal("fetch", read);
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
+    const view = within(panel());
+    const status = view.getByRole("status");
+    expect(status.textContent).toBe("Chargement…");
+    const refresh = view.getByRole("button", { name: "Actualiser" });
+    refresh.focus();
+    choose("en");
+    expect(view.getByRole("status")).toBe(status);
+    expect(status.textContent).toBe("Loading…");
+    expect(view.getByRole("button", { name: "Refresh" })).toBe(document.activeElement);
+    await act(async () => finish(error ? new Response(null, { status: 403 }) :
+      Response.json({ root: ROOT, entries: [], truncated: false })));
+    if (error) expect(view.getByRole("alert").textContent).toBe(en);
+    else expect(view.getByText(en)).toBeTruthy();
+    choose("fr");
+    if (error) expect(view.getByRole("alert").textContent).toBe(fr);
+    else expect(view.getByText(fr)).toBeTruthy();
+    expect(document.activeElement).toBe(refresh);
+    expect(read.mock.calls).toEqual([["/ws/files/1?path="]]);
+  });
+
+  it("translates cached row metadata but preserves the user's names, message and keyboard focus", async () => {
+    const choose = browserLanguage();
+    const file = { ...item("Dossier vide.txt"), size: 1536 };
+    const folder = "Mon été";
+    const read = vi.fn(async (url: string) => {
+      const root = url === "/ws/files/1?path=";
+      const entries = root ? [item(folder, "folder"), item("Raccourci", "link"), item("Entrée", "other")] : [file];
+      return Response.json({ root: ROOT, entries, truncated: root });
+    });
+    vi.stubGlobal("fetch", read);
+    const message = "Laisse mon texte et le nom du fichier en français.";
+    await open(entry(1, { type: "user", text: message }));
+    await userEvent.click(screen.getByRole("button", { name: "Fichiers" }));
+    const view = within(panel());
+    const toggle = await view.findByRole("button", { name: folder });
+    toggle.focus();
+    await userEvent.keyboard("{Enter}");
+    const row = await view.findByRole("button", { name: /^Dossier vide\.txt/ });
+    const date = row.querySelector("time")!;
+    const expectedPaths = ["/ws/files/1?path=", "/ws/files/1?path=" + encodeURIComponent(folder)];
+    const socket = FakeSocket.last();
+    const sent = [...socket.sent];
+    for (const [locale, size, link, special, incomplete] of [
+      ["fr", "1,5 Ko", "lien", "fichier spécial", "La liste est incomplète."],
+      ["en", "1.5 KiB", "link", "special file", "The list is incomplete."],
+      ["fr", "1,5 Ko", "lien", "fichier spécial", "La liste est incomplète."],
+    ] as const) {
+      choose(locale);
+      expect(view.getByRole("button", { name: folder })).toBe(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(document.activeElement).toBe(toggle);
+      expect(view.getByRole("button", { name: /^Dossier vide\.txt/ })).toBe(row);
+      expect(within(row).getByText(size)).toBeTruthy();
+      expect(date.getAttribute("datetime")).toBe(file.modified);
+      expect(date.textContent).toBe(new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" })
+        .format(new Date(file.modified!)));
+      for (const text of [file.name, "Raccourci", "Entrée", link, special, incomplete]) {
+        expect(view.getByText(text)).toBeTruthy();
+      }
+      expect(screen.getByText(message)).toBeTruthy();
+    }
+    expect(read.mock.calls.map(([url]) => url)).toEqual(expectedPaths);
+    expect(FakeSocket.all).toEqual([socket]);
+    expect(socket.sent).toEqual(sent);
+  });
+});

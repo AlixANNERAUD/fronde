@@ -13,7 +13,8 @@ const labels = {
     matched: "Correspondances uniques", only: "Lignes sans correspondance",
     duplicate: "Lignes ambiguës", missing: "Cette version est indisponible. Recharge la page.",
     problem: "Vérifie les deux listes : 1 à 500 références courtes chacune, sans espace au bord.",
-    failed: "Simulation impossible. Réessaie.",
+    noResult: (version: number) => `Règle v${version} : aucun résultat de simulation disponible.`,
+    failed: "Tu peux relancer la simulation.",
   },
   en: {
     title: "Routines", version: "Routine and version", run: "Preview", busy: "Comparing…",
@@ -24,7 +25,8 @@ const labels = {
     matched: "Unique matches", only: "Unmatched lines",
     duplicate: "Ambiguous lines", missing: "This revision is unavailable. Reload the page.",
     problem: "Check both lists: 1 to 500 short references each, with no surrounding whitespace.",
-    failed: "Preview failed. Try again.",
+    noResult: (version: number) => `Rule v${version}: no preview result available.`,
+    failed: "You can try the preview again.",
   },
 };
 
@@ -78,7 +80,11 @@ function Preview({ routine, t }: { routine: Routine; t: typeof labels.fr }) {
       <Button className="self-start" type="submit" disabled={busy || !left.trim() || !right.trim()}>
         {busy ? t.busy : t.run}
       </Button>
-      {typeof result === "string" && <p role="alert" className="text-destructive">{t[result]}</p>}
+      {typeof result === "string" && (
+        <p role="alert" className="text-destructive">
+          <strong className="font-medium">{t.noResult(routine.version)}</strong>{" "}{t[result]}
+        </p>
+      )}
       {result && typeof result === "object" && <PreviewReport report={result} routine={routine} t={t} />}
     </form>
   );

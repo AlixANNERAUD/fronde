@@ -19,14 +19,20 @@ person who set it up to start it, then reload. The central does not queue messag
 
 ## Try a first task
 
-Once the main conversation is connected and empty, choose *Copy example* (*Copier l’exemple*).
-If copying is unavailable, select the example text and copy it yourself. Paste it into the
-message box, review it and send it. Copying alone does not change your draft or send anything.
-Check the reply: the books belong on Friday and the bike on Saturday.
+In [simple mode](use-simple-mode.md), write in the conversation on screen. In developer mode,
+you can also [start a new conversation](use-threads.md#start-a-thread) on the same node.
 
-For the same task with a file, expand *Try with a file* (*Essayer avec un fichier*).
-Opening the instructions does not select or upload anything. They disappear when you send
-the message.
+If you see *Copy example* (*Copier l’exemple*), copy the example and paste it into the message
+box. If the button is missing or copying does not work, copy this text instead:
+
+> Make a checklist by day without using tools: fix the bike Saturday, return the books Friday.
+
+Review your message, then send it. Copying does not change your draft or send anything.
+Check the reply: return the books on Friday and fix the bike on Saturday.
+
+For the same task with a file, follow the steps below. If you see *Try with a file* (*Essayer
+avec un fichier*) in the chat, you can also read the instructions there. Opening that panel does
+not select or upload anything. The panel disappears when you send the message.
 
 1. Save just this line in a new file called `note.txt`: `Saturday: fix the bike. Friday: return the books.`
 2. The node receives files as soon as you select them. Use the paperclip in the chat to
@@ -36,8 +42,7 @@ the message.
    Refuse anything unexpected.
 5. Check the reply: Friday should have the books and Saturday the bike.
 
-If you cannot upload the file or decline access, paste the line in a message instead
-and ask for a checklist by day.
+If you cannot upload the file or decline access, use the text example above.
 
 If the agent needs to sign in, open [*My connections*](use-the-settings-page.md#accounts)
 (*Mes connexions*) and check the provider and account on this node. Use the account's

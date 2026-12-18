@@ -3,6 +3,7 @@
 // tags, so the agent cannot take a comment for the message.
 
 import { HIDDEN, trim } from "../protocol/check";
+import { trackRevisions } from "./revisions";
 
 /** The most quotes one message carries. */
 export const MAX_QUOTES = 8;
@@ -167,20 +168,13 @@ export class DraftQuotes {
   /** The source history stays local. Only the passage and its comment go into a message. */
   items: readonly (DraftQuote & { generation: number })[] = [];
   notice: "limit" | "historyChanged" | undefined;
-  private version = 0;
   private next = 0;
   /** The quote just added, whose comment field takes the focus once. */
   private added: number | undefined;
-  private readonly listeners = new Set<() => void>();
+  private readonly changes = trackRevisions();
 
-  readonly subscribe = (listener: () => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
-
-  readonly snapshot = () => this.version;
+  readonly subscribe = this.changes.subscribe;
+  readonly snapshot = this.changes.snapshot;
 
   add(quoted: Passage, generation: number): void {
     if (this.items.length >= MAX_QUOTES) {
@@ -189,7 +183,7 @@ export class DraftQuotes {
       this.added = ++this.next;
       this.items = [...this.items, { ...quoted, key: this.added, comment: "", generation }];
     }
-    this.changed();
+    this.changes.bump();
   }
 
   keepGeneration(generation: number): void {
@@ -198,7 +192,7 @@ export class DraftQuotes {
     this.items = kept;
     if (!kept.some((item) => item.key === this.added)) this.added = undefined;
     this.notice = "historyChanged";
-    this.changed();
+    this.changes.bump();
   }
 
   /** Whether `key` was just added, saying so only once. */
@@ -210,23 +204,18 @@ export class DraftQuotes {
 
   comment(key: number, comment: string): void {
     this.items = this.items.map((item) => (item.key === key ? { ...item, comment } : item));
-    this.changed();
+    this.changes.bump();
   }
 
   remove(key: number): void {
     this.items = this.items.filter((item) => item.key !== key);
     this.notice = undefined;
-    this.changed();
+    this.changes.bump();
   }
 
   clear(): void {
     this.items = [];
     this.notice = undefined;
-    this.changed();
-  }
-
-  private changed(): void {
-    this.version += 1;
-    for (const listener of this.listeners) listener();
+    this.changes.bump();
   }
 }

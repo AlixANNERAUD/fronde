@@ -3,6 +3,7 @@
 // while the page shows another thread.
 
 import { INLINE_IMAGE_TYPES, MAX_ATTACHMENTS, type Attachment } from "../protocol/generated";
+import { trackRevisions } from "./revisions";
 
 /**
  * Whether the composer can paste the files without discarding text: each line of the text is
@@ -60,24 +61,17 @@ export type DraftFile = {
 export class DraftFiles {
   items: readonly DraftFile[] = [];
   notices: readonly FileNotice[] = [];
-  private version = 0;
   private next = 0;
   private readonly aborts = new Map<number, () => void>();
-  private readonly listeners = new Set<() => void>();
+  private readonly changes = trackRevisions();
 
   constructor(
     private readonly upload: Upload,
     private readonly discard: (id: string) => void,
   ) {}
 
-  readonly subscribe = (listener: () => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
-
-  readonly snapshot = () => this.version;
+  readonly subscribe = this.changes.subscribe;
+  readonly snapshot = this.changes.snapshot;
 
   get uploading(): boolean {
     return this.items.some((item) => !item.sent && !item.error);
@@ -107,7 +101,7 @@ export class DraftFiles {
     }
     if (excess) left.push({ type: "too_many" });
     this.notices = left;
-    this.changed();
+    this.changes.bump();
   }
 
   remove(key: number): void {
@@ -118,7 +112,7 @@ export class DraftFiles {
     this.release(item);
     this.items = this.items.filter((item) => item.key !== key);
     this.notices = [];
-    this.changed();
+    this.changes.bump();
   }
 
   /** Empties the draft, once its message went out. */
@@ -128,7 +122,7 @@ export class DraftFiles {
     for (const item of this.items) this.release(item);
     this.items = [];
     this.notices = [];
-    this.changed();
+    this.changes.bump();
   }
 
   private start(file: File): void {
@@ -162,15 +156,10 @@ export class DraftFiles {
     // Removed meanwhile: nothing to say.
     if (!this.items.some((item) => item.key === key)) return;
     this.items = this.items.map((item) => (item.key === key ? { ...item, ...change } : item));
-    this.changed();
+    this.changes.bump();
   }
 
   private release(item: DraftFile | undefined): void {
     if (item?.preview) URL.revokeObjectURL(item.preview);
-  }
-
-  private changed(): void {
-    this.version += 1;
-    for (const listener of this.listeners) listener();
   }
 }
