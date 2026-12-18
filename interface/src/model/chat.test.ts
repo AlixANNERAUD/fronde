@@ -71,6 +71,30 @@ describe("chat", () => {
     expect(chat.rows).toHaveLength(2);
   });
 
+  it("keeps a wake's streamed answer separate from the owner's preceding answer", () => {
+    const chat = chatWith(
+      user(1, "Commence"), childEnded(2, 7), assistant(3, "Première réponse."), ended(4),
+      entry(5, { type: "woken", child_ended: 2 }),
+      assistant(6, "Résultat "), assistant(7, "reçu."),
+    );
+    expect(chat.rows.filter(({ item }) => item.kind === "assistant")).toMatchObject([
+      { turn: 1, seq: 3, item: { text: "Première réponse." } },
+      { turn: 2, seq: 6, item: { text: "Résultat reçu." } },
+    ]);
+  });
+
+  it("starts a review's thinking at its own entry without inheriting the last turn's truncation", () => {
+    const chat = chatWith(
+      user(1, "Vérifie"), entry(2, { type: "thought", text: "Première étape.", truncated: true }),
+      ended(3), entry(4, { type: "proposal_review" }),
+      entry(5, { type: "thought", text: "Revue " }), entry(6, { type: "thought", text: "en cours." }),
+    );
+    expect(chat.rows.filter(({ item }) => item.kind === "thought")).toMatchObject([
+      { turn: 1, seq: 2, item: { text: "Première étape.", truncated: true } },
+      { turn: 2, seq: 5, item: { text: "Revue en cours.", truncated: false } },
+    ]);
+  });
+
   it("runs until the turn ends", () => {
     const chat = new Chat();
     expect(chat.running).toBe(false);

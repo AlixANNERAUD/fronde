@@ -289,6 +289,159 @@ describe("the settings page", () => {
     ]);
   });
 
+  async function addWork(provider: string) {
+    await userEvent.click(screen.getByRole("button", { name: "Ajouter un compte" }));
+    await userEvent.selectOptions(screen.getByLabelText("Fournisseur"), provider);
+    await userEvent.type(screen.getByLabelText("Nom du compte"), "work");
+    await userEvent.click(screen.getByRole("button", { name: "Ajouter" }));
+  }
+
+  it.each(["claude", "codex"])("hands off to the confirmed new %s account without signing in", async (provider) => {
+    const method = provider === "claude" ? "token" : "device";
+    const home = account("personal", { provider, method, signed_in: true, default: true });
+    const work = account("work", { provider, method });
+    let accepted = false;
+    let finish!: (data: Settings) => void;
+    const refreshed = new Promise<Settings>((resolve) => { finish = resolve; });
+    const sent = node(() => accepted ? refreshed : view({ accounts: [home] }), () => {
+      accepted = true;
+      return new Response(null, { status: 204 });
+    });
+    await open();
+    const socket = FakeSocket.last();
+    act(() => {
+      socket.open();
+      socket.receive({ type: "hello", thread: 1, log_id: "main", last_seq: 0 });
+    });
+    await addWork(provider);
+    expect(screen.getByRole("button", { name: "personal", pressed: true })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "work" })).toBeNull();
+    await act(async () => finish(view({ accounts: [home, work], restart_needed: true })));
+
+    expect(screen.getByRole("button", { name: "work", pressed: true })).toBeTruthy();
+    expect(document.activeElement).toBe(row("work").getByRole("heading"));
+    expect(row("work").getByText("non connecté")).toBeTruthy();
+    expect(row("work").getByRole("button", { name: "Se connecter" })).toBeTruthy();
+    expect(row("work").queryByText("par défaut")).toBeNull();
+    expect(row("personal").getByText("par défaut")).toBeTruthy();
+    expect(screen.getByText(/^Redémarre Fronde/)).toBeTruthy();
+    expect(sent).toEqual([{ method: "POST", path: "/auth/settings/accounts", body: { provider, name: "work" } }]);
+    expect(socket.sent.map(({ type }) => type)).toEqual(["hello"]);
+  });
+
+  it.each(["missing", "other provider", "unreadable configuration", "failed read"])(
+    "does not substitute any account after adding one when the settings show %s", async (result) => {
+      const home = account("personal", { signed_in: true, default: true });
+      const stale = account("work", { signed_in: true });
+      let accepted = false;
+      const sent = node(() => {
+        if (!accepted) return view({ accounts: [home] });
+        if (result === "failed read") throw Error("offline");
+        if (result === "unreadable configuration") return view({ accounts: [home, stale], accounts_error: "Old settings" });
+        if (result === "other provider") return view({ accounts: [home, { ...stale, provider: "claude", method: "token" }] });
+        return view({ accounts: [home] });
+      }, () => {
+        accepted = true;
+        return new Response(null, { status: 204 });
+      });
+      await open();
+      await addWork("codex");
+      const accounts = within(screen.getByRole("region", { name: "Comptes des abonnements" }));
+      expect(accounts.queryByRole("button", { pressed: true })).toBeNull();
+      expect(accounts.getByRole("status").textContent).toMatch(/Codex.*work/);
+      await userEvent.click(accounts.getByRole("button", { name: "personal" }));
+      expect(accounts.getByRole("button", { name: "personal", pressed: true })).toBeTruthy();
+      expect(sent).toEqual([{ method: "POST", path: "/auth/settings/accounts", body: { provider: "codex", name: "work" } }]);
+    },
+  );
+
+  it("keeps a later account selection when the addition finishes", async () => {
+    const existing = [account("personal"), account("other")];
+    let accepted = false;
+    let finish!: (data: Settings) => void;
+    const refreshed = new Promise<Settings>((resolve) => { finish = resolve; });
+    node(() => accepted ? refreshed : view({ accounts: existing }), () => {
+      accepted = true;
+      return new Response(null, { status: 204 });
+    });
+    await open();
+    await addWork("codex");
+    const other = screen.getByRole("button", { name: "other" });
+    await userEvent.click(other);
+    await act(async () => finish(view({ accounts: [...existing, account("work")] })));
+    expect(other.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(other);
+  });
+
+  it.each([
+    [true, "removed", false], [true, "reassigned", false],
+    [false, "removed", false], [false, "reassigned", false],
+    [true, "removed", true], [false, "reassigned", true],
+    [true, "read failed", false], [false, "startup fallback", false], [true, "during POST", false],
+  ] as const)("never substitutes a concurrent pick (accepted=%s, account=%s, focus elsewhere=%s)", async (accepted, result, moved) => {
+    const home = account("personal");
+    const atelier = account("atelier", { provider: "claude", method: "token" });
+    let submitted = false;
+    let finish!: (data: Settings) => void;
+    let fail!: (error: Error) => void;
+    let acceptPost!: () => void;
+    const refreshed = new Promise<Settings>((resolve, reject) => { finish = resolve; fail = reject; });
+    const post = new Promise<void>((resolve) => { acceptPost = resolve; });
+    const sent = node(() => submitted ? refreshed : view({ accounts: [home, atelier] }), async () => {
+      submitted = true;
+      if (result === "during POST") await post;
+      return accepted ? new Response(null, { status: 204 }) : Response.json({ error: "Refus." }, { status: 400 });
+    });
+    await open();
+    await addWork("codex");
+    const accounts = within(screen.getByRole("region", { name: "Comptes des abonnements" }));
+    const option = accounts.getByRole("button", { name: "atelier" });
+    option.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(option.getAttribute("aria-pressed")).toBe("true");
+    const search = screen.getByRole("combobox", { name: "Rechercher dans les réglages" });
+    if (moved) await userEvent.click(search);
+
+    const list = [home];
+    if (result === "reassigned") list.push(account("atelier", { provider: "codex" }));
+    if (accepted) list.push(account("work"));
+    if (result === "during POST") await act(async () => acceptPost());
+    if (result === "read failed") await act(async () => fail(Error("offline")));
+    else if (result === "startup fallback") await act(async () => finish(view({ accounts: [home, atelier], accounts_error: "Old settings" })));
+    else await act(async () => finish(view({ accounts: list })));
+    expect(accounts.queryByRole("button", { pressed: true })).toBeNull();
+    const notice = accounts.getByRole("status");
+    expect(notice.textContent).toMatch(/Claude.*atelier/);
+    expect(document.activeElement).toBe(moved ? search : notice);
+    if (!accepted) expect(accounts.getByText("Refus.")).toBeTruthy();
+    expect(sent).toEqual([{ method: "POST", path: "/auth/settings/accounts", body: { provider: "codex", name: "work" } }]);
+  });
+
+  it.each(["reordered", "removed", "different provider"])(
+    "does not switch accounts after a refusal if the previous account is %s in the next read", async (result) => {
+      const previous = account("z_personal");
+      let refused = false;
+      const sent = node(() => {
+        if (!refused) return view({ accounts: [previous] });
+        const accounts = [account("work")];
+        if (result === "reordered") accounts.push(previous);
+        if (result === "different provider") accounts.push({ ...previous, provider: "claude", method: "token" });
+        return view({ accounts });
+      }, () => {
+        refused = true;
+        return Response.json({ error: "Compte déjà présent." }, { status: 400 });
+      });
+      await open();
+      await addWork("codex");
+      const accounts = within(screen.getByRole("region", { name: "Comptes des abonnements" }));
+      expect(accounts.getByRole("alert").textContent).toBe("Compte déjà présent.");
+      if (result === "reordered") expect(accounts.getByRole("button", { name: "z_personal", pressed: true })).toBeTruthy();
+      else expect(accounts.queryByRole("button", { pressed: true })).toBeNull();
+      expect((screen.getByLabelText("Nom du compte") as HTMLInputElement).value).toBe("work");
+      expect(sent).toHaveLength(1);
+    },
+  );
+
   it("explains the account name limit in the current language and accepts a correction without truncating", async () => {
     const sent = node(() => view());
     const user = userEvent.setup();

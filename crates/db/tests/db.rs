@@ -442,6 +442,57 @@ async fn read_only_reads_what_a_crash_left_in_the_log() {
     writer.close().await.unwrap();
 }
 
+/// A raw copy missing its WAL can still open and quietly show an older, valid state.
+#[tokio::test]
+async fn restore_uses_the_commits_in_the_copied_wal() {
+    let t = tempfile::tempdir().unwrap();
+    let live = t.path().join("live");
+    let complete = t.path().join("complete");
+    let database_only = t.path().join("database-only");
+    for dir in [&live, &complete, &database_only] {
+        std::fs::create_dir(dir).unwrap();
+    }
+
+    let db = fronde_db::open(&live).await.unwrap();
+    kv::set(&db, "recovery", "marker", vec![1], None)
+        .await
+        .unwrap();
+    db.close().await.unwrap(); // Checkpoint the first value into the database file.
+
+    let writer = fronde_db::open(&live).await.unwrap();
+    let tx = fronde_db::begin_write(&writer).await.unwrap();
+    // Pin the setting and write to the same pooled connection. The commit must stay in the WAL.
+    tx.execute_unprepared("PRAGMA wal_autocheckpoint = 0")
+        .await
+        .unwrap();
+    kv::set(&tx, "recovery", "marker", vec![2], None)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // Freeze the idle fixture only to model what an unclean shutdown can leave on disk.
+    // Both restore copies start with identical main-file bytes; only their sidecars differ.
+    for (name, bytes) in files(&live) {
+        if name == fronde_db::FILE_NAME {
+            std::fs::write(database_only.join(&name), &bytes).unwrap();
+        }
+        std::fs::write(complete.join(name), bytes).unwrap();
+    }
+    assert!(complete.join("fronde.db-wal").metadata().unwrap().len() > 0);
+    writer.close().await.unwrap();
+
+    for (dir, value) in [(&database_only, 1), (&complete, 2)] {
+        let restored = fronde_db::open(dir).await.unwrap();
+        assert_eq!(
+            kv::get(&restored, "recovery", "marker").await.unwrap(),
+            Some(vec![value]),
+            "{}",
+            dir.display()
+        );
+        restored.close().await.unwrap();
+    }
+}
+
 /// The database is at rest only when nothing may write it: never while `fronde serve` holds the
 /// data directory, even before it opened the database, nor while a connection is open.
 #[tokio::test]

@@ -112,36 +112,58 @@ describe("the developer's child preview tab", () => {
     expect(FakeSocket.last().sent).toEqual([{ type: "hello", thread: 2, last_seq: 0 }]);
   });
 
-  it.each([false, true])("suspends the preview until a model receipt catches up (removed: %s)", async (removed) => {
+  it.each([
+    ["fr", "inside"], ["en", "inside"], ["fr", "draft"], ["en", "draft"], ["fr", "removed"],
+  ])("keeps the preview keyboard-accessible during model receipt catch-up (%s, %s)", async (language, finish) => {
+    localStorage.setItem("fronde.ui.language", language);
+    const english = language === "en";
+    const preview = english ? "Preview" : "Aperçu";
     await startReplay(3, report(1, "done"), entry(2, { type: "woken", child_ended: 1 }), ended(3));
     await receive({
       type: "threads", threads: [{ ...parent, model: "small", can_choose_model: true }, child],
       providers: [{ id: "claude", name: "Claude", models: [{ id: "small", name: "Small" }, { id: "large", name: "Large" }] }],
     });
-    await show();
-    const selected = tab();
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Modèle" }), "large");
+    const menu = english ? "Actions: Projet" : "Actions : Projet";
+    await overview(menu);
+    await userEvent.click(screen.getByRole("button", { name: english ? "Show in panel: Tests" : "Afficher dans le panneau : Tests" }));
+    const selected = tab(preview + " #3");
+    const content = screen.getByRole("tabpanel", { name: preview + " #3" });
+    const panel = within(content);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: english ? "Model" : "Modèle" }), "large");
     await userEvent.type(draft(), "Suite{Enter}");
     const sent = FakeSocket.last().sent.at(-1);
     if (sent?.type !== "send_on_model" || sent.model !== "large") throw new Error("no model send");
+    panel.getByRole("link").focus();
     await receive({ type: "sent_on_model", client_id: sent.client_id, thread: 2, log_id: "main", seq: 4 });
-    expect(tab("Aperçu")).toBe(selected);
+    expect(tab(preview)).toBe(selected);
     expect(selected.hasAttribute("title")).toBe(false);
-    const panel = within(screen.getByRole("tabpanel"));
-    expect(panel.getByRole("status").textContent).toMatch(/synchronisation/);
+    expect(panel.getByRole("status").textContent).toMatch(english ? /sync/ : /synchronisation/);
     expect(panel.queryByRole("time")).toBeNull();
     expect(panel.queryByRole("heading")).toBeNull();
     expect(panel.queryByRole("link")).toBeNull();
-    if (removed) {
+    expect(document.activeElement).toBe(content);
+    await userEvent.tab();
+    expect(document.activeElement).toBe(panel.getByRole("button", { name: english ? "Close preview" : "Fermer l’aperçu" }));
+    if (finish === "draft") await userEvent.type(draft(), "Notes");
+    if (finish === "removed") {
       await receive(list(parent), list(parent, child));
       expect(screen.queryByRole("dialog")).toBeNull();
     }
     await receive(user(4, "Suite"), ended(5));
-    if (removed) expect(screen.queryByRole("dialog")).toBeNull();
+    if (finish === "removed") expect(screen.queryByRole("dialog")).toBeNull();
     else {
-      expect(tab()).toBe(selected);
-      expect(panel.getByText("Terminé")).toBeTruthy();
-      expect(open().getAttribute("href")).toBe("/t/3");
+      expect(tab(preview + " #3")).toBe(selected);
+      expect(panel.getByText(english ? "Completed" : "Terminé")).toBeTruthy();
+      expect(panel.getByRole("link").getAttribute("href")).toBe("/t/3");
+      if (finish === "draft") {
+        expect(document.activeElement).toBe(draft());
+        expect(draft().value).toBe("Notes");
+      } else {
+        expect(document.activeElement).toBe(content);
+        await userEvent.keyboard("{Escape}");
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(document.activeElement).toBe(actions(menu));
+      }
     }
     expect(fetch).not.toHaveBeenCalled();
     expect(FakeSocket.all).toHaveLength(1);

@@ -142,7 +142,8 @@ export class Chat {
         break;
       case "assistant": {
         const last = this.rows.at(-1);
-        if (this.running && last?.item.kind === "assistant") {
+        // A wake or review can start a new turn without adding a visible row.
+        if (this.running && last?.turn === turn && last.item.kind === "assistant") {
           this.replace(this.rows.length - 1, {
             kind: "assistant",
             text: last.item.text + event.text,
@@ -155,7 +156,7 @@ export class Chat {
       case "thought": {
         const last = this.rows.at(-1);
         const truncated = event.truncated ?? false;
-        if (this.running && last?.item.kind === "thought") {
+        if (this.running && last?.turn === turn && last.item.kind === "thought") {
           this.replace(this.rows.length - 1, {
             kind: "thought",
             text: last.item.text + event.text,

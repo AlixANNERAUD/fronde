@@ -169,15 +169,55 @@ it("keeps English labels and refuses oversized input without repeating the serve
   }));
 });
 
-it("keeps the initial version and typed references when settings refresh", async () => {
-  const first = { ...base, revision: "v1", version: 1, matching: "exact" as const };
-  const second = { ...first, revision: "v2", version: 2, matching: "ignore_ascii_case" as const };
-  const { rerender } = render(<Routines versions={[first]} />);
+it.each([
+  { language: "fr", preview: "Simuler", notice: /dernière version enregistrée de cette règle : v3.*les deux listes/i },
+  { language: "en", preview: "Preview", notice: /latest saved version of this rule: v3.*both lists/i },
+] as const)("shows newer saved versions of the selected rule without switching or replaying its preview ($language)", async ({ language, preview, notice }) => {
+  const first = { title: "Inventory", left: "Expected", right: "Observed", revision: "first", version: 1, matching: "exact" as const };
+  const second = { ...first, revision: "second", version: 2, matching: "ignore_ascii_case" as const };
+  const third = { ...first, revision: "third", version: 3 };
+  // Titles are case-sensitive on the node: this revision belongs to a different rule.
+  const other = { ...first, title: "inventory", revision: "other", version: 9 };
+  const otherOld = { ...other, revision: "other-old", version: 1 };
+  const post = vi.fn(async () => Response.json({
+    matched: [[1, 1]], left_only: [], right_only: [], ambiguous_left: [], ambiguous_right: [],
+  }));
+  vi.stubGlobal("fetch", post);
+  const { rerender } = render(<Routines versions={[first]} language={language} />);
   const user = userEvent.setup();
-  await user.type(screen.getByLabelText("Paiements"), "A");
-  rerender(<Routines versions={[second, first]} />);
-  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("v1");
-  expect((screen.getByLabelText("Paiements") as HTMLTextAreaElement).value).toBe("A");
+  await user.type(screen.getByRole("textbox", { name: "Expected" }), "part-A");
+  await user.type(screen.getByRole("textbox", { name: "Observed" }), "part-A");
+  rerender(<Routines versions={[second, first]} language={language} />);
+  expect((screen.getByRole("combobox", { description: /\bv2\b/ }) as HTMLSelectElement).value).toBe("first");
+  expect(screen.getAllByDisplayValue("part-A")).toHaveLength(2);
+  expect(post).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: preview }));
+  const receipt = (await screen.findByRole("status")).textContent;
+  expect(receipt).toContain("Inventory · v1");
+
+  rerender(<Routines versions={[other, third, second, first, otherOld]} language={language} />);
+  const select = screen.getByRole("combobox", { description: notice }) as HTMLSelectElement;
+  expect(select.value).toBe("first");
+  expect(screen.getAllByDisplayValue("part-A")).toHaveLength(2);
+  expect(screen.getByRole("status").textContent).toBe(receipt);
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+
+  await user.selectOptions(select, "other-old");
+  expect(screen.queryByText(notice)).toBeNull();
+  expect(screen.getByRole("combobox", { description: /\bv9\b/ })).toBe(select);
+  expect(screen.queryByDisplayValue("part-A")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+  await user.selectOptions(select, "other");
+  expect(screen.getByRole("combobox", { description: "" })).toBe(select);
+  await user.selectOptions(select, "second");
+  expect(screen.getByRole("combobox", { description: notice })).toBe(select);
+  await user.selectOptions(select, "third");
+  expect(screen.queryByText(notice)).toBeNull();
+  expect(screen.getByRole("combobox", { description: "" })).toBe(select);
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledWith("/auth/settings/routines/preview", expect.objectContaining({
+    body: JSON.stringify({ revision: "first", left: ["part-A"], right: ["part-A"] }),
+  }));
 });
 
 it("shows routines in My profile and follows the selected interface language", async () => {
