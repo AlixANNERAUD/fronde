@@ -49,9 +49,12 @@ If a local generated project still pins an older NDK, start in a clean checkout.
 
 The script generates a disposable project in `crates/mobile/gen/android/`, applies the Android
 privacy settings and builds one arm64 APK. For both variants, it checks the final APK manifest
-against the minimum API in `tauri.conf.json` (26) and the target API (37). This does not test
-the app on Android 8. It also checks the package ID, merged permissions, license and native
-library and prints the path and SHA-256. It takes the app version from
+against the minimum API in `tauri.conf.json` (26) and the target API (37). With
+[APK Analyzer](https://developer.android.com/tools/apkanalyzer), it checks that the packaged
+`<application>` explicitly sets `android:allowBackup` and `android:usesCleartextTraffic` to
+`false`. These manifest checks do not test behavior on a device. The script also checks the
+package ID, merged permissions, license and native library and prints the path and SHA-256.
+It takes the app version from
 `[workspace.package]` in the root `Cargo.toml`, passes it to Tauri and checks it against both
 the APK manifest and the packaged Tauri configuration. For stable `X.Y.Z`, the Android code is
 `X × 1000000 + Y × 1000 + Z`. The minor and patch parts must be at most 999, and the code must

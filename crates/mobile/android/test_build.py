@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from hashlib import sha256
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -21,6 +21,11 @@ FIXTURE_CONFIG = {
 RELEASE = ("package: name='fr.anneraud.fronde.mobile' versionCode='1000' versionName='0.1.0'\n"
            "sdkVersion:'26'\ntargetSdkVersion:'37'\nuses-permission: name='android.permission.INTERNET'\n")
 DEBUG = RELEASE.replace("mobile'", "mobile.debug'") + "application-debuggable\n"
+APPLICATION = '<application os:allowBackup="false" os:usesCleartextTraffic="false"/>'
+
+
+def manifest_xml(application):
+    return f'<manifest xmlns:os="http://schemas.android.com/apk/res/android">{application}</manifest>'
 
 
 class Android(unittest.TestCase):
@@ -112,14 +117,27 @@ class Android(unittest.TestCase):
         revision = ndk / "source.properties"
         revision.write_text("Pkg.Revision = 29.0.14206865\n")
         with self.assertRaisesRegex(ValueError, "platforms;android-37[.]0"):
-            build.sdk_aapt(sdk, ndk)
+            build.sdk_tools(sdk, ndk)
         jar = sdk / "platforms" / "android-37.0" / "android.jar"
         jar.parent.mkdir(parents=True)
         jar.touch()
-        self.assertEqual(build.sdk_aapt(sdk, ndk), aapt)
+        with self.assertRaisesRegex(ValueError, "apkanalyzer"):
+            build.sdk_tools(sdk, ndk)
+        analyzer = sdk / "cmdline-tools/19.0/bin/apkanalyzer"
+        analyzer.parent.mkdir(parents=True)
+        analyzer.touch()
+        with self.assertRaisesRegex(ValueError, "apkanalyzer"):
+            build.sdk_tools(sdk, ndk)
+        analyzer.chmod(0o755)
+        self.assertEqual(build.sdk_tools(sdk, ndk), (aapt, analyzer))
+        latest = sdk / "cmdline-tools/latest/bin/apkanalyzer"
+        latest.parent.mkdir(parents=True)
+        latest.touch()
+        latest.chmod(0o755)
+        self.assertEqual(build.sdk_tools(sdk, ndk), (aapt, latest))
         revision.write_text("Pkg.Revision = 29.0.13846066-beta3\n")
         with self.assertRaisesRegex(ValueError, "ndk;29[.]0[.]14206865"):
-            build.sdk_aapt(sdk, ndk)
+            build.sdk_tools(sdk, ndk)
 
     def test_only_the_client_may_link_from_this_workspace(self):
         client = "fronde-mobile v0.1.0 (/src/crates/mobile)\ntauri v2.13.0\n"
@@ -211,20 +229,56 @@ class Android(unittest.TestCase):
                     patch("subprocess.run"),
                     self.assertRaisesRegex(ValueError, "minimum.*26"),
                 ):
-                    build.inspect_apk(apk, aapt, debug, FIXTURE_CONFIG)
+                    build.inspect_apk(apk, aapt, self.root / "apkanalyzer", debug, FIXTURE_CONFIG)
+
+    def test_both_final_apks_require_explicit_private_application_flags(self):
+        apk = self.apk(FIXTURE_CONFIG)
+        aapt = self.root / "sdk tools/aapt"
+        for debug, badging in [(False, RELEASE), (True, DEBUG)]:
+            for name in ("allowBackup", "usesCleartextTraffic"):
+                attribute = f'os:{name}="false"'
+                for replacement in ("", f'os:{name}="true"', f'{name}="false"', f'os:{name}="@bool/config"'):
+                    xml = manifest_xml(APPLICATION.replace(attribute, replacement))
+                    with (
+                        self.subTest(debug=debug, name=name, replacement=replacement),
+                        patch("subprocess.check_output", side_effect=[badging, xml]),
+                        patch("subprocess.run") as signer,
+                    ):
+                        with self.assertRaisesRegex(ValueError, name):
+                            build.inspect_apk(apk, aapt, self.root / "apkanalyzer", debug, FIXTURE_CONFIG)
+                        signer.assert_not_called()
+
+    def test_privacy_flags_must_belong_to_one_top_level_application(self):
+        apk = self.apk(FIXTURE_CONFIG)
+        for application in (
+            "", APPLICATION * 2, f"<wrapper>{APPLICATION}</wrapper>",
+            '<application><activity os:allowBackup="false" os:usesCleartextTraffic="false"/></application>',
+        ):
+            with (
+                self.subTest(application=application),
+                patch("subprocess.check_output", side_effect=[RELEASE, manifest_xml(application)]),
+                self.assertRaisesRegex(ValueError, "application"),
+            ):
+                build.inspect_apk(apk, self.root / "aapt", self.root / "apkanalyzer", False, FIXTURE_CONFIG)
 
     def test_only_a_verified_debug_apk_can_be_staged(self):
         apk = self.apk(FIXTURE_CONFIG)
         aapt = self.root / "sdk tools/aapt"
-        with patch("subprocess.check_output", return_value=DEBUG) as dump, patch("subprocess.run") as run:
-            build.inspect_apk(apk, aapt, True, FIXTURE_CONFIG)
+        analyzer = self.root / "cli tools/apkanalyzer"
+        xml = manifest_xml(APPLICATION).encode()
+        with patch("subprocess.check_output", side_effect=[DEBUG, xml]) as dump, patch("subprocess.run") as run:
+            build.inspect_apk(apk, aapt, analyzer, True, FIXTURE_CONFIG)
+            self.assertEqual(dump.call_args_list, [
+                call([aapt, "dump", "badging", apk], text=True), call([analyzer, "manifest", "print", apk]),
+            ])
             run.assert_called_once_with([aapt.with_name("apksigner"), "verify", apk], check=True)
+            dump.side_effect = [DEBUG, xml]
             run.side_effect = subprocess.CalledProcessError(1, "apksigner")
             with self.assertRaises(subprocess.CalledProcessError):
-                build.inspect_apk(apk, aapt, True, FIXTURE_CONFIG)
-            dump.return_value = RELEASE
+                build.inspect_apk(apk, aapt, analyzer, True, FIXTURE_CONFIG)
+            dump.side_effect = [RELEASE, xml]
             run.reset_mock()
-            build.inspect_apk(apk, aapt, False, FIXTURE_CONFIG)
+            build.inspect_apk(apk, aapt, analyzer, False, FIXTURE_CONFIG)
             run.assert_not_called()
 
 

@@ -147,6 +147,10 @@ for your next message (see
 account's: one account past it never stops the background work of another. The daily counts that
 stand in when no reading decides are each account's too.
 
+An extra-usage warning can pause background work even when the provider gives no reset time.
+Usage limits shows the pause on that account without predicting when work will resume or
+claiming a charge.
+
 The chat's usage meter and `fronde accounts` show quota readings and live counts for every
 configured account. `fronde check` and the start log print one `usage:` line per account.
 See [Use several conversations](../how-to/use-threads.md#see-how-much-of-your-subscription-is-used)

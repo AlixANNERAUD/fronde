@@ -157,15 +157,26 @@ def check_apk_files(apk, config):
             raise ValueError("Missing Android license")
 
 
-def inspect_apk(apk, aapt, debug, config):
+def check_application_flags(xml):
+    manifest = ET.fromstring(xml)
+    applications = manifest.findall("application")
+    if manifest.tag != "manifest" or len(applications) != 1:
+        raise ValueError("Expected one application in the packaged Android manifest")
+    for flag in ("allowBackup", "usesCleartextTraffic"):
+        if applications[0].get(ANDROID + flag) != "false":
+            raise ValueError(f'Expected APK application android:{flag}="false"')
+
+
+def inspect_apk(apk, aapt, analyzer, debug, config):
     badging = subprocess.check_output([aapt, "dump", "badging", apk], text=True)
     check_manifest(badging, debug, config)
+    check_application_flags(subprocess.check_output([analyzer, "manifest", "print", apk]))
     check_apk_files(apk, config)
     if debug:
         subprocess.run([aapt.with_name("apksigner"), "verify", apk], check=True)
 
 
-def sdk_aapt(sdk, ndk):
+def sdk_tools(sdk, ndk):
     """Fail before Tauri can choose its automatic SDK or NDK fallback."""
     aapt = sdk / "build-tools" / BUILD_TOOLS / "aapt"
     for platform in PLATFORMS:
@@ -178,7 +189,14 @@ def sdk_aapt(sdk, ndk):
         r"^Pkg\.Revision[ \t]*=[ \t]*(\S+)[ \t]*$", source.read_text(), re.M
     ) != [NDK]:
         raise ValueError(f"Install ndk;{NDK} and check NDK_HOME")
-    return aapt
+    cli = sdk / "cmdline-tools"
+    installed = [p for p in cli.glob("*/bin/apkanalyzer") if p.is_file() and os.access(p, os.X_OK)]
+    latest = cli / "latest/bin/apkanalyzer"
+    if latest in installed:
+        return aapt, latest
+    if len(installed) == 1:
+        return aapt, installed[0]
+    raise ValueError("Install an executable apkanalyzer in ANDROID_HOME/cmdline-tools/latest/bin")
 
 
 def build(debug):
@@ -187,7 +205,7 @@ def build(debug):
     os.chdir(MOBILE)
     sdk = Path(os.environ["ANDROID_HOME"])
     ndk = Path(os.environ.get("NDK_HOME", sdk / "ndk" / NDK))
-    aapt = sdk_aapt(sdk, ndk)
+    aapt, analyzer = sdk_tools(sdk, ndk)
     os.environ["NDK_HOME"] = str(ndk.resolve())
     tauri = ["cargo", "tauri"]
     if subprocess.check_output([*tauri, "--version"], text=True).split()[-1] != "2.13.0":
@@ -210,7 +228,7 @@ def build(debug):
     if len(apks) != 1 or (not debug and not apks[0].name.endswith("-unsigned.apk")):
         raise ValueError(f"Expected one {variant} APK, found {apks}")
     apk = apks[0]
-    inspect_apk(apk, aapt, debug, config)
+    inspect_apk(apk, aapt, analyzer, debug, config)
     print(f"{apk}: {sha256(apk.read_bytes()).hexdigest()}")
 
 

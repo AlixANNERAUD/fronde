@@ -47,13 +47,30 @@ describe("usage meter", () => {
     expect(reserveState([window("session", 0.2, "warning"), window("weekly", 0.1)], 30).state).toBe("below");
   });
 
+  it("reports the node's extra-warning pause without inventing a deadline", () => {
+    const extra = window("extra", undefined, "warning", null);
+    const guarded = [window("weekly", 0.1), window("session", 0.1)];
+    expect(reserveState([...guarded, extra], 30)).toEqual({ state: "paused" });
+    const datedPause = window("session", 0.8, undefined, 2);
+    for (const windows of [[datedPause, extra], [extra, datedPause]]) {
+      expect(reserveState(windows, 30)).toEqual({ state: "paused" });
+    }
+    expect(reserveState([extra], 0).state).toBe("off");
+    for (const row of [
+      limitAt({ kind: "extra", status: "warning", as_of: "invalid" }, NOW),
+      limitAt({ kind: "extra", status: "warning", as_of: new Date(NOW + HOUR).toISOString() }, NOW),
+      limitAt({ kind: "extra", status: "warning", as_of: new Date(NOW).toISOString(), resets_at: "invalid" }, NOW),
+      limitAt({ kind: "extra", status: "warning", as_of: new Date(NOW).toISOString(), reset_since_reading: true }, NOW),
+    ]) expect(reserveState([row], 30).state).toBe("unknown");
+  });
+
   it("does not claim a current reserve state from history, missing data or expired windows", () => {
     const weekly = window("weekly", 0.1);
     expect(reserveState([weekly], 30).state).toBe("unknown");
     expect(reserveState([weekly, window("session", 1, "rejected", -1)], 30).state).toBe("unknown");
     expect(reserveState([weekly, window("session", 0, "allowed", null)], 30).state).toBe("unknown");
     expect(reserveState([weekly, window("session", undefined, "allowed")], 30).state).toBe("unknown");
-    expect(reserveState([weekly, window("session", 0.3), window("extra", undefined, "warning", null)], 30).state)
+    expect(reserveState([weekly, window("session", 0.3), window("extra", undefined, "allowed", null)], 30).state)
       .toBe("unknown");
     for (const reserve of [-1, 200, NaN, 0.3]) {
       expect(reserveState([weekly, window("session", 0.3)], reserve).state).toBe("unknown");

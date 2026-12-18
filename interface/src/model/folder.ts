@@ -3,6 +3,7 @@
 
 import type { FolderListing, ThreadId } from "../protocol/generated";
 import { nameOf, parentOf, workPath } from "./paths";
+import { trackRevisions } from "./revisions";
 
 /** A listing, or the status of the node's refusal; 0 when the node did not answer. */
 export type Listed = { listing: FolderListing } | { error: number };
@@ -30,16 +31,11 @@ export class Folder {
   root: string | undefined;
   version = 0;
   private readonly listings = new Map<string, Promise<Listed>>();
-  private readonly listeners = new Set<() => void>();
+  private readonly changes = trackRevisions(this);
 
   constructor(readonly thread: ThreadId, private readonly ready: () => boolean = () => true) {}
 
-  readonly subscribe = (listener: () => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
+  readonly subscribe = this.changes.subscribe;
 
   list(path: string): Promise<Listed> {
     // A folder expansion or a second lookup after resolving an absolute root
@@ -73,7 +69,6 @@ export class Folder {
   forget(): void {
     if (this.listings.size === 0) return;
     this.listings.clear();
-    this.version += 1;
-    for (const listener of this.listeners) listener();
+    this.changes.bump();
   }
 }

@@ -4,6 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLanguage } from "../../Language";
 import { fileUrl, type Folder, type Listed } from "../../model/folder";
+import { folderDisplay } from "../../model/folderDisplay";
 import { nameOf } from "../../model/paths";
 import { formatSize } from "../../model/size";
 import type { FileEntry } from "../../protocol/generated";
@@ -112,14 +113,14 @@ type BranchProps = {
   limitedTo?: string[];
 };
 
-const WHEN = new Intl.DateTimeFormat("fr", { dateStyle: "short", timeStyle: "short" });
-
 const ROW =
   "flex min-h-11 w-full min-w-0 items-center gap-2 rounded-sm px-2 text-left text-sm md:min-h-8";
 const BUTTON_ROW = `${ROW} cursor-pointer outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50`;
 
 /** One directory's entries; an open sub-directory holds its own. */
 function Branch(props: BranchProps) {
+  const { language, t } = useLanguage();
+  const labels = folderDisplay[language];
   const { folder, path, refreshed } = props;
   const [listed, setListed] = useState<Listed>();
   useEffect(() => {
@@ -136,19 +137,19 @@ function Branch(props: BranchProps) {
     return (
       <p role="status" className="p-2">
         <Spinner />
-        <span className="sr-only">Chargement…</span>
+        <span className="sr-only">{t.loading}</span>
       </p>
     );
   }
   if ("error" in listed) {
     return (
       <p role="alert" className="p-2 text-sm">
-        Impossible de lire le dossier.
+        {labels.unreadable}
       </p>
     );
   }
   const { entries, truncated } = listed.listing;
-  if (entries.length === 0) return <p className="p-2 text-sm text-muted-foreground">Dossier vide.</p>;
+  if (entries.length === 0) return <p className="p-2 text-sm text-muted-foreground">{labels.empty}</p>;
   return (
     <ul>
       {entries.map((entry) => (
@@ -156,7 +157,7 @@ function Branch(props: BranchProps) {
           <Row {...props} entry={entry} />
         </li>
       ))}
-      {truncated && <li className="p-2 text-sm text-muted-foreground">La liste est incomplète.</li>}
+      {truncated && <li className="p-2 text-sm text-muted-foreground">{labels.incomplete}</li>}
     </ul>
   );
 }
@@ -180,6 +181,8 @@ function OpenFileTab({ path, onTab, limitedTo }: Pick<BranchProps, "path" | "onT
 }
 
 function Row({ entry, ...props }: BranchProps & { entry: FileEntry }) {
+  const { language } = useLanguage();
+  const labels = folderDisplay[language];
   const path = props.path ? `${props.path}/${entry.name}` : entry.name;
   const name = <span className="min-w-0 flex-1 truncate">{entry.name}</span>;
   if (entry.kind === "folder") {
@@ -204,7 +207,7 @@ function Row({ entry, ...props }: BranchProps & { entry: FileEntry }) {
       <p className={cn(ROW, "text-muted-foreground")}>
         <FileText className="ml-6 size-4 shrink-0" />
         {name}
-        <span className="shrink-0 text-xs">{entry.kind === "link" ? "lien" : "fichier spécial"}</span>
+        <span className="shrink-0 text-xs">{entry.kind === "link" ? labels.link : labels.special}</span>
       </p>
     );
   }
@@ -213,10 +216,10 @@ function Row({ entry, ...props }: BranchProps & { entry: FileEntry }) {
       <button type="button" className={BUTTON_ROW} onClick={() => props.onOpen(path)}>
         <FileText className="ml-6 size-4 shrink-0" />
         {name}
-        <span className="shrink-0 text-xs text-muted-foreground">{formatSize(entry.size)}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{formatSize(entry.size, language)}</span>
         {entry.modified && (
           <time className="shrink-0 text-xs text-muted-foreground max-sm:hidden" dateTime={entry.modified}>
-            {WHEN.format(new Date(entry.modified))}
+            {labels.modified.format(new Date(entry.modified))}
           </time>
         )}
       </button>

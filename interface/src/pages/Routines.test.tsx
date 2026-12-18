@@ -112,13 +112,17 @@ it("counts lines on both sides, never repeats references and clears the preview 
   expect((await screen.findByRole("status")).textContent).toContain("Lines to review: 0");
   expect(screen.getByText("Line numbers").closest("details")?.open).toBe(false);
   await user.click(submit);
-  expect((await screen.findByRole("alert")).textContent).toContain("Preview failed");
+  const failed = await screen.findByRole("alert");
+  expect(failed.textContent).toContain("Rule v2: no preview result available.");
+  expect(failed.textContent).not.toMatch(/refA|refused|Rapprochement|Paiements|Justificatifs/);
   expect(screen.queryByRole("status")).toBeNull();
   expect(screen.queryByText("Line numbers")).toBeNull();
+  await user.clear(left);
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(post).toHaveBeenCalledTimes(3);
 });
 
-it("ignores a late result for another revision and never echoes a refusal body", async () => {
+it.each(["report", "refusal"])("ignores a late %s for another revision and never echoes a refusal body", async late => {
   let finish!: (response: Response) => void;
   let calls = 0;
   const section = within(await open(async () => {
@@ -133,12 +137,19 @@ it("ignores a late result for another revision and never echoes a refusal body",
   };
   await run();
   await user.selectOptions(section.getByRole("combobox"), "old");
-  await act(async () => finish(Response.json({
+  await act(async () => finish(late === "report" ? Response.json({
     matched: [[1, 1]], left_only: [], right_only: [], ambiguous_left: [], ambiguous_right: [],
-  })));
+  }) : new Response("sensitive earlier refusal", { status: 403 })));
   expect(section.queryByRole("status")).toBeNull();
+  expect(section.queryByRole("alert")).toBeNull();
   await run();
-  expect((await section.findByRole("alert")).textContent).not.toContain("sensitive body");
+  const unavailable = await section.findByRole("alert");
+  expect(unavailable.textContent).toContain("Règle v1 : aucun résultat de simulation disponible.");
+  expect(unavailable.textContent).toContain("Cette version est indisponible.");
+  expect(unavailable.textContent).not.toContain("sensitive body");
+  await user.selectOptions(section.getByRole("combobox"), "new");
+  expect(section.queryByRole("alert")).toBeNull();
+  expect(calls).toBe(2);
 });
 
 it("keeps English labels and refuses oversized input without repeating the server's text", async () => {
@@ -150,6 +161,7 @@ it("keeps English labels and refuses oversized input without repeating the serve
   await user.type(screen.getByLabelText("Justificatifs"), "A");
   await user.click(screen.getByRole("button", { name: "Preview" }));
   const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Rule v1: no preview result available.");
   expect(alert.textContent).toContain("Check both lists");
   expect(alert.textContent).not.toContain("sensitive body");
   expect(post).toHaveBeenCalledWith("/auth/settings/routines/preview", expect.objectContaining({
