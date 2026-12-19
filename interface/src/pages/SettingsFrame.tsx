@@ -16,6 +16,9 @@ type Props = {
   children: ReactNode;
 };
 
+type SearchHit = { view: Props["section"]; label: string; Icon: typeof UserRound; target?: string };
+const hitKey = ({ target, view }: SearchHit) => target ?? view;
+
 /** The workspace owns the route. The dialog owns focus and blocks background interaction. */
 export function SettingsFrame({ thread, section, returnPlace, onDismiss, children }: Props) {
   const { t, language } = useLanguage();
@@ -27,7 +30,7 @@ export function SettingsFrame({ thread, section, returnPlace, onDismiss, childre
   const search = useRef<HTMLInputElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(0);
+  const [cursor, setCursor] = useState<string>();
   const [searchOpen, setSearchOpen] = useState(false);
   const [jump, setJump] = useState<{ view: Props["section"]; id: string }>();
   const searchLabel = language === "fr" ? "Rechercher dans les réglages" : "Search settings";
@@ -41,25 +44,27 @@ export function SettingsFrame({ thread, section, returnPlace, onDismiss, childre
   const normalize = (value: string) => value.toLocaleLowerCase(language)
     .normalize("NFD").replace(/\p{Diacritic}/gu, "");
   const needle = normalize(query.trim());
-  const options: readonly { view: SectionName | "usage"; label: string; Icon: typeof UserRound; target?: string }[] =
-    !needle ? links : [
-      ...links,
-      { view: "usage", label: t.usageLimits, Icon: UserRound },
-      { view: "connections", label: t.accounts, Icon: KeyRound, target: "subscription-accounts" },
-      { view: "connections", label: t.services, Icon: KeyRound, target: "services" },
-      { view: "connections", label: t.machines, Icon: KeyRound, target: "machines" },
-      { view: "settings", label: t.preferences, Icon: UserRound, target: "preferences" },
-      { view: "settings", label: t.schedules, Icon: UserRound, target: "schedules" },
-    ];
-  const visibleLinks = options.filter(({ label }) => normalize(label).includes(needle));
-  const active = Math.min(cursor, Math.max(0, visibleLinks.length - 1));
+  const options: readonly SearchHit[] = [
+    ...links,
+    { view: "usage", label: t.usageLimits, Icon: UserRound },
+    { view: "connections", label: t.accounts, Icon: KeyRound, target: "subscription-accounts" },
+    { view: "connections", label: t.services, Icon: KeyRound, target: "services" },
+    { view: "connections", label: t.machines, Icon: KeyRound, target: "machines" },
+    { view: "settings", label: t.preferences, Icon: UserRound, target: "preferences" },
+    { view: "settings", label: t.schedules, Icon: UserRound, target: "schedules" },
+  ];
+  const matches = (term: string): readonly SearchHit[] => term
+    ? options.filter(({ label }) => normalize(label).includes(term)) : links;
+  const visibleLinks = matches(needle);
+  // A translation can reorder matches under a stationary mouse; entering a row is not a new choice.
+  const active = visibleLinks.findIndex((hit) => hitKey(hit) === cursor);
   const choose = (view: Props["section"], target?: string) => {
     setJump(target ? { view, id: target } : undefined);
     if (searchOpen || query) {
       heading.current?.focus();
       setSearchOpen(false);
       setQuery("");
-      setCursor(0);
+      setCursor(undefined);
     }
   };
 
@@ -68,7 +73,7 @@ export function SettingsFrame({ thread, section, returnPlace, onDismiss, childre
     if (!nav?.contains(document.activeElement)) return false;
     if (query) {
       setQuery("");
-      setCursor(0);
+      setCursor(undefined);
       search.current?.focus();
       return true;
     }
@@ -205,15 +210,21 @@ export function SettingsFrame({ thread, section, returnPlace, onDismiss, childre
               <input ref={search} type="search" value={query} role="combobox" aria-label={searchLabel}
                 aria-autocomplete="list" aria-expanded={!!needle && visibleLinks.length > 0}
                 aria-controls={needle ? "settings-results" : undefined}
-                aria-activedescendant={needle && visibleLinks.length ? `settings-hit-${active}` : undefined}
+                aria-activedescendant={needle && active >= 0 ? `settings-hit-${cursor}` : undefined}
                 placeholder={language === "fr" ? "Rechercher" : "Search"}
-                onChange={(event) => { setCursor(0); setQuery(event.target.value); }}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  const first = matches(normalize(value.trim()))[0];
+                  setCursor(first && hitKey(first));
+                  setQuery(value);
+                }}
                 onKeyDown={(event) => {
                   if (!needle || event.nativeEvent.isComposing || !visibleLinks.length) return;
                   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                     event.preventDefault();
-                    const next = event.key === "ArrowDown" ? active + 1 : active - 1;
-                    setCursor((next + visibleLinks.length) % visibleLinks.length);
+                    const next = event.key === "ArrowDown" ? (active + 1) % visibleLinks.length
+                      : active > 0 ? active - 1 : visibleLinks.length - 1;
+                    setCursor(hitKey(visibleLinks[next]!));
                   } else if (event.key === "Enter") {
                     event.preventDefault();
                     const row = visibleLinks[active];
@@ -235,10 +246,10 @@ export function SettingsFrame({ thread, section, returnPlace, onDismiss, childre
                     aria-current={section === view && !target ? "page" : undefined}
                     title={label}
                     role={needle ? "option" : undefined}
-                    id={needle ? `settings-hit-${index}` : undefined}
+                    id={needle ? `settings-hit-${target ?? view}` : undefined}
                     aria-selected={needle ? index === active : undefined}
                     tabIndex={needle ? -1 : undefined}
-                    onMouseEnter={() => { if (needle) setCursor(index); }}
+                    onMouseMove={() => { if (needle) setCursor(target ?? view); }}
                     onClick={() => choose(view, target)}
                   >
                     <Icon className="size-4 shrink-0" />

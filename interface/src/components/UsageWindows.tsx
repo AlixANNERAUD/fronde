@@ -98,8 +98,8 @@ function WindowRow({ row, account, provider, next }: AccountProps & { row: Limit
 }
 
 const pauseWithoutReset: Record<Language, string> = {
-  fr: "Tâches de fond en pause sur ce compte. Date de réinitialisation non communiquée pour cette alerte.",
-  en: "Background work paused on this account. Reset time not reported for this warning.",
+  fr: "Tâches de fond en pause sur ce compte. Date de réinitialisation non communiquée.",
+  en: "Background work paused on this account. Reset time not reported.",
 };
 
 function ReserveNotice({ windows, reserve, warningsOnly }: {

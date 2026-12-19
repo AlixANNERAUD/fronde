@@ -64,6 +64,29 @@ describe("usage meter", () => {
     ]) expect(reserveState([row], 30).state).toBe("unknown");
   });
 
+  it.each(["session", "weekly"] as const)("keeps a reserve pause from a %s reading with no reset", (kind) => {
+    const dated = window(kind === "session" ? "weekly" : "session", 1);
+    for (const row of [
+      window(kind, 0.7, undefined, null),
+      window(kind, 0.1, "rejected", null),
+      window(kind, undefined, "warning", null),
+    ]) {
+      expect(reserveState([row], 30)).toEqual({ state: "paused" });
+      expect(reserveState([row, dated], 30)).toEqual({ state: "paused" });
+      expect(reserveState([dated, row], 30)).toEqual({ state: "paused" });
+      expect(reserveState([row], 0).state).toBe("off");
+    }
+    for (const row of [
+      window(kind, 0.6999, "warning", null),
+      window(kind, 1.1, "warning", null),
+      window("weekly_model:opus", 1, "rejected", null),
+      limitAt({ kind, status: "rejected", as_of: "invalid" }, NOW),
+      limitAt({ kind, status: "rejected", as_of: new Date(NOW + HOUR).toISOString() }, NOW),
+      limitAt({ kind, used: 1, as_of: new Date(NOW).toISOString(), resets_at: "invalid" }, NOW),
+      limitAt({ kind, status: "warning", as_of: new Date(NOW).toISOString(), reset_since_reading: true }, NOW),
+    ]) expect(reserveState([row], 30)).toEqual({ state: "unknown" });
+  });
+
   it("does not claim a current reserve state from history, missing data or expired windows", () => {
     const weekly = window("weekly", 0.1);
     expect(reserveState([weekly], 30).state).toBe("unknown");

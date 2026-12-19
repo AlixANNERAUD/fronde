@@ -20,6 +20,7 @@ another node.**
 - **Continue from another device.** Open the original node through
   [Fronde Central](../how-to/set-up-a-central.md#choose-a-node). Central relays the
   chat while that node is online. It keeps no copy of the conversation for later.
+  Without Central, you can also [open the original node from the machine that accepts its link](../how-to/pair-two-machines.md#4-open-the-laptop-from-the-desktop).
 - **Start on another node.** Where supported, choose a paired machine for a
   [new conversation](../how-to/use-threads.md#start-a-thread). The first send creates
   a separate thread there. It takes no history, drafts or files from the original.
@@ -35,17 +36,25 @@ you would review the messages and attachments, their counts and their combined s
 Even plain text and files can contain private information. Unsupported items or an
 oversized total would stop the whole move.
 
+Git worktrees and local changes would stay behind. If the next turn depends on them,
+the preview would warn you before confirmation. Provider sign-ins and sessions,
+schedules, approvals and sub-agent threads would not move either.
+
 The destination would check the contents and their order against the preview you
 confirmed for that exact thread revision and destination. A mismatch would stop the
 move without changing the original. After verification, the original would become
 read-only before the destination could accept writes.
 
 Run `python3 docs/contracts/test_thread_move.py` from the checkout with Python 3.10+.
-These offline examples compare synthetic previews only. They count UTF-8 message bytes
-and file bytes, not transfer overhead. They neither check a live thread nor read or
-move files. A real move still needs access checks on both nodes, a transfer service,
+These offline examples count UTF-8 message bytes and file bytes, not transfer overhead.
+A finished transcript is not enough: another turn may already be queued. Both preview
+and verification require the source to report `done` (its last turn succeeded) and zero
+open requests. The status `idle` means no turn has run yet.
+
+The examples do not check a live node, move files or reserve the thread against a later
+send or wake. A real move still needs access checks on both nodes, a transfer service,
 rules for what a fresh provider session sees and a handoff that prevents two writers
-even after a crash. Provider sign-ins and sessions would stay on the original node.
+even after a crash.
 
 ## What a sub-agent is
 

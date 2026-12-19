@@ -295,9 +295,10 @@ press Escape or tap outside to close the panel.
 
 Each reading shows its own observation and reset times in your time zone. Missing readings
 and windows that have reset do not count as zero. When the reset time is missing, the
-reading is historical. The reserve notice uses dated readings only: amber means within
-10 percentage points of the reserve, orange means background work is paused. The text
-gives the same information. A provider rejection is marked separately.
+reading is historical. Amber means a current 5-hour or weekly window is within 10 percentage
+points of the reserve threshold. Orange means the node has paused background work on this
+account, even if the reading has no reset time. The text gives the same information. A provider
+rejection is marked separately.
 
 Run `fronde accounts` to see the account details in the terminal.
 See [Command line](../reference/command-line.md).

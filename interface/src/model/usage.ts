@@ -30,8 +30,8 @@ export function percent(used: number): number {
 
 type Reserve = { state: "off" | "unknown" | "below" | "near" } | { state: "paused"; until?: number };
 
-/** Compare dated quota windows. The node also pauses on an observed extra warning
- * without a reset time; that decision is not a current percentage or a charge. */
+/** A last observation can pause the node without a reset time. Only dated
+ * windows establish current percentages for a near/below comparison. */
 export function reserveState(windows: Limit[], reserve: number): Reserve {
   if (!Number.isInteger(reserve) || reserve < 0 || reserve > 100) return { state: "unknown" };
   if (reserve === 0) return { state: "off" };
@@ -40,10 +40,12 @@ export function reserveState(windows: Limit[], reserve: number): Reserve {
   let near = false;
   let incomplete = false;
   const guarded = new Set(["session", "weekly"]);
-  for (const { kind, observed, resets, expired, used, status } of windows) {
+  for (const { kind, observed, resets, expired, used, fractionOmitted, status } of windows) {
     if (kind !== "session" && kind !== "weekly" && kind !== "extra") continue;
     if (expired) continue;
-    if (observed !== undefined && resets === undefined && kind === "extra" && status === "warning") {
+    const pauses = kind === "extra" ? status === "warning"
+      : status === "rejected" || (used === undefined ? fractionOmitted && status === "warning" : used >= line);
+    if (observed !== undefined && resets === undefined && pauses) {
       // This pause has no known end, even if another window has a dated pause.
       return { state: "paused" };
     }
@@ -51,8 +53,6 @@ export function reserveState(windows: Limit[], reserve: number): Reserve {
       incomplete = true;
       continue;
     }
-    const pauses = kind === "extra" ? status === "warning"
-      : status === "rejected" || (used === undefined ? status === "warning" : used >= line);
     if (pauses) until = Math.max(until ?? resets, resets);
     if (kind !== "extra" && used !== undefined) {
       guarded.delete(kind);

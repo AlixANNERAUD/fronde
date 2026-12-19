@@ -147,9 +147,10 @@ for your next message (see
 account's: one account past it never stops the background work of another. The daily counts that
 stand in when no reading decides are each account's too.
 
-An extra-usage warning can pause background work even when the provider gives no reset time.
-Usage limits shows the pause on that account without predicting when work will resume or
-claiming a charge.
+The reserve can pause background work even when the provider gives no reset time. A 5-hour
+or weekly reading pauses the account if it reaches the reserve threshold, reports a rejection,
+or warns without reporting a percentage. A paid-usage warning also pauses it. Usage limits
+shows the pause on that account without predicting a reset time or claiming a charge.
 
 The chat's usage meter and `fronde accounts` show quota readings and live counts for every
 configured account. `fronde check` and the start log print one `usage:` line per account.

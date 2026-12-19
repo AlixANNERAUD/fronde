@@ -473,6 +473,8 @@ describe("usage limits", () => {
     expect(work.getByText(/Near the reserve threshold/)).toBeTruthy();
     receive(frame({ ...weekly, resets_at: undefined }, session));
     expect(work.queryByText("Next known reset")).toBeNull();
+    expect(work.getByText(/background work paused.*reset time not reported/i)).toBeTruthy();
+    receive(frame({ ...weekly, used: 0.69, resets_at: undefined }, session));
     expect(work.queryByText(/reserve|paused|ready/i)).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
     expect(FakeSocket.last().sent).toHaveLength(1);
