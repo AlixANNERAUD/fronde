@@ -139,6 +139,17 @@ export function ThreadOverview({ stream, getOverview, menuButton, onChanges, get
   );
 }
 
+// A receipt can replace either view while its link or close button has focus.
+// The tabpanel survives both views; leave an editor outside it alone.
+function keepPreviewFocus(view: HTMLDivElement | null) {
+  if (!view) return;
+  return () => {
+    if (view.contains(document.activeElement)) {
+      view.closest<HTMLElement>('[role="tabpanel"]')?.focus({ preventScroll: true });
+    }
+  };
+}
+
 /** Current status from the list, optional last turn from the parent stream. No second chat. */
 export function ChildTab({ preview, waiting, current, onClose }: {
   preview?: ChildPreview;
@@ -149,7 +160,7 @@ export function ChildTab({ preview, waiting, current, onClose }: {
   const { t, language } = useLanguage();
   if (!preview) {
     return (
-      <div className="space-y-4 p-4 text-sm">
+      <div ref={keepPreviewFocus} className="space-y-4 p-4 text-sm">
         <p role="status">{waiting ? t.reviewPending : t.childUnavailable}</p>
         <Button size="small" variant="outline" className={FOCUS} onClick={onClose}>{t.closeChild}</Button>
       </div>
@@ -157,7 +168,7 @@ export function ChildTab({ preview, waiting, current, onClose }: {
   }
   const { child, lastTurn } = preview;
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div ref={keepPreviewFocus} className="flex h-full min-h-0 flex-col">
       <div className="flex h-11 shrink-0 items-center gap-1 border-b px-2">
         <Button size="icon" variant="ghost" aria-label={t.closeChild} title={t.closeChild}
           className={FOCUS} onClick={onClose}>

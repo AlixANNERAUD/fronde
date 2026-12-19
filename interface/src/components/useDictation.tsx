@@ -82,17 +82,22 @@ export function useDictation(connection: AbortSignal | undefined, write: (text: 
   function dictate() {
     const input = field.current;
     if (!input || connection?.aborted) return;
-    const original = input.value;
-    // Do not delete the selection. Place the transcript after it.
-    const at = input.selectionEnd;
+    const { value: original, selectionStart: from, selectionEnd: at, selectionDirection: direction } = input;
     speech.current?.start((text) => {
       if (!owns(input) || input.value !== original) return;
+      // A new selection is an edit in progress. Return to it without inserting at the old caret.
+      const directionChanged = from !== at && input.selectionDirection !== direction;
+      if (input.selectionStart !== from || input.selectionEnd !== at || directionChanged) {
+        input.focus({ preventScroll: true });
+        return;
+      }
       const before = original.slice(0, at);
       const after = original.slice(at);
       const left = before && !/[\s'’(]$/.test(before) ? " " : "";
       const separator = language === "fr" ? /^[\s.,)]/ : /^[\s.,;:!?)]/;
       const right = after && !separator.test(after) ? " " : "";
-      input.setRangeText(left + text + right, at, at, "end");
+      // setRangeText bypasses React's value tracking, losing an edit back to the original text.
+      input.value = before + left + text + right + after;
       write(input.value);
       const caret = at + left.length + text.length;
       input.setSelectionRange(caret, caret);

@@ -178,8 +178,9 @@ Save the host configuration and access files too. Do not remove the volumes.
    ```
 
    Compare the names with your records. A successful check alone does not prove that the
-   history is there. A list of secrets does not prove they open. If the key is missing or
-   wrong, stop and check the backup date and backend. A new key cannot decrypt old secrets.
+   history is complete: a raw copy of `fronde.db` can open without its WAL and miss committed
+   changes. A list of secrets does not prove they open. If the key is missing or wrong, stop and
+   check the backup date and backend. A new key cannot decrypt old secrets.
    See [lost keys](#lost-keys) only as a last resort.
    Central cannot show an old password. If necessary,
    [reset it](central.md#command-line) in a private terminal.

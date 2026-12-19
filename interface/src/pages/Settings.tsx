@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { ChevronRight, Plus } from "../components/icons";
 import { Routines } from "../components/Routines";
 import { PlaceLink } from "../components/PlaceLink";
@@ -96,7 +96,7 @@ function NodeSections({ section, simple, node: { data, failed, busy, act } }: Pr
           {!!data.routines?.length && <Routines versions={data.routines} language={language} />}
         </>
       )}
-      {section === "connections" && <Accounts data={data} act={act} busy={busy} />}
+      {section === "connections" && <Accounts data={data} failed={failed} act={act} busy={busy} />}
       {section === "administration" && (
         <>
           <Section title={t.system}>
@@ -232,10 +232,37 @@ function Confirmed({ label, question, confirm, run }: { label: string; question:
   );
 }
 
-function Accounts({ data, act, busy }: { data: Data; act: Act; busy: ReadonlySet<string> }) {
+function Accounts({ data, failed, act, busy }: { data: Data; failed: boolean; act: Act; busy: ReadonlySet<string> }) {
   const { t } = useLanguage();
-  const [picked, setPicked] = useState<string>();
-  const selected = data.accounts.find(({ name }) => name === picked) ?? data.accounts[0];
+  const details = useRef<HTMLUListElement>(null);
+  const focusedPick = useRef<HTMLButtonElement | null>(null);
+  const adding = busy.has("accounts");
+  const [picked, setPicked] = useState<{ name: string; provider?: string; added?: true } | null>();
+  const matches = data.accounts.filter(({ name }) => name === picked?.name);
+  const confirmed = !failed && data.accounts_error === undefined && matches.length === 1 && matches[0]?.provider === picked?.provider;
+  const selected = picked?.provider !== undefined ? (confirmed ? matches[0] : undefined)
+    : picked === null ? undefined : matches[0] ?? data.accounts[0];
+  const prepareHandoff = (name: string, provider: string) => {
+    // The reread can reorder the list even on refusal. Pin the old identity, not its index.
+    const previous = selected ? { name: selected.name, provider: selected.provider } : null;
+    setPicked(previous);
+    return () => setPicked(current => current === previous ? { name, provider, added: true } : current);
+  };
+  useLayoutEffect(() => {
+    if (!picked?.added) return;
+    details.current?.querySelector<HTMLElement>("[data-selected] [tabindex='-1']")?.focus();
+  }, [picked]);
+  useLayoutEffect(() => {
+    const option = focusedPick.current;
+    if (!option) return;
+    if (!adding || !selected) focusedPick.current = null;
+    if (selected) return;
+    // The node can remove the focused button or reuse it for another provider.
+    const active = document.activeElement;
+    if (active === option || (!option.isConnected && (active === document.body || active === details.current?.closest("dialog")))) {
+      details.current?.querySelector<HTMLElement>("[data-selected] [role=status]")?.focus();
+    }
+  }, [adding, picked, selected]);
   return (
     <Section title={t.accounts} id="subscription-accounts" groupClassName="settings-provider-group">
       {data.accounts_error && <p role="alert">{data.accounts_error}</p>}
@@ -246,7 +273,17 @@ function Accounts({ data, act, busy }: { data: Data; act: Act; busy: ReadonlySet
         <div className="settings-provider-list" role="group" aria-label={t.accounts}>
           {data.accounts.map(({ name, provider, signed_in }) => (
             <button type="button" key={name} aria-label={name} aria-pressed={name === selected?.name}
-              onClick={() => setPicked(name)}>
+              onClick={(event) => {
+                const button = event.currentTarget;
+                focusedPick.current = adding && document.activeElement === button ? button : null;
+                setPicked(adding ? { name, provider } : { name });
+              }}
+              onBlur={(event) => {
+                const next = event.relatedTarget;
+                if (focusedPick.current === event.currentTarget && next && next !== document.body && next !== details.current?.closest("dialog")) {
+                  focusedPick.current = null;
+                }
+              }}>
               <span className="min-w-0 flex-1 wrap-anywhere">
                 <span className="block font-medium">{name}</span>
                 <span className="text-xs text-muted-foreground">{providerName(provider)}</span>
@@ -256,10 +293,15 @@ function Accounts({ data, act, busy }: { data: Data; act: Act; busy: ReadonlySet
             </button>
           ))}
           <div className="settings-provider-add">
-            <AddAccount act={act} busy={busy.has("accounts")} />
+            <AddAccount act={act} busy={adding} prepareHandoff={prepareHandoff} />
           </div>
         </div>
-        <ul className="settings-provider-details">
+        <ul ref={details} className="settings-provider-details">
+          {picked?.provider && !selected && (
+            <li data-selected role="none">
+              <p tabIndex={-1} role="status">{t.unconfirmedAccount(providerName(picked.provider), picked.name)}</p>
+            </li>
+          )}
           {data.accounts.map((account) => (
             <li key={account.name} data-selected={account.name === selected?.name || undefined} aria-label={account.name}>
               <AccountRow
@@ -291,7 +333,7 @@ function AccountRow({ account, showUsage, act, busy }: { account: Account; showU
   return (
     <fieldset disabled={busy} className="settings-account flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="wrap-anywhere font-medium">{name}</h3>
+        <h3 tabIndex={-1} className="wrap-anywhere font-medium">{name}</h3>
         <Badge variant="secondary">{providerName(account.provider)}</Badge>
         {account.default && <Badge variant="outline">{t.defaultAccount}</Badge>}
         <Badge variant={account.signed_in ? "default" : "destructive"}>
@@ -571,7 +613,9 @@ function SignInPanel({ path, account, act }: { path: string; account: Account; a
   );
 }
 
-function AddAccount({ act, busy }: { act: Act; busy: boolean }) {
+function AddAccount({ act, busy, prepareHandoff }: {
+  act: Act; busy: boolean; prepareHandoff: (name: string, provider: string) => () => void;
+}) {
   const { t, language } = useLanguage();
   const [open, setOpen] = useState(false);
   const [provider, setProvider] = useState(PROVIDERS[0]!.id);
@@ -592,9 +636,13 @@ function AddAccount({ act, busy }: { act: Act; busy: boolean }) {
       setProblem("name");
       return;
     }
+    const form = event.currentTarget;
+    const showAdded = prepareHandoff(name, provider);
     const error = await act("POST", "accounts", { provider, name });
     setProblem(error ? { message: error } : undefined);
     if (!error) {
+      const active = document.activeElement;
+      if (form.contains(active) || active === document.body || active === form.closest("dialog")) showAdded();
       setName("");
       setOpen(false);
     }

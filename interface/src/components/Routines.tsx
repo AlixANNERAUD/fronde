@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { previewRoutine, type PreviewResult, type Routine } from "../model/routines";
 import { Badge, Button, Select, Textarea } from "./primitives";
 import { SettingsSection } from "./SettingsSection";
@@ -12,6 +12,8 @@ const labels = {
     scope: "Seule la règle a été approuvée. Aucune modification n’a été appliquée ni vérifiée.",
     matched: "Correspondances uniques", only: "Lignes sans correspondance",
     duplicate: "Lignes ambiguës", missing: "Cette version est indisponible. Recharge la page.",
+    compactVersion: (version: number) => `v${version} dispo`,
+    newer: (version: number) => `Dernière version enregistrée de cette règle : v${version}. Changer de version efface les deux listes.`,
     problem: "Vérifie les deux listes : 1 à 500 références courtes chacune, sans espace au bord.",
     noResult: (version: number) => `Règle v${version} : aucun résultat de simulation disponible.`,
     failed: "Tu peux relancer la simulation.",
@@ -24,6 +26,8 @@ const labels = {
     scope: "Only the rule was approved. No changes were applied or verified.",
     matched: "Unique matches", only: "Unmatched lines",
     duplicate: "Ambiguous lines", missing: "This revision is unavailable. Reload the page.",
+    compactVersion: (version: number) => `v${version} is newer`,
+    newer: (version: number) => `Latest saved version of this rule: v${version}. Switching versions clears both lists.`,
     problem: "Check both lists: 1 to 500 short references each, with no surrounding whitespace.",
     noResult: (version: number) => `Rule v${version}: no preview result available.`,
     failed: "You can try the preview again.",
@@ -31,17 +35,27 @@ const labels = {
 };
 
 export function Routines({ versions, language = "fr" }: { versions: Routine[]; language?: keyof typeof labels }) {
+  const noticeId = useId();
   const [selected, select] = useState(versions[0]?.revision);
   const routine = versions.find(v => v.revision === selected) ?? versions[0];
   const t = labels[language];
   if (!routine) return null;
+  const latest = versions.reduce((n, v) => v.title === routine.title ? Math.max(n, v.version) : n, routine.version);
+  const notice = latest > routine.version ? t.newer(latest) : undefined;
   return (
-    <SettingsSection title={t.title}>
-      <Select aria-label={t.version} value={routine.revision} onChange={event => select(event.target.value)}>
+    <SettingsSection title={t.title} groupClassName="@container/routine">
+      <Select aria-label={t.version} aria-describedby={notice ? noticeId : undefined}
+        value={routine.revision} onChange={event => select(event.target.value)}>
         {versions.map(v => (
           <option key={v.revision} value={v.revision}>{v.title} · v{v.version}</option>
         ))}
       </Select>
+      <p aria-live="polite" aria-atomic="true" className="text-sm wrap-anywhere text-muted-foreground empty:sr-only @max-[150px]/routine:px-1!">
+        {notice && <>
+          <span id={noticeId} className="@max-[150px]/routine:sr-only">{notice}</span>
+          <span aria-hidden="true" title={notice} className="hidden @max-[150px]/routine:inline">{t.compactVersion(latest)}</span>
+        </>}
+      </p>
       {/* A new revision always starts with an empty form, including after a slow preview. */}
       <Preview key={routine.revision} routine={routine} t={t} />
     </SettingsSection>

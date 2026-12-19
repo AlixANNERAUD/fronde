@@ -328,6 +328,63 @@ describe("dictating an editable draft", () => {
     expect(socket.sent).toHaveLength(1);
   });
 
+  it("can replace a dictated draft with exactly its previous text before sending", async () => {
+    const { socket } = await chat();
+    const keys = userEvent.setup();
+    const editor = input();
+    await keys.type(editor, "Bonjour monde");
+    editor.setSelectionRange(7, 7);
+    const speech = begin();
+    act(() => speech.finish("encore"));
+    expect(editor.value).toBe("Bonjour encore monde");
+    editor.select();
+    await keys.paste("Bonjour monde");
+    await keys.keyboard("{Enter}");
+    expect(socket.sent.at(-1)).toMatchObject({ type: "send", text: "Bonjour monde" });
+  });
+
+  it.each([false, true])("respects the active end of a selection (reversed: %s)", async (reversed) => {
+    const { socket } = await chat();
+    const editor = input();
+    fireEvent.change(editor, { target: { value: "Bonjour monde" } });
+    editor.setSelectionRange(4, 7, "backward");
+    const pending = begin();
+    editor.focus();
+    if (reversed) editor.setSelectionRange(4, 7, "forward");
+    act(() => pending.finish("encore"));
+    expect(editor.value).toBe(reversed ? "Bonjour monde" : "Bonjour encore monde");
+    if (reversed) {
+      expect([editor.selectionStart, editor.selectionEnd, editor.selectionDirection]).toEqual([4, 7, "forward"]);
+    }
+    expect(socket.sent.map((item) => item.type)).toEqual(["hello"]);
+  });
+
+  it.each([
+    { change: "moves the caret", start: 13, end: 13, fresh: "Bonjour monde encore" },
+    { change: "selects text ending at the old caret", start: 0, end: 7, fresh: "Bonjour encore monde" },
+    { change: "selects text starting at the old caret", start: 7, end: 13, fresh: "Bonjour monde encore", stop: true },
+  ])("preserves the draft when the user $change before the transcript arrives", async ({ start, end, fresh, stop }) => {
+    const { socket } = await chat();
+    const editor = input();
+    fireEvent.change(editor, { target: { value: "Bonjour monde" } });
+    editor.setSelectionRange(7, 7);
+    const pending = begin();
+    act(() => pending.onstart?.());
+    if (!stop) act(() => pending.onaudioend?.());
+    editor.focus();
+    editor.setSelectionRange(start, end);
+    if (stop) await userEvent.click(button(messages.fr.dictation.stop));
+    act(() => pending.finish("ancienne phrase"));
+    expect(editor.value).toBe("Bonjour monde");
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([start, end]);
+    expect(document.activeElement).toBe(editor);
+
+    const next = begin();
+    act(() => next.finish("encore"));
+    expect(editor.value).toBe(fresh);
+    expect(socket.sent.map((item) => item.type)).toEqual(["hello"]);
+  });
+
   it("explains a denied mic without leaking the engine's diagnostic or sending anything", async () => {
     const { socket } = await chat(true);
     await userEvent.type(input(), "Avant");

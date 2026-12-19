@@ -103,7 +103,13 @@ The running node may still report a previous account's usage under the same name
 
 1. Select *Ajouter un compte*.
 2. Choose a provider and a name of 1 to 64 characters (`a` to `z`, `0` to `9` or `_`). Start with a letter.
-3. Select *Ajouter*.
+3. Select *Ajouter*. When the node confirms the name and provider, the page opens that
+   account’s details. For Claude or Codex, select *Se connecter* there when you want to sign in.
+   Opening the details does not start sign-in or switch the default account.
+
+If you select another account while the node saves or refreshes the list, Fronde keeps your
+choice. If the node cannot confirm the selected name and provider, no account details open.
+Reopen *Mes connexions* to check the list before signing in.
 
 Fronde writes the `[accounts.<name>]` section to `fronde.toml` and keeps the rest of the file,
 comments included. A Claude account gets `oauth_token = { stored = "<name>" }`. When the
@@ -188,7 +194,9 @@ leaving *My profile* clears the result. There is no saved preview history.
 Each preview sends the lists only to this node. It does not keep them, contact
 a service, run a script or start another agent. For a different rule, ask the
 agent to propose the same title again. Approval adds a version; switching versions
-clears the form. Choosing the previous one never restores any permission.
+clears the form. If Settings lists a newer version of the selected rule, the chooser
+shows its version number without changing your selection, clearing your lists or
+running another preview. Choosing an older version never restores any permission.
 
 ## Password
 
