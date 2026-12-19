@@ -127,8 +127,11 @@ the exact file bytes. This tests the procedure, not the contents of your backup.
   come from files or environment variables, not from the database. Keep their sources
   private or provision replacements. Replacing either signs browsers out.
 
-Record the Fronde version and a few checks for each instance: a known thread, an attachment
-and a central user, for example. Pause schedules and wait for active tasks to finish.
+Record the Fronde version, a known thread and a central user. To check a sent file offline,
+also keep its thread number (`1` for the main chat), the 32 lowercase hex digits at the
+end of its download link (`/ws/attachments/<id>`) and the SHA-256 of the known-good file.
+On Linux, `sha256sum -- /path/to/your/file` prints that digest first. Keep these records
+privately, apart from the backup. Pause schedules and wait for active tasks to finish.
 
 ### Make the backup
 
@@ -185,6 +188,7 @@ Save the host configuration and access files too. Do not remove the volumes.
    Central cannot show an old password. If necessary,
    [reset it](central.md#command-line) in a private terminal.
 
+   If you recorded a sent file, [check its row and bytes offline](#check-one-sent-file-offline).
    **Stop here for an offline rehearsal.** Do not start the restored services.
 4. **Before switching over**, keep the original stopped. An older backup may still have
    enabled schedules. At startup, each [overdue schedule](../explanation/scheduling.md)
@@ -196,6 +200,38 @@ Save the host configuration and access files too. Do not remove the volumes.
    backup may predate a revocation. Check for work already done before retrying tasks or
    resuming schedules. Reconnect only the chosen instance and check its pairings. If a
    check fails, stop it and retry offline from a fresh copy.
+
+### Check one sent file offline
+
+On Linux, open a shell in the **restored node's data directory**, not the original or the
+backup. Keep the node stopped. Use a fresh working copy on private storage, not links back to either:
+even a read-only SQLite connection can create WAL sidecars. Replace the three example
+values with the thread number, file ID and digest you recorded before the backup.
+
+```sh
+(
+  export LC_ALL=C
+  thread=7
+  id=0123456789abcdef0123456789abcdef
+  expected=replace_with_the_64_hex_digits_from_your_record
+  case "$id$expected" in *[!0-9a-f]*) exit 1;; esac
+  [ "${#id}" -eq 32 ] && [ "${#expected}" -eq 64 ] || exit 1
+  file=attachments/$id
+  for path in fronde.db fronde.db-wal fronde.db-shm fronde.db-journal attachments "$file"; do
+    [ ! -L "$path" ] || exit 1
+  done
+  [ -f fronde.db ] && [ -f "$file" ] || exit 1
+  row=$(sqlite3 -init /dev/null -batch -noheader -list -readonly -nofollow fronde.db \
+    "SELECT thread_id, sha256 FROM attachments WHERE id='$id' AND thread_id IS NOT NULL;") || exit 1
+  [ "$row" = "$thread|$expected" ] || exit 1
+  printf '%s  %s\n' "$expected" "$file" | sha256sum --check --strict -
+)
+```
+
+Only `attachments/<id>: OK` confirms that the saved row belongs to the expected thread
+and that this file's bytes match. If it does not print that line, keep the node stopped
+and check the snapshot and your record. A match does not verify the conversation history
+or the other files, and it does not make a backup.
 
 ### Lost keys
 

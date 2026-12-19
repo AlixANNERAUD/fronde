@@ -31,6 +31,8 @@ export function limitAt(window: Window, now: number) {
     resets: expired && reset !== undefined && reset > now ? undefined : reset,
     historical: valid && reset === undefined,
     used: whole,
+    // A warning with no fraction has its own reserve rule. A malformed fraction is not absent.
+    fractionOmitted: used === undefined,
     // Keep whole percentages for the reserve, but never display a positive fraction as zero.
     belowOne: whole === 0 && used !== undefined && used > 0 ? used * 100 : undefined,
     status: valid ? window.status : undefined,

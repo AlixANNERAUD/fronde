@@ -6,8 +6,10 @@ look in the chat header for the gear and key.
 
 Settings opens above the conversation. The left rail shows the sections and the heading
 names the open section. On a narrow screen, the rail uses icons with accessible names.
-Use search to find a page or a group of settings. Close with the top-right button or Escape
-to return to the conversation. Usage limits opens separately, with a link back to your profile.
+Use search to find a page or a group of settings. If the interface language changes during a
+search, Enter still opens the highlighted result. If it no longer matches, use the arrow keys
+to choose another result. Close with the top-right button or Escape to return to the
+conversation. Usage limits opens separately, with a link back to your profile.
 
 The three sections need the same sign-in as the chat. Each node serves one
 owner. These sections group controls by purpose, not by permission.
@@ -96,6 +98,9 @@ or account changes await a restart.
 In *Mes connexions*, *Comptes des abonnements* lists the accounts in `fronde.toml`.
 Select an account to see its provider, default and sign-in status, and the most recent usage.
 On narrower screens, the account details are below the list.
+Refreshing this list keeps the account you are viewing, even if another account moves to the
+top. If the node no longer confirms that name and provider, no other account opens in its
+place. Select an account yourself or reopen *Mes connexions* to check the list.
 When the page asks you to restart Fronde after account changes, it hides usage for all accounts.
 The running node may still report a previous account's usage under the same name.
 
@@ -107,9 +112,7 @@ The running node may still report a previous account's usage under the same name
    account’s details. For Claude or Codex, select *Se connecter* there when you want to sign in.
    Opening the details does not start sign-in or switch the default account.
 
-If you select another account while the node saves or refreshes the list, Fronde keeps your
-choice. If the node cannot confirm the selected name and provider, no account details open.
-Reopen *Mes connexions* to check the list before signing in.
+If you select another account while the node adds one, Fronde keeps your choice.
 
 Fronde writes the `[accounts.<name>]` section to `fronde.toml` and keeps the rest of the file,
 comments included. A Claude account gets `oauth_token = { stored = "<name>" }`. When the
@@ -188,8 +191,10 @@ not create a shared skill or schedule.
    `3 ↔ 1` means the third line of the first list matched the first line of the second.
 
 Approval saves only the rule. Even if there are no lines to review, a preview
-does not apply or verify changes. Editing either list, starting another preview or
-leaving *My profile* clears the result. There is no saved preview history.
+does not apply or verify changes. If the node does not return a final report
+that accounts for each line exactly once on its own side, Fronde shows no result.
+Your lists stay in the form so you can retry. Editing either list, starting another
+preview or leaving *My profile* clears the result. There is no saved preview history.
 
 Each preview sends the lists only to this node. It does not keep them, contact
 a service, run a script or start another agent. For a different rule, ask the

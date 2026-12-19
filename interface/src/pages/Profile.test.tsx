@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -99,6 +99,91 @@ describe("profile preferences", () => {
     expect(screen.getByRole("link", { name: "Settings" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "New conversation" })).toBeNull();
     expect(FakeSocket.all).toEqual([socket]);
+  });
+
+  it.each([
+    ["fr", "en", "Rechercher dans les réglages", "Search settings", 4],
+    ["en", "fr", "Search settings", "Rechercher dans les réglages", 5],
+  ] as const)("keeps the chosen settings search target when translating %s to %s", async (from, to, startLabel, nextLabel, arrows) => {
+    const fetch = node();
+    const browser = vi.spyOn(navigator, "languages", "get").mockReturnValue([from]);
+    const user = userEvent.setup();
+    render(<App />);
+    const search = screen.getByRole("combobox", { name: startLabel });
+    await user.type(search, "i");
+    await user.keyboard("{ArrowDown}".repeat(arrows));
+    const services = screen.getByRole("option", { name: "Services", selected: true });
+    const reads = fetch.mock.calls.length;
+    browser.mockReturnValue([to]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+
+    expect(screen.getByRole("combobox", { name: nextLabel })).toBe(search);
+    expect(document.activeElement).toBe(search);
+    expect(document.getElementById(search.getAttribute("aria-activedescendant")!)).toBe(services);
+    expect(fetch).toHaveBeenCalledTimes(reads);
+    await user.keyboard("{Enter}");
+    expect(location.pathname).toBe("/connections");
+    expect(document.activeElement).toBe(await screen.findByRole("heading", { name: "Services" }));
+  });
+
+  it("waits for a new choice if the selected settings result no longer matches in the new language", async () => {
+    const fetch = node();
+    const user = userEvent.setup();
+    render(<App />);
+    const search = screen.getByRole("combobox", { name: "Rechercher dans les réglages" });
+    await user.type(search, "i");
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByRole("option", { name: "Tâches planifiées", selected: true })).toBeTruthy();
+    const reads = fetch.mock.calls.length;
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+
+    await user.keyboard("{Enter}");
+    expect(location.pathname).toBe("/settings");
+    expect(document.activeElement).toBe(search);
+    expect(search.hasAttribute("aria-activedescendant")).toBe(false);
+    expect(within(screen.getByRole("listbox")).queryByRole("option", { selected: true })).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(reads);
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(document.activeElement).toBe(await screen.findByRole("heading", { name: "Machines" }));
+  });
+
+  it("keeps the first settings result offered for the typed query when a translation adds an earlier match", async () => {
+    node();
+    const user = userEvent.setup();
+    render(<App />);
+    const search = screen.getByRole("combobox", { name: "Rechercher dans les réglages" });
+    await user.type(search, "e");
+    expect(screen.getByRole("option", { name: "Mes connexions", selected: true })).toBeTruthy();
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    expect(screen.getByRole("option", { name: "My profile" })).toBeTruthy();
+    await user.keyboard("{Enter}");
+    expect(location.pathname).toBe("/connections");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "My connections" }));
+  });
+
+  it.each([false, true])("opens a different settings result under the mouse only if it moved after translation (%s)", async (moved) => {
+    node();
+    const user = userEvent.setup();
+    render(<App />);
+    const search = screen.getByRole("combobox", { name: "Rechercher dans les réglages" });
+    await user.type(search, "i");
+    const services = screen.getByRole("option", { name: "Services" });
+    const position = { clientX: 200, clientY: 251 };
+    await user.pointer({ target: services, coords: position });
+    expect(services.getAttribute("aria-selected")).toBe("true");
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en"]);
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+    const accounts = screen.getByRole("option", { name: "Subscription accounts" });
+    // The browser emits mouseout/over at the unchanged coordinates after reflow, not mousemove.
+    fireEvent.mouseOut(services, { ...position, relatedTarget: accounts });
+    fireEvent.mouseOver(accounts, { ...position, relatedTarget: services });
+    expect(services.getAttribute("aria-selected")).toBe("true");
+    if (moved) fireEvent.mouseMove(accounts, { ...position, clientX: 201 });
+    await user.keyboard("{Enter}");
+    const name = moved ? "Subscription accounts" : "Services";
+    expect(document.activeElement).toBe(await screen.findByRole("heading", { name }));
   });
 
   it.each([false, true])("handles a delayed settings search target without intercepting Tab (%s)", async (move) => {

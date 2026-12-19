@@ -170,6 +170,102 @@ describe("the settings page", () => {
     expect(row("work").getByText("Connexion réussie.")).toBeTruthy();
   });
 
+  it.each([
+    ["removed", true, false], ["different provider", true, false],
+    ["removed", false, false], ["different provider", false, true],
+    ["reordered", false, false],
+  ] as const)("keeps the viewed sign-in identity on reread: %s, explicitly picked=%s, focus moved=%s", async (change, picked, moved) => {
+    const work = account("work");
+    const personal = account("personal", { default: true, signed_in: true });
+    const initial = picked ? [personal, work] : [work, personal];
+    let started = false;
+    let finish!: (data: Settings) => void;
+    const refreshed = new Promise<Settings>((resolve) => { finish = resolve; });
+    const sent = node(() => started ? refreshed : view({ accounts: initial }), () => {
+      started = true;
+      return new Response(null, { status: 204 });
+    });
+    await open();
+    const region = screen.getByRole("region", { name: "Comptes des abonnements" });
+    const accounts = within(region);
+    if (picked) await userEvent.click(accounts.getByRole("button", { name: "work" }));
+    expect(accounts.getByRole("button", { name: "work", pressed: true })).toBeTruthy();
+    const start = row("work").getByRole("button", { name: "Se connecter" });
+    start.focus();
+    await userEvent.keyboard("{Enter}");
+    const search = screen.getByRole("combobox", { name: "Rechercher dans les réglages" });
+    if (moved) await userEvent.click(search);
+    const next = [personal];
+    if (change === "different provider") next.push(account("work", { provider: "opencode", method: "opencode" }));
+    if (change === "reordered") next.push(work);
+    await act(async () => finish(view({ accounts: next })));
+
+    if (change === "reordered") {
+      expect(accounts.getByRole("button", { name: "work", pressed: true })).toBeTruthy();
+      expect(region.querySelector("[data-selected] h3")?.textContent).toBe("work");
+    } else {
+      expect(accounts.queryByRole("button", { pressed: true })).toBeNull();
+      const notice = accounts.getByRole("status");
+      expect(notice.textContent).toMatch(/Codex.*work/);
+      expect(region.querySelector("[data-selected] button")).toBeNull();
+      expect(document.activeElement).toBe(moved ? search : notice);
+      await userEvent.click(accounts.getByRole("button", { name: "personal" }));
+      expect(accounts.getByRole("button", { name: "personal", pressed: true })).toBeTruthy();
+    }
+    expect(sent).toEqual([{ method: "POST", path: "/auth/settings/accounts/work/sign-in", body: undefined }]);
+  });
+
+  it.each(["removed", "different provider", "failed read", "fallback configuration"])(
+    "keeps an existing account pick during sign-in polling: %s", async (change) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const personal = account("personal", { sign_in: { state: "waiting", paste: false } });
+      const work = account("work");
+      let interrupted = false;
+      const sent = node(() => {
+        if (!interrupted) return view({ accounts: [personal, work] });
+        if (change === "failed read") throw Error("offline");
+        if (change === "fallback configuration") return view({ accounts: [personal, work], accounts_error: "Unavailable." });
+        return view({ accounts: change === "removed" ? [personal] : [personal, { ...work, provider: "opencode", method: "opencode" }] });
+      });
+      await open();
+      const region = screen.getByRole("region", { name: "Comptes des abonnements" });
+      const accounts = within(region);
+      await userEvent.click(accounts.getByRole("button", { name: "work" }));
+      interrupted = true;
+      await act(() => vi.advanceTimersByTimeAsync(2_050));
+      expect(accounts.queryByRole("button", { pressed: true })).toBeNull();
+      const notice = accounts.getByRole("status");
+      expect(notice.textContent).toMatch(/Codex.*work/);
+      expect(document.activeElement).toBe(notice);
+      interrupted = false;
+      await act(() => vi.advanceTimersByTimeAsync(2_050));
+      expect(accounts.getByRole("button", { name: "work", pressed: true })).toBeTruthy();
+      expect(document.activeElement).toBe(row("work").getByRole("heading"));
+      expect(sent).toEqual([]);
+    },
+  );
+
+  it("does not implicitly open a cached account or carry a previous cached choice across a fresh read", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const accounts = [account("work"), account("personal", { sign_in: { state: "waiting", paste: false } })];
+    let cached = true;
+    const sent = node(() => view({ accounts, ...(cached ? { accounts_error: "Unavailable." } : {}) }));
+    await open();
+    const list = within(screen.getByRole("region", { name: "Comptes des abonnements" }));
+    const pressed = () => list.queryByRole("button", { pressed: true });
+    expect(pressed()).toBeNull();
+    await userEvent.click(list.getByRole("button", { name: "work" }));
+    expect(pressed()?.getAttribute("aria-label")).toBe("work");
+    cached = false;
+    await act(() => vi.advanceTimersByTimeAsync(2_050));
+    expect(pressed()?.getAttribute("aria-label")).toBe("work");
+    cached = true;
+    await act(() => vi.advanceTimersByTimeAsync(2_050));
+    expect(pressed()).toBeNull();
+    expect(list.getByRole("status").textContent).toMatch(/Codex.*work/);
+    expect(sent).toEqual([]);
+  });
+
   it("sends the token of a Claude account, and never reads it back", async () => {
     const sent = node(() => view());
     await open();

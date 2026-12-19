@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ChevronRight, Plus } from "../components/icons";
 import { Routines } from "../components/Routines";
 import { PlaceLink } from "../components/PlaceLink";
@@ -235,13 +235,17 @@ function Confirmed({ label, question, confirm, run }: { label: string; question:
 function Accounts({ data, failed, act, busy }: { data: Data; failed: boolean; act: Act; busy: ReadonlySet<string> }) {
   const { t } = useLanguage();
   const details = useRef<HTMLUListElement>(null);
-  const focusedPick = useRef<HTMLButtonElement | null>(null);
+  const focused = useRef<HTMLElement | null>(null);
   const adding = busy.has("accounts");
-  const [picked, setPicked] = useState<{ name: string; provider?: string; added?: true } | null>();
+  // An explicit choice from a cached list is for that view only, not a later fallback.
+  const cachedView = useMemo(() => failed || data.accounts_error !== undefined ? Symbol() : undefined, [data, failed]);
+  const [picked, setPicked] = useState<{ name: string; provider: string; cachedView?: symbol; added?: true } | null>(() => {
+    const first = data.accounts[0];
+    return first ? { name: first.name, provider: first.provider } : null;
+  });
   const matches = data.accounts.filter(({ name }) => name === picked?.name);
-  const confirmed = !failed && data.accounts_error === undefined && matches.length === 1 && matches[0]?.provider === picked?.provider;
-  const selected = picked?.provider !== undefined ? (confirmed ? matches[0] : undefined)
-    : picked === null ? undefined : matches[0] ?? data.accounts[0];
+  const selected = (!cachedView || picked?.cachedView === cachedView) && matches.length === 1 && matches[0]?.provider === picked?.provider
+    ? matches[0] : undefined;
   const prepareHandoff = (name: string, provider: string) => {
     // The reread can reorder the list even on refusal. Pin the old identity, not its index.
     const previous = selected ? { name: selected.name, provider: selected.provider } : null;
@@ -253,36 +257,41 @@ function Accounts({ data, failed, act, busy }: { data: Data; failed: boolean; ac
     details.current?.querySelector<HTMLElement>("[data-selected] [tabindex='-1']")?.focus();
   }, [picked]);
   useLayoutEffect(() => {
-    const option = focusedPick.current;
-    if (!option) return;
-    if (!adding || !selected) focusedPick.current = null;
-    if (selected) return;
-    // The node can remove the focused button or reuse it for another provider.
+    const previous = focused.current;
+    if (!previous || (selected && !previous.hasAttribute("data-account-notice"))) return;
+    const target = details.current?.querySelector<HTMLElement>(
+      selected ? "[data-selected] h3" : "[data-account-notice]",
+    );
+    if (!target || target === previous) return;
     const active = document.activeElement;
-    if (active === option || (!option.isConnected && (active === document.body || active === details.current?.closest("dialog")))) {
-      details.current?.querySelector<HTMLElement>("[data-selected] [role=status]")?.focus();
+    if (active === previous || active === document.body || active === details.current?.closest("dialog")) {
+      target.focus();
     }
-  }, [adding, picked, selected]);
+  }, [selected, picked]);
   return (
     <Section title={t.accounts} id="subscription-accounts" groupClassName="settings-provider-group">
       {data.accounts_error && <p role="alert">{data.accounts_error}</p>}
       {data.restart_needed && (
         <p role="status" className="text-sm">{t.restartAccounts}</p>
       )}
-      <div className="settings-provider-panel">
+      <div className="settings-provider-panel"
+        onFocus={(event) => {
+          const element = event.target;
+          focused.current = element.closest("[data-selected], button[aria-pressed=true]") ? element : null;
+        }}
+        onBlur={(event) => {
+          const next = event.relatedTarget;
+          if (focused.current === event.target && next && next !== document.body && next !== details.current?.closest("dialog")) {
+            focused.current = null;
+          }
+        }}>
         <div className="settings-provider-list" role="group" aria-label={t.accounts}>
           {data.accounts.map(({ name, provider, signed_in }) => (
-            <button type="button" key={name} aria-label={name} aria-pressed={name === selected?.name}
+            <button type="button" key={name + ":" + provider} aria-label={name} aria-pressed={name === selected?.name}
               onClick={(event) => {
                 const button = event.currentTarget;
-                focusedPick.current = adding && document.activeElement === button ? button : null;
-                setPicked(adding ? { name, provider } : { name });
-              }}
-              onBlur={(event) => {
-                const next = event.relatedTarget;
-                if (focusedPick.current === event.currentTarget && next && next !== document.body && next !== details.current?.closest("dialog")) {
-                  focusedPick.current = null;
-                }
+                focused.current = document.activeElement === button ? button : null;
+                setPicked({ name, provider, cachedView: adding ? undefined : cachedView });
               }}>
               <span className="min-w-0 flex-1 wrap-anywhere">
                 <span className="block font-medium">{name}</span>
@@ -299,11 +308,11 @@ function Accounts({ data, failed, act, busy }: { data: Data; failed: boolean; ac
         <ul ref={details} className="settings-provider-details">
           {picked?.provider && !selected && (
             <li data-selected role="none">
-              <p tabIndex={-1} role="status">{t.unconfirmedAccount(providerName(picked.provider), picked.name)}</p>
+              <p data-account-notice tabIndex={-1} role="status">{t.unconfirmedAccount(providerName(picked.provider), picked.name)}</p>
             </li>
           )}
           {data.accounts.map((account) => (
-            <li key={account.name} data-selected={account.name === selected?.name || undefined} aria-label={account.name}>
+            <li key={account.name + ":" + account.provider} data-selected={account === selected || undefined} aria-label={account.name}>
               <AccountRow
                 account={account}
                 showUsage={!data.restart_needed}

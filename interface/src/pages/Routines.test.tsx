@@ -169,6 +169,31 @@ it("keeps English labels and refuses oversized input without repeating the serve
   }));
 });
 
+it("replaces a previous preview with no result when the node omits lines, until an explicit retry", async () => {
+  const good = { matched: [[1, 1]], left_only: [2], right_only: [], ambiguous_left: [], ambiguous_right: [] };
+  const post = vi.fn()
+    .mockResolvedValueOnce(Response.json(good))
+    .mockResolvedValueOnce(Response.json({ ...good, matched: [], left_only: [] }))
+    .mockResolvedValueOnce(Response.json(good));
+  const section = within(await open(post));
+  const user = userEvent.setup();
+  await user.type(section.getByLabelText("Paiements"), "A{Enter}B{Enter}");
+  await user.type(section.getByLabelText("Justificatifs"), "A");
+  const preview = section.getByRole("button", { name: "Simuler" });
+  await user.click(preview);
+  expect((await section.findByRole("status")).textContent).toContain("Lignes à examiner : 1");
+  await user.click(preview);
+  expect((await section.findByRole("alert")).textContent).toContain("Règle v2 : aucun résultat de simulation disponible.");
+  expect(section.queryByRole("status")).toBeNull();
+  expect(section.queryByText("Numéros de ligne")).toBeNull();
+  expect((section.getByLabelText("Paiements") as HTMLTextAreaElement).value).toBe("A\nB\n");
+  expect(post).toHaveBeenCalledTimes(2);
+  await user.click(preview);
+  expect((await section.findByRole("status")).textContent).toContain("Lignes à examiner : 1");
+  expect(section.queryByRole("alert")).toBeNull();
+  expect(post).toHaveBeenCalledTimes(3);
+});
+
 it.each([
   { language: "fr", preview: "Simuler", notice: /dernière version enregistrée de cette règle : v3.*les deux listes/i },
   { language: "en", preview: "Preview", notice: /latest saved version of this rule: v3.*both lists/i },

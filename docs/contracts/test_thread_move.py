@@ -31,6 +31,15 @@ class Grant:
 
 
 @dataclass(frozen=True)
+class SourceRead:
+    """Source observations for the same selection as its read decision."""
+
+    grant: Grant
+    status: str
+    open_requests: int
+
+
+@dataclass(frozen=True)
 class Attachment:
     id: str
     name: str
@@ -91,8 +100,14 @@ def preview(selection, entries, read, receive, *, limit):
     if selection.source == selection.destination:
         raise ValueError("Choose a different node")
     expected = (Grant(selection.source, selection), Grant(selection.destination, selection))
-    if not matches(expected, (read, receive)):
+    read_grant = read.grant if type(read) is SourceRead else read
+    if not matches(expected, (read_grant, receive)):
         raise PermissionError("Both nodes must authorize this selection")
+    # A complete log prefix may still be the latest one while a new turn is queued.
+    if type(read) is not SourceRead or not matches("done", read.status):
+        raise ValueError("The source must report a successfully completed turn")
+    if not matches(0, read.open_requests):
+        raise ValueError("The source must report zero open requests")
     if type(limit) is not int or limit < 0:
         raise ValueError("Invalid byte limit")
     if type(entries) is not tuple or not entries or len(entries) > MAX_ENTRIES:
@@ -164,9 +179,13 @@ def verify(approved, selection, entries, read, receive, *, limit):
     return current
 
 
+def decisions_for(choice):
+    read = SourceRead(Grant(choice.source, choice), "done", 0)
+    return read, Grant(choice.destination, choice)
+
+
 CHOICE = Selection("owner", "laptop", "thread-2", "r1", "desktop", "pair-a", "pair-b")
-READ = Grant("laptop", CHOICE)
-RECEIVE = Grant("desktop", CHOICE)
+READ, RECEIVE = decisions_for(CHOICE)
 X = Attachment("a" * 32, "x.txt", "text/plain", 1)
 YZ = Attachment("b" * 32, "yz.txt", "text/plain", 2)
 OWNER = Entry(1, 100, "owner", "Ça", ((X, b"x"), (YZ, b"yz")))
@@ -183,6 +202,33 @@ class Label(str):
 class ThreadMovePreview(unittest.TestCase):
     def setUp(self):
         self.approved = preview(CHOICE, ITEMS, READ, RECEIVE, limit=8)
+
+    def test_a_read_grant_alone_does_not_establish_that_the_thread_is_idle(self):
+        grant_only = Grant("laptop", CHOICE)
+        with self.assertRaises(ValueError):
+            preview(CHOICE, ITEMS, grant_only, RECEIVE, limit=8)
+        with self.assertRaises(ValueError):
+            verify(self.approved, CHOICE, ITEMS, grant_only, RECEIVE, limit=8)
+
+    def test_completed_history_does_not_override_the_current_source_status(self):
+        for status in (
+            "queued", "running", "idle", "failed", "cancelled", "unknown", None, Label("done"),
+        ):
+            read = replace(READ, status=status)
+            with self.subTest(status=status):
+                with self.assertRaises(ValueError):
+                    preview(CHOICE, ITEMS, read, RECEIVE, limit=8)
+                with self.assertRaises(ValueError):
+                    verify(self.approved, CHOICE, ITEMS, read, RECEIVE, limit=8)
+
+    def test_a_new_request_or_unknown_request_count_blocks_even_an_unchanged_preview(self):
+        for count in (1, None, -1, False, 0.0):
+            read = replace(READ, open_requests=count)
+            with self.subTest(count=count):
+                with self.assertRaises(ValueError):
+                    preview(CHOICE, ITEMS, read, RECEIVE, limit=8)
+                with self.assertRaises(ValueError):
+                    verify(self.approved, CHOICE, ITEMS, read, RECEIVE, limit=8)
 
     def test_exact_limit_counts_chunks_as_one_reply_and_all_utf8_and_file_bytes(self):
         p = self.approved
@@ -270,12 +316,12 @@ class ThreadMovePreview(unittest.TestCase):
             pass
 
         for choice in (OtherSelection(**vars(CHOICE)), replace(CHOICE, owner=Label("owner"))):
-            read, receive = Grant("laptop", choice), Grant("desktop", choice)
+            read, receive = decisions_for(choice)
             with self.subTest(choice=choice), self.assertRaises(ValueError):
                 preview(choice, ITEMS, read, receive, limit=8)
         for read in (
-            Grant(Label("laptop"), CHOICE),
-            Grant("laptop", replace(CHOICE, thread=Label("thread-2"))),
+            replace(READ, grant=Grant(Label("laptop"), CHOICE)),
+            replace(READ, grant=Grant("laptop", replace(CHOICE, thread=Label("thread-2")))),
         ):
             with self.subTest(read=read), self.assertRaises(PermissionError):
                 verify(self.approved, CHOICE, ITEMS, read, RECEIVE, limit=8)
@@ -363,12 +409,12 @@ class ThreadMovePreview(unittest.TestCase):
     def test_requires_an_explicit_distinct_destination_and_complete_selection(self):
         for part in fields(Selection):
             other = replace(CHOICE, **{part.name: " "})
-            read, receive = Grant(other.source, other), Grant(other.destination, other)
+            read, receive = decisions_for(other)
             with self.subTest(field=part.name), self.assertRaises(ValueError):
                 preview(other, ITEMS, read, receive, limit=8)
         same = replace(CHOICE, destination=CHOICE.source)
         with self.assertRaises(ValueError):
-            preview(same, ITEMS, Grant("laptop", same), Grant("laptop", same), limit=8)
+            preview(same, ITEMS, *decisions_for(same), limit=8)
 
     def test_both_nodes_must_still_authorize_the_exact_selection(self):
         for read, receive in ((None, RECEIVE), (READ, None), (READ, READ), (RECEIVE, RECEIVE)):
@@ -381,7 +427,7 @@ class ThreadMovePreview(unittest.TestCase):
     def test_repairing_or_changing_the_selection_requires_fresh_grants_and_confirmation(self):
         for part in fields(Selection):
             other = replace(CHOICE, **{part.name: "different"})
-            read, receive = Grant(other.source, other), Grant(other.destination, other)
+            read, receive = decisions_for(other)
             with self.subTest(field=part.name):
                 with self.assertRaises(PermissionError):
                     preview(other, ITEMS, READ, receive, limit=8)
