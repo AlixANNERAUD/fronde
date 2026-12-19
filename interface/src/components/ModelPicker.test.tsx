@@ -13,11 +13,11 @@ const PROVIDERS: ProviderChoice[] = [
 
 const select = (name: string) => screen.getByRole("combobox", { name }) as HTMLSelectElement;
 
-function Picker({ onChange }: { onChange: (choice: Choice) => void }) {
+function Picker({ onChange, providers = PROVIDERS }: { onChange: (choice: Choice) => void; providers?: ProviderChoice[] }) {
   const [choice, setChoice] = useState<Choice>({});
   return (
     <ModelPicker
-      providers={PROVIDERS}
+      providers={providers}
       choice={choice}
       disabled={false}
       onChange={(next) => {
@@ -26,6 +26,22 @@ function Picker({ onChange }: { onChange: (choice: Choice) => void }) {
       }}
     />
   );
+}
+
+function popoverSupport() {
+  const show = vi.fn(function (this: HTMLElement) { this.style.display = "block"; });
+  const hide = vi.fn(function (this: HTMLElement) { this.style.display = "none"; });
+  Object.defineProperties(HTMLElement.prototype, {
+    showPopover: { value: show, configurable: true },
+    hidePopover: { value: hide, configurable: true },
+  });
+  return {
+    show,
+    restore() {
+      Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
+      Reflect.deleteProperty(HTMLElement.prototype, "hidePopover");
+    },
+  };
 }
 
 describe("the picker of a new conversation", () => {
@@ -53,12 +69,7 @@ describe("the picker of a new conversation", () => {
 it("opens an anchored model menu without changing provider until an option is chosen", async () => {
   const user = userEvent.setup();
   const changed = vi.fn();
-  const show = vi.fn(function (this: HTMLElement) { this.style.display = "block"; });
-  const hide = vi.fn(function (this: HTMLElement) { this.style.display = "none"; });
-  Object.defineProperties(HTMLElement.prototype, {
-    showPopover: { value: show, configurable: true },
-    hidePopover: { value: hide, configurable: true },
-  });
+  const { show, restore } = popoverSupport();
   try {
     render(<Picker onChange={changed} />);
     const trigger = screen.getByRole("button", { name: "Modèle" });
@@ -99,7 +110,36 @@ it("opens an anchored model menu without changing provider until an option is ch
     expect(document.activeElement).toBe(trigger);
     expect(changed).toHaveBeenCalledTimes(1);
   } finally {
-    Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
-    Reflect.deleteProperty(HTMLElement.prototype, "hidePopover");
+    restore();
+  }
+});
+
+it.each([
+  { field: "an accent-insensitive name", query: "nebuleuse", id: "nova-id", name: "Nébuleuse" },
+  { field: "a case-insensitive ID", query: "NOVA-ID", id: "nova-id", name: "Nébuleuse" },
+  { field: "a padded name", query: " nebuleuse ", id: "nova-id", name: "\u00a0Nébuleuse \t" },
+  { field: "a padded ID", query: "NOVA-ID", id: "\u00a0nova-id \t", name: "Nébuleuse" },
+])("accepts $field before a partial match and passes the original ID", async ({ query, id, name }) => {
+  const user = userEvent.setup();
+  const changed = vi.fn();
+  const { restore } = popoverSupport();
+  try {
+    render(<Picker onChange={changed} providers={[
+      { id: "atlas", name: "Atlas", models: [{ id: "nova-id-plus", name: "Nébuleuse Plus" }] },
+      { id: "orion", name: "Orion", models: [{ id, name }] },
+    ]} />);
+    const trigger = screen.getByRole("button", { name: "Modèle" });
+    await user.click(trigger);
+    await user.type(screen.getByRole("searchbox"), query);
+    const exact = screen.getByRole("option", { name: /^Nébuleuse\s*Orion$/ });
+    const partial = screen.getByRole("option", { name: /^Nébuleuse Plus\s*Atlas$/ });
+    const results = screen.getAllByRole("option");
+    expect(changed).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ provider: "orion", model: id });
+    expect(results).toEqual([exact, partial]);
+    expect(document.activeElement).toBe(trigger);
+  } finally {
+    restore();
   }
 });

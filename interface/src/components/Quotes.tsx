@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { useLanguage } from "../Language";
 import { MAX_COMMENT, quotable, quotedPassage, type DraftQuote, type DraftQuotes, type Passage } from "../model/quote";
 import { X } from "./icons";
 import { Button, Input } from "./primitives";
@@ -141,8 +142,9 @@ type ChipProps = {
 
 /** The quotes of the message being written, each with its comment and a button that removes it. */
 export function QuoteChips({ quotes, onKeyDown }: ChipProps) {
+  const { t } = useLanguage();
   return (
-    <ul aria-label="Citations à envoyer" className="flex max-h-48 flex-col gap-2 overflow-y-auto px-2 pt-2">
+    <ul aria-label={t.draftQuotes.list} className="flex max-h-48 flex-col gap-2 overflow-y-auto px-2 pt-2">
       {quotes.items.map((quote, index) => (
         <QuoteChip key={quote.key} quote={quote} number={index + 1} quotes={quotes} onKeyDown={onKeyDown} />
       ))}
@@ -151,6 +153,7 @@ export function QuoteChips({ quotes, onKeyDown }: ChipProps) {
 }
 
 function QuoteChip({ quote, number, quotes, onKeyDown }: ChipProps & { quote: DraftQuote; number: number }) {
+  const { t } = useLanguage();
   const field = useRef<HTMLInputElement>(null);
   // Added from the button, which is gone: the focus goes to what comes next, the comment.
   useEffect(() => {
@@ -164,8 +167,8 @@ function QuoteChip({ quote, number, quotes, onKeyDown }: ChipProps & { quote: Dr
         </blockquote>
         <Input
           ref={field}
-          aria-label={`Commentaire sur la citation ${number}`}
-          placeholder="Commentaire (facultatif)"
+          aria-label={t.draftQuotes.comment(number)}
+          placeholder={t.draftQuotes.placeholder}
           maxLength={MAX_COMMENT}
           value={quote.comment}
           onChange={(event) => quotes.comment(quote.key, event.target.value)}
@@ -176,7 +179,7 @@ function QuoteChip({ quote, number, quotes, onKeyDown }: ChipProps & { quote: Dr
       </div>
       <button
         type="button"
-        aria-label={`Retirer la citation ${number}`}
+        aria-label={t.draftQuotes.remove(number)}
         onClick={() => quotes.remove(quote.key)}
         className="flex size-11 shrink-0 items-center justify-center rounded-sm outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 md:size-7"
       >

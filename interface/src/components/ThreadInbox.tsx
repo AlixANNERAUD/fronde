@@ -17,7 +17,10 @@ export function ThreadInbox({ tray, current }: { tray: Tray; current: () => bool
       aria-label={t.pendingRequests}
       className="shrink-0 border-b px-2 py-1"
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !expanded) return;
+        if (event.key !== "Escape" || !expanded || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        // Close only this disclosure, not the surrounding conversation dialog.
+        event.preventDefault();
+        if (event.repeat) return;
         setExpanded(false);
         toggle.current?.focus();
       }}

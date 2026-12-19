@@ -51,8 +51,13 @@ recherche* to return to the list.
 
 Press *Nouvelle conversation* next to the search field in the conversation list.
 If you can start a conversation on a [paired machine](pair-two-machines.md), choose that
-machine or *Ce nœud* before you write. Otherwise the message box opens on the current node.
-Check the banner after choosing: files go to that machine as soon as you add them.
+machine or *Ce nœud* before you write. Check the banner after choosing: files go to that
+machine as soon as you add them.
+
+If the first check finds no other eligible machine, the message box opens on the current node.
+This also applies to older nodes without the machine list endpoint (HTTP 404). If Fronde
+cannot read the list, no message box opens. Wait for the list to refresh or select *Ce nœud*
+to stay here. A later update never chooses a destination for you.
 
 A first message you already started stays on its node. If another chat has an unsent draft,
 Fronde does not switch machines in that tab. Keep the tab open and open Fronde in another tab
@@ -83,6 +88,9 @@ The new thread receives your question and the selected passage, not the original
 In the message bar of a new conversation, choose the provider (*Fournisseur*) and model
 (*Modèle*) next to Send. The default provider is first. A provider with an account shows
 *Modèle par défaut* until its agent has listed its models.
+
+In the searchable model menu, exact names and IDs come before partial matches. Press Enter
+from the search box to choose the first result, or use the arrow keys to choose another.
 
 If Fronde proposes a replacement, check the provider and model. On a short screen,
 scroll the notice to read a long name. Choose *Confirmer le choix affiché* to accept

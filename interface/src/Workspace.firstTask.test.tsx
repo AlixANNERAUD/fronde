@@ -185,6 +185,7 @@ describe("a first task on the empty home thread", () => {
   });
 
   it.each([["/new", 1], ["/t/2", 2]] as const)("leaves %s alone", async (path, id) => {
+    if (path === "/new") vi.mocked(fetch).mockResolvedValueOnce(Response.json({ peers: [], links: [], can_open: true }));
     await open(path);
     await receive(hello(id, "other", 0), { type: "threads", threads: [summary(id, "Other")] });
     expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();

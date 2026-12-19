@@ -99,6 +99,41 @@ describe("the pending request tray", () => {
     expect(groups()).toBeNull();
   });
 
+  it.each([
+    ["fr", "3 demandes en attente", "Demandes en attente", true],
+    ["en", "3 pending requests", "Pending requests", false],
+  ])("uses one Escape per layer when the mobile inbox has focus (%s)", async (language, count, label, focusList) => {
+    localStorage.setItem("fronde.ui.language", language);
+    const mobile = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", (query: string) => query === "(width < 48rem)" ? mobile : new EventTarget());
+    await start(hello(1, "home", 0), list(home, run, child));
+    const opener = screen.getByRole("button", { name: "Conversations" });
+    const person = userEvent.setup();
+    opener.focus();
+    await person.keyboard("{Enter}");
+    const drawer = screen.getByRole("dialog", { name: "Conversations" });
+    const inbox = within(drawer);
+    const toggle = inbox.getByRole("button", { name: count });
+    toggle.focus();
+    await person.keyboard("{Enter}");
+    const pending = inbox.getByRole("list", { name: label });
+    if (focusList) await person.tab();
+    expect(document.activeElement).toBe(focusList ? pending : toggle);
+
+    await person.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Conversations" })).toBe(drawer);
+    expect(inbox.queryByRole("list", { name: label })).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+    fireEvent.keyDown(toggle, { key: "Escape", repeat: true });
+    expect(screen.queryByRole("dialog", { name: "Conversations" })).toBe(drawer);
+
+    await person.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Conversations" })).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(location.pathname).toBe("/");
+    expect(FakeSocket.last().sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+  });
+
   it("never opens a cached conversation or sends its cursor after a change of node", async () => {
     history.pushState(null, "", "/t/3");
     render(<App />);

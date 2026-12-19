@@ -34,11 +34,15 @@ export function ComposerModelMenu({ providers, value, defaultLabel, disabled, hi
   const selectionLabel = providerName ? `${providerName}: ${currentLabel}` : currentLabel;
   const normalize = (text: string) => text.toLocaleLowerCase(language).normalize("NFD").replace(/\p{Diacritic}/gu, "");
   const needle = normalize(query.trim());
+  // Ignore padding only for comparison; keep the original ID for a later send.
+  const exactMatch = (text: string) => normalize(text.trim()) === needle;
   const acrossProviders = Boolean(needle) && providers.length > 1;
   const groups = acrossProviders ? providers : provider ? [provider] : [];
   const choices = groups.flatMap((source) => [{ id: "", name: defaultLabel }, ...source.models]
     .filter(({ id, name }) => normalize(`${name} ${id}${acrossProviders ? ` ${source.name}` : ""}`).includes(needle))
-    .map((item) => ({ ...item, source })));
+    .map((item) => ({ ...item, source, exact: exactMatch(item.id) || exactMatch(item.name) })));
+  // Enter in the search box picks the first result, even if its provider is listed later.
+  if (needle) choices.sort((a, b) => Number(b.exact) - Number(a.exact));
   const findLabel = language === "fr" ? "Rechercher un modèle" : "Search models";
   const hide = (focus: boolean) => {
     setOpen(false);

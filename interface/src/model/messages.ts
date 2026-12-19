@@ -218,6 +218,12 @@ const fr = {
   sendUnconfirmed: "Envoi non confirmé : vérifie la conversation avant de renvoyer le message.",
   quoteLimit: (limit: number) => `${limit} citations au plus par message.`,
   quotesRemoved: "L’historique a changé. Fronde a retiré les anciennes citations.",
+  draftQuotes: {
+    list: "Citations à envoyer",
+    comment: (number: number) => `Commentaire sur la citation ${number}`,
+    placeholder: "Commentaire (facultatif)",
+    remove: (number: number) => `Retirer la citation ${number}`,
+  },
   dictation: {
     setup: "Configurer la dictée sur cet appareil",
     confirm: "Le navigateur peut télécharger un module de français. Le micro reste éteint.",
@@ -375,6 +381,7 @@ const fr = {
   // Machines
   machines: "Machines",
   machinesFailed: "Impossible de charger les machines.",
+  noOtherMachine: "Aucune autre machine disponible.",
   chooseMachine: "Sur quelle machine ?",
   machineReceivesFiles: "La machine choisie reçoit tes fichiers dès que tu les ajoutes.",
   onThisNode: "Conversation sur ce nœud.",
@@ -630,6 +637,12 @@ const en: typeof fr = {
   sendUnconfirmed: "Delivery not confirmed. Check the conversation before sending again.",
   quoteLimit: (limit: number) => `You can add up to ${limit} quotes per message.`,
   quotesRemoved: "Fronde removed old quotes because the conversation history changed.",
+  draftQuotes: {
+    list: "Quotes to send",
+    comment: (number: number) => `Comment on quote ${number}`,
+    placeholder: "Optional comment",
+    remove: (number: number) => `Remove quote ${number}`,
+  },
   dictation: {
     setup: "Set up on-device dictation",
     confirm: "Your browser may download the English language pack. The microphone stays off.",
@@ -786,6 +799,7 @@ const en: typeof fr = {
   // Machines
   machines: "Machines",
   machinesFailed: "Could not load machines.",
+  noOtherMachine: "No other machine is available.",
   chooseMachine: "Which machine do you want to use?",
   machineReceivesFiles: "The machine you choose receives your files as soon as you add them.",
   onThisNode: "Conversation on this node.",

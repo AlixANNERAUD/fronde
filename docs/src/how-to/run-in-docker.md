@@ -21,7 +21,10 @@ The first command runs **once**. It refuses to overwrite `/etc/fronde/node`. It 
 `deploy/node/fronde.example.toml` to `config/fronde.toml` there and creates a random MCP token
 and a separate web password in `secrets/`. Leave `listen = "0.0.0.0:8484"` inside the container.
 Compose publishes only `127.0.0.1:8484` on the host. The HTTP health check does not test
-sign-in or an agent.
+sign-in or an agent. With this default port, run `python3 .github/scripts/check_sign_in.py node`
+from the checkout on the Docker host to check the sign-in page and its JavaScript and CSS
+without signing in. This checks what the node serves, not whether a browser can run the page,
+reach it through a proxy or sign in to a provider.
 
 Keep `secure_cookie = true`. Choose where the browser signs in:
 

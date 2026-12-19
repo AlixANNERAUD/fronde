@@ -152,6 +152,21 @@ function State({ state }: { state: Indicator }) {
   }
 }
 
+// A live update can retire the focused row or move it into a folded section.
+function returnToSearch(link: HTMLAnchorElement | null) {
+  if (!link) return;
+  return () => {
+    const doc = link.ownerDocument;
+    if (doc.activeElement !== link) return;
+    const search = link.closest("nav")?.querySelector<HTMLInputElement>('input[type="search"]');
+    queueMicrotask(() => {
+      if (!link.isConnected && doc.activeElement === doc.body && search?.isConnected) {
+        search.focus({ preventScroll: true });
+      }
+    });
+  };
+}
+
 /** One thread: title, state, last activity, agent; arrow keys move to the next or previous. */
 function ThreadRow({ row, current, covered, previous, next, open, send, onFold }: RowProps) {
   const { language, t } = useLanguage();
@@ -206,6 +221,7 @@ function ThreadRow({ row, current, covered, previous, next, open, send, onFold }
         ) : <FileText className="thread-list-glyph" />}
       </span>
       <PlaceLink
+        ref={returnToSearch}
         place={{ view: "thread", id }}
         id={linkId(id)}
         aria-current={current ? "page" : undefined}

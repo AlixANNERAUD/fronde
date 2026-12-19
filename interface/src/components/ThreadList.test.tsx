@@ -148,6 +148,44 @@ describe("the thread list", () => {
     expect(document.activeElement).toBe(draft);
   });
 
+  it.each([
+    { language: "fr", searchName: "Rechercher par titre", change: "resolved" },
+    { language: "en", searchName: "Search by title", change: "removed" },
+  ])("returns focus to the sidebar search when the focused row is $change ($language)", async ({ language, searchName, change }) => {
+    localStorage.setItem("fronde.ui.language", language);
+    const home = summary(1, "Studio", "12:00");
+    const leaving = summary(2, "Travaux", "11:00");
+    const other = summary(3, "Garage", "10:00");
+    await show("/", home, leaving, other);
+    const user = userEvent.setup();
+    const sidebar = within(screen.getByRole("complementary"));
+    const field = sidebar.getByRole<HTMLInputElement>("searchbox", { name: searchName });
+    const first = row("Studio");
+    const previous = FakeSocket.last().sent.length;
+    first.focus();
+    await user.keyboard("{ArrowDown}");
+    const focused = row("Travaux");
+    expect(document.activeElement).toBe(focused);
+
+    const changed = { ...leaving, title: "Travaux demain" };
+    await receive(home, changed, other);
+    expect(document.activeElement).toBe(focused);
+    await receive(home, other, ...(change === "resolved" ? [{ ...changed, settled: true }] : []));
+    expect(focused.isConnected).toBe(false);
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("");
+    await user.tab();
+    expect(document.activeElement?.getAttribute("href")).toBe("/new");
+
+    const draft = screen.getByRole("textbox", { name: "Message" });
+    await user.type(draft, "Notes");
+    await receive(home);
+    expect(document.activeElement).toBe(draft);
+    expect(draft).toHaveProperty("value", "Notes");
+    expect(location.pathname).toBe("/");
+    expect(FakeSocket.last().sent).toHaveLength(previous);
+  });
+
   it("starts each edited query at the top without moving the unfiltered list", async () => {
     const home = summary(1, "Fronde");
     const garage = summary(2, "Garage", "11:00");
