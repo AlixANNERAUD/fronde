@@ -292,16 +292,79 @@ describe("the destination of a new conversation", () => {
   });
 
   it.each([
+    ["HTTP 503", () => new Response(null, { status: 503 })],
+    ["an interrupted request", () => Promise.reject(new TypeError("fetch failed"))],
+    ["an unreadable response", () => new Response("not JSON")],
+    ["an invalid response shape", () => Response.json({ peers: [] })],
+    ["an invalid permission flag", () => list([laptop], "yes")],
+    ["a missing peer", () => list([null])],
+    ["an invalid peer ID", () => list([{ ...laptop, id: "another-name" }])],
+    ["an invalid connection state", () => list([{ ...laptop, connected: "true" }])],
+    ["an invalid start capability", () => list([{ ...laptop, can_start: "true" }])],
+    ["an ambiguous peer ID", () => list([laptop, { ...laptop, name: "other" }])],
+  ] as const)("requires an explicit local choice when discovery has %s", async (_, answer) => {
+    const request = serve().mockImplementationOnce(async () => answer());
+    const socket = await open();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Impossible de charger les machines");
+    expect(screen.queryByRole("button", { name: /Nouvelle conversation sur/ })).toBeNull();
+    const file = new File(["demo"], "not-yet.txt");
+    fireEvent.paste(here(), { clipboardData: { files: [file] } });
+    expect(fireEvent.drop(here(), { dataTransfer: { types: ["Files"], files: [file] } })).toBe(false);
+    expect(FakeUpload.all).toHaveLength(0);
+    expect(socket.sent.map(({ type }) => type)).toEqual(["hello"]);
+
+    await userEvent.click(here());
+    expect(screen.getByText("Conversation sur ce nœud.")).toBeTruthy();
+    fireEvent.drop(message(), { dataTransfer: { types: ["Files"], files: [file] } });
+    expect(FakeUpload.all.map(file => file.url)).toEqual(["/ws/attachments?name=not-yet.txt"]);
+    expect(request.mock.calls.map(([path]) => path)).toEqual(["/auth/machines"]);
+  });
+
+  it("waits for a specific machine after the first discovery request recovers", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const desk = { ...laptop, id: "77777777-7777-7777-7777-777777777777", name: "bureau" };
+    const request = serve().mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockImplementation(async path => path === "/auth/machines" ? list([laptop, desk]) :
+        new Response(null, { status: 503 }));
+    const socket = await open();
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(remote()).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(request.mock.calls.map(([path]) => path)).toEqual(["/auth/machines", "/auth/machines"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Nouvelle conversation sur bureau" }));
+    expect(request.mock.calls.filter(([, init]) => init?.method === "POST").map(([path]) => path))
+      .toEqual(["/auth/machines/77777777-7777-7777-7777-777777777777/new"]);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(FakeUpload.all).toHaveLength(0);
+    expect(socket.sent.map(({ type }) => type)).toEqual(["hello"]);
+  });
+
+  it("does not choose the local node on an empty retry after failed discovery", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const request = serve().mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(list([]));
+    const socket = await open();
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Aucune autre machine disponible");
+    expect(request.mock.calls.map(([path]) => path)).toEqual(["/auth/machines", "/auth/machines"]);
+    expect(socket.sent.map(({ type }) => type)).toEqual(["hello"]);
+
+    await userEvent.click(here());
+    expect(message()).toBeTruthy();
+    expect(screen.getByText("Conversation sur ce nœud.")).toBeTruthy();
+    expect(FakeUpload.all).toHaveLength(0);
+  });
+
+  it.each([
     ["no pairs", list([])],
     ["no permission", list([laptop], false)],
-    ["invalid flag", list([laptop], "yes")],
     ["offline", list([{ ...laptop, connected: false }])],
-    ["legacy", list([{ ...laptop, can_start: undefined }])],
-    ["malformed", list([null])],
-    ["invalid id", list([{ ...laptop, id: "another-name" }])],
-    ["invalid connection", list([{ ...laptop, connected: "true" }])],
-    ["ambiguous", list([laptop, { ...laptop, name: "other" }])],
-    ["no endpoint", new Response(null, { status: 404 })],
+    ["a legacy peer without start capability", list([{ ...laptop, can_start: undefined }])],
+    ["a legacy node without machine discovery (HTTP 404)", new Response(null, { status: 404 })],
   ] as const)("has no picker for %s", async (_, answer) => {
     const request = serve();
     request.mockResolvedValueOnce(answer);

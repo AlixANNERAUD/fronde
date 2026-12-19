@@ -91,6 +91,7 @@ describe("quoting a reply", () => {
   beforeEach(() => FakeSocket.install());
   afterEach(() => {
     document.getSelection()?.removeAllRanges();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -129,6 +130,46 @@ describe("quoting a reply", () => {
     await receive({ type: "sent", thread: 1, client_id: retry.client_id, log_id: "main", seq: 4 });
     expect(chips()).toBeNull();
     expect(box().value).toBe("");
+  });
+
+  it("relabels open draft quotes without changing their text, comment or focus", async () => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr-FR"]);
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const person = userEvent.setup();
+    await open();
+    await person.type(box(), "Brouillon");
+    await quote("Le garage");
+    await quote("La porte");
+    const first = screen.getByRole<HTMLInputElement>("textbox", { name: "Commentaire sur la citation 1" });
+    const second = screen.getByRole<HTMLInputElement>("textbox", { name: "Commentaire sur la citation 2" });
+    await person.type(first, "Vérifie la surface");
+    await person.type(second, "Même mesure ?");
+    second.setSelectionRange(0, 4);
+
+    languages.mockReturnValue(["en-GB"]);
+    act(() => window.dispatchEvent(new Event("languagechange")));
+    expect(document.documentElement.lang).toBe("en");
+    const english = within(screen.getByRole("list", { name: "Quotes to send" }));
+    expect(english.getByText("Le garage")).toBeTruthy();
+    expect(english.getByText("La porte")).toBeTruthy();
+    expect(english.getByRole("textbox", { name: "Comment on quote 1" })).toBe(first);
+    expect(english.getByRole("textbox", { name: "Comment on quote 2" })).toBe(second);
+    expect(english.getAllByPlaceholderText("Optional comment")).toEqual([first, second]);
+    expect(document.activeElement).toBe(second);
+    expect([second.selectionStart, second.selectionEnd]).toEqual([0, 4]);
+    expect(first.value).toBe("Vérifie la surface");
+
+    await person.click(english.getByRole("button", { name: "Remove quote 1" }));
+    expect(english.queryByText("Le garage")).toBeNull();
+    expect(english.getByRole("textbox", { name: "Comment on quote 1" })).toBe(second);
+    languages.mockReturnValue(["fr-FR"]);
+    act(() => window.dispatchEvent(new Event("languagechange")));
+    expect(within(chips()!).getByRole("textbox", { name: "Commentaire sur la citation 1" })).toBe(second);
+    expect(second.value).toBe("Même mesure ?");
+    expect(box().value).toBe("Brouillon");
+    expect(sent()).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("keeps quotes and files together above the editor without losing focus or submitting", async () => {

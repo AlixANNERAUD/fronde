@@ -37,7 +37,13 @@ const SEVERAL: ServerMsg = {
 };
 
 describe("the interface", () => {
-  beforeEach(() => FakeSocket.install());
+  beforeEach(() => {
+    FakeSocket.install();
+    vi.stubGlobal("fetch", async (path: string) => {
+      if (path !== "/auth/machines") throw new Error(`Unexpected fetch: ${path}`);
+      return Response.json({ peers: [], links: [], can_open: true });
+    });
+  });
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

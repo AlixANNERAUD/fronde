@@ -36,8 +36,10 @@ export function isMachines(value: unknown): value is Machines {
   return Array.isArray(machines?.peers) && Array.isArray(machines.links);
 }
 
-export async function readMachines(signal?: AbortSignal): Promise<Machines> {
+export async function readMachines(signal?: AbortSignal, { allowLegacy404 = false } = {}): Promise<Machines> {
   const response = await fetch("/auth/machines", { signal, redirect: "error", cache: "no-store" });
+  // An older node without machine discovery has no remote destinations to offer.
+  if (allowLegacy404 && response.status === 404) return { peers: [], links: [], can_open: false };
   if (!response.ok) throw new Error("Cannot list the machines");
   const answer: unknown = await response.json();
   if (!isMachines(answer)) throw new Error("Cannot list the machines");
@@ -62,16 +64,18 @@ export function localPage(host: string): boolean {
 // The pairing service assigns canonical UUIDs, which become browser origin labels.
 const NODE_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
-export function destinations(list: Machines): Peer[] {
-  if (list.can_open !== true) return [];
+/** An invalid list cannot tell us that this is the only destination. */
+export function destinations(list: Machines): Peer[] | undefined {
+  if (list.can_open === false) return [];
+  if (list.can_open !== true) return;
   const ids = new Set<string>();
   const peers: Peer[] = [];
   for (const peer of list.peers) {
-    if (!peer || typeof peer.id !== "string" || !NODE_ID.test(peer.id) || ids.has(peer.id)) return [];
+    if (!peer || typeof peer.id !== "string" || !NODE_ID.test(peer.id) || ids.has(peer.id) ||
+      typeof peer.name !== "string" || !peer.name.trim() || typeof peer.connected !== "boolean" ||
+      (peer.can_start !== undefined && typeof peer.can_start !== "boolean")) return;
     ids.add(peer.id);
-    if (peer.connected === true && peer.can_start === true && typeof peer.name === "string" && peer.name.trim()) {
-      peers.push(peer);
-    }
+    if (peer.connected && peer.can_start) peers.push(peer);
   }
   return peers;
 }

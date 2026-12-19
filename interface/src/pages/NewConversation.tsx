@@ -20,9 +20,9 @@ type Props = {
 };
 
 const REFRESH = 5_000;
-type Offer = { socket: AbortSignal; peers: Peer[] };
+type Offer = { socket: AbortSignal; peers: Peer[] | undefined };
 type Opening = { peer: Peer; cancel: AbortController };
-const includes = (peers: Peer[], target: Peer) => peers.some(peer => peer.id === target.id && peer.name === target.name);
+const includes = (peers: Peer[] | undefined, target: Peer) => peers?.some(peer => peer.id === target.id && peer.name === target.name);
 
 function restoreNewTrigger(event: MouseEvent<HTMLAnchorElement>) {
   const link = event.currentTarget;
@@ -88,14 +88,14 @@ export function NewConversation({ thread, session, socket, resume, unsaved, onHe
       const load = new AbortController();
       reading = load;
       const signal = AbortSignal.any([socket, load.signal, AbortSignal.timeout(REFRESH)]);
-      const peers = await readMachines(signal).then(destinations).catch(() => []);
+      const peers = await readMachines(signal, { allowLegacy404: true }).then(destinations).catch(() => undefined);
       if (load.signal.aborted || socket.aborted || session.machineSignal !== socket) return;
       reading = undefined;
       // A refused handover is newer than a list that was already in flight.
       if (latest.current !== previous) return;
-      // Single node or older endpoint: normal composer. Once a choice was offered,
-      // never replace it with a local composer just because the other machine went away.
-      if (!latest.current && !peers.length) {
+      // Only a known-empty first result may open the composer without a choice.
+      // A failure or a previous offer keeps the destination explicit, even on a later empty list.
+      if (!latest.current && peers?.length === 0) {
         setHere(true);
         return;
       }
@@ -125,6 +125,7 @@ export function NewConversation({ thread, session, socket, resume, unsaved, onHe
 
   if (here) return children;
   const live = socket && !socket.aborted && offer?.socket === socket && !hidden.current;
+  const peers = offer?.peers ?? [];
   async function open(peer: Peer) {
     if (opening.current || unsaved || !socket || socket.aborted || latest.current !== offer || !live ||
       hidden.current || session.machineSignal !== socket || openedMachine(document.cookie)) return;
@@ -149,7 +150,7 @@ export function NewConversation({ thread, session, socket, resume, unsaved, onHe
       location.assign(url);
     } catch {
       if (cancel.signal.aborted) return;
-      const remaining = latest.current?.peers.filter(other => other.id !== peer.id) ?? [];
+      const remaining = latest.current?.peers?.filter(other => other.id !== peer.id) ?? [];
       publish({ socket, peers: remaining });
       opening.current = undefined;
       setBusy(false);
@@ -172,16 +173,18 @@ export function NewConversation({ thread, session, socket, resume, unsaved, onHe
             <h2 className="text-center text-2xl tracking-tight sm:text-3xl">{t.chooseMachine}</h2>
             <div className="chat-machine-card flex min-w-0 flex-col gap-3 p-3">
               <p className="text-sm text-muted-foreground">{t.machineReceivesFiles}</p>
-              {(failed || !offer.peers.length) && <p role="alert" className="text-sm">{t.machineUnavailable}</p>}
+              {(failed || !peers.length) && <p role="alert" className="text-sm">
+                {offer.peers === undefined ? t.machinesFailed : failed ? t.machineUnavailable : t.noOtherMachine}
+              </p>}
               <Button className="min-h-11" disabled={busy} onClick={() => {
                 if (opening.current || socket.aborted || hidden.current || session.machineSignal !== socket) return;
                 onHere();
                 setHere(true);
               }}>{t.usageNode}</Button>
-              {unsaved && offer.peers.length > 0 ? (
+              {unsaved && peers.length > 0 ? (
                 <p className="text-sm text-muted-foreground">{t.keepDrafts}</p>
-              ) : offer.peers.map(peer => {
-                const duplicate = peer.name === t.usageNode || offer.peers.some(other => other !== peer && other.name === peer.name);
+              ) : peers.map(peer => {
+                const duplicate = peer.name === t.usageNode || peers.some(other => other !== peer && other.name === peer.name);
                 const label = duplicate ? `${peer.name} · ${peer.id}` : peer.name;
                 return (
                   <Button key={peer.id + ":" + label} variant="outline" aria-label={t.newChatOn(label)} disabled={busy}
