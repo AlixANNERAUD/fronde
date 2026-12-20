@@ -174,6 +174,21 @@ describe("dictating an editable draft", () => {
     expect(screen.queryByRole("button", { name: /Dicter en/ })).toBeNull();
   });
 
+  it("keeps a requested language setup and external focus when no phrase has started", async () => {
+    let finish!: (ok: boolean) => void;
+    Speech.available.mockResolvedValueOnce("downloadable");
+    Speech.install.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await chat();
+    await userEvent.click(button(messages.fr.dictation.setup));
+    await userEvent.click(button(messages.fr.dictation.enable));
+    const elsewhere = button(messages.fr.files);
+    act(() => elsewhere.focus());
+    await act(async () => finish(true));
+    expect(screen.getByText(messages.fr.dictation.enabled)).toBeTruthy();
+    expect(document.activeElement).toBe(elsewhere);
+    expect(Speech.started).toHaveLength(0);
+  });
+
   it("keeps a successful availability probe when the page briefly hides before its reply", async () => {
     let finish!: (status: string) => void;
     Speech.available.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
@@ -500,6 +515,52 @@ describe("dictating an editable draft", () => {
     expect(editor.value).toBe("");
     expect(document.activeElement).not.toBe(editor);
     if (where === "elsewhere") expect(document.activeElement).toBe(other);
+  });
+
+  it.each(["opening", "listening", "finishing"])("discards the %s phrase after leaving and returning to the composer", async (phase) => {
+    const { socket } = await chat();
+    const editor = input();
+    await userEvent.type(editor, "Bonjour Marie");
+    editor.setSelectionRange(4, 7, "backward");
+    const previous = begin();
+    const abort = vi.spyOn(previous, "abort");
+    if (phase !== "opening") act(() => previous.onstart?.());
+    if (phase === "finishing") await userEvent.click(button(messages.fr.dictation.stop));
+    const elsewhere = button(messages.fr.files);
+    act(() => {
+      previous.result("ancienne phrase");
+      if (phase === "finishing") (document.activeElement as HTMLElement).blur();
+      elsewhere.focus();
+      expect(document.activeElement).toBe(elsewhere);
+      editor.focus();
+      previous.finish("ancienne phrase");
+    });
+    expect(editor.value).toBe("Bonjour Marie");
+    expect([editor.selectionStart, editor.selectionEnd, editor.selectionDirection]).toEqual([4, 7, "backward"]);
+    expect(abort).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(editor);
+    const fresh = begin();
+    act(() => {
+      previous.finish("encore en retard");
+      fresh.finish("chère");
+    });
+    expect(editor.value).toBe("Bonjour chère Marie");
+    expect(socket.sent.map((frame) => frame.type)).toEqual(["hello"]);
+  });
+
+  it("does not mistake a blur without a page target for leaving the composer", async () => {
+    const { socket } = await chat();
+    const speech = begin();
+    const cancel = button(messages.fr.dictation.cancel);
+    expect(document.activeElement).toBe(cancel);
+    act(() => {
+      cancel.blur();
+      expect(document.activeElement).toBe(document.body);
+      input().focus();
+      speech.finish("Bonjour");
+    });
+    expect(input().value).toBe("Bonjour");
+    expect(socket.sent.map((frame) => frame.type)).toEqual(["hello"]);
   });
 
   it.each(["cancel", "hide", "pagehide", "disconnect", "edit", "compose", "send", "unmount", "thread"])(

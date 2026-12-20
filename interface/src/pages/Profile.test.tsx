@@ -310,16 +310,22 @@ describe("profile preferences", () => {
     const summary = await screen.findByText("Modèles par rôle");
     const details = summary.closest("details")!;
     expect(details.open).toBe(false);
+    const fetch = vi.spyOn(globalThis, "fetch");
     await user.click(summary);
     expect(details.open).toBe(true);
     expect(within(details).getByText("Développement").nextElementSibling?.textContent).toContain("OpenCode · example/build");
     expect(within(details).getByText("Revue").nextElementSibling?.textContent).toContain("Codex · read-only");
     expect(within(details).getByText("Recherche").nextElementSibling?.textContent).toContain("Inconnu");
     expect(within(details).queryByRole("combobox")).toBeNull();
+    expect(within(details).getByText(/si l’agent a confirmé le modèle.*si la tâche a démarré/).textContent)
+      .toMatch(/identifiant confirmé ne prouve pas le niveau d’effort de raisonnement/);
     await user.selectOptions(screen.getByRole("combobox", { name: "Langue de l’interface" }), "English");
     expect(within(details).getByText("Models by role")).toBeTruthy();
     expect(within(details).getByText("Review").nextElementSibling?.textContent).toContain("Codex · read-only");
     expect(within(details).getByText(/last recorded catalogs/)).toBeTruthy();
+    expect(within(details).getByText(/whether the agent confirmed the model.*whether the task started/).textContent)
+      .toMatch(/confirmed model ID does not verify reasoning effort/);
+    expect(fetch).not.toHaveBeenCalled();
     expect(writes).toEqual([]);
     await user.click(screen.getByRole("radio", { name: /Stop/ }));
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -334,7 +340,10 @@ describe("profile preferences", () => {
     await userEvent.click(summary);
     const details = within(summary.closest("details")!);
     expect(details.getByText(/Aucune correspondance exacte/)).toBeTruthy();
+    expect(details.getByText(/une réponse ou un appel d’outil/)).toBeTruthy();
     expect(details.queryByRole("list")).toBeNull();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Langue de l’interface" }), "English");
+    expect(details.getByText(/No exact matches/).textContent).toMatch(/confirmed model ID does not verify reasoning effort/);
   });
 
   it.each([

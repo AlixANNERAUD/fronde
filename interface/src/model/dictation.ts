@@ -105,6 +105,10 @@ export function localDictation(language: Language, show: (state?: DictationState
     show(next);
   }
 
+  function cancelPhrase() {
+    if (active) cancel();
+  }
+
   const start = (insert: (text: string) => void) => {
     if (idle !== "ready" || active || !gesture()) return;
     try {
@@ -161,5 +165,5 @@ export function localDictation(language: Language, show: (state?: DictationState
     try { active.stop(); } catch { cancel("unavailable"); }
   }
 
-  return { check, start, stop, cancel, dispose };
+  return { check, start, stop, cancel, cancelPhrase, dispose };
 }

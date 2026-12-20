@@ -181,7 +181,7 @@ function ModelsByRole({ models }: { models: DelegatedModel[] }) {
       <summary className="min-h-11 cursor-pointer rounded-md py-3 font-medium focus-visible:outline-hidden focus-visible:outline-offset-0 focus-visible:ring-[3px] focus-visible:ring-muted-foreground">
         {t.modelsByRole}
       </summary>
-      <p className="text-muted-foreground">{models.length ? t.roleEvidence : t.noRoleMatches}</p>
+      <p className="text-muted-foreground">{models.length ? t.roleEvidence : t.noRoleMatches} {t.roleActivity}</p>
       {models.length > 0 && (
         <dl className="mt-2 divide-y">
           {DELEGATED_ROLES.map((role) => {

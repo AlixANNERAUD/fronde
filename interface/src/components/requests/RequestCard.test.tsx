@@ -341,6 +341,26 @@ describe("secret card", () => {
 
   const radio = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
 
+  it.each(["", "sample value"])("lets Enter on Show and Hide change only visibility (%j)", async (value) => {
+    const { send } = show(SECRET);
+    const person = userEvent.setup();
+    const input = box();
+    input.focus();
+    if (value) await person.keyboard(value);
+    await person.tab();
+    const visibility = button("Afficher");
+    expect(document.activeElement).toBe(visibility);
+
+    for (const [label, type] of [["Masquer", "text"], ["Afficher", "password"]] as const) {
+      await person.keyboard("{Enter}");
+      expect(send).not.toHaveBeenCalled();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(input.type).toBe(type);
+      expect(input.value).toBe(value);
+      expect(document.activeElement).toBe(button(label));
+    }
+  });
+
   it("links to the https page, masks the box and keeps the secret only when asked", async () => {
     const { answered } = show(SECRET);
     const link = screen.getByRole("link", { name: "Ouvrir cloud.example.org" });

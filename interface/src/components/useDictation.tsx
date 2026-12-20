@@ -10,6 +10,7 @@ const failed = (state?: DictationState | "confirm") =>
 /** The recognizer can amend only this editor, never submit it or touch its attachments. */
 export function useDictation(connection: AbortSignal | undefined, write: (text: string) => void) {
   const { language, t: { dictation: labels } } = useLanguage();
+  const composer = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const control = useRef<HTMLButtonElement>(null);
   const stop = useRef<HTMLButtonElement>(null);
@@ -41,6 +42,11 @@ export function useDictation(connection: AbortSignal | undefined, write: (text: 
     const listeners = new AbortController();
     const { signal } = listeners;
     const cancel = () => voice.cancel();
+    const owner = composer.current;
+    // Permission prompts can blur the page. Only a new page focus target proves the user left.
+    document.addEventListener("focus", (event) => {
+      if (owner && event.target instanceof Element && !owner.contains(event.target)) voice.cancelPhrase();
+    }, { capture: true, signal });
     const close = () => {
       listeners.abort();
       voice.dispose();
@@ -105,13 +111,14 @@ export function useDictation(connection: AbortSignal | undefined, write: (text: 
     });
   }
 
-  if (!state) return { field, cancel };
+  if (!state) return { composer, field, cancel };
   const error = failed(state);
   const ready = state === "ready" || state === "enabled";
   // Never reuse a pending Cancel click for Stop or for a new microphone request.
   const label = ready ? labels.ready : state === "setup" ? labels.setup
     : error || state === "enabling" ? labels.dismiss : labels.cancel;
   return {
+    composer,
     field,
     cancel,
     escape,

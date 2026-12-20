@@ -96,14 +96,12 @@ function Folded({ title, ...props }: RowsProps & { title: string }) {
 function Rows({ rows, current, coversCurrent, open, send, onFold }: RowsProps) {
   return (
     <ul className="@container/threads flex flex-col gap-0.5">
-      {rows.map((row, index) => (
+      {rows.map((row) => (
         <ThreadRow
           key={row.summary.id}
           row={row}
           current={current === row.summary.id}
           covered={coversCurrent === true}
-          previous={rows[index - 1]?.summary.id}
-          next={rows[index + 1]?.summary.id}
           open={open}
           send={send}
           onFold={onFold}
@@ -117,8 +115,6 @@ type RowProps = {
   row: ListRow;
   current: boolean;
   covered: boolean;
-  previous: ThreadId | undefined;
-  next: ThreadId | undefined;
   open: boolean;
   send: Send;
   onFold: Props["onFold"];
@@ -167,8 +163,23 @@ function returnToSearch(link: HTMLAnchorElement | null) {
   };
 }
 
+function moveBetweenRows(event: KeyboardEvent<HTMLAnchorElement>) {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const link = event.currentTarget;
+  const list = link.closest("nav");
+  if (!list) return;
+  // Links in closed groups still exist in the DOM but are not keyboard destinations.
+  const links = [...list.querySelectorAll<HTMLAnchorElement>(".thread-list-entry")]
+    .filter((entry) => !entry.closest("details:not([open])"));
+  const index = links.indexOf(link);
+  if (index < 0) return;
+  event.preventDefault();
+  links[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+}
+
 /** One thread: title, state, last activity, agent; arrow keys move to the next or previous. */
-function ThreadRow({ row, current, covered, previous, next, open, send, onFold }: RowProps) {
+function ThreadRow({ row, current, covered, open, send, onFold }: RowProps) {
   const { language, t } = useLanguage();
   const labels = t.threadList;
   const [renaming, setRenaming] = useState(false);
@@ -178,12 +189,6 @@ function ThreadRow({ row, current, covered, previous, next, open, send, onFold }
   // Below 15rem the two targets, gaps and padding take 7rem. Keep a visible step
   // between levels without spending another 3.75rem of the remaining text column.
   const indent = { marginInlineStart: `${1.25 * depth}rem`, "--compact-indent": `${2 * Math.min(depth, 3)}%` };
-  const move = (event: KeyboardEvent) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    const to = event.key === "ArrowDown" ? next : previous;
-    if (to !== undefined) document.getElementById(linkId(to))?.focus();
-  };
   if (renaming) {
     return (
       <li className="thread-list-row flex items-center gap-1">
@@ -225,7 +230,7 @@ function ThreadRow({ row, current, covered, previous, next, open, send, onFold }
         place={{ view: "thread", id }}
         id={linkId(id)}
         aria-current={current ? "page" : undefined}
-        onKeyDown={move}
+        onKeyDown={moveBetweenRows}
         className="thread-list-entry flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md p-2 focus-visible:outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-muted-foreground aria-[current=page]:border-l-2 aria-[current=page]:border-foreground aria-[current=page]:pl-1.5 aria-[current=page]:bg-muted"
       >
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">

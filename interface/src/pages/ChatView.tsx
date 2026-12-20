@@ -17,7 +17,7 @@ import { ICON_LINK, PlaceLink } from "../components/PlaceLink";
 import { Button, cn, Spinner } from "../components/primitives";
 import { Refusal } from "../components/Refusal";
 import { RowView, UserBubble } from "../components/Rows";
-import { SidePanel } from "../components/SidePanel";
+import { SidePanel, type PanelShortcut } from "../components/SidePanel";
 import { Work } from "../components/Steps";
 import { Renamer, ThreadMenu } from "../components/ThreadList";
 import { ChildTab, ThreadOverview } from "../components/ThreadOverview";
@@ -237,6 +237,7 @@ export function ChatView(props: Props) {
   const [previous, setPrevious] = useState(stream);
   const [scope, setScope] = useState(kept.fileScope);
   const [panel, setPanel] = useState(kept.panel);
+  const [shortcut, setShortcut] = useState<PanelShortcut>();
   useLayoutEffect(() => {
     if (kept.fileScope !== scope) {
       kept.fileScope = scope;
@@ -248,7 +249,7 @@ export function ChatView(props: Props) {
   const panelVisible = panel !== undefined && folder !== undefined;
   const [file, setFile] = useState(() => (id === undefined ? undefined : kept.shown.get(id)));
   const [extra, setExtra] = useState<{ stream: number; paths: string[] }>();
-  const [picked, setPicked] = useState<{ id: ThreadId; key: symbol; menuButton: string; from?: string }>();
+  const [picked, setPicked] = useState<{ id: ThreadId; key: symbol; from?: string }>();
   const candidate = picked && props.getPreview(picked.id);
   const preview = candidate && candidate.key === picked?.key ? candidate : undefined;
   const previewWaiting = picked && !preview && props.previewPending(picked.id, picked.key);
@@ -280,7 +281,8 @@ export function ChatView(props: Props) {
     setExtra(undefined);
     if (isFileTab(panel) || isChildTab(panel)) setPanel(undefined);
   }
-  const openPanel = (tab: string | undefined) => {
+  const openPanel = (tab: string | undefined, from?: HTMLElement | null) => {
+    setShortcut(tab && from ? { tab, from } : undefined);
     kept.panel = isFileTab(tab) || isChildTab(tab) ? undefined : tab;
     if (tab === undefined) {
       setExtra(undefined);
@@ -455,7 +457,7 @@ export function ChatView(props: Props) {
                     const changes = !props.noSignIn && logId && reviewReady() ? () => {
                       if (!reviewReady() || props.getOverview()?.stream !== overview.stream) return;
                       dismiss();
-                      openPanel("changes");
+                      openPanel("changes", document.getElementById(menuButton));
                     } : undefined;
                     if (!changes && overview.children.length === 0) return null;
                     return (
@@ -468,10 +470,10 @@ export function ChatView(props: Props) {
                         onPreview={({ child, key }) => {
                           dismiss();
                           setPicked({
-                            id: child.id, key, menuButton,
+                            id: child.id, key,
                             from: isChildTab(panel) ? picked?.from : panel,
                           });
-                          openPanel(CHILD);
+                          openPanel(CHILD, document.getElementById(menuButton));
                         }}
                         onChanges={changes}
                       />
@@ -492,7 +494,7 @@ export function ChatView(props: Props) {
                     event.currentTarget.focus();
                     if (!currentFileStream()) return;
                     folder.forget();
-                    openPanel(panel === "files" ? undefined : "files");
+                    openPanel(panel === "files" ? undefined : "files", event.currentTarget);
                   }}
                 >
                   <FolderIcon />
@@ -687,7 +689,7 @@ export function ChatView(props: Props) {
       {panelVisible && (
         <SidePanel
           covered={props.covered}
-          focusFrom={panel === CHILD ? picked : undefined}
+          shortcut={shortcut}
           tabs={[
             {
               id: "files",

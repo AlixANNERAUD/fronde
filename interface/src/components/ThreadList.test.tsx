@@ -374,6 +374,46 @@ describe("the thread list", () => {
     expect(screen.queryByRole("link", { name: /2 sous-agents/ })).toBeNull();
   });
 
+  it("moves through visible conversation links across open groups without opening any thread", async () => {
+    await show("/", summary(1, "Studio"), summary(2, "Devis", "10:00", { snoozed_until: "2026-11-18T09:00:00Z" }),
+      summary(3, "Garage", "10:00", { settled: true }), summary(4, "Jardin", "10:00", { archived: true }));
+    const user = userEvent.setup();
+    const draft = screen.getByRole("textbox", { name: "Message" });
+    await user.type(draft, "À conserver");
+    const sent = FakeSocket.last().sent.length;
+    await user.click(screen.getByText("Réglés (1)"));
+    await user.click(screen.getByText("Archivées (1)"));
+    row("Studio").focus();
+    const move = async (keys: string, title: string) => {
+      await user.keyboard(keys);
+      expect(document.activeElement).toBe(row(title));
+    };
+    await move("{ArrowDown}", "Garage"); // Skip the closed snoozed group.
+    await move("{ArrowDown}", "Jardin");
+    await move("{ArrowDown}", "Jardin"); // Do not wrap at either end.
+    await move("{ArrowUp}", "Garage");
+    await move("{ArrowUp}", "Studio");
+    await move("{ArrowUp}", "Studio");
+
+    await user.click(screen.getByText("En pause (1)"));
+    row("Garage").focus();
+    await move("{ArrowUp}", "Devis");
+    await move("{ArrowUp}", "Studio");
+    expect(draft).toHaveProperty("value", "À conserver");
+    expect(location.pathname).toBe("/");
+    expect(FakeSocket.last().sent).toHaveLength(sent);
+  });
+
+  it("leaves modified navigation keys to the browser on a conversation link", async () => {
+    await show("/", summary(1, "Studio", "12:00"), summary(2, "Garage", "10:00"));
+    const first = row("Studio");
+    first.focus();
+    for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey", "isComposing"]) {
+      expect(fireEvent.keyDown(first, { key: "ArrowDown", [modifier]: true })).toBe(true);
+      expect(document.activeElement).toBe(first);
+    }
+  });
+
   it("dismisses actions on Tab to the next row without opening a thread or stealing focus", async () => {
     await show("/threads", summary(1, "Fronde", "12:00"), summary(2, "Garage", "11:00", { unread: true }));
     const user = userEvent.setup();

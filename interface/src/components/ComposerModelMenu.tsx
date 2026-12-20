@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { useLanguage } from "../Language";
 import type { Choice } from "../model/choice";
 import type { ProviderChoice } from "../protocol/generated";
@@ -7,6 +7,9 @@ import "./composer-model-menu.css";
 
 export const supportsModelMenu = () => typeof HTMLElement !== "undefined" &&
   typeof HTMLElement.prototype.showPopover === "function";
+
+type Filter = { group?: string; query: string };
+const optionKey = (source: ProviderChoice, id: string) => JSON.stringify([source.id, id]);
 
 type Props = {
   providers: ProviderChoice[];
@@ -22,27 +25,38 @@ export function ComposerModelMenu({ providers, value, defaultLabel, disabled, hi
   const { t, language } = useLanguage();
   const id = useId();
   const [open, setOpen] = useState(false);
-  const [group, setGroup] = useState<string>();
-  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>({ query: "" });
+  const { group, query } = filter;
+  const searchChoice = useRef<{ filter: Filter; key?: string } | undefined>(undefined);
   const anchor = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const active = providers.find(({ id }) => id === value.provider);
-  const provider = group === undefined ? active ?? providers[0] : providers.find(({ id }) => id === group);
+  const provider = providers.find(({ id }) => id === group) ?? active ?? providers[0];
+  const groupAvailable = group === undefined || provider?.id === group;
+  const multiple = providers.length > 1;
   const currentLabel = active?.models.find(({ id }) => id === value.model)?.name ?? defaultLabel;
-  const providerName = providers.length > 1 ? active?.name : undefined;
+  const providerName = multiple ? active?.name : undefined;
   const selectionLabel = providerName ? `${providerName}: ${currentLabel}` : currentLabel;
   const normalize = (text: string) => text.toLocaleLowerCase(language).normalize("NFD").replace(/\p{Diacritic}/gu, "");
   const needle = normalize(query.trim());
   // Ignore padding only for comparison; keep the original ID for a later send.
   const exactMatch = (text: string) => normalize(text.trim()) === needle;
-  const acrossProviders = Boolean(needle) && providers.length > 1;
+  const acrossProviders = Boolean(needle) && multiple;
   const groups = acrossProviders ? providers : provider ? [provider] : [];
   const choices = groups.flatMap((source) => [{ id: "", name: defaultLabel }, ...source.models]
     .filter(({ id, name }) => normalize(`${name} ${id}${acrossProviders ? ` ${source.name}` : ""}`).includes(needle))
     .map((item) => ({ ...item, source, exact: exactMatch(item.id) || exactMatch(item.name) })));
   // Enter in the search box picks the first result, even if its provider is listed later.
   if (needle) choices.sort((a, b) => Number(b.exact) - Number(a.exact));
+  const first = choices[0];
+  const firstKey = groupAvailable && first ? optionKey(first.source, first.id) : undefined;
+  // Only an explicit edit, provider click or reopen can arm a different first search result.
+  useLayoutEffect(() => {
+    if (!open) return;
+    if (searchChoice.current?.filter !== filter) searchChoice.current = { filter, key: firstKey };
+    else if (searchChoice.current.key !== firstKey) searchChoice.current.key = undefined;
+  }, [open, filter, firstKey]);
   const findLabel = language === "fr" ? "Rechercher un modèle" : "Search models";
   const hide = (focus: boolean) => {
     setOpen(false);
@@ -56,6 +70,30 @@ export function ComposerModelMenu({ providers, value, defaultLabel, disabled, hi
   };
   const items = () => [...(popup.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [])];
 
+  // The keyed button owns the keyboard choice. If it vanishes, Enter must not pick a namesake.
+  const rowRef = useCallback((row: HTMLButtonElement | null) => {
+    if (row) return () => {
+      if (document.activeElement === row) popup.current?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  // A catalogue update can resize the open menu without starting a new keyboard interaction.
+  useLayoutEffect(() => {
+    const el = popup.current;
+    if (!open || !el) return;
+    const closed = (event: Event) => {
+      if ((event as ToggleEvent).newState === "closed") setOpen(false);
+    };
+    el.addEventListener("toggle", closed);
+    el.showPopover();
+    const touch = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
+    (touch ? el : search.current)?.focus({ preventScroll: true });
+    return () => {
+      el.removeEventListener("toggle", closed);
+      if (el.matches(":popover-open")) el.hidePopover();
+    };
+  }, [open]);
+
   useLayoutEffect(() => {
     if (!open || !popup.current || !anchor.current) return;
     const el = popup.current;
@@ -67,7 +105,7 @@ export function ComposerModelMenu({ providers, value, defaultLabel, disabled, hi
       const width = limit?.width ?? window.innerWidth;
       const height = limit?.height ?? window.innerHeight;
       const rect = trigger.getBoundingClientRect();
-      const shownWidth = Math.min(width - 16, providers.length > 1 ? 420 : 304);
+      const shownWidth = Math.min(width - 16, multiple ? 420 : 304);
       el.style.width = `${shownWidth}px`;
       el.style.left = `${Math.max(offsetX + 8, Math.min(rect.right - shownWidth, offsetX + width - shownWidth - 8))}px`;
       const above = Math.max(0, rect.top - offsetY - 12);
@@ -77,14 +115,7 @@ export function ComposerModelMenu({ providers, value, defaultLabel, disabled, hi
       el.style.top = `${placeAbove ? rect.top - el.getBoundingClientRect().height - 6 : rect.bottom + 6}px`;
     };
     const controller = new AbortController();
-    const closed = (event: Event) => {
-      if ((event as ToggleEvent).newState === "closed") setOpen(false);
-    };
-    el.addEventListener("toggle", closed, { signal: controller.signal });
-    el.showPopover();
     position();
-    const touch = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
-    (touch ? el : search.current)?.focus({ preventScroll: true });
     window.addEventListener("resize", position, { signal: controller.signal });
     window.visualViewport?.addEventListener("resize", position, { signal: controller.signal });
     window.visualViewport?.addEventListener("scroll", position, { signal: controller.signal });
@@ -93,9 +124,8 @@ export function ComposerModelMenu({ providers, value, defaultLabel, disabled, hi
     return () => {
       controller.abort();
       resize?.disconnect();
-      if (el.matches(":popover-open")) el.hidePopover();
     };
-  }, [open, providers.length]);
+  }, [open, multiple]);
 
   return (
     <>
@@ -105,7 +135,7 @@ export function ComposerModelMenu({ providers, value, defaultLabel, disabled, hi
         onKeyDown={(event) => { if (event.key === "Enter" && event.repeat) event.preventDefault(); }}
         onClick={() => {
           if (open) hide(true);
-          else { setQuery(""); setGroup(value.provider); setOpen(true); }
+          else { setFilter({ group: value.provider, query: "" }); setOpen(true); }
         }}>
         <span className="truncate">{selectionLabel}</span>
         <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m4 6 4 4 4-4" /></svg>
@@ -129,25 +159,24 @@ export function ComposerModelMenu({ providers, value, defaultLabel, disabled, hi
             if (!options.length) return;
             const index = options.findIndex((option) => option === document.activeElement);
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              if (document.activeElement !== search.current && index < 0) return;
+              if (index < 0 && document.activeElement !== search.current && document.activeElement !== popup.current) return;
               event.preventDefault();
               const next = index < 0 ? (event.key === "ArrowDown" ? 0 : options.length - 1)
                 : (index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
               options[next]?.focus();
             } else if (event.key === "Enter" && document.activeElement === search.current) {
               event.preventDefault();
-              if (!event.repeat) options[0]?.click();
+              if (!event.repeat && firstKey !== undefined && searchChoice.current?.key === firstKey) options[0]?.click();
             } else if (event.key === "Enter" && event.repeat) event.preventDefault();
           }}>
           <input ref={search} type="search" aria-label={findLabel} aria-controls={`${id}-choices`}
             aria-description={language === "fr" ? "Parcourir les modèles avec les flèches." : "Browse models with the arrow keys."}
-            placeholder={findLabel} value={query} onChange={(event) => setQuery(event.target.value)} />
-          <div className="composer-model-menu-body" data-has-providers={providers.length > 1 || undefined}>
-            {providers.length > 1 && <div className="composer-model-providers" role="group" aria-label={t.provider}>
-              {providers.map((item) => <button key={item.id} type="button" aria-pressed={provider?.id === item.id}
+            placeholder={findLabel} value={query} onChange={(event) => setFilter({ group: provider?.id, query: event.target.value })} />
+          <div className="composer-model-menu-body" data-has-providers={multiple || undefined}>
+            {multiple && <div className="composer-model-providers" role="group" aria-label={t.provider}>
+              {providers.map((item) => <button key={item.id} ref={rowRef} type="button" aria-pressed={provider?.id === item.id}
                 onClick={() => {
-                  setGroup(item.id);
-                  setQuery("");
+                  setFilter({ group: item.id, query: "" });
                   if (typeof matchMedia === "undefined" || !matchMedia("(pointer: coarse)").matches) {
                     search.current?.focus({ preventScroll: true });
                   }
@@ -156,7 +185,7 @@ export function ComposerModelMenu({ providers, value, defaultLabel, disabled, hi
               </button>)}
             </div>}
             <div id={`${id}-choices`} className="composer-model-options" role="listbox" aria-label={t.model}>
-              {choices.map((item) => <button key={JSON.stringify([item.source.id, item.id])} type="button" role="option" tabIndex={-1}
+              {choices.map((item) => <button key={optionKey(item.source, item.id)} ref={rowRef} type="button" role="option" tabIndex={-1}
                 aria-selected={value.provider === item.source.id && (value.model ?? "") === item.id}
                 onClick={() => pick(item.source, item.id)}>{item.name}{acrossProviders && <small className="block text-muted-foreground">{item.source.name}</small>}</button>)}
               {!choices.length && <span role="status">{language === "fr" ? "Aucun modèle" : "No models"}</span>}

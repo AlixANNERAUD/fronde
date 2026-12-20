@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Choice } from "../model/choice";
 import type { ProviderChoice } from "../protocol/generated";
 import { ModelPicker } from "./ModelPicker";
@@ -142,4 +142,119 @@ it.each([
   } finally {
     restore();
   }
+});
+
+describe("a live catalogue update in the searchable menu", () => {
+  const namesake = (id: string, name: string): ProviderChoice => ({ id, name, models: [{ id: "shared", name: "Twin" }] });
+  const atlas = namesake("atlas", "Atlas");
+  const orion = namesake("orion", "Orion");
+  const lyra = namesake("lyra", "Lyra");
+  let restore: () => void;
+  beforeEach(() => { restore = popoverSupport().restore; });
+  afterEach(() => restore());
+
+  async function open() {
+    const user = userEvent.setup();
+    const changed = vi.fn();
+    const picker = (providers: ProviderChoice[]) => <Picker providers={providers} onChange={changed} />;
+    const view = render(picker([atlas, orion]));
+    const trigger = screen.getByRole("button", { name: "Modèle" });
+    await user.click(trigger);
+    const search = screen.getByRole("searchbox") as HTMLInputElement;
+    const reachOrion = async () => {
+      await user.type(search, "twin");
+      await user.keyboard("{ArrowDown}{ArrowDown}");
+      expect(document.activeElement).toBe(screen.getByRole("option", { name: /^Twin\s*Orion$/ }));
+    };
+    return { user, changed, trigger, search, reachOrion, refresh: (providers: ProviderChoice[]) => view.rerender(picker(providers)) };
+  }
+
+  it.each([
+    ["another provider appears", [lyra, atlas, orion]],
+    ["the results reorder", [orion, atlas]],
+    ["only its provider remains", [orion]],
+  ] as const)("keeps Enter on the model reached with the arrows when %s", async (_, next) => {
+    const { user, changed, trigger, reachOrion, refresh } = await open();
+    await reachOrion();
+    refresh([...next]);
+    expect(changed).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ provider: "orion", model: "shared" });
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("waits for a fresh arrow choice instead of accepting a namesake after its provider disappears", async () => {
+    const { user, changed, search, reachOrion, refresh } = await open();
+    await reachOrion();
+    refresh([atlas]);
+    await user.keyboard("{Enter}");
+    expect(changed).not.toHaveBeenCalled();
+    expect(search.value).toBe("twin");
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ provider: "atlas", model: "shared" });
+  });
+
+  it("keeps navigation inside the menu when the focused provider button is removed", async () => {
+    const { user, changed, refresh } = await open();
+    await user.tab();
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Orion" }));
+    refresh([atlas]);
+    await user.keyboard("{Enter}");
+    expect(changed).not.toHaveBeenCalled();
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ provider: "atlas", model: "shared" });
+  });
+
+  it.each(["", "tw"])("does not reinterpret the search %j after the browsed provider disappears", async (query) => {
+    const { user, changed, search, refresh } = await open();
+    await user.click(screen.getByRole("button", { name: "Orion" }));
+    if (query) await user.type(search, query);
+    refresh([atlas]);
+    await user.keyboard("{Enter}");
+    expect(changed).not.toHaveBeenCalled();
+    await user.type(search, query ? "in{Enter}" : "twin{Enter}");
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ provider: "atlas", model: "shared" });
+  });
+
+  it.each(["same count", "one remaining", "original returns"])("does not replace the first search match on refresh (%s)", async (scenario) => {
+    const { user, changed, search, refresh } = await open();
+    const absent = { ...atlas, models: [] };
+    refresh([absent, orion]);
+    await user.type(search, "twin");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByRole("option").textContent).toContain("Orion");
+    refresh(scenario === "one remaining" ? [atlas] : [atlas, { ...orion, models: [] }]);
+    if (scenario === "original returns") refresh([absent, orion]);
+    expect(document.activeElement).toBe(search);
+    await user.keyboard("{Enter}");
+    expect(changed).not.toHaveBeenCalled();
+    // Even an edit that normalizes to the same query is a fresh choice.
+    await user.type(search, " {Enter}");
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ provider: scenario === "original returns" ? "orion" : "atlas", model: "shared" });
+  });
+
+  it("keeps Enter available when an unrelated refresh leaves the first raw pair unchanged", async () => {
+    const { user, changed, search, refresh } = await open();
+    await user.type(search, "twin");
+    refresh([atlas, lyra]);
+    await user.keyboard("{Enter}");
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ provider: "atlas", model: "shared" });
+  });
+
+  it("does not rearm the same search match when the browsed provider disappears and returns", async () => {
+    const { user, changed, search, refresh } = await open();
+    const other = { ...orion, models: [] };
+    refresh([atlas, other]);
+    await user.click(screen.getByRole("button", { name: "Orion" }));
+    await user.type(search, "twin");
+    refresh([atlas]);
+    await user.keyboard("{Enter}");
+    expect(changed).not.toHaveBeenCalled();
+    refresh([atlas, other]);
+    await user.keyboard("{Enter}");
+    expect(changed).not.toHaveBeenCalled();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ provider: "atlas", model: "shared" });
+  });
 });
