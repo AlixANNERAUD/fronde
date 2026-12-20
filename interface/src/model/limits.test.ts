@@ -95,6 +95,19 @@ describe("subscription limits", () => {
     }
   });
 
+  it("does not infer a reset or schedule its time from an unobserved window", () => {
+    const as_of = "2026-11-17T12:00:02Z";
+    for (const [observation, wake] of [[as_of, now + 2_000], ["invalid", undefined]] as const) {
+      for (const resets_at of [at, "2026-11-17T12:00:01Z"]) {
+        const row = { ...sample, as_of: observation, resets_at };
+        const usage = { accounts: [activity("work")], readings: [{ account: "work", known_since: at, windows: [row] }], reserve: 30 };
+        expect(groupLimits(usage, now).nextChange).toBe(wake);
+        expect(limitAt(row, now)).toMatchObject({ expired: false, resets: undefined });
+        expect(limitAt({ ...row, reset_since_reading: true }, now)).toMatchObject({ expired: true, resets: undefined });
+      }
+    }
+  });
+
   it("keeps a dated reading without a known reset, not a refreshed observation", () => {
     expect(limitAt({ ...sample, resets_at: undefined }, now + 90 * 86_400_000))
       .toMatchObject({ observed: Date.parse(at), resets: undefined, expired: false, used: 82 });

@@ -124,7 +124,8 @@ If you switch conversations or reconnect in the same session, **Modifications** 
 hides the old comparison and waits for the current conversation to finish syncing before
 loading its changes. A reconnect to the same history reopens the turn you chose if it is still
 listed. Otherwise Fronde shows the latest turn. You can close the panel or choose another tab
-while you wait.
+while you wait. If the list cannot be read or a comparison does not match the selected turn,
+Fronde shows an error instead of an empty comparison. Select **Actualiser** to try again.
 
 A draft with a diff quote cannot go out until the connected conversation confirms its log.
 A reconnect to the same history keeps your draft. If the log changes or becomes shorter,

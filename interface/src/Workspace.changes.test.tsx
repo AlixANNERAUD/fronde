@@ -143,6 +143,46 @@ describe("changes in a project checkout", () => {
     expect(screen.queryByRole("combobox", { name: "Tour" })).toBeNull();
   });
 
+  it.each([
+    [200, { turns: [] }],
+    [202, { project: true, turns: [] }],
+    [206, { project: false, turns: [] }],
+  ])("does not take an incomplete list for an empty history (%i, %j)", async (status, body) => {
+    const load = vi.fn(get);
+    await open(load);
+    await inspectEarlier();
+    const refresh = screen.getByRole("button", { name: "Actualiser" });
+    load.mockClear();
+    load.mockResolvedValueOnce(Response.json(body, { status }));
+    await userEvent.click(refresh);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Impossible de lire/);
+    expect(screen.queryByText(/Aucun (projet|tour)/)).toBeNull();
+    expect(load.mock.calls).toEqual([[review()]]);
+    await userEvent.click(refresh);
+    await screen.findByText(/Aucune modification de texte/);
+    expect(load.mock.calls).toEqual([[review()], [review()], [review(1)]]);
+  });
+
+  it.each([
+    [200, { seq: 1, partial: true, files: [file] }],
+    [200, { seq: 4, files: [] }],
+    [200, { seq: 4, partial: true, files: [] }],
+    [206, { seq: 4, partial: true, files: [file] }],
+    [200, { seq: 4, partial: true, files: [{ ...file, patch: file.patch.replace(" let keep = 0;\n", "") }] }],
+    [200, { seq: 4, partial: true, files: [{ ...file, patch: "-gone\n+new\n" }] }],
+  ])("does not show or quote an unconfirmed turn (%i, %j)", async (status, body) => {
+    const load = vi.fn(async (path: string) => path === review(4) ? Response.json(body, { status }) : get(path));
+    await open(load);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/tour n’est pas disponible/);
+    expect(screen.queryByText(/Aucune modification de texte/)).toBeNull();
+    expect(screen.queryByText(file.path)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Commenter la ligne/ })).toBeNull();
+    expect(load.mock.calls).toEqual([[review()], [review(4)]]);
+    load.mockImplementation(get);
+    await userEvent.click(screen.getByRole("button", { name: "Actualiser" }));
+    expect(await screen.findByText(file.path)).toBeTruthy();
+  });
+
   it("lets a reader inspect archived changes without offering a comment", async () => {
     await open(get);
     await act(async () => FakeSocket.last().receive({

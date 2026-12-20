@@ -27,6 +27,11 @@ function node() {
 
 const threshold = { state: "threshold", rejections_per_step: 2 };
 
+const languageKey = "fronde.ui.language";
+function storageChange(key: string | null, newValue: string | null, storageArea = localStorage) {
+  fireEvent(window, new StorageEvent("storage", { key, newValue, storageArea }));
+}
+
 function reviewNode(initial: unknown, save = async () => true, delegated_models?: unknown, review_policy?: unknown) {
   let on_rejection = initial;
   const writes: unknown[] = [];
@@ -420,6 +425,71 @@ describe("profile preferences", () => {
     render(<App />);
     expect(screen.getByRole("alert").textContent).toBe("Incorrect password.");
     expect(screen.getByLabelText("Password").getAttribute("type")).toBe("password");
+  });
+
+  it("follows another tab's saved language in place, without changing node settings or reconnecting", async () => {
+    const fetch = node();
+    render(<App />);
+    const socket = FakeSocket.last();
+    await act(async () => {
+      socket.open();
+      socket.receive({ type: "hello", log_id: "main", last_seq: 0, thread: 1, simple: true });
+    });
+    const picker = screen.getByRole<HTMLSelectElement>("combobox", { name: "Langue de l’interface" });
+    picker.focus();
+    const reads = fetch.mock.calls.length;
+    // Both writes already happened: an older notification must not undo the current one.
+    localStorage.setItem(languageKey, "fr");
+    localStorage.setItem(languageKey, "en");
+    storageChange(languageKey, "fr");
+    expect(picker.value).toBe("en");
+    expect(document.documentElement.lang).toBe("en");
+    expect(screen.getByRole("heading", { name: "My profile" })).toBeTruthy();
+    expect(document.activeElement).toBe(picker);
+    expect(localStorage.getItem(languageKey)).toBe("en");
+    expect(fetch).toHaveBeenCalledTimes(reads);
+    expect(FakeSocket.all).toEqual([socket]);
+    expect(socket.sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+  });
+
+  it.each(["removeItem", "clear"] as const)("returns to Automatic after another tab calls %s", async (action) => {
+    node();
+    localStorage.setItem(languageKey, "en");
+    render(<App />);
+    const picker = screen.getByRole<HTMLSelectElement>("combobox", { name: "Interface language" });
+    if (action === "clear") localStorage.clear();
+    else localStorage.removeItem(languageKey);
+    // Neither session storage nor unrelated keys are a language change.
+    storageChange(languageKey, null, sessionStorage);
+    storageChange("unrelated", null);
+    expect(picker.value).toBe("en");
+    storageChange(action === "clear" ? null : languageKey, null);
+    expect(picker.value).toBe("auto");
+    expect(document.documentElement.lang).toBe("fr");
+    expect(localStorage.getItem(languageKey)).toBeNull();
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-GB"]);
+    fireEvent(window, new Event("languagechange"));
+    expect(document.documentElement.lang).toBe("en");
+    expect(picker.value).toBe("auto");
+    expect(await screen.findByText("No scheduled tasks.")).toBeTruthy();
+  });
+
+  it("keeps a temporary choice until the tab can save a new one", async () => {
+    node();
+    render(<App />);
+    const picker = screen.getByRole<HTMLSelectElement>("combobox", { name: "Langue de l’interface" });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new DOMException("Storage full"); });
+    await userEvent.selectOptions(picker, "en");
+    expect(screen.getByText(/until you reload/)).toBeTruthy();
+    localStorage.setItem(languageKey, "fr");
+    storageChange(languageKey, "fr");
+    expect(picker.value).toBe("en");
+    expect(localStorage.getItem(languageKey)).toBe("fr");
+    await userEvent.selectOptions(picker, "auto");
+    expect(screen.queryByText(/until you reload|rechargement/)).toBeNull();
+    localStorage.setItem(languageKey, "en");
+    storageChange(languageKey, "en");
+    expect(picker.value).toBe("en");
   });
 
   it("falls back to automatic for invalid storage without using it as a label", async () => {

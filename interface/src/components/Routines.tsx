@@ -1,11 +1,12 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { previewRoutine, type PreviewResult, type Routine } from "../model/routines";
+import { Clock, Play, Square } from "./icons";
 import { Badge, Button, Select, Textarea } from "./primitives";
 import { SettingsSection } from "./SettingsSection";
 
 const labels = {
   fr: {
-    title: "Routines", version: "Routine et version", run: "Simuler", busy: "Calcul…",
+    title: "Routines", version: "Routine et version", run: "Simuler", busy: "Calcul…", stop: "Ne plus attendre",
     hint: "Une référence par ligne, sans ligne vide ni secret. Aucune modification ni sauvegarde des listes.",
     exact: "Comparaison exacte", ignore_ascii_case: "Comparaison sans distinction de casse (A–Z)",
     preview: "Simulation uniquement", review: "Lignes à examiner", lines: "Numéros de ligne", colon: " : ",
@@ -19,7 +20,7 @@ const labels = {
     failed: "Tu peux relancer la simulation.",
   },
   en: {
-    title: "Routines", version: "Routine and version", run: "Preview", busy: "Comparing…",
+    title: "Routines", version: "Routine and version", run: "Preview", busy: "Comparing…", stop: "Stop waiting",
     hint: "One reference per line. No blank lines or secrets. Lists are not saved and nothing is changed.",
     exact: "Exact match", ignore_ascii_case: "Ignore letter case (A–Z)",
     preview: "Preview only", review: "Lines to review", lines: "Line numbers", colon: ": ",
@@ -67,14 +68,32 @@ function Preview({ routine, t }: { routine: Routine; t: typeof labels.fr }) {
   const [right, setRight] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<PreviewResult>();
+  const pending = useRef<AbortController | null>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const spaceAction = useRef<EventTarget | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+
+  function finish() {
+    spaceAction.current = null;
+    if (document.activeElement === stopButton.current) previewButton.current?.focus();
+    pending.current = null;
+    setBusy(false);
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (pending.current) return;
+    spaceAction.current = null;
+    const request = new AbortController();
+    pending.current = request;
     setResult(undefined);
     setBusy(true);
-    setResult(await previewRoutine(routine.revision, left, right));
-    setBusy(false);
+    const reply = await previewRoutine(routine.revision, left, right, request.signal);
+    // A reply already in flight must not replace the next attempt's state.
+    if (request.signal.aborted) return;
+    setResult(reply);
+    finish();
   }
 
   const field = (label: string, value: string, set: (text: string) => void) => (
@@ -84,6 +103,10 @@ function Preview({ routine, t }: { routine: Routine; t: typeof labels.fr }) {
         onChange={event => { setResult(undefined); set(event.target.value); }} />
     </label>
   );
+  const action = (text: string, Icon: typeof Play) => <>
+    <Icon className="hidden @max-[150px]/routine:block" />
+    <span className="@max-[150px]/routine:sr-only">{text}</span>
+  </>;
   return (
     <form className="flex flex-col gap-3 text-sm" onSubmit={submit}>
       <p className="text-muted-foreground">{t[routine.matching]}. {t.hint}</p>
@@ -91,9 +114,27 @@ function Preview({ routine, t }: { routine: Routine; t: typeof labels.fr }) {
         {field(routine.left, left, setLeft)}
         {field(routine.right, right, setRight)}
       </div>
-      <Button className="self-start" type="submit" disabled={busy || !left.trim() || !right.trim()}>
-        {busy ? t.busy : t.run}
-      </Button>
+      <div className="flex flex-wrap gap-2 @max-[150px]/routine:[&>button]:px-1!"
+        onKeyDown={event => {
+          // A held Enter or the release of Space must not activate a newly enabled action.
+          if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+          else if (event.key === " ") spaceAction.current = event.target;
+        }}
+        onKeyUp={event => {
+          if (event.key !== " ") return;
+          if (spaceAction.current !== event.target) event.preventDefault();
+          spaceAction.current = null;
+        }}
+        onBlur={() => { spaceAction.current = null; }}>
+        <Button ref={previewButton} type="submit" title={busy ? t.busy : t.run} disabled={!left.trim() || !right.trim()}
+          aria-disabled={busy || undefined} className="aria-disabled:opacity-50">
+          {busy ? action(t.busy, Clock) : action(t.run, Play)}
+        </Button>
+        {busy && <Button ref={stopButton} type="button" variant="outline" title={t.stop}
+          onClick={() => { pending.current?.abort(); finish(); }}>
+          {action(t.stop, Square)}
+        </Button>}
+      </div>
       {typeof result === "string" && (
         <p role="alert" className="text-destructive">
           <strong className="font-medium">{t.noResult(routine.version)}</strong>{" "}{t[result]}

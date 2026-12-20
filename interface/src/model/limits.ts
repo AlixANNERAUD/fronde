@@ -18,7 +18,8 @@ function instant(value?: string): number | undefined {
 export function limitAt(window: Window, now: number) {
   const at = instant(window.as_of);
   const observed = at !== undefined && at <= now ? at : undefined;
-  const reset = instant(window.resets_at);
+  // A reset time belongs to this observation, not to the account in general.
+  const reset = observed === undefined ? undefined : instant(window.resets_at);
   const expired = window.reset_since_reading === true || (reset !== undefined && reset <= now);
   const valid = !expired && observed !== undefined && (window.resets_at === undefined || reset !== undefined);
   const { kind, used } = window;

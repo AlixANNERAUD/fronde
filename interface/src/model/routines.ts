@@ -34,7 +34,7 @@ function isReport(value: unknown, leftCount: number, rightCount: number): value 
 }
 
 /** Keep the references out of the URL and do not forward them to a redirect. */
-export async function previewRoutine(revision: string, left: string, right: string): Promise<PreviewResult> {
+export async function previewRoutine(revision: string, left: string, right: string, signal?: AbortSignal): Promise<PreviewResult> {
   const lines = (text: string) => text.replace(/\n$/, "").split("\n");
   const input = { revision, left: lines(left), right: lines(right) };
   try {
@@ -43,6 +43,7 @@ export async function previewRoutine(revision: string, left: string, right: stri
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
       redirect: "error",
+      signal,
     });
     if (response.status === 200) {
       const report: unknown = await response.json();
