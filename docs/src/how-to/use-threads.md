@@ -55,6 +55,10 @@ If you can start a conversation on a [paired machine](pair-two-machines.md), cho
 machine or *Ce nœud* before you write. Check the banner after choosing: files go to that
 machine as soon as you add them.
 
+If two names match, even with different spacing or two ways of writing the same accented
+letter, the chooser shows each matching machine's identifier. *Ce nœud* always means the
+current node.
+
 If the first check finds no other eligible machine, the message box opens on the current node.
 This also applies to older nodes without the machine list endpoint (HTTP 404). If Fronde
 cannot read the list, no message box opens. Wait for the list to refresh or select *Ce nœud*

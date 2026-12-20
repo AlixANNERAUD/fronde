@@ -24,6 +24,22 @@ type Offer = { socket: AbortSignal; peers: Peer[] | undefined };
 type Opening = { peer: Peer; cancel: AbortController };
 const includes = (peers: Peer[] | undefined, target: Peer) => peers?.some(peer => peer.id === target.id && peer.name === target.name);
 
+// Compare what the reader sees, but keep the name from discovery for the handover checks.
+const displayKey = (name: string) => name.normalize("NFC").trim().replace(/\s+/gu, " ");
+
+function namesNeedingIds(peers: Peer[], here: string) {
+  const seen = new Set([displayKey(here)]);
+  const qualify = new Set<string>();
+  for (const peer of peers) {
+    const name = displayKey(peer.name);
+    if (seen.has(name)) qualify.add(name);
+    seen.add(name);
+    // A literal machine name can itself look like another machine's name with an ID.
+    qualify.add(`${name} · ${peer.id}`);
+  }
+  return qualify;
+}
+
 function restoreNewTrigger(event: MouseEvent<HTMLAnchorElement>) {
   const link = event.currentTarget;
   if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
@@ -126,6 +142,7 @@ export function NewConversation({ thread, session, socket, resume, unsaved, onHe
   if (here) return children;
   const live = socket && !socket.aborted && offer?.socket === socket && !hidden.current;
   const peers = offer?.peers ?? [];
+  const qualify = namesNeedingIds(peers, t.usageNode);
   async function open(peer: Peer) {
     if (opening.current || unsaved || !socket || socket.aborted || latest.current !== offer || !live ||
       hidden.current || session.machineSignal !== socket || openedMachine(document.cookie)) return;
@@ -184,10 +201,9 @@ export function NewConversation({ thread, session, socket, resume, unsaved, onHe
               {unsaved && peers.length > 0 ? (
                 <p className="text-sm text-muted-foreground">{t.keepDrafts}</p>
               ) : peers.map(peer => {
-                const duplicate = peer.name === t.usageNode || peers.some(other => other !== peer && other.name === peer.name);
-                const label = duplicate ? `${peer.name} · ${peer.id}` : peer.name;
+                const label = qualify.has(displayKey(peer.name)) ? `${peer.name} · ${peer.id}` : peer.name;
                 return (
-                  <Button key={peer.id + ":" + label} variant="outline" aria-label={t.newChatOn(label)} disabled={busy}
+                  <Button key={peer.id + ":" + peer.name} variant="outline" aria-label={t.newChatOn(label)} disabled={busy}
                     className="h-auto min-h-11 py-2 whitespace-normal md:h-auto" onClick={() => void open(peer)}>
                     <bdi className="min-w-0 wrap-anywhere">{label}</bdi>
                   </Button>

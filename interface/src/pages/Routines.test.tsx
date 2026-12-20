@@ -124,9 +124,13 @@ it("counts lines on both sides, never repeats references and clears the preview 
 
 it.each(["report", "refusal"])("ignores a late %s for another revision and never echoes a refusal body", async late => {
   let finish!: (response: Response) => void;
+  let signal: AbortSignal | null | undefined;
   let calls = 0;
-  const section = within(await open(async () => {
-    if (++calls === 1) return new Promise<Response>(resolve => { finish = resolve; });
+  const section = within(await open(async request => {
+    if (++calls === 1) {
+      signal = request.signal;
+      return new Promise<Response>(resolve => { finish = resolve; });
+    }
     return new Response("sensitive body", { status: 404 });
   }));
   const user = userEvent.setup();
@@ -137,6 +141,7 @@ it.each(["report", "refusal"])("ignores a late %s for another revision and never
   };
   await run();
   await user.selectOptions(section.getByRole("combobox"), "old");
+  expect(signal?.aborted).toBe(true);
   await act(async () => finish(late === "report" ? Response.json({
     matched: [[1, 1]], left_only: [], right_only: [], ambiguous_left: [], ambiguous_right: [],
   }) : new Response("sensitive earlier refusal", { status: 403 })));
@@ -150,6 +155,93 @@ it.each(["report", "refusal"])("ignores a late %s for another revision and never
   await user.selectOptions(section.getByRole("combobox"), "new");
   expect(section.queryByRole("alert")).toBeNull();
   expect(calls).toBe(2);
+});
+
+it.each(["before", "after"])("keeps the lists when the owner stops waiting and ignores a late reply %s their retry completes", async order => {
+  const requests: { init: RequestInit; finish: (reply: Response) => void }[] = [];
+  const section = within(await open(init => new Promise(resolve => requests.push({ init, finish: resolve }))));
+  const user = userEvent.setup();
+  const left = section.getByRole("textbox", { name: "Paiements" }) as HTMLTextAreaElement;
+  const right = section.getByRole("textbox", { name: "Justificatifs" }) as HTMLTextAreaElement;
+  const preview = section.getByRole("button", { name: "Simuler" });
+  await user.type(left, "A{Enter}B{Enter}");
+  await user.type(right, "B");
+  await user.click(preview);
+  const stop = section.getByRole("button", { name: "Ne plus attendre" });
+  await user.click(preview);
+  expect(requests).toHaveLength(1);
+  await user.tab();
+  expect(document.activeElement).toBe(stop);
+  await user.keyboard("{Enter>3/}");
+  expect(document.activeElement).toBe(preview);
+  expect(requests[0]?.init.signal?.aborted).toBe(true);
+  expect(requests).toHaveLength(1);
+  expect([left.value, right.value]).toEqual(["A\nB\n", "B"]);
+  expect(section.queryByRole("status")).toBeNull();
+  expect(section.queryByRole("alert")).toBeNull();
+
+  await user.clear(right);
+  await user.type(right, "C");
+  await user.click(preview);
+  expect(requests.map(({ init }) => JSON.parse(init.body as string))).toEqual([
+    { revision: "new", left: ["A", "B"], right: ["B"] },
+    { revision: "new", left: ["A", "B"], right: ["C"] },
+  ]);
+  const old = () => act(async () => {
+    requests[0]!.finish(order === "before"
+      ? new Response("outdated refusal", { status: 404 })
+      : Response.json({ matched: [[2, 1]], left_only: [1], right_only: [], ambiguous_left: [], ambiguous_right: [] }));
+  });
+  if (order === "before") {
+    await old();
+    expect(section.getByRole("button", { name: "Ne plus attendre" })).toBeDefined();
+    expect(section.queryByRole("alert")).toBeNull();
+  }
+  await user.tab(); // A normal completion must not strand focus on the disappearing button either.
+  await act(async () => requests[1]!.finish(Response.json({
+    matched: [], left_only: [1, 2], right_only: [1], ambiguous_left: [], ambiguous_right: [],
+  })));
+  if (order === "after") await old();
+  expect(document.activeElement).toBe(preview);
+  expect((await section.findByRole("status")).textContent).toContain("Lignes à examiner : 3");
+  expect(section.queryByRole("alert")).toBeNull();
+  expect(requests).toHaveLength(2);
+});
+
+it.each(["stop", "busy preview"])("does not retry when Space is released after the %s action has ended", async origin => {
+  const replies: ((reply: Response) => void)[] = [];
+  const section = within(await open(() => new Promise(resolve => replies.push(resolve))));
+  const user = userEvent.setup();
+  await user.type(section.getByLabelText("Paiements"), "A");
+  await user.type(section.getByLabelText("Justificatifs"), "A");
+  const preview = section.getByRole("button", { name: "Simuler" });
+  await user.click(preview);
+  if (origin === "stop") await user.tab();
+  await user.keyboard("[Space>]");
+  await act(async () => replies[0]!(Response.json({
+    matched: [[1, 1]], left_only: [], right_only: [], ambiguous_left: [], ambiguous_right: [],
+  })));
+  expect(document.activeElement).toBe(preview);
+  await user.keyboard("[/Space]");
+  expect(replies).toHaveLength(1);
+  expect(section.getByRole("status").textContent).toContain("Lignes à examiner : 0");
+  await user.keyboard("[Space]");
+  expect(replies).toHaveLength(2);
+});
+
+it("requires a fresh Enter press for each completed preview", async () => {
+  const post = vi.fn(async () => Response.json({
+    matched: [[1, 1]], left_only: [], right_only: [], ambiguous_left: [], ambiguous_right: [],
+  }));
+  const section = within(await open(post));
+  const user = userEvent.setup();
+  await user.type(section.getByLabelText("Paiements"), "A");
+  await user.type(section.getByLabelText("Justificatifs"), "A");
+  await user.tab();
+  await user.keyboard("{Enter>3/}");
+  expect(post).toHaveBeenCalledTimes(1);
+  await user.keyboard("{Enter}");
+  expect(post).toHaveBeenCalledTimes(2);
 });
 
 it("keeps English labels and refuses oversized input without repeating the server's text", async () => {

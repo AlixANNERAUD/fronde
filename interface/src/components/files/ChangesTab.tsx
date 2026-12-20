@@ -1,9 +1,9 @@
 // Read the saved observations of a prompt, not the current contents of the checkout.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { patchLines, type PatchLine } from "../../model/changes";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isChangeHistory, isTurnFor, patchLines, type PatchLine } from "../../model/changes";
 import type { Row } from "../../model/chat";
 import { passage, readQuotes, type Passage } from "../../model/quote";
-import type { ChangeHistory, FileChange, ThreadId, TurnChanges } from "../../protocol/generated";
+import type { ChangeSummary, FileChange, ThreadId, TurnChanges } from "../../protocol/generated";
 import { Plus, RefreshCw } from "../icons";
 import { ICON_LINK } from "../PlaceLink";
 import { Alert, cn, Select, Spinner } from "../primitives";
@@ -18,7 +18,7 @@ type Props = {
 };
 
 // A different turn or thread must never show the end of the last request.
-function useReview<T>(url: string, version: string, ready: () => boolean) {
+function useReview<T>(url: string, version: string, ready: () => boolean, accepts: (value: unknown) => value is T) {
   const [result, setResult] = useState<{ key: string; data: T | number }>();
   const key = url + ":" + version;
   // A refresh or a late list response can start a turn read before the session redraws.
@@ -27,13 +27,17 @@ function useReview<T>(url: string, version: string, ready: () => boolean) {
     if (!current || !ready()) return;
     const controller = new AbortController();
     void fetch(url, { signal: controller.signal })
-      .then(async (response) => response.ok ? (await response.json()) as T : response.status)
+      .then(async (response) => {
+        if (response.status !== 200) return response.status;
+        const value: unknown = await response.json();
+        return accepts(value) ? value : 0;
+      })
       .catch(() => 0)
       .then((data) => {
         if (!controller.signal.aborted) setResult({ key, data });
       });
     return () => controller.abort();
-  }, [key, url, current, ready]);
+  }, [key, url, current, ready, accepts]);
   return current && result?.key === key ? result.data : undefined;
 }
 
@@ -62,7 +66,7 @@ function Review({ thread, logId, ready, rows, completed, onComment, picked, pick
   const base = "/ws/files/" + thread + "/changes";
   const stream = "?log_id=" + encodeURIComponent(logId);
   const version = completed + ":" + refreshed;
-  const history = useReview<ChangeHistory>(base + stream, version, ready);
+  const history = useReview(base + stream, version, ready, isChangeHistory);
   const turns = typeof history === "number" ? [] : history?.turns ?? [];
   const prompt = (seq: number) => {
     const item = rows.findLast((row) => row.seq === seq)?.item;
@@ -107,7 +111,8 @@ function Review({ thread, logId, ready, rows, completed, onComment, picked, pick
       ) : !selected ? (
         <p className={NOTE}>Aucun tour enregistré pour ce projet.</p>
       ) : (
-        <Turn key={selected.seq} url={base + "/" + selected.seq + stream} version={version} ready={ready} onComment={onComment} />
+        <Turn key={selected.seq} summary={selected} url={base + "/" + selected.seq + stream}
+          version={version} ready={ready} onComment={onComment} />
       )}
     </div>
   );
@@ -119,8 +124,11 @@ function Loading() {
 
 type Comment = Pick<Props, "onComment">;
 
-function Turn({ url, version, ready, onComment }: Comment & { url: string; version: string; ready: () => boolean }) {
-  const turn = useReview<TurnChanges>(url, version, ready);
+function Turn({ summary, url, version, ready, onComment }: Comment & {
+  summary: ChangeSummary; url: string; version: string; ready: () => boolean;
+}) {
+  const accepts = useCallback((value: unknown): value is TurnChanges => isTurnFor(value, summary), [summary]);
+  const turn = useReview(url, version, ready, accepts);
   if (turn === undefined) return <Loading />;
   if (typeof turn === "number") return <Alert>Ce tour n’est pas disponible. Actualise la liste.</Alert>;
   return (
@@ -155,7 +163,7 @@ export function Patch({ files, partial, source, onComment }: Comment & {
           </summary>
           {file.patch ? (
             <div className="overflow-x-auto py-1 font-mono text-xs" dir="ltr">
-              {patchLines(file.patch).map((line, at) => (
+              {patchLines(file.patch, file.change)?.map((line, at) => (
                 <Line key={at} path={file.path} line={line} source={source} onComment={onComment} />
               ))}
             </div>

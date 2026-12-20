@@ -170,6 +170,65 @@ describe("the settings page", () => {
     expect(row("work").getByText("Connexion réussie.")).toBeTruthy();
   });
 
+  it.each(["refused", "lost reply", "still active after acknowledgment"])(
+    "lets the owner check and retry an unconfirmed sign-in cancellation: %s", async (result) => {
+      let signingIn = true;
+      let attempts = 0;
+      const sent = node(() => view({ accounts: [
+        account("work", { sign_in: signingIn
+          ? { state: "waiting", paste: false, url: "https://provider.invalid/device", code: "TEST-1234" }
+          : undefined }),
+        account("personal"),
+      ] }), () => {
+        if (++attempts === 1) {
+          if (result === "refused") return Response.json({ error: "Refused." }, { status: 409 });
+          if (result === "lost reply") throw new Error("offline");
+        } else signingIn = false;
+        return new Response(null, { status: 204 });
+      });
+      await open();
+      const work = row("work");
+      const cancel = () => work.getByRole("button", { name: "Annuler la connexion" });
+      await userEvent.click(cancel());
+      expect((await work.findByRole("alert")).textContent).toMatch(/annulation.*pas confirmée/i);
+      expect(work.getByText("TEST-1234")).toBeTruthy();
+      expect(row("personal").queryByRole("alert")).toBeNull();
+      const request = { method: "DELETE", path: "/auth/settings/accounts/work/sign-in", body: undefined };
+      expect(sent).toEqual([request]);
+
+      await userEvent.click(cancel());
+      expect(await work.findByRole("button", { name: "Se connecter" })).toBeTruthy();
+      expect(work.queryByRole("alert")).toBeNull();
+      expect(work.queryByText("TEST-1234")).toBeNull();
+      expect(sent).toEqual([request, request]);
+    },
+  );
+
+  it.each(["done", "failed"] as const)("does not carry a cancellation warning past a %s sign-in", async (terminal) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let sign_in: NonNullable<Account["sign_in"]> = { state: "starting", paste: false };
+    const sent = node(() => view({ accounts: [account("work", { sign_in, signed_in: sign_in.state === "done" })] }),
+      ({ method }) => {
+        if (method === "POST") sign_in = { state: "waiting", paste: false, url: "https://provider.invalid/device", code: "NEXT-1234" };
+        return new Response(null, { status: 204 });
+      });
+    await open();
+    const work = row("work");
+    await userEvent.click(work.getByRole("button", { name: "Annuler la connexion" }));
+    expect((await work.findByRole("alert")).textContent).toMatch(/annulation.*pas confirmée/i);
+    const failure = "La connexion n'a pas abouti.";
+    sign_in = { state: terminal, paste: false, ...(terminal === "failed" ? { message: failure } : {}) };
+    await act(() => vi.advanceTimersByTimeAsync(2_050));
+    expect(work.queryByText(/annulation.*pas confirmée/i)).toBeNull();
+    expect(work.getByText(terminal === "done" ? "Connexion réussie." : failure)).toBeTruthy();
+    expect(sent.map(({ method }) => method)).toEqual(["DELETE"]);
+
+    await userEvent.click(work.getByRole("button", { name: "Se connecter" }));
+    expect(await work.findByText("NEXT-1234")).toBeTruthy();
+    expect(work.queryByRole("alert")).toBeNull();
+    expect(sent.map(({ method }) => method)).toEqual(["DELETE", "POST"]);
+  });
+
   it.each([
     ["removed", true, false], ["different provider", true, false],
     ["removed", false, false], ["different provider", false, true],

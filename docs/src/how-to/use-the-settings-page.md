@@ -33,9 +33,11 @@ This choice applies to the sign-in page, settings, connections and their links i
 The rest of the chat, the node's messages and the wording of schedule rules can still be in
 French. The choice does not translate conversations.
 
-The browser stores only the language override for this origin (scheme, host and port). Another
-browser or a paired machine at another address has its own choice. Selecting *Automatic* removes
-the override. If the browser blocks storage, the change lasts until you reload the page.
+The browser stores only the language override for this origin (scheme, host and port), not
+on the node or a provider account. Tabs that share this storage pick up a saved choice without
+reloading. Selecting *Automatic* removes the override. Another browser profile or a paired
+machine at another address has its own choice. If saving is blocked, the choice stays in
+this tab until you reload or successfully save another choice.
 
 ## Usage limits
 
@@ -46,6 +48,8 @@ snapshot. Fronde hides unmatched or conflicting readings rather than guessing wh
 It does not combine limits across accounts or request a new reading.
 
 Each window shows when Fronde read it and, if known, when it resets, in your local time.
+If the observation time is unavailable or still in the future on your clock, the reset time
+stays unknown. The node can still report that a reset has already happened.
 **0% used** means the node reported zero. A positive reading that would round down to zero
 appears as **<1% used**. A partial reading gives a percentage for only one of the two current
 windows (5 hours and one week). A status alone does not count. After a reset, usage stays
@@ -151,6 +155,10 @@ Select *Se connecter* on the account:
 A Claude account whose token comes from a file or an environment variable has no button: change
 the token there. The same applies to an API key of an OpenCode account.
 
+To stop an in-progress sign-in, select *Annuler la connexion*. Fronde checks the account again.
+If it still shows an active sign-in, cancellation is unconfirmed. Check the details before you
+select *Annuler la connexion* again. Fronde does not repeat the cancellation or start a new sign-in automatically.
+
 ### Remove an account
 
 Select *Retirer*, then *Retirer le compte*. Fronde removes the section from `fronde.toml`, and
@@ -202,6 +210,9 @@ does not apply or verify changes. If the node does not return a final report
 that accounts for each line exactly once on its own side, Fronde shows no result.
 Your lists stay in the form so you can retry. Editing either list, starting another
 preview or leaving *My profile* clears the result. There is no saved preview history.
+If a preview is taking too long, select *Stop waiting* (*Ne plus attendre*)
+to edit the same lists again. Fronde ignores any late reply and does not retry
+unless you select *Preview* again.
 
 Each preview sends the lists only to this node. It does not keep them, contact
 a service, run a script or start another agent. For a different rule, ask the

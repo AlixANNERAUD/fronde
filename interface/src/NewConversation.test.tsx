@@ -399,6 +399,99 @@ describe("the destination of a new conversation", () => {
     expect(request.mock.calls.map(([path]) => path)).toEqual(["/auth/machines", "/auth/machines"]);
   });
 
+  it.each([
+    ["fr", "Atelier photo", "Atelier  photo"],
+    ["en", "Café", "Cafe\u0301"],
+  ])("separates names that look the same and opens only the chosen ID (%s)", async (lang, firstName, secondName) => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue([lang]);
+    const first = { ...laptop, name: firstName };
+    const second = { ...laptop, id: "77777777-7777-7777-7777-777777777777", name: secondName };
+    // A real machine can also have the literal name printed for a disambiguated choice.
+    const third = { ...laptop, id: "88888888-8888-8888-8888-888888888888", name: `${firstName} · ${first.id}` };
+    const peers = [first, second, third];
+    const request = serve().mockImplementation(async path => path === "/auth/machines" ? list(peers) :
+      new Response(null, { status: 503 }));
+    const socket = await open();
+    const names = screen.getAllByRole("button").map(button => button.textContent);
+    for (const peer of peers) expect(names).toContain(`${peer.name} · ${peer.id}`);
+    const pick = screen.getByRole("button", { name: new RegExp(second.id + "$") });
+    pick.focus();
+    await userEvent.keyboard("{Enter}");
+    const posts = request.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts.map(([path]) => path)).toEqual([`/auth/machines/${second.id}/new`]);
+    expect(posts[0]?.[1]?.body).toBeUndefined();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(FakeUpload.all).toHaveLength(0);
+    expect(socket.sent.map(({ type }) => type)).toEqual(["hello"]);
+  });
+
+  it.each([
+    ["fr", "Ce nœud", "Ce  nœud"],
+    ["en", "This node", "This\u00a0node"],
+  ])("distinguishes the local choice from a similar machine name (%s)", async (lang, local, other) => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue([lang]);
+    const namedLikeHere = { ...laptop, name: other };
+    const studio = { ...laptop, id: "77777777-7777-7777-7777-777777777777", name: "Studio" };
+    const request = serve().mockResolvedValueOnce(list([namedLikeHere, studio]));
+    const socket = await open();
+    expect(screen.getByRole("button", { name: new RegExp(laptop.id + "$") }).textContent).toBe(`${other} · ${laptop.id}`);
+    expect(screen.getByRole("button", { name: /Studio$/ }).textContent).toBe("Studio");
+    await userEvent.click(screen.getByRole("button", { name: local }));
+    await userEvent.type(message(), "local draft");
+    expect(screen.getByDisplayValue("local draft")).toBeTruthy();
+    expect(request.mock.calls.map(([path]) => path)).toEqual(["/auth/machines"]);
+    expect(FakeUpload.all).toHaveLength(0);
+    expect(socket.sent.map(({ type }) => type)).toEqual(["hello"]);
+  });
+
+  it("does not accept an equivalent spelling as the selected machine's original name", async () => {
+    const desk = { ...laptop, name: "Bureau café" };
+    const other = { ...laptop, id: "77777777-7777-7777-7777-777777777777", name: "Bureau cafe\u0301" };
+    const request = serve().mockResolvedValueOnce(list([desk, other]))
+      .mockResolvedValueOnce(list([{ ...desk, name: other.name }, other]));
+    const socket = await open();
+    await userEvent.click(screen.getByRole("button", { name: new RegExp(desk.id + "$") }));
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(request.mock.calls.map(([path]) => path)).toEqual(["/auth/machines", "/auth/machines"]);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(socket.sent.map(({ type }) => type)).toEqual(["hello"]);
+  });
+
+  it("keeps keyboard focus on the same machine when a neighbour adds or removes its ID label", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const desk = { ...laptop, name: "Bureau café" };
+    const other = { ...laptop, id: "77777777-7777-7777-7777-777777777777", name: "Bureau cafe\u0301" };
+    let peers = [desk];
+    const request = serve().mockImplementation(async path => path === "/auth/machines" ? list(peers) :
+      new Response(null, { status: 503 }));
+    await open();
+    const short = () => screen.getByRole("button", { name: "Nouvelle conversation sur Bureau café" });
+    short().focus();
+    peers = [other, desk];
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: new RegExp(desk.id + "$") }));
+    peers = [desk];
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(document.activeElement).toBe(short());
+    expect(request.mock.calls.every(([path]) => path === "/auth/machines")).toBe(true);
+    await userEvent.keyboard("{Enter}");
+    expect(request.mock.calls.filter(([, init]) => init?.method === "POST").map(([path]) => path))
+      .toEqual([`/auth/machines/${desk.id}/new`]);
+  });
+
+  it("keeps the focused peer, not the local button, when the interface language changes its label", async () => {
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+    const desk = { ...laptop, name: "This  node" };
+    const request = serve().mockResolvedValueOnce(list([desk]));
+    await open();
+    screen.getByRole("button", { name: /Nouvelle conversation sur This\s+node/ }).focus();
+    languages.mockReturnValue(["en"]);
+    act(() => window.dispatchEvent(new Event("languagechange")));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: new RegExp(desk.id + "$") }));
+    expect(screen.getByRole("button", { name: "This node" })).not.toBe(document.activeElement);
+    expect(request.mock.calls.map(([path]) => path)).toEqual(["/auth/machines"]);
+  });
+
   it("does not leave a pending upload in another chat by opening a machine in its tab", async () => {
     const request = serve();
     await open("/");

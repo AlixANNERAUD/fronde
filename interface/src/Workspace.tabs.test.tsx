@@ -296,7 +296,7 @@ describe("temporary file tabs", () => {
     await userEvent.click(files);
     if (mode === "diff") {
       const turn = { seq: 1, files: 1, additions: 1, deletions: 1, partial: false };
-      const file = { path: "report.md", change: "modified", patch: "@@ -1 +1 @@\n-A\n+B", additions: 1, deletions: 1 };
+      const file = { path: "report.md", change: "modified", patch: "@@ -1 +1 @@\n-A\n+B\n", additions: 1, deletions: 1 };
       load.mockResolvedValueOnce(Response.json({ project: true, turns: [turn] }))
         .mockResolvedValueOnce(Response.json({ ...turn, files: [file] }));
       await userEvent.click(tab("Modifications"));

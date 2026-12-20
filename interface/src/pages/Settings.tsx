@@ -379,7 +379,7 @@ function AccountRow({ account, showUsage, act, busy }: { account: Account; showU
         />
       )}
       {method === "opencode" && <ModelProviders path={path} account={account} act={act} />}
-      {sign_in && <SignInPanel path={path} account={account} act={act} />}
+      {sign_in && <SignInPanel key={running ? "active" : sign_in.state} path={path} account={account} act={act} />}
       <Problem text={problem} />
     </fieldset>
   );
@@ -576,7 +576,7 @@ function TokenForm({ target, label, act, done }: { target: string; label: string
 function SignInPanel({ path, account, act }: { path: string; account: Account; act: Act }) {
   const { t } = useLanguage();
   const [pasted, setPasted] = useState("");
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<"cancel" | { message: string }>();
   const signIn = account.sign_in!;
   if (signIn.state === "done") {
     return <p role="status" className="text-sm">{t.success}</p>;
@@ -588,7 +588,15 @@ function SignInPanel({ path, account, act }: { path: string; account: Account; a
     event.preventDefault();
     const code = pasted;
     setPasted("");
-    setProblem(await act("POST", `${path}/code`, { code }));
+    setProblem(undefined);
+    const error = await act("POST", `${path}/code`, { code });
+    setProblem(error ? { message: error } : undefined);
+  };
+  const cancel = async () => {
+    setProblem(undefined);
+    await act("DELETE", `${path}/sign-in`);
+    // The reread, not the DELETE reply, decides if the active panel still exists.
+    setProblem("cancel");
   };
   return (
     <div className="flex flex-col gap-2 rounded-lg border p-3 text-sm">
@@ -614,10 +622,10 @@ function SignInPanel({ path, account, act }: { path: string; account: Account; a
           <Button type="submit" size="small" className="w-fit" disabled={pasted.trim() === ""}>{t.send}</Button>
         </form>
       )}
-      <Button variant="ghost" size="small" className="w-fit" onClick={() => void act("DELETE", `${path}/sign-in`)}>
+      <Button variant="ghost" size="small" className="w-fit" onClick={() => void cancel()}>
         {t.cancelSignIn}
       </Button>
-      <Problem text={problem} />
+      <Problem text={problem === "cancel" ? t.cancelSignInUnconfirmed : problem?.message} />
     </div>
   );
 }

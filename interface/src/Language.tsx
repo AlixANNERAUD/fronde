@@ -6,11 +6,12 @@ import { messages } from "./model/messages";
 // account, and must never carry any of the node's settings or credentials.
 const KEY = "fronde.ui.language";
 
-function read(): Preference {
+function read(area?: Storage | null): Preference | undefined {
   try {
-    return preference(localStorage.getItem(KEY));
+    const storage = window.localStorage;
+    if (area === undefined || area === storage) return preference(storage.getItem(KEY));
   } catch {
-    return "auto";
+    // An unavailable store says nothing about the current choice.
   }
 }
 
@@ -31,7 +32,7 @@ export function useLanguage() {
 }
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [choice, setChoice] = useState(read);
+  const [choice, setChoice] = useState<Preference>(() => read() ?? "auto");
   const [browser, setBrowser] = useState(browserLanguage);
   const [temporary, setTemporary] = useState(false);
   const language = choice === "auto" ? browser : choice;
@@ -43,6 +44,20 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     window.addEventListener("languagechange", update);
     return () => window.removeEventListener("languagechange", update);
   }, []);
+  useEffect(() => {
+    if (temporary) return;
+    const sync = (area?: Storage | null) => {
+      // Another tab's notification can arrive after a newer write, including one in this tab.
+      const current = read(area);
+      if (current !== undefined) setChoice(current);
+    };
+    const update = (event: StorageEvent) => {
+      if (event.key === KEY || event.key === null) sync(event.storageArea);
+    };
+    window.addEventListener("storage", update);
+    sync();
+    return () => window.removeEventListener("storage", update);
+  }, [temporary]);
 
   function choose(value: Preference) {
     setChoice(value);

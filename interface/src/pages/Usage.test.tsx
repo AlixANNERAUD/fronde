@@ -569,6 +569,37 @@ describe("usage limits", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("withholds the reset in both detail views until the same window's observation time", () => {
+    vi.useFakeTimers({ now });
+    history.pushState(null, "", "/");
+    render(<App />);
+    act(() => FakeSocket.last().open());
+    const observed = "2026-11-17T12:00:00.250Z";
+    const work: Window = { kind: "session", used: 0.32, as_of: observed, resets_at: reset };
+    receive({ type: "hello", thread: 1, log_id: "main", last_seq: 0, simple: false }, frame(work));
+    fireEvent.click(screen.getByRole("button", { name: "Abonnements" }));
+    const account = screen.getByRole("button", { name: "Codex · work", description: "" });
+    fireEvent.click(account);
+    const pending = (row: HTMLElement) => {
+      expect(row.querySelector("time")).toBeNull();
+      expect(within(row).getByText("Réinitialisation inconnue")).toBeTruthy();
+      expect(within(row).queryByRole("meter")).toBeNull();
+    };
+    pending(screen.getByRole("listitem"));
+    fireEvent.click(screen.getByRole("link", { name: "Limites d’utilisation" }));
+    const row = within(screen.getByRole("article", { name: "work" })).getByRole("listitem");
+    act(() => vi.advanceTimersByTime(229));
+    pending(row);
+    act(() => vi.advanceTimersByTime(1));
+    expect(row.querySelector(`time[datetime="${reset}"]`)).toBeTruthy();
+    expect(within(row).getByRole("meter").getAttribute("value")).toBe("32");
+    act(() => vi.advanceTimersByTime(750));
+    expect(within(row).getByText(/Réinitialisé depuis le relevé/)).toBeTruthy();
+    expect(within(row).queryByRole("meter")).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(FakeSocket.last().sent).toEqual([{ type: "hello", thread: 1, last_seq: 0 }]);
+  });
+
   it("rechecks on resume without a deadline and cancels a distant observation on unmount", () => {
     vi.useFakeTimers({ now });
     const { unmount } = render(<App />);
