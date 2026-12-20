@@ -23,12 +23,14 @@ export type Tab = {
   onClose?: () => void;
 };
 
+export type PanelShortcut = { tab: string; from: HTMLElement };
+
 type Props = {
   tabs: Tab[];
   active: string;
   covered?: boolean | undefined;
-  /** A title-menu action can target an already open panel or even the same tab again. */
-  focusFrom?: { menuButton: string };
+  /** One explicit header action, even when it opens the same tab again. */
+  shortcut?: PanelShortcut;
   onSelect: (id: string) => void;
   onClose: () => void;
 };
@@ -69,7 +71,7 @@ function store(width: number): void {
   }
 }
 
-export function SidePanel({ tabs, active, covered, focusFrom, onSelect, onClose }: Props) {
+export function SidePanel({ tabs, active, covered, shortcut, onSelect, onClose }: Props) {
   const { t, language } = useLanguage();
   const label = language === "fr" ? "Largeur du panneau" : "Panel width";
   const resizeHelp = language === "fr" ? "Faire glisser ou cliquer pour saisir la largeur" : "Drag or click to enter the width";
@@ -190,10 +192,10 @@ export function SidePanel({ tabs, active, covered, focusFrom, onSelect, onClose 
   const tabId = (tab: string) => `${id}-tab-${tab}`;
   const contentId = (tab: string) => `${id}-content-${tab}`;
   useLayoutEffect(() => {
-    if (focusFrom && document.activeElement === document.getElementById(focusFrom.menuButton)) {
-      document.getElementById(tabId(active))?.focus();
-    }
-  }, [focusFrom, active]);
+    if (!shortcut || document.activeElement !== shortcut.from) return;
+    const target = document.getElementById(tabId(shortcut.tab));
+    if (target?.getAttribute("aria-selected") === "true") target.focus();
+  }, [shortcut]);
   // An update can also remove the focused, inactive tab. Never take focus from the draft.
   const previous = useRef(shown?.id);
   useLayoutEffect(() => {

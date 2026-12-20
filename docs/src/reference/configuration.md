@@ -602,7 +602,16 @@ Each choice has a configured `provider` and a model identifier in `model`. A cho
 match. When a Claude Code choice uses a family alias and its standard prefix, such as `sonnet`
 and `claude-sonnet-`, Fronde also accepts catalog identifiers in that family, such as context
 variants and full identifiers with the version before the family. The `default` catalog
-entry does not identify a family. Fronde checks the session catalog when it starts the agent.
+entry does not identify a family.
+
+Routing uses the provider's last recorded catalog. With an empty catalog it can try the
+configured ID. When the session opens, a new team task or an author retry can match its
+prefix against the fresh catalog if the selected ID is absent. An automatic
+reviewer must keep the ID selected when Fronde checked it against the authors' models.
+It cannot switch to another member of the family in that session. In either case, the
+adapter must offer and confirm the final ID before Fronde sends the prompt for that
+attempt. The policy may choose another route for a separate attempt.
+
 The installed adapter was inspected for its catalog format. Availability on live subscription
 accounts remains unverified.
 

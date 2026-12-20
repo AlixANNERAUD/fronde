@@ -93,6 +93,13 @@ quota and reviewer independence. Opening the list does not start an agent, conta
 provider or change the chat model. The list stays hidden when delegation is disabled
 or account changes await a restart.
 
+In developer mode, [open the sub-agent's conversation](use-threads.md#see-a-sub-agents-work)
+to check whether a delegated task ran. Look for an agent reply or tool call for that turn.
+[Finished reviews and retries](use-threads.md#see-the-review-or-retry-of-a-task) are archived.
+A saved task, a model ID or a *running* status alone is not proof: the node can show them
+while it is still connecting. No output yet does not prove the task failed. Confirming a
+model ID does not confirm a reasoning effort setting.
+
 ## Accounts
 
 In *Mes connexions*, *Comptes des abonnements* lists the accounts in `fronde.toml`.

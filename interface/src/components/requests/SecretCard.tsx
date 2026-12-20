@@ -74,7 +74,7 @@ function OpenSecretCard({ item, card, open, send, header }: CardProps<"secret"> 
     else answer(response);
   };
   const keys = (event: KeyboardEvent) => {
-    if (event.key !== "Enter" || event.nativeEvent.isComposing || disabled) return;
+    if (event.target !== box.current || event.key !== "Enter" || event.nativeEvent.isComposing || disabled) return;
     event.preventDefault();
     submit();
   };

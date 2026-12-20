@@ -124,6 +124,7 @@ export function Composer(props: Props) {
   };
   return (
     <div
+      ref={dictation.composer}
       data-chat-composer-mobile-collapsed={collapsed || undefined}
       onFocusCapture={(event) => {
         if (!(event.target instanceof Element) || !event.target.closest(".chat-resting-row")) setEngaged(true);

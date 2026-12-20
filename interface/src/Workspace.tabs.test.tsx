@@ -64,6 +64,39 @@ describe("temporary file tabs", () => {
     localStorage.removeItem("fronde.ui.language");
   });
 
+  it("moves keyboard focus into Files when its header shortcut switches an open panel", async () => {
+    await open();
+    await pin("report.md");
+    const pinned = tab("report.md");
+    const shortcut = screen.getByRole("button", { name: "Fichiers" });
+    shortcut.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(tab("Fichiers").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Fichiers"));
+    await userEvent.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(pinned);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(shortcut);
+  });
+
+  it("does not take focus back from a draft when the open panel finishes switching to Files", async () => {
+    await open();
+    await pin("report.md");
+    const shortcut = screen.getByRole("button", { name: "Fichiers" });
+    const draft = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    await userEvent.type(draft, "keep this text");
+    draft.setSelectionRange(5, 9, "backward");
+    act(() => {
+      fireEvent.click(shortcut);
+      draft.focus();
+    });
+    expect(tab("Fichiers").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(draft);
+    expect([draft.value, draft.selectionStart, draft.selectionEnd, draft.selectionDirection])
+      .toEqual(["keep this text", 5, 9, "backward"]);
+  });
+
   it.each([
     [401, "Reconnecte-toi pour voir le fichier.", "Sign in again to view the file."],
     [403, "Ce fichier ne peut pas être ouvert (lien vers l’extérieur ou fichier spécial).",

@@ -230,8 +230,9 @@ call was aborted), the card closes and a late answer goes nowhere. A form that i
 `user_secret` asks for one secret on a card of its own, never in a question card. The card shows
 why it is needed, a button to the sign-in or setup page when the agent gave one (https only, named
 by its host), and a masked box that neither checks spelling nor fills itself in (browsers and
-password managers are told it is a new password, not one to offer); *Afficher* shows what you
-typed, *Masquer* hides it again. *Enregistrer* sends it, *Refuser* declines.
+password managers are told it is a new password, not one to offer). *Afficher* and *Masquer*
+show or hide what you typed without sending it. Press Enter in the input box or choose
+*Enregistrer* to send it. *Refuser* declines.
 
 The card asks how long to keep the secret (*Durée de conservation*). The default is
 *Cette conversation, 1 h*: in Fronde's memory only, never in `fronde.db`, for the agent that

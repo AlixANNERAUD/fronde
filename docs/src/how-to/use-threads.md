@@ -32,8 +32,9 @@ first of these that applies:
 A row with no state has nothing to report. Your browser keeps what you have seen, so another
 browser can show a different *Nouveau* dot.
 
-With a keyboard, Tab moves through the list and its buttons, and the up and down arrows move
-from one thread to the next.
+Tab moves through the list and its buttons. When a conversation link has focus, the up and
+down arrows move to the previous or next visible conversation, including those in other open
+groups. They skip closed groups and do not open a conversation. Press Enter to open it.
 
 ## Find a conversation by title
 
@@ -91,6 +92,9 @@ In the message bar of a new conversation, choose the provider (*Fournisseur*) an
 
 In the searchable model menu, exact names and IDs come before partial matches. Press Enter
 from the search box to choose the first result, or use the arrow keys to choose another.
+If the list refreshes while you browse with the arrows, Enter still chooses the same
+provider and model. If that row disappears, the first search result changes, or the
+provider you were browsing disappears, use the arrows or edit your search to choose again.
 
 If Fronde proposes a replacement, check the provider and model. On a short screen,
 scroll the notice to read a long name. Choose *Confirmer le choix affiché* to accept
@@ -126,8 +130,10 @@ means the browser offers local dictation in the interface language (French or US
 To discard the phrase, click the cross next to the paperclip or press **Escape** in the
 message box or on a dictation control. This also works while you wait for the final words.
 
-Typing, sending, switching conversations, hiding the page, opening the side panel or
-losing the connection cancels unfinished dictation. Each attempt times out after one minute.
+Typing, sending, focusing a page control outside the composer, switching conversations,
+hiding the page, opening the side panel or losing the connection cancels unfinished
+dictation. Returning to the draft does not resume a discarded phrase. Each attempt
+times out after one minute.
 
 This experiment requires a secure HTTPS page in desktop Chrome 150 or newer on Windows,
 macOS or Linux, with [on-device dictation](https://developer.chrome.com/release-notes/150)

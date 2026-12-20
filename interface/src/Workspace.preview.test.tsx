@@ -64,6 +64,26 @@ describe("the developer's child preview tab", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["Files", "Changes"])("moves keyboard focus to Changes from the overview over %s", async previous => {
+    localStorage.setItem("fronde.ui.language", "en");
+    await start();
+    const opener = screen.getByRole("button", { name: "Files" });
+    await userEvent.click(opener);
+    if (previous === "Changes") await userEvent.click(tab("Changes"));
+    const requests = vi.mocked(fetch);
+    requests.mockClear();
+    await overview("Actions: Projet");
+    screen.getByRole("button", { name: "Changes" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(tab("Changes").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Changes"));
+    expect(requests.mock.calls.map(([url]) => url)).toEqual(previous === "Changes" ? [] : ["/ws/files/2/changes?log_id=main"]);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(FakeSocket.last().sent).toEqual([{ type: "hello", thread: 2, last_seq: 0 }]);
+  });
+
   it("only opens on demand and shows the latest reported turn separately from the current status", async () => {
     await start(report(1, "done"), report(2, "limit"));
     await userEvent.type(draft(), "brouillon");

@@ -22,6 +22,9 @@ The panel stays open when you change conversations and shows the new conversatio
 When the panel opens, the selected tab gets focus. Loading a previously open file does not move
 focus away from the tab or a message you are writing. Use Left and Right to move through the tabs,
 or Home and End to move to the first or last one. Press Enter or Space to open the focused tab.
+On a wide screen, choose **Fichiers** in the header to return to the file tab from another tab.
+Keyboard focus follows. **Modifications** and a sub-agent’s **+** in the conversation overview
+also focus the requested tab, even if it is already selected.
 Press Escape from the panel, or select **Fermer le panneau**, to close it and return to what opened
 it. On a narrow screen, close the panel to use the rest of the page.
 
