@@ -266,3 +266,8 @@ See [`AGENTS.md`](AGENTS.md) for the layout and the rules.
 
 The user guide is an mdBook in [`docs/`](docs/src/SUMMARY.md): a tutorial, how-to guides, the
 reference and explanations. `mise run docs` builds it into `docs/book`.
+
+---
+
+Developed by [Alix ANNERAUD](https://alix.anneraud.fr).
+The [project page](https://alix.anneraud.fr/projects/fronde) explains the design choices.
